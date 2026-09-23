@@ -1,0 +1,21 @@
+[project]
+name = "tradingcenter-backend"
+version = "0.1.0"
+description = "TradingCenter autonomous trading colony backend"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.116,<1",
+  "uvicorn[standard]>=0.35,<1",
+  "pydantic>=2.11,<3",
+  "pydantic-settings>=2.10,<3",
+  "httpx>=0.28,<1",
+  "numpy>=2.3,<3",
+  "pandas>=2.3,<3"
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.4,<9"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
