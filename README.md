@@ -5,6 +5,24 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 - **Next.js / Vercel**: dashboard, observability, agent genealogy, PnL and AI-cost reporting.
 - **Python / VPS**: market ingestion, AI analysis, risk controls, colony lifecycle and exchange execution.
 
+## Execution modes
+
+TradingCenter has three explicit modes:
+
+- **BACKTEST**: historical data, simulated capital and accelerated evaluation.
+- **PAPER**: live market/news/signals with simulated capital and simulated fills.
+- **LIVE**: real market data and real exchange orders. Live execution is not implemented yet and is hard-gated by backend environment configuration.
+
+Paper mode is the default.
+
+## Trading horizon
+
+The project is for short-horizon trading, not month-long investing.
+
+- **Day trading**: default maximum hold is 18 hours.
+- **Swing trading**: default maximum hold is 72 hours.
+- Every position must have an exit thesis and a maximum holding time.
+
 ## Colony rules
 
 Each agent starts with a defined birth capital.
@@ -41,7 +59,7 @@ Death threshold    50 USD NET
 ```text
 app/                       Next.js control panel
 backend/app/               FastAPI trading backend
-backend/app/services/      Colony/accounting logic
+backend/app/services/      Trading and colony services
 backend/tests/             Python tests
 supabase/migrations/       Database schema
 docs/                      Architecture
@@ -65,6 +83,6 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-## Current phase
+## Safety
 
-Live exchange execution is intentionally disabled. The first phase is the deterministic foundation: agent lifecycle, net-equity accounting, AI-cost accounting and architecture.
+AI providers never receive exchange secrets. The frontend never receives exchange secrets. Live trading cannot be enabled from the dashboard and requires explicit backend environment configuration.

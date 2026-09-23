@@ -1,13 +1,33 @@
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class AgentStatus(StrEnum):
     ACTIVE = "active"
     REPRODUCE = "reproduce"
     DEAD = "dead"
+
+
+class ExecutionMode(StrEnum):
+    BACKTEST = "backtest"
+    PAPER = "paper"
+    LIVE = "live"
+
+
+class TradingStyle(StrEnum):
+    DAY = "day"
+    SWING = "swing"
+
+
+class TradeAction(StrEnum):
+    BUY = "buy"
+    SELL = "sell"
+    HOLD = "hold"
+    CLOSE = "close"
 
 
 class LifecycleRequest(BaseModel):
@@ -28,3 +48,72 @@ class LifecycleSnapshot(BaseModel):
     death_threshold_usd: Decimal
     clone_threshold_usd: Decimal
     status: AgentStatus
+
+
+class PaperOrderRequest(BaseModel):
+    agent_id: UUID
+    symbol: str = Field(min_length=3, max_length=32)
+    action: TradeAction
+    market_price_usd: Decimal = Field(gt=0)
+    notional_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    cash_balance_usd: Decimal = Field(ge=0)
+    position_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    average_entry_price_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    fee_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000)
+    slippage_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000)
+    trading_style: TradingStyle = TradingStyle.DAY
+
+    @model_validator(mode="after")
+    def validate_action_amount(self) -> "PaperOrderRequest":
+        if self.action in (TradeAction.BUY, TradeAction.SELL):
+            if self.notional_usd <= 0:
+                raise ValueError("BUY and SELL require notional_usd > 0")
+
+        if self.action in (TradeAction.SELL, TradeAction.CLOSE):
+            if self.position_quantity <= 0:
+                raise ValueError("SELL and CLOSE require an open long position")
+
+        return self
+
+
+class PaperFill(BaseModel):
+    agent_id: UUID
+    symbol: str
+    action: TradeAction
+    simulated: bool = True
+    filled: bool
+    quantity: Decimal
+    market_price_usd: Decimal
+    fill_price_usd: Decimal
+    gross_notional_usd: Decimal
+    exchange_fee_usd: Decimal
+    slippage_cost_usd: Decimal
+    realized_pnl_usd: Decimal
+    cash_balance_before_usd: Decimal
+    cash_balance_after_usd: Decimal
+    position_quantity_before: Decimal
+    position_quantity_after: Decimal
+    average_entry_price_before_usd: Decimal
+    average_entry_price_after_usd: Decimal
+
+
+class TimeExitRequest(BaseModel):
+    opened_at: datetime
+    trading_style: TradingStyle
+
+
+class TimeExitResult(BaseModel):
+    trading_style: TradingStyle
+    opened_at: datetime
+    deadline_at: datetime
+    should_close: bool
+    reason: str
+
+
+class RuntimeStatus(BaseModel):
+    execution_mode: ExecutionMode
+    exchange_provider: str
+    live_trading_enabled: bool
+    live_execution_implemented: bool
+    day_max_hold_minutes: int
+    swing_max_hold_minutes: int
