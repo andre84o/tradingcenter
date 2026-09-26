@@ -2,8 +2,22 @@
 
 TradingCenter is an autonomous crypto-trading research platform with two separate layers:
 
-- **Next.js / Vercel**: dashboard, observability, agent genealogy, PnL and AI-cost reporting.
+- **Next.js / Vercel**: authenticated dashboard, observability, agent genealogy, PnL and AI-cost reporting.
 - **Python / VPS**: market ingestion, AI analysis, risk controls, colony lifecycle and exchange execution.
+
+## Authentication
+
+The public home page is the sign-in screen. The dashboard and all non-public application routes are protected with Supabase Auth and cookie-based SSR sessions.
+
+The application intentionally does not expose a sign-up form. Authorized users should be created in Supabase Auth.
+
+Required Vercel variables:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+TRADING_API_URL=
+```
 
 ## Execution modes
 
@@ -32,19 +46,6 @@ Each agent starts with a defined birth capital.
 - **Net equity** includes AI/API costs, exchange fees, funding, slippage and direct data costs.
 - Exchange withdrawals are never permitted for agent credentials.
 
-Example with 100 USD birth capital:
-
-```text
-Gross equity      300 USD
-AI costs           -5 USD
-Trading fees       -2 USD
-Net equity        293 USD
-Result            NO CLONE
-
-Clone threshold   300 USD NET
-Death threshold    50 USD NET
-```
-
 ## AI roles
 
 - **Gemini**: news discovery, source verification and event classification.
@@ -58,6 +59,8 @@ Death threshold    50 USD NET
 
 ```text
 app/                       Next.js control panel
+lib/supabase/              Supabase SSR auth clients
+proxy.ts                   Next.js 16 auth/session proxy
 backend/app/               FastAPI trading backend
 backend/app/services/      Trading and colony services
 backend/tests/             Python tests

@@ -1,80 +1,92 @@
-const modules = [
-  ["Market Data", "Pending"],
-  ["News Intelligence", "Pending"],
-  ["Quant Engine", "Foundation"],
-  ["Paper Trading", "Ready"],
-  ["Risk Guard", "Foundation"],
-  ["Live Execution", "Locked"],
-] as const;
+import { redirect } from "next/navigation";
 
-export default function Home() {
+import { login } from "@/app/actions";
+import { createClient } from "@/lib/supabase/server";
+
+type LoginPageProps = {
+  searchParams: Promise<{
+    error?: string;
+  }>;
+};
+
+export default async function LoginPage({ searchParams }: LoginPageProps) {
+  const supabase = await createClient();
+  const {
+    data: { claims },
+  } = await supabase.auth.getClaims();
+
+  if (claims?.sub) {
+    redirect("/dashboard");
+  }
+
+  const { error } = await searchParams;
+
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-6 py-10">
-      <header className="mb-10 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+    <main className="flex min-h-screen items-center justify-center px-6 py-12">
+      <section className="w-full max-w-sm">
+        <div className="mb-8 text-center">
           <p className="text-sm font-medium uppercase tracking-[0.22em] text-zinc-500">
             TradingCenter
           </p>
-          <span className="rounded-full border border-amber-800 bg-amber-950 px-3 py-1 text-xs font-semibold text-amber-300">
-            PAPER MODE
-          </span>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight">
+            Sign in
+          </h1>
+          <p className="mt-2 text-sm text-zinc-500">
+            Authorized access only.
+          </p>
         </div>
-        <h1 className="text-4xl font-semibold tracking-tight">
-          Autonomous Trading Colony
-        </h1>
-        <p className="max-w-2xl text-zinc-400">
-          Real market intelligence, simulated capital and cost-aware agent
-          lifecycle accounting before live trading is allowed.
-        </p>
-      </header>
 
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {modules.map(([name, status]) => (
-          <article
-            key={name}
-            className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5"
+        <form
+          action={login}
+          className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-6"
+        >
+          <div>
+            <label
+              htmlFor="email"
+              className="mb-2 block text-sm font-medium text-zinc-300"
+            >
+              Email
+            </label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm outline-none transition focus:border-zinc-600"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="password"
+              className="mb-2 block text-sm font-medium text-zinc-300"
+            >
+              Password
+            </label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm outline-none transition focus:border-zinc-600"
+            />
+          </div>
+
+          {error ? (
+            <p className="rounded-xl border border-red-950 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+              {error}
+            </p>
+          ) : null}
+
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-white"
           >
-            <p className="text-sm text-zinc-500">{name}</p>
-            <p className="mt-3 text-lg font-medium">{status}</p>
-          </article>
-        ))}
-      </section>
-
-      <section className="mt-8 rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
-        <h2 className="text-xl font-semibold">Trading policy</h2>
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <p className="text-sm text-zinc-500">Death threshold</p>
-            <p className="mt-1 text-2xl font-semibold">50%</p>
-          </div>
-          <div>
-            <p className="text-sm text-zinc-500">Clone threshold</p>
-            <p className="mt-1 text-2xl font-semibold">300%</p>
-          </div>
-          <div>
-            <p className="text-sm text-zinc-500">Day max hold</p>
-            <p className="mt-1 text-2xl font-semibold">18h</p>
-          </div>
-          <div>
-            <p className="text-sm text-zinc-500">Swing max hold</p>
-            <p className="mt-1 text-2xl font-semibold">72h</p>
-          </div>
-        </div>
-      </section>
-
-      <section className="mt-8 grid gap-4 md:grid-cols-3">
-        <article className="rounded-2xl border border-zinc-800 p-5">
-          <p className="text-sm text-zinc-500">Backtest</p>
-          <p className="mt-2 font-medium">Historical simulation</p>
-        </article>
-        <article className="rounded-2xl border border-amber-800 bg-amber-950/20 p-5">
-          <p className="text-sm text-amber-400">Paper</p>
-          <p className="mt-2 font-medium">Live signals, simulated money</p>
-        </article>
-        <article className="rounded-2xl border border-zinc-800 p-5">
-          <p className="text-sm text-zinc-500">Live</p>
-          <p className="mt-2 font-medium">Backend locked</p>
-        </article>
+            Sign in
+          </button>
+        </form>
       </section>
     </main>
   );
