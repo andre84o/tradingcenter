@@ -36,6 +36,48 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 TRADING_API_URL=https://api.tradingcenter.intenzze.com
 ```
 
+## Market data
+
+Market Data v1 uses Kraken Spot public REST endpoints as the first provider. No Kraken account or Kraken API key is required for these public market-data requests.
+
+Default symbols:
+
+- `BTC/USD`
+- `ETH/USD`
+
+Every 60 seconds the VPS worker stores:
+
+- ticker/price and 24-hour market statistics;
+- recent 1-minute OHLC candles;
+- top 10 order-book levels;
+- spread, USD depth and deterministic order-book imbalance.
+
+The worker writes to:
+
+- `public.market_snapshots`
+- `public.market_candles`
+- `public.market_order_book_snapshots`
+
+All three tables have RLS enabled and are intended to be read through the authenticated backend rather than directly from anonymous clients.
+
+Worker configuration:
+
+```env
+MARKET_DATA_PROVIDER=kraken
+MARKET_DATA_SYMBOLS=BTC/USD,ETH/USD
+MARKET_DATA_POLL_SECONDS=60
+MARKET_DATA_CANDLE_INTERVAL_MINUTES=1
+MARKET_DATA_CANDLE_WRITE_LIMIT=5
+MARKET_DATA_ORDER_BOOK_LEVELS=10
+KRAKEN_API_URL=https://api.kraken.com/0
+```
+
+Systemd service template:
+
+```text
+deploy/systemd/tradingcenter-market-data.service
+```
+
 ## Execution modes
 
 TradingCenter has three explicit modes:
@@ -81,7 +123,9 @@ proxy.ts                   Next.js 16 auth/session proxy
 backend/app/               FastAPI trading backend
 backend/app/dependencies/  FastAPI authentication dependencies
 backend/app/services/      Trading and colony services
+backend/app/workers/       Long-running VPS workers
 backend/tests/             Python tests
+deploy/systemd/            VPS service templates
 supabase/migrations/       Database schema
 docs/                      Architecture
 ```

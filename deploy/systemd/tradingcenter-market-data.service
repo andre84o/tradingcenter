@@ -1,0 +1,17 @@
+[Unit]
+Description=TradingCenter Market Data Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.market_data
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

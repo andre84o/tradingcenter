@@ -26,10 +26,53 @@ class Settings(BaseSettings):
     live_trading_enabled: bool = False
     live_trading_confirmation: str = ""
 
+    market_data_provider: str = "kraken"
+    market_data_symbols: str = "BTC/USD,ETH/USD"
+    market_data_poll_seconds: int = 60
+    market_data_candle_interval_minutes: int = 1
+    market_data_candle_write_limit: int = 5
+    market_data_order_book_levels: int = 10
+    kraken_api_url: str = "https://api.kraken.com/0"
+
+    @property
+    def market_data_symbol_list(self) -> list[str]:
+        return [
+            symbol.strip().upper()
+            for symbol in self.market_data_symbols.split(",")
+            if symbol.strip()
+        ]
+
     @model_validator(mode="after")
-    def validate_live_mode(self) -> "Settings":
+    def validate_settings(self) -> "Settings":
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
             raise ValueError("Maximum holding time must be greater than zero")
+
+        if self.market_data_poll_seconds < 10:
+            raise ValueError("MARKET_DATA_POLL_SECONDS must be at least 10")
+
+        if self.market_data_candle_interval_minutes not in {
+            1,
+            5,
+            15,
+            30,
+            60,
+            240,
+            1440,
+            10080,
+            21600,
+        }:
+            raise ValueError("Unsupported Kraken candle interval")
+
+        if self.market_data_candle_write_limit <= 0:
+            raise ValueError("MARKET_DATA_CANDLE_WRITE_LIMIT must be positive")
+
+        if not 1 <= self.market_data_order_book_levels <= 500:
+            raise ValueError(
+                "MARKET_DATA_ORDER_BOOK_LEVELS must be between 1 and 500"
+            )
+
+        if not self.market_data_symbol_list:
+            raise ValueError("MARKET_DATA_SYMBOLS cannot be empty")
 
         if self.execution_mode == ExecutionMode.LIVE:
             if not self.live_trading_enabled:
