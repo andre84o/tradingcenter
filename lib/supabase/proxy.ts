@@ -42,9 +42,7 @@ export async function updateSession(request: NextRequest) {
     },
   );
 
-  const {
-    data: { claims },
-  } = await supabase.auth.getClaims();
+  const { data } = await supabase.auth.getClaims();
 
   const pathname = request.nextUrl.pathname;
   const isPublicRoute =
@@ -52,7 +50,7 @@ export async function updateSession(request: NextRequest) {
     pathname === "/api/health" ||
     pathname.startsWith("/auth/");
 
-  if (!claims?.sub && !isPublicRoute) {
+  if (!data?.claims?.sub && !isPublicRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     url.search = "";

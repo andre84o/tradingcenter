@@ -14,11 +14,9 @@ const modules = [
 
 export default async function DashboardPage() {
   const supabase = await createClient();
-  const {
-    data: { claims },
-  } = await supabase.auth.getClaims();
+  const { data } = await supabase.auth.getClaims();
 
-  if (!claims?.sub) {
+  if (!data?.claims?.sub) {
     redirect("/");
   }
 
