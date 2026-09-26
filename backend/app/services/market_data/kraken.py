@@ -76,6 +76,25 @@ def parse_candles(
             raise MarketDataError("Kraken returned an invalid OHLC row")
 
         open_time = datetime.fromtimestamp(int(row[0]), tz=timezone.utc)
+        open_price = _decimal(row[1])
+        high_price = _decimal(row[2])
+        low_price = _decimal(row[3])
+        close_price = _decimal(row[4])
+        vwap = _decimal(row[5])
+        volume_base = _decimal(row[6])
+        trade_count = int(row[7])
+
+        # Kraken may include the current empty interval with valid OHLC
+        # prices but zero VWAP/volume/trades. It is not a usable candle
+        # and violates the persisted candle contract (vwap > 0).
+        if (
+            open_price <= 0
+            or high_price <= 0
+            or low_price <= 0
+            or close_price <= 0
+            or vwap <= 0
+        ):
+            continue
 
         candles.append(
             {
@@ -83,13 +102,13 @@ def parse_candles(
                 "symbol": symbol,
                 "interval_minutes": interval_minutes,
                 "open_time": open_time.isoformat(),
-                "open": str(_decimal(row[1])),
-                "high": str(_decimal(row[2])),
-                "low": str(_decimal(row[3])),
-                "close": str(_decimal(row[4])),
-                "vwap": str(_decimal(row[5])),
-                "volume_base": str(_decimal(row[6])),
-                "trade_count": int(row[7]),
+                "open": str(open_price),
+                "high": str(high_price),
+                "low": str(low_price),
+                "close": str(close_price),
+                "vwap": str(vwap),
+                "volume_base": str(volume_base),
+                "trade_count": trade_count,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         )

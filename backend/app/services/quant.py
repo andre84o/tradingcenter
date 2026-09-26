@@ -102,7 +102,10 @@ def compute_quant_snapshot(
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
 
-    close_before = pd.Timestamp(now) - pd.Timedelta(minutes=int(interval_minutes))
+    close_before = pd.Timestamp(now) - pd.Timedelta(
+        int(interval_minutes),
+        unit="min",
+    )
     frame = frame[frame["open_time"] <= close_before]
 
     if len(frame) < min_candles:

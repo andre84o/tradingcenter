@@ -91,3 +91,27 @@ def test_parse_order_book_calculates_spread_and_imbalance() -> None:
     assert Decimal(book["bid_depth_usd"]) == Decimal("299")
     assert Decimal(book["ask_depth_usd"]) == Decimal("203")
     assert Decimal("-1") <= Decimal(book["imbalance"]) <= Decimal("1")
+
+
+def test_parse_candles_skips_empty_current_interval() -> None:
+    payload = {
+        "error": [],
+        "result": {
+            "XXBTZUSD": [
+                [1, "100", "110", "90", "105", "102", "1.5", 10],
+                [2, "105", "105", "105", "105", "0", "0", 0],
+            ],
+            "last": 2,
+        },
+    }
+
+    candles = parse_candles(
+        symbol="BTC/USD",
+        payload=payload,
+        interval_minutes=1,
+        limit=2,
+    )
+
+    assert len(candles) == 1
+    assert candles[0]["open_time"].startswith("1970-01-01T00:00:01")
+    assert candles[0]["vwap"] == "102"
