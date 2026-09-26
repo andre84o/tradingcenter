@@ -13,12 +13,12 @@ class ModelSpec:
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
-    "news": ModelSpec("news", "gemini", "gemini-3.8-flash", 1400, "low"),
-    "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 1200, "low"),
-    "macro": ModelSpec("macro", "kimi", "kimi-k3", 1200, "low"),
-    "critic": ModelSpec("critic", "anthropic", "claude-sonnet-5", 1400),
+    "news": ModelSpec("news", "gemini", "gemini-3.8-flash", 1600, "low"),
+    "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 2400, "low"),
+    "macro": ModelSpec("macro", "kimi", "kimi-k3", 1800, "low"),
+    "critic": ModelSpec("critic", "anthropic", "claude-sonnet-5", 1800),
     "chief_trader": ModelSpec(
-        "chief_trader", "openai", "gpt-5.6-terra", 1400, "medium"
+        "chief_trader", "openai", "gpt-5.6-terra", 1800, "medium"
     ),
 }
 

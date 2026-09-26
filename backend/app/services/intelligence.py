@@ -1,6 +1,5 @@
 import json
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -147,6 +146,18 @@ def compact_quant_context(
     }
 
 
+def _retry_prompt(prompt: str, role: str) -> str:
+    return (
+        prompt
+        + "\n\nRETRY REQUIREMENT: Your previous response for role "
+        + role
+        + " was invalid or truncated JSON. Re-run the same analysis using the "
+        "same supplied evidence. Return one compact valid JSON object only. "
+        "Do not add markdown, commentary, or facts not supported by the input. "
+        "Keep the JSON concise and comfortably below the output limit."
+    )
+
+
 async def _call_and_store(
     *,
     role: str,
@@ -155,18 +166,55 @@ async def _call_and_store(
     providers: AIProviderClient,
     repository: SupabaseIntelligenceRepository,
 ) -> tuple[ProviderResult, dict[str, Any]]:
-    result = await providers.call(
-        role=role,
-        system=SYSTEM_INSTRUCTION,
-        prompt=prompt,
+    last_error: IntelligenceError | None = None
+    current_prompt = prompt
+
+    for attempt in (1, 2):
+        result = await providers.call(
+            role=role,
+            system=SYSTEM_INSTRUCTION,
+            prompt=current_prompt,
+        )
+
+        await repository.record_usage(
+            run_id=run_id,
+            result=result,
+            purpose=(
+                f"shared_intelligence:{role}"
+                if attempt == 1
+                else f"shared_intelligence:{role}:json_retry"
+            ),
+        )
+
+        try:
+            if result.finish_reason == "length":
+                raise IntelligenceError(
+                    f"{role} output hit the provider token limit"
+                )
+            parsed = parse_json_object(result.text)
+        except IntelligenceError as exc:
+            last_error = exc
+            if attempt == 1:
+                print(
+                    "[intelligence] retrying malformed output "
+                    f"role={role} provider={result.provider} "
+                    f"finish_reason={result.finish_reason or 'unknown'}",
+                    flush=True,
+                )
+                current_prompt = _retry_prompt(prompt, role)
+                continue
+            break
+
+        await repository.save_output(
+            run_id=run_id,
+            result=result,
+            parsed_output=parsed,
+        )
+        return result, parsed
+
+    raise IntelligenceError(
+        f"{role} returned invalid JSON after 2 attempts: {last_error}"
     )
-    parsed = parse_json_object(result.text)
-    await repository.save_output(
-        run_id=run_id,
-        result=result,
-        parsed_output=parsed,
-    )
-    return result, parsed
 
 
 async def run_intelligence_cycle(
@@ -201,11 +249,10 @@ async def run_intelligence_cycle(
         symbols=symbols,
         quant_snapshot_ids=[int(snapshots[symbol]["id"]) for symbol in symbols],
     )
-    total_cost = Decimal("0")
     now = datetime.now(timezone.utc).isoformat()
 
     try:
-        news_result, news = await _call_and_store(
+        _, news = await _call_and_store(
             role="news",
             run_id=run_id,
             providers=ai,
@@ -222,9 +269,8 @@ async def run_intelligence_cycle(
                 "(bullish|bearish|neutral), symbols array, and confidence 0 to 1."
             ),
         )
-        total_cost += news_result.estimated_cost_usd
 
-        quant_result, quant_analysis = await _call_and_store(
+        _, quant_analysis = await _call_and_store(
             role="quant",
             run_id=run_id,
             providers=ai,
@@ -240,9 +286,8 @@ async def run_intelligence_cycle(
                 '"cross_market_note".'
             ),
         )
-        total_cost += quant_result.estimated_cost_usd
 
-        macro_result, macro = await _call_and_store(
+        _, macro = await _call_and_store(
             role="macro",
             run_id=run_id,
             providers=ai,
@@ -260,9 +305,8 @@ async def run_intelligence_cycle(
                 "array."
             ),
         )
-        total_cost += macro_result.estimated_cost_usd
 
-        critic_result, critic = await _call_and_store(
+        _, critic = await _call_and_store(
             role="critic",
             run_id=run_id,
             providers=ai,
@@ -284,9 +328,8 @@ async def run_intelligence_cycle(
                 "warning, plus positioning_note."
             ),
         )
-        total_cost += critic_result.estimated_cost_usd
 
-        chief_result, chief = await _call_and_store(
+        _, chief = await _call_and_store(
             role="chief_trader",
             run_id=run_id,
             providers=ai,
@@ -312,14 +355,12 @@ async def run_intelligence_cycle(
                 "Also include portfolio_note."
             ),
         )
-        total_cost += chief_result.estimated_cost_usd
 
         final_decisions = validate_final_decisions(chief, symbols=symbols)
 
-        await repo.complete_run(
+        total_cost = await repo.complete_run(
             run_id=run_id,
             final_decisions=final_decisions,
-            total_ai_cost_usd=total_cost,
         )
 
         return {

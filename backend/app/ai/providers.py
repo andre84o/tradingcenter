@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -24,6 +25,7 @@ class ProviderResult:
     search_queries: int
     source_urls: list[str]
     estimated_cost_usd: Decimal
+    finish_reason: str | None = None
 
 
 def _require_key(value: str, provider: str) -> str:
@@ -76,17 +78,41 @@ async def _post_json(
     json_body: dict[str, Any],
     timeout_seconds: float = 90.0,
 ) -> dict[str, Any]:
-    try:
-        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            response = await client.post(url, headers=headers, json=json_body)
-    except httpx.HTTPError as exc:
-        raise ProviderCallError(f"Provider request failed: {url}") from exc
+    retry_delays = (0.0, 5.0, 15.0)
+    response: httpx.Response | None = None
 
-    if response.status_code >= 400:
+    for attempt, delay in enumerate(retry_delays):
+        if delay:
+            await asyncio.sleep(delay)
+
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                response = await client.post(
+                    url,
+                    headers=headers,
+                    json=json_body,
+                )
+        except httpx.HTTPError as exc:
+            if attempt < len(retry_delays) - 1:
+                continue
+            raise ProviderCallError(
+                f"Provider request failed: {url}"
+            ) from exc
+
+        if response.status_code < 400:
+            break
+
+        retryable = response.status_code in {429, 500, 502, 503, 504}
+        if retryable and attempt < len(retry_delays) - 1:
+            continue
+
         raise ProviderCallError(
             f"Provider returned HTTP {response.status_code}: "
             f"{response.text[:500]}"
         )
+
+    if response is None or response.status_code >= 400:
+        raise ProviderCallError(f"Provider request failed: {url}")
 
     payload = response.json()
     if not isinstance(payload, dict):
@@ -168,6 +194,7 @@ class AIProviderClient:
             cached_tokens=cached_tokens,
             search_queries=search_queries,
             source_urls=source_urls,
+            finish_reason=str(payload.get("status") or "") or None,
         )
 
     async def _call_deepseek(
@@ -197,11 +224,9 @@ class AIProviderClient:
         )
 
         choices = payload.get("choices") or []
-        text = (
-            str(choices[0].get("message", {}).get("content") or "").strip()
-            if choices
-            else ""
-        )
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        text = str(choice.get("message", {}).get("content") or "").strip()
+
         if not text:
             raise ProviderCallError("DeepSeek returned no model text")
 
@@ -214,6 +239,7 @@ class AIProviderClient:
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),
             cached_tokens=int(details.get("cached_tokens") or 0),
+            finish_reason=str(choice.get("finish_reason") or "") or None,
         )
 
     async def _call_kimi(
@@ -243,11 +269,9 @@ class AIProviderClient:
         )
 
         choices = payload.get("choices") or []
-        text = (
-            str(choices[0].get("message", {}).get("content") or "").strip()
-            if choices
-            else ""
-        )
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        text = str(choice.get("message", {}).get("content") or "").strip()
+
         if not text:
             raise ProviderCallError("Kimi returned no model text")
 
@@ -260,6 +284,7 @@ class AIProviderClient:
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),
             cached_tokens=int(details.get("cached_tokens") or 0),
+            finish_reason=str(choice.get("finish_reason") or "") or None,
         )
 
     async def _call_anthropic(
@@ -303,6 +328,7 @@ class AIProviderClient:
             input_tokens=int(usage.get("input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0),
             cached_tokens=int(usage.get("cache_read_input_tokens") or 0),
+            finish_reason=str(payload.get("stop_reason") or "") or None,
         )
 
     async def _call_openai(
@@ -341,6 +367,7 @@ class AIProviderClient:
             input_tokens=int(usage.get("input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0),
             cached_tokens=int(details.get("cached_tokens") or 0),
+            finish_reason=str(payload.get("status") or "") or None,
         )
 
     @staticmethod
@@ -353,6 +380,7 @@ class AIProviderClient:
         cached_tokens: int = 0,
         search_queries: int = 0,
         source_urls: list[str] | None = None,
+        finish_reason: str | None = None,
     ) -> ProviderResult:
         return ProviderResult(
             role=spec.role,
@@ -371,4 +399,5 @@ class AIProviderClient:
                 cached_tokens=cached_tokens,
                 search_queries=search_queries,
             ),
+            finish_reason=finish_reason,
         )

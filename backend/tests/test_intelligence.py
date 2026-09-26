@@ -1,11 +1,15 @@
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 
 from app.ai.catalog import estimate_cost_usd, get_model_spec
+from app.ai.providers import ProviderResult
 from app.services.intelligence import (
     IntelligenceError,
+    _call_and_store,
     parse_json_object,
     validate_final_decisions,
 )
@@ -22,6 +26,11 @@ def test_parse_json_object_accepts_markdown_fence() -> None:
     )
 
     assert payload["market_regime"] == "neutral"
+
+
+def test_parse_json_object_rejects_truncated_json() -> None:
+    with pytest.raises(IntelligenceError):
+        parse_json_object('{"symbols":{"BTC/USD":{"bias":"bullish"')
 
 
 def test_validate_final_decisions_requires_every_symbol() -> None:
@@ -95,3 +104,58 @@ def test_deepseek_offpeak_cost() -> None:
     )
 
     assert cost == Decimal("0.00021000")
+
+
+def test_call_and_store_retries_malformed_json_and_records_both_calls() -> None:
+    class FakeProviders:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def call(self, *, role: str, system: str, prompt: str):
+            self.calls += 1
+            text = '{"broken":' if self.calls == 1 else '{"ok":true}'
+            return ProviderResult(
+                role=role,
+                provider="deepseek",
+                model="deepseek-flash",
+                text=text,
+                input_tokens=10,
+                output_tokens=10,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="stop",
+            )
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.usages: list[str] = []
+            self.outputs: list[dict] = []
+
+        async def record_usage(self, *, run_id, result, purpose):
+            self.usages.append(purpose)
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            self.outputs.append(parsed_output)
+
+    providers = FakeProviders()
+    repository = FakeRepository()
+
+    _, parsed = asyncio.run(
+        _call_and_store(
+            role="quant",
+            prompt="Return JSON.",
+            run_id=uuid4(),
+            providers=providers,
+            repository=repository,
+        )
+    )
+
+    assert parsed == {"ok": True}
+    assert providers.calls == 2
+    assert repository.usages == [
+        "shared_intelligence:quant",
+        "shared_intelligence:quant:json_retry",
+    ]
+    assert repository.outputs == [{"ok": True}]

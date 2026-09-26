@@ -111,6 +111,29 @@ class SupabaseIntelligenceRepository:
 
         return UUID(str(rows[0]["id"]))
 
+    async def record_usage(
+        self,
+        *,
+        run_id: UUID,
+        result: ProviderResult,
+        purpose: str,
+    ) -> None:
+        await self._request(
+            "POST",
+            "ai_usage",
+            json_body={
+                "intelligence_run_id": str(run_id),
+                "provider": result.provider,
+                "model": result.model,
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "cached_tokens": result.cached_tokens,
+                "cost_usd": str(result.estimated_cost_usd),
+                "purpose": purpose,
+            },
+            prefer="return=minimal",
+        )
+
     async def save_output(
         self,
         *,
@@ -118,8 +141,6 @@ class SupabaseIntelligenceRepository:
         result: ProviderResult,
         parsed_output: dict[str, Any],
     ) -> None:
-        cost = str(result.estimated_cost_usd)
-
         await self._request(
             "POST",
             "intelligence_outputs",
@@ -135,34 +156,35 @@ class SupabaseIntelligenceRepository:
                 "output_tokens": result.output_tokens,
                 "cached_tokens": result.cached_tokens,
                 "search_queries": result.search_queries,
-                "estimated_cost_usd": cost,
+                "estimated_cost_usd": str(result.estimated_cost_usd),
             },
             prefer="return=minimal",
         )
 
-        await self._request(
-            "POST",
+    async def get_run_cost(self, *, run_id: UUID) -> Decimal:
+        rows = await self._request(
+            "GET",
             "ai_usage",
-            json_body={
-                "intelligence_run_id": str(run_id),
-                "provider": result.provider,
-                "model": result.model,
-                "input_tokens": result.input_tokens,
-                "output_tokens": result.output_tokens,
-                "cached_tokens": result.cached_tokens,
-                "cost_usd": cost,
-                "purpose": f"shared_intelligence:{result.role}",
+            params={
+                "select": "cost_usd",
+                "intelligence_run_id": f"eq.{run_id}",
             },
-            prefer="return=minimal",
         )
+
+        total = Decimal("0")
+        for row in rows or []:
+            total += Decimal(str(row.get("cost_usd") or "0"))
+
+        return total.quantize(Decimal("0.00000001"))
 
     async def complete_run(
         self,
         *,
         run_id: UUID,
         final_decisions: dict[str, Any],
-        total_ai_cost_usd: Decimal,
-    ) -> None:
+    ) -> Decimal:
+        total_cost = await self.get_run_cost(run_id=run_id)
+
         await self._request(
             "PATCH",
             "intelligence_runs",
@@ -170,14 +192,18 @@ class SupabaseIntelligenceRepository:
             json_body={
                 "status": "completed",
                 "final_decisions": final_decisions,
-                "total_ai_cost_usd": str(total_ai_cost_usd),
+                "total_ai_cost_usd": str(total_cost),
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "error": None,
             },
             prefer="return=minimal",
         )
 
+        return total_cost
+
     async def fail_run(self, *, run_id: UUID, error: str) -> None:
+        total_cost = await self.get_run_cost(run_id=run_id)
+
         await self._request(
             "PATCH",
             "intelligence_runs",
@@ -185,6 +211,7 @@ class SupabaseIntelligenceRepository:
             json_body={
                 "status": "failed",
                 "error": error[:2000],
+                "total_ai_cost_usd": str(total_cost),
                 "completed_at": datetime.now(timezone.utc).isoformat(),
             },
             prefer="return=minimal",
