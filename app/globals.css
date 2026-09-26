@@ -83,15 +83,60 @@ input {
 .glass-panel,
 .glass-card {
   position: relative;
-  border: 1px solid rgba(255, 255, 255, 0.085);
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid rgba(207, 250, 254, 0.16);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018)),
-    rgba(8, 15, 30, 0.58);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.105) 0%, rgba(255, 255, 255, 0.045) 28%, rgba(255, 255, 255, 0.014) 58%),
+    rgba(7, 15, 31, 0.46);
   box-shadow:
-    0 22px 70px rgba(0, 0, 0, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  backdrop-filter: blur(22px) saturate(135%);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
+    0 28px 80px rgba(0, 0, 0, 0.3),
+    0 10px 35px rgba(14, 165, 233, 0.05),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.2),
+    inset -1px -1px 0 rgba(125, 211, 252, 0.04),
+    inset 0 18px 34px rgba(255, 255, 255, 0.022);
+  backdrop-filter: blur(30px) saturate(180%) contrast(108%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%) contrast(108%);
+}
+
+.glass-panel::before,
+.glass-card::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background:
+    radial-gradient(circle at 13% 4%, rgba(255, 255, 255, 0.22), transparent 27%),
+    linear-gradient(115deg, rgba(255, 255, 255, 0.09), transparent 22%, transparent 72%, rgba(103, 232, 249, 0.035));
+  opacity: 0.78;
+}
+
+.glass-panel::after,
+.glass-card::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: 0;
+  left: 9%;
+  right: 9%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.3),
+    rgba(165, 243, 252, 0.72),
+    rgba(255, 255, 255, 0.3),
+    transparent
+  );
+  box-shadow: 0 0 18px rgba(103, 232, 249, 0.16);
+}
+
+.glass-panel > *,
+.glass-card > * {
+  position: relative;
+  z-index: 1;
 }
 
 .glass-panel {
@@ -99,9 +144,16 @@ input {
 }
 
 .glass-panel-strong {
+  border-color: rgba(207, 250, 254, 0.2);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025)),
-    rgba(8, 15, 30, 0.72);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.05) 31%, rgba(255, 255, 255, 0.016) 64%),
+    rgba(7, 15, 31, 0.55);
+  box-shadow:
+    0 32px 90px rgba(0, 0, 0, 0.34),
+    0 12px 44px rgba(34, 211, 238, 0.07),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.25),
+    inset -1px -1px 0 rgba(139, 92, 246, 0.05),
+    inset 0 22px 38px rgba(255, 255, 255, 0.03);
 }
 
 .glass-card {
@@ -109,24 +161,41 @@ input {
   transition:
     transform 180ms ease,
     border-color 180ms ease,
-    background-color 180ms ease;
+    background-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .glass-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(125, 211, 252, 0.16);
+  transform: translateY(-3px);
+  border-color: rgba(165, 243, 252, 0.27);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.026)),
-    rgba(8, 15, 30, 0.66);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.135), rgba(255, 255, 255, 0.048) 32%, rgba(255, 255, 255, 0.017) 65%),
+    rgba(8, 17, 34, 0.54);
+  box-shadow:
+    0 34px 85px rgba(0, 0, 0, 0.34),
+    0 14px 42px rgba(34, 211, 238, 0.09),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.24),
+    inset -1px -1px 0 rgba(125, 211, 252, 0.05);
 }
 
 .glass-highlight {
   pointer-events: none;
-  position: absolute;
-  inset: 0 12%;
+  position: absolute !important;
+  z-index: 2 !important;
+  inset: 0 8%;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(165, 243, 252, 0.7), transparent);
-  opacity: 0.7;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.38),
+    rgba(165, 243, 252, 0.96),
+    rgba(255, 255, 255, 0.38),
+    transparent
+  );
+  box-shadow:
+    0 0 16px rgba(165, 243, 252, 0.24),
+    0 4px 22px rgba(56, 189, 248, 0.08);
+  opacity: 1;
 }
 
 .brand-mark {
@@ -298,10 +367,17 @@ input {
 }
 
 .metric-card {
-  border: 1px solid rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.025);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018)),
+    rgba(255, 255, 255, 0.018);
   padding: 1rem;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 30px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .metric-label {
@@ -329,10 +405,17 @@ input {
   display: flex;
   align-items: center;
   gap: 0.8rem;
-  border: 1px solid rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.025);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.016)),
+    rgba(255, 255, 255, 0.018);
   padding: 0.85rem;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.075),
+    0 10px 30px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .environment-icon {
