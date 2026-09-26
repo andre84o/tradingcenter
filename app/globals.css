@@ -22,6 +22,7 @@ body {
   color: #f8fafc;
   background:
     radial-gradient(circle at 8% 4%, rgba(0, 229, 255, 0.18), transparent 26rem),
+    radial-gradient(ellipse at 0% 58%, rgba(109, 40, 217, 0.28), transparent 38rem),
     radial-gradient(circle at 92% 8%, rgba(124, 58, 237, 0.22), transparent 30rem),
     radial-gradient(circle at 50% 48%, rgba(37, 99, 235, 0.09), transparent 38rem),
     linear-gradient(180deg, #020611 0%, #040b18 42%, #030615 100%);
@@ -151,11 +152,24 @@ input {
     ),
     rgba(5, 16, 38, 0.34);
   box-shadow:
-    0 30px 80px rgba(0, 0, 0, 0.34),
+    /* tight contact shadow — card "resting" on screen */
+    0 2px 6px rgba(0, 0, 0, 0.58),
+    /* mid-range elevation */
+    0 12px 32px rgba(0, 0, 0, 0.44),
+    /* wide atmospheric depth */
+    0 36px 88px rgba(0, 0, 0, 0.32),
+    /* cyan ambient glow */
     0 0 28px rgba(34, 211, 238, 0.08),
-    inset 1px 1px 0 rgba(255, 255, 255, 0.32),
-    inset -1px -1px 0 rgba(139, 92, 246, 0.08),
-    inset 0 18px 42px rgba(255, 255, 255, 0.035);
+    /* top-left bevel: lit glass edge */
+    inset 1px 1px 0 rgba(255, 255, 255, 0.48),
+    /* bottom-right bevel: shadow side */
+    inset -1px -1px 0 rgba(0, 0, 0, 0.2),
+    /* left curved-edge highlight */
+    inset 5px 0 12px rgba(255, 255, 255, 0.09),
+    /* right curved-edge shadow */
+    inset -4px 0 10px rgba(0, 0, 0, 0.12),
+    /* inner top glow from light above */
+    inset 0 1px 40px rgba(255, 255, 255, 0.06);
   backdrop-filter: blur(34px) saturate(195%) brightness(112%);
   -webkit-backdrop-filter: blur(34px) saturate(195%) brightness(112%);
 }
@@ -168,18 +182,20 @@ input {
   z-index: 0;
   inset: 0;
   background:
+    /* curved glass top reflection — main specular on convex surface */
+    radial-gradient(ellipse 78% 48% at 50% -8%, rgba(255, 255, 255, 0.34), transparent 62%),
+    /* top-left specular hotspot — where light hits the corner curve */
+    radial-gradient(circle at 13% 0%, rgba(255, 255, 255, 0.42), transparent 26%),
+    /* diagonal shine sweep */
     linear-gradient(
-      118deg,
-      rgba(255, 255, 255, 0.24) 0%,
-      rgba(255, 255, 255, 0.11) 10%,
-      rgba(255, 255, 255, 0.025) 23%,
-      transparent 38%,
-      transparent 70%,
-      rgba(103, 232, 249, 0.045) 86%,
+      155deg,
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.06) 22%,
+      transparent 48%,
+      transparent 74%,
+      rgba(103, 232, 249, 0.045) 88%,
       rgba(139, 92, 246, 0.065) 100%
-    ),
-    radial-gradient(circle at 9% 0%, rgba(255, 255, 255, 0.28), transparent 27%);
-  opacity: 0.92;
+    );
 }
 
 .glass-panel::after,
@@ -230,12 +246,16 @@ input {
     ),
     rgba(5, 16, 38, 0.3);
   box-shadow:
-    0 36px 100px rgba(0, 0, 0, 0.38),
+    0 2px 8px rgba(0, 0, 0, 0.62),
+    0 16px 42px rgba(0, 0, 0, 0.48),
+    0 44px 110px rgba(0, 0, 0, 0.36),
     0 0 34px rgba(34, 211, 238, 0.1),
     0 0 70px rgba(99, 102, 241, 0.05),
-    inset 1px 1px 0 rgba(255, 255, 255, 0.38),
-    inset -1px -1px 0 rgba(139, 92, 246, 0.1),
-    inset 0 24px 48px rgba(255, 255, 255, 0.045);
+    inset 1px 1px 0 rgba(255, 255, 255, 0.52),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.2),
+    inset 5px 0 14px rgba(255, 255, 255, 0.1),
+    inset -4px 0 11px rgba(0, 0, 0, 0.13),
+    inset 0 1px 52px rgba(255, 255, 255, 0.065);
 }
 
 .glass-card {
@@ -248,7 +268,7 @@ input {
 }
 
 .glass-card:hover {
-  transform: translateY(-4px);
+  transform: translateY(-6px);
   border-color: rgba(125, 211, 252, 0.48);
   background:
     linear-gradient(
@@ -261,11 +281,16 @@ input {
     ),
     rgba(6, 19, 44, 0.32);
   box-shadow:
-    0 36px 100px rgba(0, 0, 0, 0.38),
+    /* more elevation on hover */
+    0 4px 10px rgba(0, 0, 0, 0.54),
+    0 20px 52px rgba(0, 0, 0, 0.46),
+    0 48px 120px rgba(0, 0, 0, 0.36),
     0 0 34px rgba(34, 211, 238, 0.15),
     0 0 54px rgba(139, 92, 246, 0.07),
-    inset 1px 1px 0 rgba(255, 255, 255, 0.4),
-    inset -1px -1px 0 rgba(125, 211, 252, 0.1);
+    inset 1px 1px 0 rgba(255, 255, 255, 0.52),
+    inset -1px -1px 0 rgba(125, 211, 252, 0.1),
+    inset 5px 0 12px rgba(255, 255, 255, 0.1),
+    inset -4px 0 10px rgba(0, 0, 0, 0.1);
 }
 
 .glass-highlight {

@@ -50,7 +50,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white">
             Control center access
           </h1>
-          <p className="mt-2 max-w-xs text-sm leading-6 text-slate-400">
+          <p className="mt-2 max-w-xs text-sm leading-6 text-slate-300">
             Secure access to the autonomous trading colony.
           </p>
         </div>
@@ -61,7 +61,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           <div>
             <label
               htmlFor="identifier"
-              className="mb-2 block text-xs font-semibold uppercase tracking-[0.16em] text-slate-400"
+              className="mb-2 block text-xs font-semibold uppercase tracking-[0.16em] text-slate-300"
             >
               Email or username
             </label>
@@ -79,7 +79,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           <div>
             <label
               htmlFor="password"
-              className="mb-2 block text-xs font-semibold uppercase tracking-[0.16em] text-slate-400"
+              className="mb-2 block text-xs font-semibold uppercase tracking-[0.16em] text-slate-300"
             >
               Password
             </label>
@@ -113,7 +113,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
             </svg>
           </button>
 
-          <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-slate-500">
+          <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-slate-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)]" />
             Authorized access only
           </div>

@@ -47,7 +47,7 @@ type ModuleStatus = (typeof modules)[number]["status"];
 const statusStyles: Record<ModuleStatus, string> = {
   Ready: "border-emerald-300/20 bg-emerald-400/10 text-emerald-200",
   Foundation: "border-cyan-300/20 bg-cyan-400/10 text-cyan-200",
-  Pending: "border-slate-300/10 bg-white/[0.04] text-slate-400",
+  Pending: "border-slate-300/10 bg-white/[0.04] text-slate-300",
   Locked: "border-violet-300/20 bg-violet-400/10 text-violet-200",
 };
 
@@ -91,7 +91,7 @@ export default async function DashboardPage() {
               <p className="truncate text-sm font-semibold tracking-tight text-white">
                 TradingCenter
               </p>
-              <p className="hidden text-[11px] text-slate-500 sm:block">
+              <p className="hidden text-[11px] text-slate-300 sm:block">
                 Autonomous Trading Colony
               </p>
             </div>
@@ -121,7 +121,7 @@ export default async function DashboardPage() {
                 <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">
                   AI trading infrastructure
                 </span>
-                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-400">
+                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">
                   Simulation first
                 </span>
               </div>
@@ -133,7 +133,7 @@ export default async function DashboardPage() {
                 </span>
               </h1>
 
-              <p className="mt-5 max-w-2xl text-sm leading-7 text-slate-400 sm:text-base">
+              <p className="mt-5 max-w-2xl text-sm leading-7 text-slate-300 sm:text-base">
                 Real market intelligence, simulated capital and cost-aware agent lifecycle
                 accounting before live execution is unlocked.
               </p>
@@ -142,7 +142,7 @@ export default async function DashboardPage() {
             <div className="glass-card safety-glass p-5">
               <div className="mini-glass-glow" aria-hidden="true" />
               <div className="mb-5 flex items-center justify-between">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-300">
                   Safety layer
                 </p>
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-violet-300/15 bg-violet-400/10 text-violet-200">
@@ -190,7 +190,7 @@ export default async function DashboardPage() {
                 Core modules
               </h2>
             </div>
-            <p className="hidden text-xs text-slate-500 sm:block">6 modules</p>
+            <p className="hidden text-xs text-slate-300 sm:block">6 modules</p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -206,7 +206,7 @@ export default async function DashboardPage() {
                 <p className="text-lg font-semibold tracking-tight text-white">
                   {module.name}
                 </p>
-                <p className="mt-2 min-h-10 text-sm leading-5 text-slate-500">
+                <p className="mt-2 min-h-10 text-sm leading-5 text-slate-300">
                   {module.description}
                 </p>
 
@@ -271,14 +271,14 @@ export default async function DashboardPage() {
 
             <div className="space-y-3">
               <article className="environment-row">
-                <span className="environment-icon border-white/10 bg-white/[0.04] text-slate-400">
+                <span className="environment-icon border-white/10 bg-white/[0.04] text-slate-300">
                   B
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-white">Backtest</p>
-                  <p className="mt-0.5 text-xs text-slate-500">Historical simulation</p>
+                  <p className="mt-0.5 text-xs text-slate-300">Historical simulation</p>
                 </div>
-                <span className="text-[11px] font-medium text-slate-500">Available</span>
+                <span className="text-[11px] font-medium text-slate-300">Available</span>
               </article>
 
               <article className="environment-row border-amber-300/15 bg-amber-300/[0.05]">
@@ -287,7 +287,7 @@ export default async function DashboardPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-white">Paper</p>
-                  <p className="mt-0.5 text-xs text-slate-500">Live signals, simulated money</p>
+                  <p className="mt-0.5 text-xs text-slate-300">Live signals, simulated money</p>
                 </div>
                 <span className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200">
                   <span className="status-dot status-dot-amber" />
@@ -301,7 +301,7 @@ export default async function DashboardPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-white">Live</p>
-                  <p className="mt-0.5 text-xs text-slate-500">Real-capital execution</p>
+                  <p className="mt-0.5 text-xs text-slate-300">Real-capital execution</p>
                 </div>
                 <span className="text-[11px] font-medium text-violet-300">Locked</span>
               </article>
