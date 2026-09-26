@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.config import get_settings
@@ -39,8 +40,11 @@ async def main() -> None:
     )
     parser.add_argument(
         "--ai-cost",
-        default="0.008",
-        help="Assumed per-agent AI cost per Intelligence evaluation.",
+        default="0",
+        help=(
+            "Simulated per-agent AI cost per Intelligence evaluation. "
+            "This script never calls an AI provider."
+        ),
     )
     args = parser.parse_args()
 
@@ -85,6 +89,33 @@ async def main() -> None:
             flush=True,
         )
 
+    base_rows = candle_sets[1]
+    last_open = datetime.fromisoformat(
+        str(base_rows[-1]["open_time"]).replace(
+            "Z",
+            "+00:00",
+        )
+    )
+    if last_open.tzinfo is None:
+        last_open = last_open.replace(
+            tzinfo=timezone.utc
+        )
+    evaluation_end = last_open + timedelta(minutes=1)
+    evaluation_start = (
+        evaluation_end - timedelta(days=args.days)
+    )
+
+    print(
+        "AI provider calls=0 "
+        "(deterministic historical replay only)",
+        flush=True,
+    )
+    print(
+        "evaluation_window="
+        f"{evaluation_start.isoformat()} -> "
+        f"{evaluation_end.isoformat()}",
+        flush=True,
+    )
     print("precomputing Quant snapshots...", flush=True)
     prepared = prepare_multitimeframe_backtest(
         candle_sets=candle_sets,
@@ -96,6 +127,8 @@ async def main() -> None:
         ),
         history_candles=settings.quant_history_candles,
         min_candles=settings.quant_min_candles,
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
         progress_callback=print_progress,
         progress_every=100,
     )
@@ -152,9 +185,44 @@ async def main() -> None:
             "quant_snapshot_computations="
             f"{result['quant_snapshot_computations']}"
         )
+        print(
+            "evaluation_window="
+            f"{result['evaluation_window_started_at']} -> "
+            f"{result['evaluation_window_ended_at']}"
+        )
+        print(
+            f"exit_reason_counts={result['exit_reason_counts']}"
+        )
+        print(
+            "average_holding_minutes="
+            f"{result['average_holding_minutes']}"
+        )
+        print(
+            "gross_trade_pnl_usd="
+            f"{result['gross_trade_pnl_usd']}"
+        )
+        print(
+            "net_trade_pnl_usd="
+            f"{result['net_trade_pnl_usd']}"
+        )
         print("score_diagnostics:")
         for key, value in result["score_diagnostics"].items():
             print(f"  {key}={value}")
+
+        print("trade_audit:")
+        for index, trade in enumerate(
+            result["trade_audit"],
+            start=1,
+        ):
+            print(
+                f"  #{index} "
+                f"{trade['entry_time']} -> "
+                f"{trade['exit_time']} "
+                f"reason={trade['exit_reason']} "
+                f"hold={trade['holding_minutes']}m "
+                f"net={trade['net_pnl_usd']} "
+                f"gross={trade['gross_pnl_usd']}"
+            )
 
 
 if __name__ == "__main__":

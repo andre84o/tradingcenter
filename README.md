@@ -280,7 +280,7 @@ ETHUSD_60.csv
 
 The import is idempotent because `historical_candles` uses `(exchange, symbol, interval_minutes, open_time)` as its primary key.
 
-The current validation target is a 30-day comparison of `faithful` and `research` modes before running the full five-lineage × two-symbol matrix. A normal 30-day run uses the same 15-minute Intelligence cadence as PAPER mode, so the expected evaluation count is roughly 2,880 steps per mode after warm-up.
+The current validation target is a 30-day comparison of `faithful` and `research` modes before running the full five-lineage × two-symbol matrix. Warm-up candles are used only to calculate indicators; the scored evaluation window is explicitly bounded to the requested historical period. With complete 1-minute data, 30 days at the 15-minute Intelligence cadence produces exactly 2,880 evaluation steps.
 
 Long historical runs precompute Quant snapshots only at actual Intelligence evaluation times instead of recalculating every timeframe on every base candle. Higher-timeframe snapshots are cached by closed-candle index, and the same prepared Quant dataset can be reused across FAITHFUL and RESEARCH runs. This keeps strategy semantics unchanged while removing the dominant redundant Pandas work.
 
@@ -299,7 +299,9 @@ python scripts/run_historical_backtest.py \
   --days 30
 ~~~
 
-Progress is reported separately for `quant_precompute` and `strategy_replay`.
+Progress is reported separately for `quant_precompute` and `strategy_replay`. The historical runner defaults to `--ai-cost 0`; that value is accounting simulation only and this runner never calls Gemini, DeepSeek, Kimi, Claude or OpenAI.
+
+Every closed trade now includes an audit record with entry/exit timestamps and prices, strategy and Quant scores, timeframe scores, exit reason, holding time, fees, slippage, gross PnL and net PnL. Results also summarize exit reasons and average holding time.
 
 Backtest results are persisted in:
 
@@ -396,7 +398,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after the optimized backtest cache change: **54 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after exact-window and trade-audit validation: **56 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety
 

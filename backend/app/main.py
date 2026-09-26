@@ -1,5 +1,6 @@
 import asyncio
 import math
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
@@ -49,7 +50,7 @@ from app.services.quant_repository import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.10.0",
+    version="0.11.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -292,6 +293,33 @@ async def backtest_run(payload: BacktestRequest):
             for interval, candles in loaded
         }
 
+        evaluation_start = None
+        evaluation_end = None
+        if payload.history_days > 0:
+            base_rows = candle_sets[
+                payload.interval_minutes
+            ]
+            last_open = datetime.fromisoformat(
+                str(base_rows[-1]["open_time"]).replace(
+                    "Z",
+                    "+00:00",
+                )
+            )
+            if last_open.tzinfo is None:
+                last_open = last_open.replace(
+                    tzinfo=timezone.utc
+                )
+            evaluation_end = (
+                last_open
+                + timedelta(
+                    minutes=payload.interval_minutes
+                )
+            )
+            evaluation_start = (
+                evaluation_end
+                - timedelta(days=payload.history_days)
+            )
+
         result = run_multitimeframe_backtest(
             candle_sets=candle_sets,
             genome=genome,
@@ -310,6 +338,8 @@ async def backtest_run(payload: BacktestRequest):
             mode=payload.mode,
             history_candles=settings.quant_history_candles,
             min_candles=settings.quant_min_candles,
+            evaluation_start=evaluation_start,
+            evaluation_end=evaluation_end,
         )
         backtest_id = await repository.save_run(
             agent_id=agent_id,

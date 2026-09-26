@@ -405,3 +405,63 @@ def test_backtest_progress_reports_completion() -> None:
         prepared.evaluation_points
     )
     assert events[-1]["percent"] == 100.0
+
+
+
+def test_prepared_backtest_uses_exact_evaluation_window() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    start = end - timedelta(days=1)
+    candle_sets = {
+        1: _candles(3000, interval_minutes=1, end=end),
+        5: _candles(1000, interval_minutes=5, end=end),
+        15: _candles(500, interval_minutes=15, end=end),
+        60: _candles(100, interval_minutes=60, end=end),
+    }
+
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        evaluation_start=start,
+        evaluation_end=end,
+    )
+
+    assert len(prepared.evaluation_points) == 96
+    assert prepared.evaluation_start == start
+    assert prepared.evaluation_end == end
+    first_now = prepared.evaluation_points[0][1]
+    last_now = prepared.evaluation_points[-1][1]
+    assert first_now > start
+    assert last_now <= end
+
+
+def test_backtest_trade_audit_matches_closed_trades() -> None:
+    result = run_backtest(
+        candles=_candles(count=180),
+        genome=_genome(),
+        symbol="BTC/USD",
+        interval_minutes=15,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("40"),
+        slippage_bps=Decimal("5"),
+        assumed_ai_cost_per_15m_usd=Decimal("0"),
+    )
+
+    assert len(result["trade_audit"]) == result["trade_count"]
+    assert sum(result["exit_reason_counts"].values()) == (
+        result["trade_count"]
+    )
+    assert result["wins"] + result["losses"] == result["trade_count"]
+
+    trade = result["trade_audit"][0]
+    assert trade["entry_time"]
+    assert trade["exit_time"]
+    assert trade["exit_reason"]
+    assert "entry_score" in trade
+    assert "exit_score" in trade
+    assert "holding_minutes" in trade
+    assert "gross_pnl_usd" in trade
+    assert "exchange_fee_usd" in trade
+    assert "slippage_cost_usd" in trade
+    assert "net_pnl_usd" in trade

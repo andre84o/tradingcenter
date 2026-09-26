@@ -32,6 +32,8 @@ class PreparedMultitimeframeBacktest:
     ]
     quant_snapshot_computations: int
     vwap_estimated: bool
+    evaluation_start: datetime | None
+    evaluation_end: datetime | None
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -52,6 +54,126 @@ def _ordered_candles(
     candles: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     return sorted(candles, key=lambda item: _time(item["open_time"]))
+
+
+def _utc_time(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _money(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _build_trade_audit_record(
+    *,
+    entry: dict[str, Any],
+    fill: Any,
+    exit_time: datetime,
+    exit_market_price: Decimal,
+    exit_score: Decimal,
+    exit_quant_score: Decimal,
+    exit_timeframe_scores: dict[str, float],
+    exit_reason: str,
+) -> tuple[dict[str, Any], Decimal]:
+    entry_time = entry.get("entry_time", exit_time)
+    quantity = _d(
+        entry.get("quantity"),
+        str(fill.quantity),
+    )
+    entry_market_price = _d(
+        entry.get("entry_market_price_usd"),
+        str(fill.average_entry_price_before_usd),
+    )
+    entry_fill_price = _d(
+        entry.get("entry_fill_price_usd"),
+        str(fill.average_entry_price_before_usd),
+    )
+    entry_cash_before = _d(
+        entry.get("cash_balance_before_usd"),
+        str(fill.cash_balance_before_usd),
+    )
+    entry_fee = _d(entry.get("entry_fee_usd"))
+    entry_slippage = _d(
+        entry.get("entry_slippage_cost_usd")
+    )
+
+    gross_pnl = (
+        exit_market_price - entry_market_price
+    ) * quantity
+    net_pnl = (
+        fill.cash_balance_after_usd - entry_cash_before
+    )
+    holding_minutes = max(
+        0,
+        int(
+            (exit_time - entry_time).total_seconds()
+            // 60
+        ),
+    )
+
+    record = {
+        "entry_time": entry_time.isoformat(),
+        "entry_market_price_usd": _money(
+            entry_market_price
+        ),
+        "entry_fill_price_usd": _money(
+            entry_fill_price
+        ),
+        "entry_score": str(
+            _d(entry.get("entry_score"))
+        ),
+        "entry_quant_score": str(
+            _d(entry.get("entry_quant_score"))
+        ),
+        "entry_timeframe_scores": (
+            entry.get("entry_timeframe_scores")
+            or {}
+        ),
+        "stop_loss_price_usd": (
+            _money(
+                _d(entry.get("stop_loss_price_usd"))
+            )
+            if entry.get("stop_loss_price_usd")
+            is not None
+            else None
+        ),
+        "take_profit_price_usd": (
+            _money(
+                _d(entry.get("take_profit_price_usd"))
+            )
+            if entry.get("take_profit_price_usd")
+            is not None
+            else None
+        ),
+        "exit_time": exit_time.isoformat(),
+        "exit_market_price_usd": _money(
+            exit_market_price
+        ),
+        "exit_fill_price_usd": _money(
+            fill.fill_price_usd
+        ),
+        "exit_score": str(exit_score),
+        "exit_quant_score": str(exit_quant_score),
+        "exit_timeframe_scores": dict(
+            exit_timeframe_scores
+        ),
+        "exit_reason": exit_reason,
+        "holding_minutes": holding_minutes,
+        "quantity": _money(quantity),
+        "gross_pnl_usd": _money(gross_pnl),
+        "exchange_fee_usd": _money(
+            entry_fee + fill.exchange_fee_usd
+        ),
+        "slippage_cost_usd": _money(
+            entry_slippage + fill.slippage_cost_usd
+        ),
+        "net_pnl_usd": _money(net_pnl),
+    }
+    return record, net_pnl
 
 
 def _timeframe_weights(
@@ -161,6 +283,8 @@ def prepare_multitimeframe_backtest(
     evaluation_interval_minutes: int = 15,
     history_candles: int = 120,
     min_candles: int = 40,
+    evaluation_start: datetime | None = None,
+    evaluation_end: datetime | None = None,
     progress_callback: ProgressCallback | None = None,
     progress_every: int = 100,
 ) -> PreparedMultitimeframeBacktest:
@@ -173,6 +297,17 @@ def prepare_multitimeframe_backtest(
     if base_interval_minutes not in candle_sets:
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
+        )
+
+    window_start = _utc_time(evaluation_start)
+    window_end = _utc_time(evaluation_end)
+    if (
+        window_start is not None
+        and window_end is not None
+        and window_end <= window_start
+    ):
+        raise ValueError(
+            "evaluation_end must be later than evaluation_start"
         )
 
     ordered_sets = {
@@ -218,6 +353,10 @@ def prepare_multitimeframe_backtest(
         )
         if now < first_ready_at:
             continue
+        if window_start is not None and now <= window_start:
+            continue
+        if window_end is not None and now > window_end:
+            break
         if (
             last_due_at is not None
             and now
@@ -319,6 +458,8 @@ def prepare_multitimeframe_backtest(
         evaluation_points=evaluation_points,
         quant_snapshot_computations=quant_snapshot_computations,
         vwap_estimated=vwap_estimated,
+        evaluation_start=window_start,
+        evaluation_end=window_end,
     )
 
 
@@ -336,6 +477,8 @@ def run_multitimeframe_backtest(
     mode: BacktestMode = BacktestMode.FAITHFUL,
     history_candles: int = 120,
     min_candles: int = 40,
+    evaluation_start: datetime | None = None,
+    evaluation_end: datetime | None = None,
     prepared: PreparedMultitimeframeBacktest | None = None,
     progress_callback: ProgressCallback | None = None,
     progress_every: int = 250,
@@ -384,6 +527,8 @@ def run_multitimeframe_backtest(
             evaluation_interval_minutes=evaluation_interval_minutes,
             history_candles=history_candles,
             min_candles=min_candles,
+            evaluation_start=evaluation_start,
+            evaluation_end=evaluation_end,
             progress_callback=progress_callback,
             progress_every=progress_every,
         )
@@ -450,6 +595,13 @@ def run_multitimeframe_backtest(
     strategy_scores: list[Decimal] = []
     entry_signal_count = 0
     exit_signal_count = 0
+    trade_audit: list[dict[str, Any]] = []
+    exit_reason_counts: dict[str, int] = {}
+    open_trade: dict[str, Any] | None = None
+    last_evaluated_candle: dict[str, Any] | None = None
+    last_score = ZERO
+    last_quant_score = ZERO
+    last_timeframe_scores: dict[str, float] = {}
 
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     exit_threshold = _d(genome.get("exit_threshold"), "0.30")
@@ -502,6 +654,12 @@ def run_multitimeframe_backtest(
             str(interval): float(snapshot["score"])
             for interval, snapshot in snapshots.items()
         }
+        last_evaluated_candle = current
+        last_score = score
+        last_quant_score = quant_score
+        last_timeframe_scores = dict(
+            latest_timeframe_scores
+        )
         evaluated_steps += 1
         if (
             step_index == total_steps
@@ -607,12 +765,59 @@ def run_multitimeframe_backtest(
             opened_at = opened_at or now
             stop_loss = approval.stop_loss_price_usd
             take_profit = approval.take_profit_price_usd
+            if not was_open:
+                open_trade = {
+                    "entry_time": now,
+                    "entry_market_price_usd": price,
+                    "entry_fill_price_usd": (
+                        fill.fill_price_usd
+                    ),
+                    "entry_score": score,
+                    "entry_quant_score": quant_score,
+                    "entry_timeframe_scores": dict(
+                        latest_timeframe_scores
+                    ),
+                    "quantity": fill.quantity,
+                    "entry_fee_usd": (
+                        fill.exchange_fee_usd
+                    ),
+                    "entry_slippage_cost_usd": (
+                        fill.slippage_cost_usd
+                    ),
+                    "cash_balance_before_usd": (
+                        fill.cash_balance_before_usd
+                    ),
+                    "stop_loss_price_usd": (
+                        approval.stop_loss_price_usd
+                    ),
+                    "take_profit_price_usd": (
+                        approval.take_profit_price_usd
+                    ),
+                }
         elif was_open and quantity <= ZERO:
+            reason = forced_reason or "signal_exit"
+            record, net_pnl = _build_trade_audit_record(
+                entry=open_trade or {},
+                fill=fill,
+                exit_time=now,
+                exit_market_price=price,
+                exit_score=score,
+                exit_quant_score=quant_score,
+                exit_timeframe_scores=(
+                    latest_timeframe_scores
+                ),
+                exit_reason=reason,
+            )
+            trade_audit.append(record)
+            exit_reason_counts[reason] = (
+                exit_reason_counts.get(reason, 0) + 1
+            )
             closed_trades += 1
-            if fill.realized_pnl_usd > ZERO:
+            if net_pnl > ZERO:
                 wins += 1
             else:
                 losses += 1
+            open_trade = None
             opened_at = None
             stop_loss = None
             take_profit = None
@@ -624,7 +829,16 @@ def run_multitimeframe_backtest(
         )
 
     if quantity > ZERO:
-        current = base_candles[-1]
+        if (
+            last_evaluated_candle is None
+            or last_evaluated_at is None
+        ):
+            raise ValueError(
+                "Open position has no evaluated candle"
+            )
+
+        current = last_evaluated_candle
+        now = last_evaluated_at
         price = _d(current["close"])
         fill = execute_paper_order(
             PaperOrderRequest(
@@ -646,8 +860,27 @@ def run_multitimeframe_backtest(
         total_fee += fill.exchange_fee_usd
         total_slippage += fill.slippage_cost_usd
         fills += 1
+
+        record, net_pnl = _build_trade_audit_record(
+            entry=open_trade or {},
+            fill=fill,
+            exit_time=now,
+            exit_market_price=price,
+            exit_score=last_score,
+            exit_quant_score=last_quant_score,
+            exit_timeframe_scores=last_timeframe_scores,
+            exit_reason="end_of_backtest",
+        )
+        trade_audit.append(record)
+        exit_reason_counts["end_of_backtest"] = (
+            exit_reason_counts.get(
+                "end_of_backtest",
+                0,
+            )
+            + 1
+        )
         closed_trades += 1
-        if fill.realized_pnl_usd > ZERO:
+        if net_pnl > ZERO:
             wins += 1
         else:
             losses += 1
@@ -675,6 +908,29 @@ def run_multitimeframe_backtest(
         "historical_multitimeframe_quant_research"
         if mode == BacktestMode.RESEARCH
         else "historical_multitimeframe_quant_faithful"
+    )
+    total_holding_minutes = sum(
+        int(item["holding_minutes"])
+        for item in trade_audit
+    )
+    average_holding_minutes = (
+        total_holding_minutes / len(trade_audit)
+        if trade_audit
+        else 0.0
+    )
+    gross_trade_pnl = sum(
+        (
+            _d(item["gross_pnl_usd"])
+            for item in trade_audit
+        ),
+        ZERO,
+    )
+    net_trade_pnl = sum(
+        (
+            _d(item["net_pnl_usd"])
+            for item in trade_audit
+        ),
+        ZERO,
     )
 
     return {
@@ -728,6 +984,16 @@ def run_multitimeframe_backtest(
             for interval in weighted_timeframes
         },
         "evaluated_steps": evaluated_steps,
+        "evaluation_window_started_at": (
+            prepared.evaluation_start.isoformat()
+            if prepared.evaluation_start
+            else None
+        ),
+        "evaluation_window_ended_at": (
+            prepared.evaluation_end.isoformat()
+            if prepared.evaluation_end
+            else None
+        ),
         "quant_precomputed": True,
         "quant_snapshot_computations": (
             prepared.quant_snapshot_computations
@@ -756,6 +1022,18 @@ def run_multitimeframe_backtest(
         "fill_count": fills,
         "wins": wins,
         "losses": losses,
+        "exit_reason_counts": exit_reason_counts,
+        "average_holding_minutes": round(
+            average_holding_minutes,
+            2,
+        ),
+        "gross_trade_pnl_usd": _money(
+            gross_trade_pnl
+        ),
+        "net_trade_pnl_usd": _money(
+            net_trade_pnl
+        ),
+        "trade_audit": trade_audit,
         "exchange_fee_usd": str(
             total_fee.quantize(Decimal("0.00000001"))
         ),
