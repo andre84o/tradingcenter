@@ -315,6 +315,16 @@ python scripts/analyze_historical_backtest.py \
 
 The default cost scenarios are frictionless execution, the configured PAPER fee/slippage values, and an 80 bps fee stress case. These are research scenarios, not claims about a future live venue fee schedule.
 
+The same runner now analyzes pre-entry score/price trajectories at -60/-30/-15/0 minutes and runs isolated entry-gate experiments without changing the production genome:
+
+- A: current baseline;
+- B: strategy score must still be rising at entry;
+- C: the entry signal must be no older than 30 minutes;
+- D: the 15-minute Quant score must confirm the entry with a positive score;
+- E: the prior 60-minute price run-up must not exceed 1%.
+
+These are research hypotheses only. A variant is not promoted into PAPER logic from a single month of backtest data.
+
 Backtest results are persisted in:
 
 ```text
@@ -410,7 +420,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after deterministic trade-quality analysis: **59 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after entry-trajectory and gate experiments: **62 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety
 

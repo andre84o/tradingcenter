@@ -1,17 +1,20 @@
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from statistics import median
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from app.domain.models import BacktestMode
 from app.services.backtest import (
     PreparedMultitimeframeBacktest,
+    quant_only_strategy_score,
     run_multitimeframe_backtest,
+    weighted_timeframe_score,
 )
 
 ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
+EntryGate = Callable[[dict[str, Any]], bool]
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -86,6 +89,60 @@ def _future_close(
         return None
 
     return close_time, close_prices[index]
+
+
+def _strategy_score(
+    *,
+    snapshots: dict[int, dict[str, Any]],
+    genome: dict[str, Any],
+    mode: BacktestMode,
+) -> tuple[Decimal, Decimal]:
+    quant_score = weighted_timeframe_score(
+        snapshots=snapshots,
+        genome=genome,
+    )
+    strategy_score = (
+        quant_score
+        if mode == BacktestMode.RESEARCH
+        else quant_only_strategy_score(
+            quant_score=quant_score,
+            genome=genome,
+        )
+    )
+    return quant_score, strategy_score
+
+
+def _prepared_states(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    genome: dict[str, Any],
+    mode: BacktestMode,
+) -> list[dict[str, Any]]:
+    states: list[dict[str, Any]] = []
+    for candle, now, snapshots in (
+        prepared.evaluation_points
+    ):
+        quant_score, strategy_score = _strategy_score(
+            snapshots=snapshots,
+            genome=genome,
+            mode=mode,
+        )
+        states.append(
+            {
+                "now": now,
+                "price": _d(candle["close"]),
+                "quant_score": quant_score,
+                "strategy_score": strategy_score,
+                "timeframe_scores": {
+                    str(interval): _d(
+                        snapshot.get("score")
+                    )
+                    for interval, snapshot
+                    in snapshots.items()
+                },
+            }
+        )
+    return states
 
 
 def run_execution_cost_scenarios(
@@ -422,3 +479,326 @@ def analyze_entry_quality(
             timeframe_comparison
         ),
     }
+
+
+def analyze_pre_entry_trajectory(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    genome: dict[str, Any],
+    mode: BacktestMode,
+    trade_audit: list[dict[str, Any]],
+    offsets_minutes: tuple[int, ...] = (
+        60,
+        30,
+        15,
+        0,
+    ),
+) -> dict[str, Any]:
+    states = _prepared_states(
+        prepared=prepared,
+        genome=genome,
+        mode=mode,
+    )
+    times = [item["now"] for item in states]
+    samples: list[dict[str, Any]] = []
+
+    for trade in trade_audit:
+        entry_time = _time(trade["entry_time"])
+        points: dict[str, Any] = {}
+
+        for offset in offsets_minutes:
+            target = entry_time - timedelta(
+                minutes=offset
+            )
+            index = bisect_right(times, target) - 1
+            if index < 0:
+                continue
+
+            state = states[index]
+            points[str(offset)] = {
+                "time": state["now"].isoformat(),
+                "price": _number(state["price"]),
+                "strategy_score": _number(
+                    state["strategy_score"]
+                ),
+                "quant_score": _number(
+                    state["quant_score"]
+                ),
+                "timeframe_scores": {
+                    key: _number(value)
+                    for key, value in (
+                        state["timeframe_scores"].items()
+                    )
+                },
+            }
+
+        current = points.get("0")
+        earlier = points.get("60")
+        runup = None
+        if (
+            current is not None
+            and earlier is not None
+            and _d(earlier["price"]) > ZERO
+        ):
+            runup = (
+                (
+                    _d(current["price"])
+                    / _d(earlier["price"])
+                )
+                - Decimal("1")
+            ) * ONE_HUNDRED
+
+        samples.append(
+            {
+                "entry_time": entry_time.isoformat(),
+                "net_pnl_usd": str(
+                    trade.get("net_pnl_usd", "0")
+                ),
+                "winner": (
+                    _d(trade.get("net_pnl_usd")) > ZERO
+                ),
+                "pre_entry_runup_60m_pct": (
+                    _number(runup)
+                    if runup is not None
+                    else None
+                ),
+                "points": points,
+            }
+        )
+
+    winners = [
+        item for item in samples if item["winner"]
+    ]
+    losers = [
+        item for item in samples if not item["winner"]
+    ]
+
+    def cohort_summary(
+        cohort: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        offsets: dict[str, Any] = {}
+        for offset in offsets_minutes:
+            key = str(offset)
+            states_at_offset = [
+                item["points"][key]
+                for item in cohort
+                if key in item["points"]
+            ]
+            timeframe_keys = sorted(
+                {
+                    timeframe
+                    for point in states_at_offset
+                    for timeframe in (
+                        point["timeframe_scores"]
+                    )
+                },
+                key=int,
+            )
+            offsets[key] = {
+                "samples": len(states_at_offset),
+                "strategy_score_mean": _number(
+                    _mean(
+                        [
+                            _d(point["strategy_score"])
+                            for point in states_at_offset
+                        ]
+                    )
+                ),
+                "quant_score_mean": _number(
+                    _mean(
+                        [
+                            _d(point["quant_score"])
+                            for point in states_at_offset
+                        ]
+                    )
+                ),
+                "timeframe_score_means": {
+                    timeframe: _number(
+                        _mean(
+                            [
+                                _d(
+                                    point[
+                                        "timeframe_scores"
+                                    ][timeframe]
+                                )
+                                for point
+                                in states_at_offset
+                                if timeframe in point[
+                                    "timeframe_scores"
+                                ]
+                            ]
+                        )
+                    )
+                    for timeframe in timeframe_keys
+                },
+            }
+
+        runups = [
+            _d(item["pre_entry_runup_60m_pct"])
+            for item in cohort
+            if item["pre_entry_runup_60m_pct"]
+            is not None
+        ]
+        return {
+            "trades": len(cohort),
+            "mean_pre_entry_runup_60m_pct": _number(
+                _mean(runups)
+            ),
+            "offsets": offsets,
+        }
+
+    return {
+        "offsets_minutes": list(offsets_minutes),
+        "winner": cohort_summary(winners),
+        "loser": cohort_summary(losers),
+        "samples": samples,
+    }
+
+
+def _rising_score_gate(
+    context: dict[str, Any],
+) -> bool:
+    history = context["history"]
+    if not history:
+        return False
+    return _d(context["strategy_score"]) > _d(
+        history[-1]["strategy_score"]
+    )
+
+
+def _fresh_signal_gate(
+    context: dict[str, Any],
+    *,
+    max_age_minutes: int = 30,
+) -> bool:
+    history = context["history"]
+    threshold = _d(context["entry_threshold"])
+    cadence = int(
+        context["evaluation_interval_minutes"]
+    )
+    consecutive_prior = 0
+    for item in reversed(history):
+        if _d(item["strategy_score"]) < threshold:
+            break
+        consecutive_prior += 1
+
+    return (
+        consecutive_prior * cadence
+        <= max_age_minutes
+    )
+
+
+def _confirmation_15m_gate(
+    context: dict[str, Any],
+) -> bool:
+    scores = context["timeframe_scores"]
+    if "15" not in scores:
+        return False
+    return _d(scores["15"]) > ZERO
+
+
+def _runup_guard_gate(
+    context: dict[str, Any],
+    *,
+    lookback_minutes: int = 60,
+    max_runup_pct: Decimal = Decimal("1"),
+) -> bool:
+    history = context["history"]
+    now = context["now"]
+    current_price = _d(context["price"])
+    target = now - timedelta(
+        minutes=lookback_minutes
+    )
+
+    candidate = None
+    for item in reversed(history):
+        if item["now"] <= target:
+            candidate = item
+            break
+
+    if candidate is None:
+        return False
+
+    prior_price = _d(candidate["price"])
+    if prior_price <= ZERO:
+        return False
+
+    runup = (
+        (current_price / prior_price)
+        - Decimal("1")
+    ) * ONE_HUNDRED
+    return runup <= max_runup_pct
+
+
+def entry_gate_variants() -> list[
+    tuple[str, EntryGate | None]
+]:
+    return [
+        ("A_baseline", None),
+        ("B_score_rising", _rising_score_gate),
+        (
+            "C_fresh_signal_30m",
+            lambda context: _fresh_signal_gate(
+                context,
+                max_age_minutes=30,
+            ),
+        ),
+        (
+            "D_15m_confirmation",
+            _confirmation_15m_gate,
+        ),
+        (
+            "E_60m_runup_max_1pct",
+            lambda context: _runup_guard_gate(
+                context,
+                lookback_minutes=60,
+                max_runup_pct=Decimal("1"),
+            ),
+        ),
+    ]
+
+
+def run_entry_gate_experiments(
+    *,
+    candle_sets: dict[int, list[dict[str, Any]]],
+    genome: dict[str, Any],
+    symbol: str,
+    base_interval_minutes: int,
+    initial_capital_usd: Decimal,
+    fee_bps: Decimal,
+    slippage_bps: Decimal,
+    evaluation_interval_minutes: int,
+    history_candles: int,
+    min_candles: int,
+    prepared: PreparedMultitimeframeBacktest,
+    mode: BacktestMode = BacktestMode.FAITHFUL,
+) -> list[dict[str, Any]]:
+    outputs: list[dict[str, Any]] = []
+
+    for name, gate in entry_gate_variants():
+        result = run_multitimeframe_backtest(
+            candle_sets=candle_sets,
+            genome=genome,
+            symbol=symbol,
+            base_interval_minutes=base_interval_minutes,
+            initial_capital_usd=initial_capital_usd,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+            assumed_ai_cost_per_15m_usd=ZERO,
+            evaluation_interval_minutes=(
+                evaluation_interval_minutes
+            ),
+            mode=mode,
+            history_candles=history_candles,
+            min_candles=min_candles,
+            prepared=prepared,
+            entry_gate=gate,
+        )
+        outputs.append(
+            {
+                "name": name,
+                "result": result,
+            }
+        )
+
+    return outputs

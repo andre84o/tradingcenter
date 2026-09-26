@@ -13,6 +13,7 @@ from app.services.risk import RiskContext, evaluate_risk
 ZERO = Decimal("0")
 ONE = Decimal("1")
 ProgressCallback = Callable[[dict[str, Any]], None]
+EntryGate = Callable[[dict[str, Any]], bool]
 
 
 @dataclass(slots=True)
@@ -482,6 +483,7 @@ def run_multitimeframe_backtest(
     prepared: PreparedMultitimeframeBacktest | None = None,
     progress_callback: ProgressCallback | None = None,
     progress_every: int = 250,
+    entry_gate: EntryGate | None = None,
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
@@ -595,6 +597,8 @@ def run_multitimeframe_backtest(
     strategy_scores: list[Decimal] = []
     entry_signal_count = 0
     exit_signal_count = 0
+    entry_gate_rejections = 0
+    evaluation_history: list[dict[str, Any]] = []
     trade_audit: list[dict[str, Any]] = []
     exit_reason_counts: dict[str, int] = {}
     open_trade: dict[str, Any] | None = None
@@ -676,6 +680,33 @@ def run_multitimeframe_backtest(
         total_ai_cost += assumed_ai_cost_per_15m_usd
 
         price = _d(current["close"])
+        gate_context = {
+            "now": now,
+            "price": price,
+            "strategy_score": score,
+            "quant_score": quant_score,
+            "timeframe_scores": dict(
+                latest_timeframe_scores
+            ),
+            "entry_threshold": entry_threshold,
+            "evaluation_interval_minutes": (
+                evaluation_interval_minutes
+            ),
+            "history": tuple(
+                evaluation_history[-8:]
+            ),
+        }
+        evaluation_history.append(
+            {
+                "now": now,
+                "price": price,
+                "strategy_score": score,
+                "quant_score": quant_score,
+                "timeframe_scores": dict(
+                    latest_timeframe_scores
+                ),
+            }
+        )
         gross_equity = cash + quantity * price
         net_equity = max(ZERO, gross_equity - total_ai_cost)
         peak_net = max(peak_net, net_equity)
@@ -701,8 +732,20 @@ def run_multitimeframe_backtest(
             requested_action = TradeAction.CLOSE
             confidence = ONE
         elif quantity <= ZERO and score >= entry_threshold:
-            requested_action = TradeAction.BUY
-            confidence = abs(score)
+            entry_allowed = (
+                entry_gate is None
+                or bool(entry_gate(gate_context))
+            )
+            if entry_allowed:
+                requested_action = TradeAction.BUY
+                confidence = abs(score)
+            else:
+                entry_gate_rejections += 1
+                requested_action = TradeAction.HOLD
+                confidence = ONE - min(
+                    ONE,
+                    abs(score),
+                )
         elif quantity > ZERO and score <= -exit_threshold:
             requested_action = TradeAction.SELL
             confidence = abs(score)
@@ -984,6 +1027,8 @@ def run_multitimeframe_backtest(
             for interval in weighted_timeframes
         },
         "evaluated_steps": evaluated_steps,
+        "entry_gate_enabled": entry_gate is not None,
+        "entry_gate_rejections": entry_gate_rejections,
         "evaluation_window_started_at": (
             prepared.evaluation_start.isoformat()
             if prepared.evaluation_start

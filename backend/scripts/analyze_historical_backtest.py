@@ -11,7 +11,9 @@ from app.services.backtest import (
 )
 from app.services.backtest_analysis import (
     analyze_entry_quality,
+    analyze_pre_entry_trajectory,
     analyze_signal_exit_delays,
+    run_entry_gate_experiments,
     run_execution_cost_scenarios,
 )
 from app.services.backtest_repository import (
@@ -268,6 +270,64 @@ async def main() -> None:
             f"loser_mean={values['loser_mean']} "
             f"winner_samples={values['winner_samples']} "
             f"loser_samples={values['loser_samples']}"
+        )
+
+    trajectory = analyze_pre_entry_trajectory(
+        prepared=prepared,
+        genome=genome,
+        mode=mode,
+        trade_audit=baseline["trade_audit"],
+    )
+    print("\n=== PRE-ENTRY TRAJECTORY ===")
+    for cohort in ("winner", "loser"):
+        values = trajectory[cohort]
+        print(
+            f"{cohort}: trades={values['trades']} "
+            "mean_60m_runup="
+            f"{values['mean_pre_entry_runup_60m_pct']}%"
+        )
+        for offset, point in values["offsets"].items():
+            timeframe_text = " ".join(
+                f"{key}m={value}"
+                for key, value in (
+                    point[
+                        "timeframe_score_means"
+                    ].items()
+                )
+            )
+            print(
+                f"  -{offset}m "
+                f"strategy={point['strategy_score_mean']} "
+                f"quant={point['quant_score_mean']} "
+                f"{timeframe_text}"
+            )
+
+    experiments = run_entry_gate_experiments(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol=symbol,
+        base_interval_minutes=base_interval,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=settings.paper_fee_bps,
+        slippage_bps=settings.paper_slippage_bps,
+        evaluation_interval_minutes=evaluation_interval,
+        history_candles=settings.quant_history_candles,
+        min_candles=settings.quant_min_candles,
+        prepared=prepared,
+        mode=mode,
+    )
+    print("\n=== ENTRY GATE EXPERIMENTS ===")
+    for item in experiments:
+        result = item["result"]
+        print(
+            f"{item['name']}: "
+            f"return={result['return_pct']}% "
+            f"trades={result['trade_count']} "
+            f"wins={result['wins']} "
+            f"losses={result['losses']} "
+            f"rejected_entries="
+            f"{result['entry_gate_rejections']} "
+            f"drawdown={result['max_drawdown_pct']}%"
         )
 
 

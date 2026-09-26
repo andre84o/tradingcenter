@@ -465,3 +465,48 @@ def test_backtest_trade_audit_matches_closed_trades() -> None:
     assert "exchange_fee_usd" in trade
     assert "slippage_cost_usd" in trade
     assert "net_pnl_usd" in trade
+
+
+
+def test_entry_gate_can_block_candidate_entries() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(240, interval_minutes=1, end=end),
+    }
+    genome = {
+        **_genome(),
+        "weights": {
+            "quant": 1.0,
+            "news": 0.0,
+            "macro": 0.0,
+            "chief": 0.0,
+        },
+        "timeframe_weights": {"1": 1.0},
+    }
+
+    baseline = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        evaluation_interval_minutes=15,
+    )
+    blocked = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        evaluation_interval_minutes=15,
+        entry_gate=lambda context: False,
+    )
+
+    assert baseline["trade_count"] >= 1
+    assert blocked["trade_count"] == 0
+    assert blocked["entry_gate_enabled"] is True
+    assert blocked["entry_gate_rejections"] >= 1

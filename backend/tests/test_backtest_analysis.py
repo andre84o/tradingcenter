@@ -7,7 +7,9 @@ from app.services.backtest import (
 )
 from app.services.backtest_analysis import (
     analyze_entry_quality,
+    analyze_pre_entry_trajectory,
     analyze_signal_exit_delays,
+    run_entry_gate_experiments,
     run_execution_cost_scenarios,
 )
 
@@ -200,4 +202,86 @@ def test_cost_scenarios_reuse_prepared_quant_data() -> None:
         outputs[0]["result"]["ending_net_equity_usd"]
     ) >= Decimal(
         outputs[1]["result"]["ending_net_equity_usd"]
+    )
+
+
+
+def test_pre_entry_trajectory_reports_offsets() -> None:
+    candles = _candles(
+        count=240,
+        step=Decimal("0.5"),
+    )
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets={1: candles},
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        min_candles=40,
+    )
+    entry_time = prepared.evaluation_points[6][1]
+    trades = [
+        {
+            "entry_time": entry_time.isoformat(),
+            "net_pnl_usd": "-1",
+        }
+    ]
+
+    result = analyze_pre_entry_trajectory(
+        prepared=prepared,
+        genome=_genome(),
+        mode=BacktestMode.FAITHFUL,
+        trade_audit=trades,
+        offsets_minutes=(30, 15, 0),
+    )
+
+    assert result["loser"]["trades"] == 1
+    assert result["loser"]["offsets"]["0"]["samples"] == 1
+    assert (
+        result["samples"][0]["points"]["0"][
+            "strategy_score"
+        ]
+    )
+
+
+def test_entry_gate_experiments_keep_baseline() -> None:
+    candles = _candles(
+        count=240,
+        step=Decimal("0.5"),
+    )
+    candle_sets = {1: candles}
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        min_candles=40,
+    )
+
+    outputs = run_entry_gate_experiments(
+        candle_sets=candle_sets,
+        genome=_genome(),
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("40"),
+        slippage_bps=Decimal("5"),
+        evaluation_interval_minutes=15,
+        history_candles=120,
+        min_candles=40,
+        prepared=prepared,
+        mode=BacktestMode.FAITHFUL,
+    )
+
+    assert [item["name"] for item in outputs] == [
+        "A_baseline",
+        "B_score_rising",
+        "C_fresh_signal_30m",
+        "D_15m_confirmation",
+        "E_60m_runup_max_1pct",
+    ]
+    assert outputs[0]["result"]["entry_gate_enabled"] is False
+    assert all(
+        item["result"]["evaluated_steps"]
+        == outputs[0]["result"]["evaluated_steps"]
+        for item in outputs
     )
