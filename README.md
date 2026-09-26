@@ -18,6 +18,16 @@ Username resolution runs only on the trusted VPS backend. A user's custom userna
 
 The application intentionally does not expose a sign-up form. Authorized users should be created in Supabase Auth.
 
+### Backend API protection
+
+The FastAPI backend is public on the network but protected at the application layer:
+
+- `/health` is public for service monitoring.
+- `/v1/auth/login` is public because it exchanges valid login credentials for a Supabase session.
+- Every other `/v1/*` endpoint requires a valid Supabase access token in `Authorization: Bearer <token>`.
+- The backend verifies access tokens against Supabase Auth before executing protected handlers.
+- `SUPABASE_SECRET_KEY` remains VPS-only and is never exposed to the browser or Vercel client bundle.
+
 Required Vercel variables:
 
 ```env
@@ -25,8 +35,6 @@ NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 TRADING_API_URL=https://api.tradingcenter.intenzze.com
 ```
-
-The Supabase secret key remains on the VPS only.
 
 ## Execution modes
 
@@ -71,6 +79,7 @@ app/                       Next.js control panel
 lib/supabase/              Supabase SSR auth clients
 proxy.ts                   Next.js 16 auth/session proxy
 backend/app/               FastAPI trading backend
+backend/app/dependencies/  FastAPI authentication dependencies
 backend/app/services/      Trading and colony services
 backend/tests/             Python tests
 supabase/migrations/       Database schema

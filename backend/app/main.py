@@ -1,6 +1,7 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from app.config import get_settings
+from app.dependencies.auth import require_authenticated_user
 from app.domain.models import (
     AuthSession,
     LifecycleRequest,
@@ -21,8 +22,14 @@ from app.services.paper import PaperTradeError, execute_paper_order
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.3.0",
+    version="0.4.0",
     description="Backend for market analysis, colony accounting and trade execution.",
+)
+
+public_api = APIRouter(prefix="/v1")
+protected_api = APIRouter(
+    prefix="/v1",
+    dependencies=[Depends(require_authenticated_user)],
 )
 
 
@@ -31,20 +38,7 @@ def health() -> dict[str, str]:
     return {"service": "tradingcenter-api", "status": "ok"}
 
 
-@app.get("/v1/runtime", response_model=RuntimeStatus)
-def runtime_status() -> RuntimeStatus:
-    settings = get_settings()
-    return RuntimeStatus(
-        execution_mode=settings.execution_mode,
-        exchange_provider=settings.exchange_provider,
-        live_trading_enabled=settings.live_trading_enabled,
-        live_execution_implemented=False,
-        day_max_hold_minutes=settings.day_max_hold_minutes,
-        swing_max_hold_minutes=settings.swing_max_hold_minutes,
-    )
-
-
-@app.post("/v1/auth/login", response_model=AuthSession)
+@public_api.post("/auth/login", response_model=AuthSession)
 async def auth_login(payload: UsernameLoginRequest):
     settings = get_settings()
 
@@ -60,12 +54,25 @@ async def auth_login(payload: UsernameLoginRequest):
         raise HTTPException(status_code=503, detail="Authentication unavailable") from exc
 
 
-@app.post("/v1/lifecycle/evaluate")
+@protected_api.get("/runtime", response_model=RuntimeStatus)
+def runtime_status() -> RuntimeStatus:
+    settings = get_settings()
+    return RuntimeStatus(
+        execution_mode=settings.execution_mode,
+        exchange_provider=settings.exchange_provider,
+        live_trading_enabled=settings.live_trading_enabled,
+        live_execution_implemented=False,
+        day_max_hold_minutes=settings.day_max_hold_minutes,
+        swing_max_hold_minutes=settings.swing_max_hold_minutes,
+    )
+
+
+@protected_api.post("/lifecycle/evaluate")
 def evaluate_lifecycle(payload: LifecycleRequest):
     return lifecycle_snapshot(payload)
 
 
-@app.post("/v1/paper/execute")
+@protected_api.post("/paper/execute")
 def paper_execute(payload: PaperOrderRequest):
     settings = get_settings()
 
@@ -78,7 +85,7 @@ def paper_execute(payload: PaperOrderRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/v1/positions/time-exit")
+@protected_api.post("/positions/time-exit")
 def position_time_exit(payload: TimeExitRequest):
     settings = get_settings()
     return evaluate_time_exit(
@@ -87,3 +94,7 @@ def position_time_exit(payload: TimeExitRequest):
         day_max_hold_minutes=settings.day_max_hold_minutes,
         swing_max_hold_minutes=settings.swing_max_hold_minutes,
     )
+
+
+app.include_router(public_api)
+app.include_router(protected_api)
