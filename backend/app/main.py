@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from app.config import get_settings
@@ -17,7 +19,7 @@ from app.services.auth import (
     AuthenticationUnavailable,
     login_with_identifier,
 )
-from app.services.backtest import run_backtest
+from app.services.backtest import run_multitimeframe_backtest
 from app.services.backtest_repository import (
     BacktestRepositoryError,
     SupabaseBacktestRepository,
@@ -46,7 +48,7 @@ from app.services.quant_repository import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.8.0",
+    version="0.9.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -175,11 +177,6 @@ async def backtest_run(payload: BacktestRequest):
 
     if symbol not in settings.market_data_symbol_list:
         raise HTTPException(status_code=400, detail="Unsupported symbol")
-    if payload.interval_minutes not in settings.quant_timeframe_list:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported backtest timeframe",
-        )
 
     agent_id = payload.agent_id
     lineage = payload.lineage
@@ -211,32 +208,69 @@ async def backtest_run(payload: BacktestRequest):
             detail="Unknown lineage",
         )
 
+    configured_weights = genome.get("timeframe_weights") or {}
+    timeframes = sorted(
+        int(interval)
+        for interval, weight in configured_weights.items()
+        if float(weight) > 0
+    )
+    if not timeframes:
+        timeframes = settings.quant_timeframe_list
+
+    if any(
+        interval not in settings.quant_timeframe_list
+        for interval in timeframes
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Genome contains unsupported timeframe",
+        )
+    if payload.interval_minutes not in timeframes:
+        raise HTTPException(
+            status_code=400,
+            detail="Base timeframe is not weighted by this genome",
+        )
+
     repository = SupabaseBacktestRepository(
         supabase_url=settings.supabase_url,
         secret_key=settings.supabase_secret_key,
     )
+    kraken = KrakenMarketDataClient(settings.kraken_api_url)
 
-    try:
-        candles = await repository.get_candles(
+    async def load_candles(interval: int):
+        stored = await repository.get_candles(
             exchange=settings.market_data_provider.lower(),
             symbol=symbol,
-            interval_minutes=payload.interval_minutes,
+            interval_minutes=interval,
             limit=payload.candle_limit,
         )
+        if len(stored) >= payload.candle_limit:
+            return interval, stored
 
-        if len(candles) < payload.candle_limit:
-            kraken = KrakenMarketDataClient(settings.kraken_api_url)
-            candles = await kraken.fetch_candles(
-                symbol,
-                interval_minutes=payload.interval_minutes,
-                limit=payload.candle_limit,
-            )
+        fresh = await kraken.fetch_candles(
+            symbol,
+            interval_minutes=interval,
+            limit=payload.candle_limit,
+        )
+        return interval, fresh
 
-        result = run_backtest(
-            candles=candles,
+    try:
+        loaded = await asyncio.gather(
+            *[
+                load_candles(interval)
+                for interval in timeframes
+            ]
+        )
+        candle_sets = {
+            interval: candles
+            for interval, candles in loaded
+        }
+
+        result = run_multitimeframe_backtest(
+            candle_sets=candle_sets,
             genome=genome,
             symbol=symbol,
-            interval_minutes=payload.interval_minutes,
+            base_interval_minutes=payload.interval_minutes,
             initial_capital_usd=payload.initial_capital_usd,
             fee_bps=settings.paper_fee_bps,
             slippage_bps=settings.paper_slippage_bps,

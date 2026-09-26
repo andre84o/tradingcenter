@@ -1,18 +1,31 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from app.services.backtest import run_backtest
+from app.services.backtest import (
+    run_backtest,
+    run_multitimeframe_backtest,
+    weighted_timeframe_score,
+)
 
 
-def _candles(count: int = 120) -> list[dict[str, str | int]]:
-    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+def _candles(
+    count: int = 120,
+    *,
+    interval_minutes: int = 15,
+    end: datetime | None = None,
+) -> list[dict[str, str | int]]:
+    if end is None:
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    else:
+        start = end - timedelta(minutes=interval_minutes * count)
+
     rows: list[dict[str, str | int]] = []
     for index in range(count):
         price = Decimal("100") + Decimal(index) * Decimal("0.5")
         rows.append(
             {
                 "open_time": (
-                    start + timedelta(minutes=15 * index)
+                    start + timedelta(minutes=interval_minutes * index)
                 ).isoformat(),
                 "open": str(price),
                 "high": str(price + Decimal("0.8")),
@@ -84,3 +97,80 @@ def test_backtest_includes_assumed_ai_cost() -> None:
     assert Decimal(with_cost["ending_net_equity_usd"]) < Decimal(
         without_cost["ending_net_equity_usd"]
     )
+
+
+def test_weighted_timeframe_score_uses_genome_weights() -> None:
+    snapshots = {
+        1: {"score": 1.0},
+        5: {"score": 0.5},
+        15: {"score": -0.5},
+        60: {"score": -1.0},
+    }
+    short = weighted_timeframe_score(
+        snapshots=snapshots,
+        genome={
+            "timeframe_weights": {
+                "1": 0.6,
+                "5": 0.3,
+                "15": 0.1,
+                "60": 0.0,
+            }
+        },
+    )
+    long = weighted_timeframe_score(
+        snapshots=snapshots,
+        genome={
+            "timeframe_weights": {
+                "1": 0.0,
+                "5": 0.1,
+                "15": 0.3,
+                "60": 0.6,
+            }
+        },
+    )
+
+    assert short > 0
+    assert long < 0
+
+
+def test_multitimeframe_backtest_aligns_closed_candles() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(180, interval_minutes=1, end=end),
+        5: _candles(180, interval_minutes=5, end=end),
+        15: _candles(180, interval_minutes=15, end=end),
+        60: _candles(180, interval_minutes=60, end=end),
+    }
+    genome = {
+        **_genome(),
+        "timeframe_weights": {
+            "1": 0.4,
+            "5": 0.3,
+            "15": 0.2,
+            "60": 0.1,
+        },
+    }
+
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        assumed_ai_cost_per_15m_usd=Decimal("0"),
+    )
+
+    assert (
+        result["signal_source"]
+        == "historical_multitimeframe_quant_only"
+    )
+    assert result["timeframes"] == [1, 5, 15, 60]
+    assert result["evaluated_steps"] > 0
+    assert set(result["latest_timeframe_scores"]) == {
+        "1",
+        "5",
+        "15",
+        "60",
+    }

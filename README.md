@@ -222,9 +222,9 @@ TradingCenter includes a protected deterministic historical backtest endpoint:
 POST /v1/backtest/run
 ```
 
-The current backtest replays historical OHLC data through the same quant calculations, genome thresholds, deterministic Risk Guard and paper fill/fee/slippage engine used by the paper colony. It also supports an assumed per-agent AI cost every 15 minutes.
+The current backtest replays historical OHLC data through the same 1m/5m/15m/60m quant calculations, per-genome timeframe weights, deterministic Risk Guard and paper fill/fee/slippage engine used by the paper colony. Candle series are aligned by close time, so a higher-timeframe candle is never used before it has actually closed. It also supports an assumed per-agent AI cost every 15 minutes.
 
-The historical engine is intentionally labeled `historical_quant_only`: old Gemini news, historical order-book state and historical AI model outputs are not reconstructed when they are unavailable. The result therefore measures the deterministic quant/risk portion of a genome rather than pretending unavailable historical AI context existed.
+Multi-timeframe runs are labeled `historical_multitimeframe_quant_only`. Old Gemini news, historical order-book state and historical Kimi/Claude/OpenAI outputs are not reconstructed when they are unavailable. The result therefore measures the deterministic multi-timeframe quant/risk portion of a genome rather than pretending unavailable historical AI context existed.
 
 Backtest results are persisted in:
 

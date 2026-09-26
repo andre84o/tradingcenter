@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -26,12 +27,91 @@ def _time(value: Any) -> datetime:
     return parsed
 
 
-def run_backtest(
+def _ordered_candles(
+    candles: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return sorted(candles, key=lambda item: _time(item["open_time"]))
+
+
+def _timeframe_weights(
+    *,
+    genome: dict[str, Any],
+    timeframes: list[int],
+) -> dict[int, Decimal]:
+    configured = genome.get("timeframe_weights") or {}
+    weights = {
+        interval: max(
+            ZERO,
+            _d(configured.get(str(interval)), "0"),
+        )
+        for interval in timeframes
+    }
+
+    if sum(weights.values(), ZERO) <= ZERO:
+        equal = ONE / Decimal(len(timeframes))
+        return {interval: equal for interval in timeframes}
+
+    return weights
+
+
+def weighted_timeframe_score(
+    *,
+    snapshots: dict[int, dict[str, Any]],
+    genome: dict[str, Any],
+) -> Decimal:
+    if not snapshots:
+        return ZERO
+
+    timeframes = sorted(snapshots)
+    weights = _timeframe_weights(
+        genome=genome,
+        timeframes=timeframes,
+    )
+    numerator = ZERO
+    denominator = ZERO
+
+    for interval, snapshot in snapshots.items():
+        weight = weights.get(interval, ZERO)
+        if weight <= ZERO:
+            continue
+        score = max(
+            -ONE,
+            min(ONE, _d(snapshot.get("score"), "0")),
+        )
+        numerator += score * weight
+        denominator += weight
+
+    if denominator <= ZERO:
+        return ZERO
+
+    return max(-ONE, min(ONE, numerator / denominator))
+
+
+def _closed_window(
     *,
     candles: list[dict[str, Any]],
+    open_times: list[datetime],
+    now: datetime,
+    interval_minutes: int,
+    history_candles: int,
+    min_candles: int,
+) -> list[dict[str, Any]] | None:
+    close_before = now - timedelta(minutes=interval_minutes)
+    end = bisect_right(open_times, close_before)
+
+    if end < min_candles:
+        return None
+
+    start = max(0, end - history_candles)
+    return candles[start:end]
+
+
+def run_multitimeframe_backtest(
+    *,
+    candle_sets: dict[int, list[dict[str, Any]]],
     genome: dict[str, Any],
     symbol: str,
-    interval_minutes: int,
+    base_interval_minutes: int,
     initial_capital_usd: Decimal,
     fee_bps: Decimal,
     slippage_bps: Decimal,
@@ -39,11 +119,55 @@ def run_backtest(
     history_candles: int = 120,
     min_candles: int = 40,
 ) -> dict[str, Any]:
-    ordered = sorted(candles, key=lambda item: _time(item["open_time"]))
-    if len(ordered) < min_candles + 1:
+    if not candle_sets:
+        raise ValueError("Backtest requires candle data")
+
+    if base_interval_minutes not in candle_sets:
         raise ValueError(
-            f"Backtest needs at least {min_candles + 1} candles"
+            "Base timeframe must exist in the supplied candle sets"
         )
+
+    ordered_sets = {
+        int(interval): _ordered_candles(candles)
+        for interval, candles in candle_sets.items()
+        if candles
+    }
+    if set(ordered_sets) != set(candle_sets):
+        raise ValueError("Every timeframe must contain candle data")
+
+    required_timeframes = sorted(ordered_sets)
+    weights = _timeframe_weights(
+        genome=genome,
+        timeframes=required_timeframes,
+    )
+    weighted_timeframes = [
+        interval
+        for interval in required_timeframes
+        if weights[interval] > ZERO
+    ]
+    if not weighted_timeframes:
+        raise ValueError("Genome has no usable timeframe weights")
+
+    for interval in weighted_timeframes:
+        if len(ordered_sets[interval]) < min_candles:
+            raise ValueError(
+                f"Backtest needs at least {min_candles} candles "
+                f"for {interval}m"
+            )
+
+    base_candles = ordered_sets[base_interval_minutes]
+    if len(base_candles) < min_candles + 1:
+        raise ValueError(
+            f"Backtest needs at least {min_candles + 1} base candles"
+        )
+
+    open_times = {
+        interval: [
+            _time(item["open_time"])
+            for item in candles
+        ]
+        for interval, candles in ordered_sets.items()
+    }
 
     agent_id = uuid4()
     cash = initial_capital_usd
@@ -63,7 +187,11 @@ def run_backtest(
     closed_trades = 0
     wins = 0
     losses = 0
+    evaluated_steps = 0
     last_ai_bucket: int | None = None
+    first_evaluated_at: datetime | None = None
+    last_evaluated_at: datetime | None = None
+    latest_timeframe_scores: dict[str, float] = {}
 
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     exit_threshold = _d(genome.get("exit_threshold"), "0.30")
@@ -73,18 +201,58 @@ def run_backtest(
         else 1080
     )
 
-    for index in range(min_candles - 1, len(ordered)):
-        current = ordered[index]
+    for current in base_candles:
         now = _time(current["open_time"]) + timedelta(
-            minutes=interval_minutes
+            minutes=base_interval_minutes
         )
-        price = _d(current["close"])
+
+        snapshots: dict[int, dict[str, Any]] = {}
+        ready = True
+
+        for interval in weighted_timeframes:
+            window = _closed_window(
+                candles=ordered_sets[interval],
+                open_times=open_times[interval],
+                now=now,
+                interval_minutes=interval,
+                history_candles=history_candles,
+                min_candles=min_candles,
+            )
+            if window is None:
+                ready = False
+                break
+
+            snapshots[interval] = compute_quant_snapshot(
+                candles=window,
+                order_book_imbalance=0.0,
+                exchange="backtest",
+                symbol=symbol,
+                interval_minutes=interval,
+                min_candles=min_candles,
+                as_of=now,
+            )
+
+        if not ready:
+            continue
+
+        score = weighted_timeframe_score(
+            snapshots=snapshots,
+            genome=genome,
+        )
+        latest_timeframe_scores = {
+            str(interval): float(snapshot["score"])
+            for interval, snapshot in snapshots.items()
+        }
+        evaluated_steps += 1
+        first_evaluated_at = first_evaluated_at or now
+        last_evaluated_at = now
 
         ai_bucket = int(now.timestamp() // (15 * 60))
         if ai_bucket != last_ai_bucket:
             total_ai_cost += assumed_ai_cost_per_15m_usd
             last_ai_bucket = ai_bucket
 
+        price = _d(current["close"])
         gross_equity = cash + quantity * price
         net_equity = max(ZERO, gross_equity - total_ai_cost)
         peak_net = max(peak_net, net_equity)
@@ -93,20 +261,6 @@ def run_backtest(
                 max_drawdown,
                 (peak_net - net_equity) / peak_net,
             )
-
-        window = ordered[
-            max(0, index - history_candles + 1) : index + 1
-        ]
-        snapshot = compute_quant_snapshot(
-            candles=window,
-            order_book_imbalance=0.0,
-            exchange="backtest",
-            symbol=symbol,
-            interval_minutes=interval_minutes,
-            min_candles=min_candles,
-            as_of=now,
-        )
-        score = _d(snapshot["score"])
 
         forced_reason: str | None = None
         if quantity > ZERO:
@@ -198,8 +352,14 @@ def run_backtest(
             stop_loss = None
             take_profit = None
 
+    if evaluated_steps == 0:
+        raise ValueError(
+            "No overlapping period has enough closed candles "
+            "for every weighted timeframe"
+        )
+
     if quantity > ZERO:
-        current = ordered[-1]
+        current = base_candles[-1]
         price = _d(current["close"])
         fill = execute_paper_order(
             PaperOrderRequest(
@@ -218,7 +378,6 @@ def run_backtest(
             )
         )
         cash = fill.cash_balance_after_usd
-        quantity = ZERO
         total_fee += fill.exchange_fee_usd
         total_slippage += fill.slippage_cost_usd
         fills += 1
@@ -236,10 +395,31 @@ def run_backtest(
     )
 
     return {
-        "signal_source": "historical_quant_only",
+        "signal_source": "historical_multitimeframe_quant_only",
         "symbol": symbol,
-        "interval_minutes": interval_minutes,
-        "candle_count": len(ordered),
+        "interval_minutes": base_interval_minutes,
+        "timeframes": weighted_timeframes,
+        "timeframe_weights": {
+            str(interval): float(weights[interval])
+            for interval in weighted_timeframes
+        },
+        "latest_timeframe_scores": latest_timeframe_scores,
+        "candle_count": len(base_candles),
+        "candle_counts": {
+            str(interval): len(ordered_sets[interval])
+            for interval in weighted_timeframes
+        },
+        "evaluated_steps": evaluated_steps,
+        "evaluation_started_at": (
+            first_evaluated_at.isoformat()
+            if first_evaluated_at
+            else None
+        ),
+        "evaluation_ended_at": (
+            last_evaluated_at.isoformat()
+            if last_evaluated_at
+            else None
+        ),
         "initial_capital_usd": str(initial_capital_usd),
         "ending_net_equity_usd": str(
             ending_net.quantize(Decimal("0.00000001"))
@@ -264,4 +444,38 @@ def run_backtest(
             total_ai_cost.quantize(Decimal("0.00000001"))
         ),
         "historical_order_book_available": False,
+        "historical_ai_context_available": False,
     }
+
+
+def run_backtest(
+    *,
+    candles: list[dict[str, Any]],
+    genome: dict[str, Any],
+    symbol: str,
+    interval_minutes: int,
+    initial_capital_usd: Decimal,
+    fee_bps: Decimal,
+    slippage_bps: Decimal,
+    assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
+    history_candles: int = 120,
+    min_candles: int = 40,
+) -> dict[str, Any]:
+    compatibility_genome = {
+        **genome,
+        "timeframe_weights": {str(interval_minutes): 1.0},
+    }
+    result = run_multitimeframe_backtest(
+        candle_sets={interval_minutes: candles},
+        genome=compatibility_genome,
+        symbol=symbol,
+        base_interval_minutes=interval_minutes,
+        initial_capital_usd=initial_capital_usd,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        assumed_ai_cost_per_15m_usd=assumed_ai_cost_per_15m_usd,
+        history_candles=history_candles,
+        min_candles=min_candles,
+    )
+    result["signal_source"] = "historical_quant_only"
+    return result
