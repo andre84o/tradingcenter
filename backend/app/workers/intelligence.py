@@ -36,10 +36,12 @@ async def run_forever() -> None:
 
     while True:
         started = time.monotonic()
+        failed = False
 
         try:
             await run_once()
         except Exception as exc:
+            failed = True
             print(
                 "[intelligence] cycle failed "
                 f"error={type(exc).__name__}: {exc}",
@@ -47,7 +49,10 @@ async def run_forever() -> None:
             )
 
         elapsed = time.monotonic() - started
-        delay = max(1.0, settings.intelligence_poll_seconds - elapsed)
+        if failed:
+            delay = max(1.0, min(60.0, settings.intelligence_poll_seconds))
+        else:
+            delay = max(1.0, settings.intelligence_poll_seconds - elapsed)
         await asyncio.sleep(delay)
 
 

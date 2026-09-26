@@ -95,38 +95,43 @@ async def run_once() -> None:
         secret_key=settings.supabase_secret_key,
     )
 
+    jobs = [
+        (symbol, interval)
+        for symbol in settings.market_data_symbol_list
+        for interval in settings.quant_timeframe_list
+    ]
     results = await asyncio.gather(
         *[
             analyze_symbol(
                 symbol=symbol,
                 exchange=exchange,
-                interval_minutes=settings.market_data_candle_interval_minutes,
+                interval_minutes=interval,
                 history_candles=settings.quant_history_candles,
                 min_candles=settings.quant_min_candles,
                 kraken=kraken,
                 market_repository=market_repository,
                 quant_repository=quant_repository,
             )
-            for symbol in settings.market_data_symbol_list
+            for symbol, interval in jobs
         ],
         return_exceptions=True,
     )
 
     failures = [
-        (symbol, result)
-        for symbol, result in zip(settings.market_data_symbol_list, results)
+        (job, result)
+        for job, result in zip(jobs, results)
         if isinstance(result, Exception)
     ]
 
-    for symbol, error in failures:
+    for (symbol, interval), error in failures:
         print(
-            f"[quant] failed symbol={symbol} "
+            f"[quant] failed symbol={symbol} interval={interval}m "
             f"error={type(error).__name__}: {error}",
             flush=True,
         )
 
     if len(failures) == len(results):
-        raise RuntimeError("Quant analysis failed for every symbol")
+        raise RuntimeError("Quant analysis failed for every symbol/timeframe")
 
 
 async def run_forever() -> None:
@@ -135,7 +140,7 @@ async def run_forever() -> None:
     print(
         "[quant] started "
         f"symbols={','.join(settings.market_data_symbol_list)} "
-        f"interval={settings.market_data_candle_interval_minutes}m "
+        f"timeframes={','.join(map(str, settings.quant_timeframe_list))} "
         f"poll_seconds={settings.quant_poll_seconds}",
         flush=True,
     )

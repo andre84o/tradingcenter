@@ -16,6 +16,7 @@ from app.services.colony_repository import (
 from app.services.intelligence_repository import (
     SupabaseIntelligenceRepository,
 )
+from app.services.lifecycle import lifecycle_state, mutate_genome
 from app.services.paper import execute_paper_order
 from app.services.risk import RiskContext, evaluate_risk
 
@@ -233,6 +234,110 @@ async def _process_protective_exits(
     return closed
 
 
+async def _process_lifecycle(
+    *,
+    repository: SupabaseColonyRepository,
+    agent: dict[str, Any],
+    exchange: str,
+    settings,
+) -> str:
+    refreshed = await repository.get_agent(agent["id"])
+    state = lifecycle_state(
+        birth_capital_usd=_d(refreshed["birth_capital_usd"]),
+        net_equity_usd=_d(refreshed["net_equity_usd"]),
+    )
+
+    if state == "dead":
+        for position in await repository.get_open_positions(
+            refreshed["id"]
+        ):
+            symbol = str(position["symbol"])
+            price = await repository.get_latest_market_price(
+                exchange=exchange,
+                symbol=symbol,
+            )
+            context, _ = await _risk_context(
+                repository=repository,
+                agent=refreshed,
+                symbol=symbol,
+                price=price,
+            )
+            approval = evaluate_risk(
+                action=TradeAction.CLOSE,
+                confidence=Decimal("1"),
+                context=context,
+                fee_bps=_d(settings.paper_fee_bps),
+                forced_exit_reason="lifecycle_death_exit",
+            )
+            decision_id = await repository.save_decision(
+                agent_id=refreshed["id"],
+                symbol=symbol,
+                action=TradeAction.CLOSE,
+                confidence=Decimal("1"),
+                rationale="lifecycle_death_exit",
+                strategy_score=Decimal("0"),
+                strategy_snapshot={
+                    "forced_exit": "lifecycle_death_exit",
+                },
+                intelligence_run_id=None,
+                market_snapshot={
+                    "price_usd": str(price),
+                    "source": exchange,
+                },
+            )
+            await repository.save_risk_evaluation(
+                decision_id=decision_id,
+                agent_id=refreshed["id"],
+                symbol=symbol,
+                approval=approval,
+                snapshot={
+                    "forced_exit": "lifecycle_death_exit",
+                },
+            )
+            await _execute_approved(
+                repository=repository,
+                agent=refreshed,
+                symbol=symbol,
+                price=price,
+                decision_id=decision_id,
+                approval=approval,
+            )
+
+        await repository.refresh_agent_equity(
+            agent=refreshed,
+            exchange=exchange,
+        )
+        await repository.mark_agent_dead(
+            agent_id=refreshed["id"],
+        )
+        return "dead"
+
+    if state == "reproduce":
+        account = await repository.get_account(refreshed["id"])
+        birth_capital = _d(refreshed["birth_capital_usd"])
+        if _d(account["cash_balance_usd"]) < birth_capital:
+            return "reproduction_waiting_for_cash"
+
+        child_generation = int(refreshed["generation"]) + 1
+        child_genome = mutate_genome(
+            refreshed.get("genome") or {},
+            parent_id=str(refreshed["id"]),
+            child_generation=child_generation,
+        )
+        child_id = await repository.clone_agent(
+            parent_id=refreshed["id"],
+            child_genome=child_genome,
+        )
+        if child_id is not None:
+            await repository.refresh_agent_equity(
+                agent=refreshed,
+                exchange=exchange,
+            )
+            return f"reproduced:{child_id}"
+
+    return "active"
+
+
 async def run_once() -> None:
     settings = get_settings()
     if settings.execution_mode != ExecutionMode.PAPER:
@@ -287,6 +392,8 @@ async def run_once() -> None:
     trades = 0
     holds = 0
     rejected = 0
+    deaths = 0
+    births = 0
 
     for agent in agents:
         claimed = await colony.claim_cycle(
@@ -395,6 +502,17 @@ async def run_once() -> None:
                 agent=agent,
                 exchange=exchange,
             )
+            lifecycle_result = await _process_lifecycle(
+                repository=colony,
+                agent=agent,
+                exchange=exchange,
+                settings=settings,
+            )
+            if lifecycle_result == "dead":
+                deaths += 1
+            elif lifecycle_result.startswith("reproduced:"):
+                births += 1
+
             await colony.complete_cycle(
                 agent_id=agent["id"],
                 intelligence_run_id=run_id,
@@ -419,6 +537,7 @@ async def run_once() -> None:
         f"trades={trades} holds={holds} "
         f"rejected={rejected} "
         f"protective_exits={protective_closed} "
+        f"deaths={deaths} births={births} "
         f"shared_ai_cost_usd={shared_cost}",
         flush=True,
     )

@@ -93,16 +93,22 @@ class SupabaseQuantRepository:
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.post(
                 f"{self.rest_url}/quant_snapshots",
+                params={
+                    "on_conflict": (
+                        "exchange,symbol,interval_minutes,"
+                        "source_candle_open_time"
+                    )
+                },
                 headers={
                     **self.headers,
-                    "Prefer": "return=minimal",
+                    "Prefer": "resolution=merge-duplicates,return=minimal",
                 },
                 json=snapshot,
             )
 
         if response.status_code not in (200, 201):
             raise QuantRepositoryError(
-                "Supabase insert failed for quant_snapshots: "
+                "Supabase upsert failed for quant_snapshots: "
                 f"{response.status_code} {response.text[:300]}"
             )
 

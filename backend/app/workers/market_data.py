@@ -17,22 +17,32 @@ async def ingest_symbol(
     symbol: str,
     client: KrakenMarketDataClient,
     repository: SupabaseMarketDataRepository,
-    candle_interval_minutes: int,
+    candle_intervals: list[int],
     candle_write_limit: int,
     order_book_levels: int,
 ) -> None:
-    ticker, candles, order_book = await asyncio.gather(
+    ticker, order_book = await asyncio.gather(
         client.fetch_ticker(symbol),
-        client.fetch_candles(
-            symbol,
-            interval_minutes=candle_interval_minutes,
-            limit=candle_write_limit,
-        ),
         client.fetch_order_book(
             symbol,
             levels=order_book_levels,
         ),
     )
+    candle_sets = await asyncio.gather(
+        *[
+            client.fetch_candles(
+                symbol,
+                interval_minutes=interval,
+                limit=candle_write_limit,
+            )
+            for interval in candle_intervals
+        ]
+    )
+    candles = [
+        candle
+        for candle_set in candle_sets
+        for candle in candle_set
+    ]
 
     await repository.save_market_data(
         ticker=ticker,
@@ -44,6 +54,7 @@ async def ingest_symbol(
         "[market-data] stored "
         f"symbol={symbol} "
         f"price={ticker['last_price']} "
+        f"timeframes={','.join(map(str, candle_intervals))} "
         f"candles={len(candles)} "
         f"imbalance={order_book['imbalance']}",
         flush=True,
@@ -70,7 +81,7 @@ async def run_once() -> None:
                 symbol=symbol,
                 client=client,
                 repository=repository,
-                candle_interval_minutes=settings.market_data_candle_interval_minutes,
+                candle_intervals=settings.quant_timeframe_list,
                 candle_write_limit=settings.market_data_candle_write_limit,
                 order_book_levels=settings.market_data_order_book_levels,
             )

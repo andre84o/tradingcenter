@@ -118,10 +118,11 @@ def validate_final_decisions(
 
 
 def compact_quant_context(
-    snapshots: dict[str, dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
+    snapshots: dict[str, dict[str, dict[str, Any]]],
+) -> dict[str, dict[str, dict[str, Any]]]:
     fields = (
         "id",
+        "interval_minutes",
         "calculated_at",
         "source_candle_open_time",
         "close_price",
@@ -141,8 +142,14 @@ def compact_quant_context(
     )
 
     return {
-        symbol: {field: snapshot.get(field) for field in fields}
-        for symbol, snapshot in snapshots.items()
+        symbol: {
+            interval: {
+                field: snapshot.get(field)
+                for field in fields
+            }
+            for interval, snapshot in interval_map.items()
+        }
+        for symbol, interval_map in snapshots.items()
     }
 
 
@@ -234,20 +241,30 @@ async def run_intelligence_cycle(
     snapshots = await repo.get_latest_quant_snapshots(
         exchange=exchange,
         symbols=symbols,
-        interval_minutes=settings.market_data_candle_interval_minutes,
+        interval_minutes=settings.quant_timeframe_list,
     )
 
-    if set(snapshots) != set(symbols):
-        missing = sorted(set(symbols) - set(snapshots))
+    missing = [
+        f"{symbol}:{interval}m"
+        for symbol in symbols
+        for interval in settings.quant_timeframe_list
+        if str(interval) not in snapshots.get(symbol, {})
+    ]
+    if missing:
         raise IntelligenceError(
-            f"Missing quant snapshots for: {', '.join(missing)}"
+            "Missing quant snapshots for: " + ", ".join(missing)
         )
 
     quant_context = compact_quant_context(snapshots)
     run_id = await repo.create_run(
         exchange=exchange,
         symbols=symbols,
-        quant_snapshot_ids=[int(snapshots[symbol]["id"]) for symbol in symbols],
+        quant_snapshot_ids=[
+            int(snapshots[symbol][str(interval)]["id"])
+            for symbol in symbols
+            for interval in settings.quant_timeframe_list
+        ],
+        quant_context=quant_context,
     )
     now = datetime.now(timezone.utc).isoformat()
 
@@ -296,12 +313,14 @@ async def run_intelligence_cycle(
             prompt=(
                 "Deterministic quant snapshots:\n"
                 f"{json.dumps(quant_context, separators=(',', ':'))}\n\n"
-                "Interpret the supplied measurements. Do not recalculate indicators "
-                "and do not use outside market facts. Return a JSON object with "
-                'a "symbols" object keyed by BTC/USD and ETH/USD. Each symbol must '
-                'contain "bias" (bullish|neutral|bearish), "strength" from 0 to 1, '
-                '"key_signals" array and "risk_flags" array. Also include '
-                '"cross_market_note".'
+                "Interpret the supplied multi-timeframe measurements. Do not "
+                "recalculate indicators and do not use outside market facts. "
+                "Return a JSON object with a symbols object keyed by BTC/USD and "
+                "ETH/USD. Each symbol must contain composite bias "
+                "(bullish|neutral|bearish), strength from 0 to 1, a timeframes "
+                "object describing 1m/5m/15m/60m agreement or conflict, "
+                "key_signals array and risk_flags array. Also include "
+                "cross_market_note."
             ),
         )
 

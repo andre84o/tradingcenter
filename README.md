@@ -80,7 +80,7 @@ deploy/systemd/tradingcenter-market-data.service
 
 ## Quant engine
 
-Quant Engine v1 reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state.
+Quant Engine reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state. It now runs across 1m, 5m, 15m and 60m timeframes.
 
 Indicators:
 
@@ -109,7 +109,10 @@ Configuration:
 QUANT_POLL_SECONDS=60
 QUANT_HISTORY_CANDLES=120
 QUANT_MIN_CANDLES=40
+QUANT_TIMEFRAMES=1,5,15,60
 ```
+
+Each agent genome contains its own timeframe weights. Day-trading lineages emphasize the shorter intervals while the macro swing lineage emphasizes 15m and 60m context. Quant snapshots are idempotent per source candle, so repeated worker cycles do not create duplicate snapshots for the same symbol/timeframe/candle.
 
 Systemd service template:
 
@@ -120,7 +123,7 @@ deploy/systemd/tradingcenter-quant.service
 Latest quant state is exposed through the protected endpoint:
 
 ```text
-GET /v1/quant/latest?symbol=BTC/USD
+GET /v1/quant/latest?symbol=BTC/USD&interval_minutes=15
 ```
 
 ## Shared AI intelligence
@@ -200,6 +203,53 @@ Systemd service:
 deploy/systemd/tradingcenter-colony.service
 ```
 
+## Evolution lifecycle
+
+Lifecycle rules are enforced by the colony worker after every newly processed intelligence run:
+
+- an agent dies when net equity is at or below 50% of birth capital;
+- open positions are force-closed before a dead agent is retired;
+- an agent may reproduce when net equity reaches at least 300% of birth capital and enough free paper cash exists to fund a child;
+- the child's birth capital is transferred from the parent instead of being created from nothing;
+- child agents inherit the parent genome with deterministic 5% mutations and generation/parent lineage links;
+- parents remain active after reproduction and must rebuild their capital before another child can be funded.
+
+## Backtesting
+
+TradingCenter includes a protected deterministic historical backtest endpoint:
+
+```text
+POST /v1/backtest/run
+```
+
+The current backtest replays historical OHLC data through the same quant calculations, genome thresholds, deterministic Risk Guard and paper fill/fee/slippage engine used by the paper colony. It also supports an assumed per-agent AI cost every 15 minutes.
+
+The historical engine is intentionally labeled `historical_quant_only`: old Gemini news, historical order-book state and historical AI model outputs are not reconstructed when they are unavailable. The result therefore measures the deterministic quant/risk portion of a genome rather than pretending unavailable historical AI context existed.
+
+Backtest results are persisted in:
+
+```text
+public.backtest_runs
+```
+
+## Dashboard
+
+The authenticated Next.js dashboard now reads live backend state instead of placeholder module data. It displays:
+
+- active/dead agents, generation and reproduction count;
+- colony net equity and allocated AI cost;
+- open position count;
+- latest 1m/5m/15m/60m quant state;
+- recent agent decisions;
+- latest intelligence status;
+- recent persisted backtests.
+
+The dashboard consumes the protected backend endpoint:
+
+```text
+GET /v1/dashboard/overview
+```
+
 ## Execution modes
 
 TradingCenter has three explicit modes:
@@ -223,7 +273,8 @@ The project is for short-horizon trading, not month-long investing.
 Each agent starts with a defined birth capital.
 
 - **Death:** net equity <= 50% of birth capital.
-- **Reproduction:** net equity >= 300% of birth capital.
+- **Reproduction:** net equity >= 300% of birth capital, with child capital funded from parent paper cash.
+- **Mutation:** child genomes receive deterministic 5% mutations within bounded risk parameters.
 - **Net equity** includes AI/API costs, exchange fees, funding, slippage and direct data costs.
 - Exchange withdrawals are never permitted for agent credentials.
 

@@ -129,3 +129,16 @@ class AuthSession(BaseModel):
     refresh_token: str
     expires_in: int
     token_type: str = "bearer"
+
+
+class BacktestRequest(BaseModel):
+    symbol: str = Field(default="BTC/USD", min_length=3, max_length=32)
+    lineage: str = Field(default="momentum-day", min_length=1, max_length=128)
+    agent_id: UUID | None = None
+    interval_minutes: int = Field(default=15, ge=1)
+    candle_limit: int = Field(default=500, ge=60, le=720)
+    initial_capital_usd: Decimal = Field(default=Decimal("100"), gt=0)
+    assumed_ai_cost_per_15m_usd: Decimal = Field(
+        default=Decimal("0.008"),
+        ge=0,
+    )

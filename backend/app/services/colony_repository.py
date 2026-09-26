@@ -79,6 +79,26 @@ class SupabaseColonyRepository:
             )
             if rows:
                 agent_id = str(rows[0]["id"])
+                style = str(genome.get("trading_style") or "day")
+                max_hold = (
+                    swing_max_hold_minutes
+                    if style == "swing"
+                    else day_max_hold_minutes
+                )
+                await self._request(
+                    "PATCH",
+                    "agents",
+                    params={"id": f"eq.{agent_id}"},
+                    json_body={
+                        "genome": genome,
+                        "trading_style": style,
+                        "max_holding_minutes": max_hold,
+                        "updated_at": datetime.now(
+                            timezone.utc
+                        ).isoformat(),
+                    },
+                    prefer="return=minimal",
+                )
                 account_rows = await self._request(
                     "GET",
                     "paper_accounts",
@@ -152,6 +172,77 @@ class SupabaseColonyRepository:
             },
         )
         return rows or []
+
+    async def get_agent(self, agent_id: UUID | str) -> dict[str, Any]:
+        rows = await self._request(
+            "GET",
+            "agents",
+            params={
+                "select": "*",
+                "id": f"eq.{agent_id}",
+                "limit": "1",
+            },
+        )
+        if not rows:
+            raise ColonyRepositoryError(
+                f"Agent not found: {agent_id}"
+            )
+        return rows[0]
+
+    async def mark_agent_dead(
+        self,
+        *,
+        agent_id: UUID | str,
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        await self._request(
+            "PATCH",
+            "agents",
+            params={"id": f"eq.{agent_id}"},
+            json_body={
+                "status": "dead",
+                "died_at": now,
+                "updated_at": now,
+            },
+            prefer="return=minimal",
+        )
+
+    async def clone_agent(
+        self,
+        *,
+        parent_id: UUID | str,
+        child_genome: dict[str, Any],
+    ) -> UUID | None:
+        headers = {
+            **self.headers,
+            "Prefer": "return=representation",
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                f"{self.rest_url}/rpc/clone_paper_agent",
+                headers=headers,
+                json={
+                    "p_parent_id": str(parent_id),
+                    "p_child_genome": child_genome,
+                },
+            )
+
+        if response.status_code >= 400:
+            raise ColonyRepositoryError(
+                "Supabase clone_paper_agent failed: "
+                f"{response.status_code} {response.text[:500]}"
+            )
+
+        payload = response.json()
+        if payload is None:
+            return None
+        if isinstance(payload, str):
+            return UUID(payload)
+        if isinstance(payload, list) and payload:
+            value = payload[0]
+            if isinstance(value, str):
+                return UUID(value)
+        return None
 
     async def get_account(self, agent_id: UUID | str) -> dict[str, Any]:
         rows = await self._request(

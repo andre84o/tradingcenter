@@ -138,25 +138,29 @@ class SupabaseIntelligenceRepository:
         *,
         exchange: str,
         symbols: list[str],
-        interval_minutes: int,
-    ) -> dict[str, dict[str, Any]]:
-        snapshots: dict[str, dict[str, Any]] = {}
+        interval_minutes: list[int],
+    ) -> dict[str, dict[str, dict[str, Any]]]:
+        snapshots: dict[str, dict[str, dict[str, Any]]] = {}
 
         for symbol in symbols:
-            rows = await self._request(
-                "GET",
-                "quant_snapshots",
-                params={
-                    "select": "*",
-                    "exchange": f"eq.{exchange}",
-                    "symbol": f"eq.{symbol}",
-                    "interval_minutes": f"eq.{interval_minutes}",
-                    "order": "calculated_at.desc",
-                    "limit": "1",
-                },
-            )
-            if rows:
-                snapshots[symbol] = rows[0]
+            symbol_snapshots: dict[str, dict[str, Any]] = {}
+            for interval in interval_minutes:
+                rows = await self._request(
+                    "GET",
+                    "quant_snapshots",
+                    params={
+                        "select": "*",
+                        "exchange": f"eq.{exchange}",
+                        "symbol": f"eq.{symbol}",
+                        "interval_minutes": f"eq.{interval}",
+                        "order": "calculated_at.desc",
+                        "limit": "1",
+                    },
+                )
+                if rows:
+                    symbol_snapshots[str(interval)] = rows[0]
+            if symbol_snapshots:
+                snapshots[symbol] = symbol_snapshots
 
         return snapshots
 
@@ -166,6 +170,7 @@ class SupabaseIntelligenceRepository:
         exchange: str,
         symbols: list[str],
         quant_snapshot_ids: list[int],
+        quant_context: dict[str, Any],
     ) -> UUID:
         rows = await self._request(
             "POST",
@@ -174,6 +179,7 @@ class SupabaseIntelligenceRepository:
                 "exchange": exchange,
                 "symbols": symbols,
                 "quant_snapshot_ids": quant_snapshot_ids,
+                "quant_context": quant_context,
                 "status": "running",
             },
             prefer="return=representation",

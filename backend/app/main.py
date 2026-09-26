@@ -4,16 +4,31 @@ from app.config import get_settings
 from app.dependencies.auth import require_authenticated_user
 from app.domain.models import (
     AuthSession,
+    BacktestRequest,
     LifecycleRequest,
     PaperOrderRequest,
     RuntimeStatus,
     TimeExitRequest,
     UsernameLoginRequest,
 )
+from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.auth import (
     AuthenticationError,
     AuthenticationUnavailable,
     login_with_identifier,
+)
+from app.services.backtest import run_backtest
+from app.services.backtest_repository import (
+    BacktestRepositoryError,
+    SupabaseBacktestRepository,
+)
+from app.services.colony_repository import (
+    ColonyRepositoryError,
+    SupabaseColonyRepository,
+)
+from app.services.dashboard_repository import (
+    DashboardRepositoryError,
+    SupabaseDashboardRepository,
 )
 from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
@@ -22,6 +37,7 @@ from app.services.intelligence_repository import (
     IntelligenceRepositoryError,
     SupabaseIntelligenceRepository,
 )
+from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
 from app.services.paper import PaperTradeError, execute_paper_order
 from app.services.quant_repository import (
     QuantRepositoryError,
@@ -30,7 +46,7 @@ from app.services.quant_repository import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.6.0",
+    version="0.8.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -76,12 +92,17 @@ def runtime_status() -> RuntimeStatus:
 
 
 @protected_api.get("/quant/latest")
-async def quant_latest(symbol: str = "BTC/USD"):
+async def quant_latest(
+    symbol: str = "BTC/USD",
+    interval_minutes: int = 1,
+):
     settings = get_settings()
     normalized_symbol = symbol.strip().upper()
 
     if normalized_symbol not in settings.market_data_symbol_list:
         raise HTTPException(status_code=400, detail="Unsupported symbol")
+    if interval_minutes not in settings.quant_timeframe_list:
+        raise HTTPException(status_code=400, detail="Unsupported timeframe")
 
     repository = SupabaseQuantRepository(
         supabase_url=settings.supabase_url,
@@ -92,7 +113,7 @@ async def quant_latest(symbol: str = "BTC/USD"):
         snapshot = await repository.get_latest_snapshot(
             exchange=settings.market_data_provider.lower(),
             symbol=normalized_symbol,
-            interval_minutes=settings.market_data_candle_interval_minutes,
+            interval_minutes=interval_minutes,
         )
     except QuantRepositoryError as exc:
         raise HTTPException(
@@ -129,6 +150,118 @@ async def intelligence_latest():
         )
 
     return result
+
+
+@protected_api.get("/dashboard/overview")
+async def dashboard_overview():
+    settings = get_settings()
+    repository = SupabaseDashboardRepository(
+        supabase_url=settings.supabase_url,
+        secret_key=settings.supabase_secret_key,
+    )
+    try:
+        return await repository.get_overview()
+    except DashboardRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Dashboard data unavailable",
+        ) from exc
+
+
+@protected_api.post("/backtest/run")
+async def backtest_run(payload: BacktestRequest):
+    settings = get_settings()
+    symbol = payload.symbol.strip().upper()
+
+    if symbol not in settings.market_data_symbol_list:
+        raise HTTPException(status_code=400, detail="Unsupported symbol")
+    if payload.interval_minutes not in settings.quant_timeframe_list:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported backtest timeframe",
+        )
+
+    agent_id = payload.agent_id
+    lineage = payload.lineage
+    genome = None
+
+    if agent_id is not None:
+        colony = SupabaseColonyRepository(
+            supabase_url=settings.supabase_url,
+            secret_key=settings.supabase_secret_key,
+        )
+        try:
+            agent = await colony.get_agent(agent_id)
+        except ColonyRepositoryError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Agent not found",
+            ) from exc
+        genome = agent.get("genome") or {}
+        lineage = str(agent["lineage"])
+    else:
+        for candidate in SEED_AGENT_GENOMES:
+            if str(candidate["lineage"]) == lineage:
+                genome = candidate
+                break
+
+    if genome is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown lineage",
+        )
+
+    repository = SupabaseBacktestRepository(
+        supabase_url=settings.supabase_url,
+        secret_key=settings.supabase_secret_key,
+    )
+
+    try:
+        candles = await repository.get_candles(
+            exchange=settings.market_data_provider.lower(),
+            symbol=symbol,
+            interval_minutes=payload.interval_minutes,
+            limit=payload.candle_limit,
+        )
+
+        if len(candles) < payload.candle_limit:
+            kraken = KrakenMarketDataClient(settings.kraken_api_url)
+            candles = await kraken.fetch_candles(
+                symbol,
+                interval_minutes=payload.interval_minutes,
+                limit=payload.candle_limit,
+            )
+
+        result = run_backtest(
+            candles=candles,
+            genome=genome,
+            symbol=symbol,
+            interval_minutes=payload.interval_minutes,
+            initial_capital_usd=payload.initial_capital_usd,
+            fee_bps=settings.paper_fee_bps,
+            slippage_bps=settings.paper_slippage_bps,
+            assumed_ai_cost_per_15m_usd=(
+                payload.assumed_ai_cost_per_15m_usd
+            ),
+            history_candles=settings.quant_history_candles,
+            min_candles=settings.quant_min_candles,
+        )
+        backtest_id = await repository.save_run(
+            agent_id=agent_id,
+            lineage=lineage,
+            result=result,
+        )
+    except (BacktestRepositoryError, MarketDataError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "id": str(backtest_id),
+        "lineage": lineage,
+        **result,
+    }
 
 
 @protected_api.post("/lifecycle/evaluate")

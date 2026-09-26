@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     quant_poll_seconds: int = 60
     quant_history_candles: int = 120
     quant_min_candles: int = 40
+    quant_timeframes: str = "1,5,15,60"
 
     intelligence_poll_seconds: int = 900
     news_cache_ttl_seconds: int = 3600
@@ -60,6 +61,16 @@ class Settings(BaseSettings):
             for symbol in self.market_data_symbols.split(",")
             if symbol.strip()
         ]
+
+    @property
+    def quant_timeframe_list(self) -> list[int]:
+        values: list[int] = []
+        for raw in self.quant_timeframes.split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            values.append(int(raw))
+        return values
 
     @model_validator(mode="after")
     def validate_settings(self) -> "Settings":
@@ -103,6 +114,25 @@ class Settings(BaseSettings):
             raise ValueError(
                 "QUANT_HISTORY_CANDLES must be >= QUANT_MIN_CANDLES"
             )
+
+        supported_intervals = {
+            1,
+            5,
+            15,
+            30,
+            60,
+            240,
+            1440,
+            10080,
+            21600,
+        }
+        if not self.quant_timeframe_list:
+            raise ValueError("QUANT_TIMEFRAMES cannot be empty")
+        if any(
+            interval not in supported_intervals
+            for interval in self.quant_timeframe_list
+        ):
+            raise ValueError("QUANT_TIMEFRAMES contains an unsupported interval")
 
         if self.intelligence_poll_seconds < 60:
             raise ValueError("INTELLIGENCE_POLL_SECONDS must be at least 60")

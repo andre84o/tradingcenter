@@ -12,6 +12,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "momentum-day",
         "trading_style": "day",
+        "timeframe_weights": {"1": 0.40, "5": 0.30, "15": 0.20, "60": 0.10},
         "weights": {"quant": 1.5, "news": 0.5, "macro": 0.3, "chief": 0.9},
         "entry_threshold": 0.26,
         "exit_threshold": 0.22,
@@ -26,6 +27,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "balanced-day",
         "trading_style": "day",
+        "timeframe_weights": {"1": 0.25, "5": 0.30, "15": 0.30, "60": 0.15},
         "weights": {"quant": 1.0, "news": 0.9, "macro": 0.7, "chief": 1.1},
         "entry_threshold": 0.34,
         "exit_threshold": 0.30,
@@ -40,6 +42,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "news-reactive-day",
         "trading_style": "day",
+        "timeframe_weights": {"1": 0.35, "5": 0.30, "15": 0.25, "60": 0.10},
         "weights": {"quant": 0.7, "news": 1.6, "macro": 0.6, "chief": 0.8},
         "entry_threshold": 0.31,
         "exit_threshold": 0.28,
@@ -54,6 +57,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "conservative-day",
         "trading_style": "day",
+        "timeframe_weights": {"1": 0.15, "5": 0.25, "15": 0.35, "60": 0.25},
         "weights": {"quant": 1.0, "news": 0.5, "macro": 0.5, "chief": 1.4},
         "entry_threshold": 0.48,
         "exit_threshold": 0.40,
@@ -68,6 +72,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "macro-swing",
         "trading_style": "swing",
+        "timeframe_weights": {"1": 0.05, "5": 0.10, "15": 0.35, "60": 0.50},
         "weights": {"quant": 0.6, "news": 0.8, "macro": 1.7, "chief": 0.9},
         "entry_threshold": 0.30,
         "exit_threshold": 0.27,
@@ -138,16 +143,43 @@ def _news_score(
 
 
 def _quant_score(
-    quant: dict[str, Any],
+    *,
+    quant_analysis: dict[str, Any],
+    quant_context: dict[str, Any],
+    genome: dict[str, Any],
     symbol: str,
-) -> Decimal:
-    item = (quant.get("symbols") or {}).get(symbol) or {}
+) -> tuple[Decimal, dict[str, float]]:
+    raw_symbol = quant_context.get(symbol) or {}
+    weights = genome.get("timeframe_weights") or {}
+    weighted = ZERO
+    total = ZERO
+    used: dict[str, float] = {}
+
+    if isinstance(raw_symbol, dict):
+        for interval, snapshot in raw_symbol.items():
+            if not isinstance(snapshot, dict):
+                continue
+            weight = _d(weights.get(str(interval)), "0")
+            if weight <= ZERO:
+                continue
+            score = max(
+                -ONE,
+                min(ONE, _d(snapshot.get("score"), "0")),
+            )
+            weighted += score * weight
+            total += weight
+            used[str(interval)] = float(score)
+
+    if total > ZERO:
+        return max(-ONE, min(ONE, weighted / total)), used
+
+    item = (quant_analysis.get("symbols") or {}).get(symbol) or {}
     direction = _signed_label(str(item.get("bias") or ""))
     strength = max(
         ZERO,
         min(ONE, _d(item.get("strength"), "0")),
     )
-    return direction * strength
+    return direction * strength, used
 
 
 def _chief_score(
@@ -178,7 +210,12 @@ def evaluate_agent_signal(
         if isinstance(item, dict)
     }
 
-    quant = _quant_score(outputs.get("quant", {}), symbol)
+    quant, timeframe_scores = _quant_score(
+        quant_analysis=outputs.get("quant", {}),
+        quant_context=intelligence_run.get("quant_context") or {},
+        genome=genome,
+        symbol=symbol,
+    )
     news = _news_score(outputs.get("news", {}), symbol)
     macro = _signed_label(
         str(
@@ -249,6 +286,8 @@ def evaluate_agent_signal(
         },
         "entry_threshold": float(entry_threshold),
         "exit_threshold": float(exit_threshold),
+        "timeframe_scores": timeframe_scores,
+        "timeframe_weights": genome.get("timeframe_weights") or {},
     }
 
     rationale = (
