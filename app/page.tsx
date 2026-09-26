@@ -20,28 +20,48 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   const { error } = await searchParams;
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-6 py-12">
-      <section className="w-full max-w-sm">
-        <div className="mb-8 text-center">
-          <p className="text-sm font-medium uppercase tracking-[0.22em] text-zinc-500">
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-12">
+      <div className="ambient-orb ambient-orb-cyan" />
+      <div className="ambient-orb ambient-orb-violet" />
+
+      <section className="relative z-10 w-full max-w-md">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <div className="brand-mark mb-5" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none">
+              <path
+                d="M3 14.5 7.2 10l3.1 3 5.2-7 5.5 4.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M18 6h3v3"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <p className="text-xs font-semibold uppercase tracking-[0.32em] text-cyan-200/70">
             TradingCenter
           </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-            Sign in
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white">
+            Control center access
           </h1>
-          <p className="mt-2 text-sm text-zinc-500">
-            Authorized access only.
+          <p className="mt-2 max-w-xs text-sm leading-6 text-slate-400">
+            Secure access to the autonomous trading colony.
           </p>
         </div>
 
-        <form
-          action={login}
-          className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-6"
-        >
+        <form action={login} className="glass-panel glass-panel-strong relative space-y-5 p-6 sm:p-7">
+          <div className="glass-highlight" />
+
           <div>
             <label
               htmlFor="identifier"
-              className="mb-2 block text-sm font-medium text-zinc-300"
+              className="mb-2 block text-xs font-semibold uppercase tracking-[0.16em] text-slate-400"
             >
               Email or username
             </label>
@@ -51,14 +71,15 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
               type="text"
               autoComplete="username"
               required
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm outline-none transition focus:border-zinc-600"
+              className="glass-input"
+              placeholder="Enter your identifier"
             />
           </div>
 
           <div>
             <label
               htmlFor="password"
-              className="mb-2 block text-sm font-medium text-zinc-300"
+              className="mb-2 block text-xs font-semibold uppercase tracking-[0.16em] text-slate-400"
             >
               Password
             </label>
@@ -68,22 +89,34 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
               type="password"
               autoComplete="current-password"
               required
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm outline-none transition focus:border-zinc-600"
+              className="glass-input"
+              placeholder="Enter your password"
             />
           </div>
 
           {error ? (
-            <p className="rounded-xl border border-red-950 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+            <p className="rounded-xl border border-rose-400/20 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
               {error}
             </p>
           ) : null}
 
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-white"
-          >
-            Sign in
+          <button type="submit" className="primary-button w-full">
+            <span>Sign in</span>
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" aria-hidden="true">
+              <path
+                d="M4 10h12m-4-4 4 4-4 4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
+
+          <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-slate-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)]" />
+            Authorized access only
+          </div>
         </form>
       </section>
     </main>
