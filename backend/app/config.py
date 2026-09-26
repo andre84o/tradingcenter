@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
+
+    supabase_url: str = ""
+    supabase_secret_key: str = ""
+
     execution_mode: ExecutionMode = ExecutionMode.PAPER
     day_max_hold_minutes: int = 1080
     swing_max_hold_minutes: int = 4320

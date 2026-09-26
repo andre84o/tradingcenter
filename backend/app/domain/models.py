@@ -117,3 +117,15 @@ class RuntimeStatus(BaseModel):
     live_execution_implemented: bool
     day_max_hold_minutes: int
     swing_max_hold_minutes: int
+
+
+class UsernameLoginRequest(BaseModel):
+    identifier: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class AuthSession(BaseModel):
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    token_type: str = "bearer"

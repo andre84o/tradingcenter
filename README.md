@@ -9,6 +9,13 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 The public home page is the sign-in screen. The dashboard and all non-public application routes are protected with Supabase Auth and cookie-based SSR sessions.
 
+Users can sign in with either:
+
+- their Supabase Auth email address; or
+- a username.
+
+Username resolution runs only on the trusted VPS backend. A user's custom username is read from Supabase Auth `user_metadata.username`. If no custom username exists, the part of the email address before `@` is accepted as a fallback username.
+
 The application intentionally does not expose a sign-up form. Authorized users should be created in Supabase Auth.
 
 Required Vercel variables:
@@ -16,8 +23,10 @@ Required Vercel variables:
 ```env
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
-TRADING_API_URL=
+TRADING_API_URL=https://api.tradingcenter.intenzze.com
 ```
+
+The Supabase secret key remains on the VPS only.
 
 ## Execution modes
 

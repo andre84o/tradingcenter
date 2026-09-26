@@ -40,16 +40,16 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         >
           <div>
             <label
-              htmlFor="email"
+              htmlFor="identifier"
               className="mb-2 block text-sm font-medium text-zinc-300"
             >
-              Email
+              Email or username
             </label>
             <input
-              id="email"
-              name="email"
-              type="email"
-              autoComplete="email"
+              id="identifier"
+              name="identifier"
+              type="text"
+              autoComplete="username"
               required
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm outline-none transition focus:border-zinc-600"
             />
