@@ -379,8 +379,9 @@ Current work.
 2. Inspect score ranges, threshold gaps, trade frequency, drawdown, fees and AI-cost assumptions.
 3. Backtest performance optimization is implemented: Quant is precomputed only at Intelligence evaluation points, repeated higher-timeframe snapshots are cached, prepared Quant data can be reused across modes, and long runs expose progress events.
 4. Exact historical evaluation windows and per-trade audit output are implemented. Warm-up data is excluded from scored results, and every closed trade records its exit reason, holding time, fees, slippage and PnL.
-5. Re-run the 30-day momentum-day BTC/USD audit with simulated AI cost set to zero and inspect why losing trades occur before changing thresholds.
-6. Only after the engine is trusted, run the full matrix:
+5. The zero-AI-cost June audit showed that execution costs and weak trade timing both matter. Deterministic research tooling now compares frictionless/configured/stress execution costs, delayed signal exits and 15/30/60/120-minute post-entry returns without calling AI providers.
+6. Use those diagnostics to identify whether entry timing, signal exits or execution assumptions should change before modifying genome thresholds.
+7. Only after the engine is trusted, run the full matrix:
 
 ~~~text
 5 lineages
@@ -389,7 +390,7 @@ x 2 modes
 = 20 comparable runs
 ~~~
 
-7. Compare results across multiple market windows rather than tuning to one month.
+8. Compare results across multiple market windows rather than tuning to one month.
 
 No genome thresholds should be changed solely because one short backtest looks bad.
 
@@ -399,7 +400,7 @@ No genome thresholds should be changed solely because one short backtest looks b
 - expand historical periods beyond Q2 2026;
 - add regime segmentation such as trend / range / high-volatility periods;
 - add benchmark comparisons;
-- add richer aggregate trade-audit analytics and comparison views;
+- add richer aggregate trade-audit comparison views and experiment persistence;
 - add strategy-parameter experiment support;
 - add walk-forward validation instead of optimizing and testing on the same window;
 - keep PAPER and RESEARCH metrics clearly separated.

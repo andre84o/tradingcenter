@@ -303,6 +303,18 @@ Progress is reported separately for `quant_precompute` and `strategy_replay`. Th
 
 Every closed trade now includes an audit record with entry/exit timestamps and prices, strategy and Quant scores, timeframe scores, exit reason, holding time, fees, slippage, gross PnL and net PnL. Results also summarize exit reasons and average holding time.
 
+A deterministic analysis runner reuses the same prepared Quant data to compare execution-cost assumptions without making new AI calls. It also measures whether delaying `signal_exit` by 15/30/60/120 minutes would have improved the gross exit price, and measures post-entry returns over the same horizons to expose weak entry timing.
+
+~~~bash
+python scripts/analyze_historical_backtest.py \
+  --symbol BTC/USD \
+  --lineage momentum-day \
+  --days 30 \
+  --mode faithful
+~~~
+
+The default cost scenarios are frictionless execution, the configured PAPER fee/slippage values, and an 80 bps fee stress case. These are research scenarios, not claims about a future live venue fee schedule.
+
 Backtest results are persisted in:
 
 ```text
@@ -398,7 +410,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after exact-window and trade-audit validation: **56 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after deterministic trade-quality analysis: **59 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety
 
