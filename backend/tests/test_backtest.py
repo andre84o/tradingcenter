@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from app.services.backtest import (
     run_backtest,
+    quant_only_strategy_score,
     run_multitimeframe_backtest,
     weighted_timeframe_score,
 )
@@ -174,3 +175,62 @@ def test_multitimeframe_backtest_aligns_closed_candles() -> None:
         "15",
         "60",
     }
+
+
+def test_quant_only_score_preserves_live_component_weighting() -> None:
+    score = quant_only_strategy_score(
+        quant_score=Decimal("0.6"),
+        genome={
+            "weights": {
+                "quant": 1.5,
+                "news": 0.5,
+                "macro": 0.3,
+                "chief": 0.9,
+            }
+        },
+    )
+
+    assert score == Decimal("0.28125")
+
+
+def test_multitimeframe_backtest_uses_intelligence_cadence() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(180, interval_minutes=1, end=end),
+        5: _candles(180, interval_minutes=5, end=end),
+        15: _candles(180, interval_minutes=15, end=end),
+        60: _candles(180, interval_minutes=60, end=end),
+    }
+    genome = {
+        **_genome(),
+        "weights": {
+            "quant": 1.0,
+            "news": 1.0,
+            "macro": 1.0,
+            "chief": 1.0,
+        },
+        "timeframe_weights": {
+            "1": 0.4,
+            "5": 0.3,
+            "15": 0.2,
+            "60": 0.1,
+        },
+    }
+
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        assumed_ai_cost_per_15m_usd=Decimal("0.01"),
+        evaluation_interval_minutes=15,
+    )
+
+    assert result["evaluation_interval_minutes"] == 15
+    assert result["evaluated_steps"] < 20
+    assert Decimal(result["ai_cost_usd"]) == (
+        Decimal(result["evaluated_steps"]) * Decimal("0.01")
+    )

@@ -277,6 +277,10 @@ async def backtest_run(payload: BacktestRequest):
             assumed_ai_cost_per_15m_usd=(
                 payload.assumed_ai_cost_per_15m_usd
             ),
+            evaluation_interval_minutes=max(
+                1,
+                settings.intelligence_poll_seconds // 60,
+            ),
             history_candles=settings.quant_history_candles,
             min_candles=settings.quant_min_candles,
         )

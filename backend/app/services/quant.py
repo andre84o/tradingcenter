@@ -87,6 +87,7 @@ def compute_quant_snapshot(
         frame["open_time"],
         utc=True,
         errors="coerce",
+        format="mixed",
     )
 
     for column in ("open", "high", "low", "close", "vwap", "volume_base"):

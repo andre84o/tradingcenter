@@ -87,6 +87,27 @@ def weighted_timeframe_score(
     return max(-ONE, min(ONE, numerator / denominator))
 
 
+def quant_only_strategy_score(
+    *,
+    quant_score: Decimal,
+    genome: dict[str, Any],
+) -> Decimal:
+    weights = genome.get("weights") or {}
+    quant_weight = _d(weights.get("quant"), "1")
+    denominator = sum(
+        (
+            abs(_d(weights.get(role), "1"))
+            for role in ("quant", "news", "macro", "chief")
+        ),
+        ZERO,
+    )
+    if denominator <= ZERO:
+        denominator = ONE
+
+    score = quant_score * quant_weight / denominator
+    return max(-ONE, min(ONE, score))
+
+
 def _closed_window(
     *,
     candles: list[dict[str, Any]],
@@ -116,11 +137,14 @@ def run_multitimeframe_backtest(
     fee_bps: Decimal,
     slippage_bps: Decimal,
     assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
+    evaluation_interval_minutes: int = 15,
     history_candles: int = 120,
     min_candles: int = 40,
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
+    if evaluation_interval_minutes <= 0:
+        raise ValueError("evaluation_interval_minutes must be positive")
 
     if base_interval_minutes not in candle_sets:
         raise ValueError(
@@ -188,7 +212,7 @@ def run_multitimeframe_backtest(
     wins = 0
     losses = 0
     evaluated_steps = 0
-    last_ai_bucket: int | None = None
+    last_evaluation_at: datetime | None = None
     first_evaluated_at: datetime | None = None
     last_evaluated_at: datetime | None = None
     latest_timeframe_scores: dict[str, float] = {}
@@ -235,8 +259,20 @@ def run_multitimeframe_backtest(
         if not ready:
             continue
 
-        score = weighted_timeframe_score(
+        if (
+            last_evaluation_at is not None
+            and now
+            < last_evaluation_at
+            + timedelta(minutes=evaluation_interval_minutes)
+        ):
+            continue
+
+        quant_score = weighted_timeframe_score(
             snapshots=snapshots,
+            genome=genome,
+        )
+        score = quant_only_strategy_score(
+            quant_score=quant_score,
             genome=genome,
         )
         latest_timeframe_scores = {
@@ -246,11 +282,8 @@ def run_multitimeframe_backtest(
         evaluated_steps += 1
         first_evaluated_at = first_evaluated_at or now
         last_evaluated_at = now
-
-        ai_bucket = int(now.timestamp() // (15 * 60))
-        if ai_bucket != last_ai_bucket:
-            total_ai_cost += assumed_ai_cost_per_15m_usd
-            last_ai_bucket = ai_bucket
+        last_evaluation_at = now
+        total_ai_cost += assumed_ai_cost_per_15m_usd
 
         price = _d(current["close"])
         gross_equity = cash + quantity * price
@@ -397,6 +430,8 @@ def run_multitimeframe_backtest(
     return {
         "signal_source": "historical_multitimeframe_quant_only",
         "symbol": symbol,
+        "evaluation_interval_minutes": evaluation_interval_minutes,
+        "quant_only_component_scaling": True,
         "interval_minutes": base_interval_minutes,
         "timeframes": weighted_timeframes,
         "timeframe_weights": {
@@ -474,6 +509,7 @@ def run_backtest(
         fee_bps=fee_bps,
         slippage_bps=slippage_bps,
         assumed_ai_cost_per_15m_usd=assumed_ai_cost_per_15m_usd,
+        evaluation_interval_minutes=interval_minutes,
         history_candles=history_candles,
         min_candles=min_candles,
     )
