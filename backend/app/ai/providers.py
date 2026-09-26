@@ -1,0 +1,374 @@
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+import httpx
+
+from app.ai.catalog import ModelSpec, estimate_cost_usd, get_model_spec
+from app.config import Settings
+
+
+class ProviderCallError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    role: str
+    provider: str
+    model: str
+    text: str
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    search_queries: int
+    source_urls: list[str]
+    estimated_cost_usd: Decimal
+
+
+def _require_key(value: str, provider: str) -> str:
+    if not value:
+        raise ProviderCallError(f"{provider} API key is missing")
+    return value
+
+
+def _extract_openai_text(payload: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for item in payload.get("output") or []:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for content in item.get("content") or []:
+            if isinstance(content, dict) and content.get("type") == "output_text":
+                if content.get("text"):
+                    parts.append(str(content["text"]))
+    return "\n".join(parts).strip()
+
+
+def _extract_gemini_text_and_urls(
+    payload: dict[str, Any],
+) -> tuple[str, list[str]]:
+    parts: list[str] = []
+    urls: list[str] = []
+
+    for step in payload.get("steps") or []:
+        if not isinstance(step, dict) or step.get("type") != "model_output":
+            continue
+        for block in step.get("content") or []:
+            if not isinstance(block, dict) or block.get("type") != "text":
+                continue
+            if block.get("text"):
+                parts.append(str(block["text"]))
+            for annotation in block.get("annotations") or []:
+                if (
+                    isinstance(annotation, dict)
+                    and annotation.get("type") == "url_citation"
+                    and annotation.get("url")
+                ):
+                    urls.append(str(annotation["url"]))
+
+    return "\n".join(parts).strip(), list(dict.fromkeys(urls))
+
+
+async def _post_json(
+    *,
+    url: str,
+    headers: dict[str, str],
+    json_body: dict[str, Any],
+    timeout_seconds: float = 90.0,
+) -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            response = await client.post(url, headers=headers, json=json_body)
+    except httpx.HTTPError as exc:
+        raise ProviderCallError(f"Provider request failed: {url}") from exc
+
+    if response.status_code >= 400:
+        raise ProviderCallError(
+            f"Provider returned HTTP {response.status_code}: "
+            f"{response.text[:500]}"
+        )
+
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ProviderCallError("Provider returned invalid JSON")
+
+    return payload
+
+
+class AIProviderClient:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    async def call(
+        self,
+        *,
+        role: str,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        spec = get_model_spec(role)
+
+        if spec.provider == "gemini":
+            return await self._call_gemini(spec, system, prompt)
+        if spec.provider == "deepseek":
+            return await self._call_deepseek(spec, system, prompt)
+        if spec.provider == "kimi":
+            return await self._call_kimi(spec, system, prompt)
+        if spec.provider == "anthropic":
+            return await self._call_anthropic(spec, system, prompt)
+        if spec.provider == "openai":
+            return await self._call_openai(spec, system, prompt)
+
+        raise ProviderCallError(f"Unsupported AI provider: {spec.provider}")
+
+    async def _call_gemini(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        key = _require_key(self.settings.gemini_api_key, "Gemini")
+        payload = await _post_json(
+            url="https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={
+                "x-goog-api-key": key,
+                "Content-Type": "application/json",
+            },
+            json_body={
+                "model": spec.model,
+                "system_instruction": system,
+                "input": prompt,
+                "tools": [{"type": "google_search"}],
+                "generation_config": {
+                    "thinking_level": spec.reasoning_effort or "low",
+                    "max_output_tokens": spec.max_output_tokens,
+                },
+            },
+        )
+
+        text, source_urls = _extract_gemini_text_and_urls(payload)
+        usage = payload.get("usage") or {}
+        input_tokens = int(usage.get("total_input_tokens") or 0)
+        output_tokens = int(usage.get("total_output_tokens") or 0)
+        cached_tokens = int(usage.get("total_cached_tokens") or 0)
+        search_queries = sum(
+            int(item.get("count") or 0)
+            for item in usage.get("grounding_tool_count") or []
+            if isinstance(item, dict) and item.get("type") == "google_search"
+        )
+
+        if not text:
+            raise ProviderCallError("Gemini returned no model text")
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            search_queries=search_queries,
+            source_urls=source_urls,
+        )
+
+    async def _call_deepseek(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        key = _require_key(self.settings.deepseek_api_key, "DeepSeek")
+        payload = await _post_json(
+            url="https://api.deepseek.com/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json_body={
+                "model": spec.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "response_format": {"type": "json_object"},
+                "reasoning_effort": spec.reasoning_effort or "low",
+                "max_tokens": spec.max_output_tokens,
+                "stream": False,
+            },
+        )
+
+        choices = payload.get("choices") or []
+        text = (
+            str(choices[0].get("message", {}).get("content") or "").strip()
+            if choices
+            else ""
+        )
+        if not text:
+            raise ProviderCallError("DeepSeek returned no model text")
+
+        usage = payload.get("usage") or {}
+        details = usage.get("prompt_tokens_details") or {}
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=int(usage.get("prompt_tokens") or 0),
+            output_tokens=int(usage.get("completion_tokens") or 0),
+            cached_tokens=int(details.get("cached_tokens") or 0),
+        )
+
+    async def _call_kimi(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        key = _require_key(self.settings.kimi_api_key, "Kimi")
+        payload = await _post_json(
+            url="https://api.moonshot.ai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json_body={
+                "model": spec.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "reasoning_effort": spec.reasoning_effort or "low",
+                "max_completion_tokens": spec.max_output_tokens,
+                "stream": False,
+            },
+            timeout_seconds=120.0,
+        )
+
+        choices = payload.get("choices") or []
+        text = (
+            str(choices[0].get("message", {}).get("content") or "").strip()
+            if choices
+            else ""
+        )
+        if not text:
+            raise ProviderCallError("Kimi returned no model text")
+
+        usage = payload.get("usage") or {}
+        details = usage.get("prompt_tokens_details") or {}
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=int(usage.get("prompt_tokens") or 0),
+            output_tokens=int(usage.get("completion_tokens") or 0),
+            cached_tokens=int(details.get("cached_tokens") or 0),
+        )
+
+    async def _call_anthropic(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        key = _require_key(self.settings.anthropic_api_key, "Anthropic")
+        payload = await _post_json(
+            url="https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+            },
+            json_body={
+                "model": spec.model,
+                "system": system,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": spec.max_output_tokens,
+            },
+            timeout_seconds=120.0,
+        )
+
+        text = "\n".join(
+            str(block.get("text"))
+            for block in payload.get("content") or []
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and block.get("text")
+        ).strip()
+        if not text:
+            raise ProviderCallError("Anthropic returned no model text")
+
+        usage = payload.get("usage") or {}
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+            cached_tokens=int(usage.get("cache_read_input_tokens") or 0),
+        )
+
+    async def _call_openai(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        key = _require_key(self.settings.openai_api_key, "OpenAI")
+        payload = await _post_json(
+            url="https://api.openai.com/v1/responses",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json_body={
+                "model": spec.model,
+                "instructions": system,
+                "input": prompt,
+                "max_output_tokens": spec.max_output_tokens,
+                "reasoning": {"effort": spec.reasoning_effort or "medium"},
+            },
+            timeout_seconds=120.0,
+        )
+
+        text = _extract_openai_text(payload)
+        if not text:
+            raise ProviderCallError("OpenAI returned no model text")
+
+        usage = payload.get("usage") or {}
+        details = usage.get("input_tokens_details") or {}
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+            cached_tokens=int(details.get("cached_tokens") or 0),
+        )
+
+    @staticmethod
+    def _result(
+        *,
+        spec: ModelSpec,
+        text: str,
+        input_tokens: int,
+        output_tokens: int,
+        cached_tokens: int = 0,
+        search_queries: int = 0,
+        source_urls: list[str] | None = None,
+    ) -> ProviderResult:
+        return ProviderResult(
+            role=spec.role,
+            provider=spec.provider,
+            model=spec.model,
+            text=text,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            search_queries=search_queries,
+            source_urls=source_urls or [],
+            estimated_cost_usd=estimate_cost_usd(
+                spec=spec,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                search_queries=search_queries,
+            ),
+        )

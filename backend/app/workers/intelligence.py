@@ -1,0 +1,55 @@
+import asyncio
+import time
+
+from app.config import get_settings
+from app.services.intelligence import run_intelligence_cycle
+
+
+async def run_once() -> None:
+    settings = get_settings()
+    result = await run_intelligence_cycle(settings=settings)
+
+    decisions = result["final_decisions"]["decisions"]
+    summary = ",".join(
+        f"{item['symbol']}={item['action']}:{item['confidence']:.2f}"
+        for item in decisions
+    )
+
+    print(
+        "[intelligence] completed "
+        f"run_id={result['run_id']} "
+        f"decisions={summary} "
+        f"estimated_ai_cost_usd={result['estimated_ai_cost_usd']}",
+        flush=True,
+    )
+
+
+async def run_forever() -> None:
+    settings = get_settings()
+
+    print(
+        "[intelligence] started "
+        f"symbols={','.join(settings.market_data_symbol_list)} "
+        f"poll_seconds={settings.intelligence_poll_seconds}",
+        flush=True,
+    )
+
+    while True:
+        started = time.monotonic()
+
+        try:
+            await run_once()
+        except Exception as exc:
+            print(
+                "[intelligence] cycle failed "
+                f"error={type(exc).__name__}: {exc}",
+                flush=True,
+            )
+
+        elapsed = time.monotonic() - started
+        delay = max(1.0, settings.intelligence_poll_seconds - elapsed)
+        await asyncio.sleep(delay)
+
+
+if __name__ == "__main__":
+    asyncio.run(run_forever())

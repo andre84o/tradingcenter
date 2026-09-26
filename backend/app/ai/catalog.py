@@ -1,0 +1,93 @@
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    role: str
+    provider: str
+    model: str
+    max_output_tokens: int
+    reasoning_effort: str | None = None
+
+
+MODEL_SPECS: dict[str, ModelSpec] = {
+    "news": ModelSpec("news", "gemini", "gemini-3.8-flash", 1400, "low"),
+    "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 1200, "low"),
+    "macro": ModelSpec("macro", "kimi", "kimi-k3", 1200, "low"),
+    "critic": ModelSpec("critic", "anthropic", "claude-sonnet-5", 1400),
+    "chief_trader": ModelSpec(
+        "chief_trader", "openai", "gpt-5.6-terra", 1400, "medium"
+    ),
+}
+
+
+def get_model_spec(role: str) -> ModelSpec:
+    try:
+        return MODEL_SPECS[role]
+    except KeyError as exc:
+        raise ValueError(f"Unknown AI role: {role}") from exc
+
+
+def _deepseek_rates(at: datetime) -> tuple[Decimal, Decimal, Decimal]:
+    utc = at.astimezone(timezone.utc)
+    weekday_peak = utc.weekday() < 5 and (
+        1 <= utc.hour < 4 or 6 <= utc.hour < 10
+    )
+    if weekday_peak:
+        return Decimal("0.30"), Decimal("1.20"), Decimal("0.006")
+    return Decimal("0.15"), Decimal("0.60"), Decimal("0.003")
+
+
+def estimate_cost_usd(
+    *,
+    spec: ModelSpec,
+    input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int = 0,
+    search_queries: int = 0,
+    at: datetime | None = None,
+) -> Decimal:
+    when = at or datetime.now(timezone.utc)
+    cached = max(0, min(cached_tokens, input_tokens))
+    uncached = max(0, input_tokens - cached)
+
+    if spec.provider == "gemini":
+        if when.date() < datetime(2027, 1, 1, tzinfo=timezone.utc).date():
+            input_rate = Decimal("0.75")
+            output_rate = Decimal("3.75")
+            cached_rate = Decimal("0.075")
+        else:
+            input_rate = Decimal("1.50")
+            output_rate = Decimal("7.50")
+            cached_rate = Decimal("0.15")
+        search_cost = Decimal(search_queries) * Decimal("0.014")
+    elif spec.provider == "deepseek":
+        input_rate, output_rate, cached_rate = _deepseek_rates(when)
+        search_cost = Decimal("0")
+    elif spec.provider == "kimi":
+        input_rate = Decimal("3.00")
+        output_rate = Decimal("15.00")
+        cached_rate = Decimal("0.30")
+        search_cost = Decimal("0")
+    elif spec.provider == "anthropic":
+        input_rate = Decimal("2.00")
+        output_rate = Decimal("10.00")
+        cached_rate = input_rate
+        search_cost = Decimal("0")
+    elif spec.provider == "openai":
+        input_rate = Decimal("2.00")
+        output_rate = Decimal("12.00")
+        cached_rate = input_rate
+        search_cost = Decimal("0")
+    else:
+        raise ValueError(f"Unsupported provider pricing: {spec.provider}")
+
+    token_cost = (
+        (Decimal(uncached) * input_rate)
+        + (Decimal(cached) * cached_rate)
+        + (Decimal(output_tokens) * output_rate)
+    ) / Decimal("1000000")
+
+    return (token_cost + search_cost).quantize(Decimal("0.00000001"))

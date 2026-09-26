@@ -123,6 +123,40 @@ Latest quant state is exposed through the protected endpoint:
 GET /v1/quant/latest?symbol=BTC/USD
 ```
 
+## Shared AI intelligence
+
+The shared intelligence worker runs once for the entire BTC/ETH market context instead of making every future colony agent pay to rediscover the same information.
+
+Central model configuration lives in `backend/app/ai/catalog.py`:
+
+- **Gemini 3.8 Flash**: fresh news discovery and source grounding with Google Search.
+- **DeepSeek V4.1 Flash**: interpretation of deterministic quant measurements.
+- **Kimi K3**: macro and cross-asset synthesis over the shared research.
+- **Claude Sonnet 5**: independent critic and risk review.
+- **GPT-5.6 Terra**: chief-trader synthesis into advisory BUY / SELL / HOLD intents.
+
+The chain is sequential where context depends on earlier work. Gemini research and deterministic quant interpretation feed macro analysis, Claude reviews the combined evidence, and the chief trader sees all prior outputs.
+
+The worker defaults to one shared run every 15 minutes:
+
+```env
+INTELLIGENCE_POLL_SECONDS=900
+```
+
+It stores:
+
+- `public.intelligence_runs`
+- `public.intelligence_outputs`
+- token and estimated cost entries in `public.ai_usage`
+
+AI output is advisory only. The intelligence worker cannot execute an order. A later deterministic Risk Guard must approve any trading intent before the execution layer can act.
+
+Latest completed shared intelligence is available through the protected endpoint:
+
+```text
+GET /v1/intelligence/latest
+```
+
 ## Execution modes
 
 TradingCenter has three explicit modes:

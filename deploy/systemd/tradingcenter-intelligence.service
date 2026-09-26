@@ -1,0 +1,17 @@
+[Unit]
+Description=TradingCenter Shared AI Intelligence
+After=network-online.target tradingcenter-quant.service
+Wants=network-online.target tradingcenter-quant.service
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.intelligence
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -18,6 +18,10 @@ from app.services.auth import (
 from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
+from app.services.intelligence_repository import (
+    IntelligenceRepositoryError,
+    SupabaseIntelligenceRepository,
+)
 from app.services.paper import PaperTradeError, execute_paper_order
 from app.services.quant_repository import (
     QuantRepositoryError,
@@ -26,7 +30,7 @@ from app.services.quant_repository import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.5.0",
+    version="0.6.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -100,6 +104,31 @@ async def quant_latest(symbol: str = "BTC/USD"):
         raise HTTPException(status_code=404, detail="No quant snapshot available")
 
     return snapshot
+
+
+@protected_api.get("/intelligence/latest")
+async def intelligence_latest():
+    settings = get_settings()
+    repository = SupabaseIntelligenceRepository(
+        supabase_url=settings.supabase_url,
+        secret_key=settings.supabase_secret_key,
+    )
+
+    try:
+        result = await repository.get_latest_completed_run()
+    except IntelligenceRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Intelligence data unavailable",
+        ) from exc
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No completed intelligence run available",
+        )
+
+    return result
 
 
 @protected_api.post("/lifecycle/evaluate")

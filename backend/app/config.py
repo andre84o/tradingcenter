@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_secret_key: str = ""
 
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    deepseek_api_key: str = ""
+    kimi_api_key: str = ""
+
     execution_mode: ExecutionMode = ExecutionMode.PAPER
     day_max_hold_minutes: int = 1080
     swing_max_hold_minutes: int = 4320
@@ -37,6 +43,8 @@ class Settings(BaseSettings):
     quant_poll_seconds: int = 60
     quant_history_candles: int = 120
     quant_min_candles: int = 40
+
+    intelligence_poll_seconds: int = 900
 
     @property
     def market_data_symbol_list(self) -> list[str]:
@@ -88,6 +96,9 @@ class Settings(BaseSettings):
             raise ValueError(
                 "QUANT_HISTORY_CANDLES must be >= QUANT_MIN_CANDLES"
             )
+
+        if self.intelligence_poll_seconds < 60:
+            raise ValueError("INTELLIGENCE_POLL_SECONDS must be at least 60")
 
         if self.execution_mode == ExecutionMode.LIVE:
             if not self.live_trading_enabled:
