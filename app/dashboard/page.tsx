@@ -61,6 +61,7 @@ export default async function DashboardPage() {
 
   return (
     <main className="relative min-h-screen overflow-hidden">
+      <div className="market-backdrop" aria-hidden="true" />
       <div className="ambient-orb ambient-orb-cyan ambient-orb-dashboard-cyan" />
       <div className="ambient-orb ambient-orb-violet ambient-orb-dashboard-violet" />
 
@@ -110,8 +111,10 @@ export default async function DashboardPage() {
           </div>
         </header>
 
-        <section className="glass-panel glass-panel-strong relative overflow-hidden p-6 sm:p-8 lg:p-10">
+        <section className="glass-panel glass-panel-strong hero-glass relative overflow-hidden p-6 sm:p-8 lg:p-10">
           <div className="glass-highlight" />
+          <div className="hero-market-glow" aria-hidden="true" />
+          <div className="hero-light-streak" aria-hidden="true" />
           <div className="grid items-end gap-8 lg:grid-cols-[1fr_340px]">
             <div>
               <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -136,7 +139,8 @@ export default async function DashboardPage() {
               </p>
             </div>
 
-            <div className="glass-card p-5">
+            <div className="glass-card safety-glass p-5">
+              <div className="mini-glass-glow" aria-hidden="true" />
               <div className="mb-5 flex items-center justify-between">
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
                   Safety layer
