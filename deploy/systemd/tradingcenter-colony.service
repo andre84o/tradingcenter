@@ -1,0 +1,17 @@
+[Unit]
+Description=TradingCenter Autonomous Paper Colony
+After=network-online.target tradingcenter-intelligence.service
+Wants=network-online.target tradingcenter-intelligence.service
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.colony
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

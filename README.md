@@ -137,10 +137,11 @@ Central model configuration lives in `backend/app/ai/catalog.py`:
 
 The chain is sequential where context depends on earlier work. Gemini research and deterministic quant interpretation feed macro analysis, Claude reviews the combined evidence, and the chief trader sees all prior outputs.
 
-The worker defaults to one shared run every 15 minutes:
+The worker defaults to one shared run every 15 minutes. Gemini news research is cached for one hour, so the expensive Google Search step is normally refreshed only once per hour while DeepSeek, Kimi, Claude and OpenAI continue to evaluate fresh quant state every 15 minutes.
 
 ```env
 INTELLIGENCE_POLL_SECONDS=900
+NEWS_CACHE_TTL_SECONDS=3600
 ```
 
 It stores:
@@ -155,6 +156,48 @@ Latest completed shared intelligence is available through the protected endpoint
 
 ```text
 GET /v1/intelligence/latest
+```
+
+## Autonomous paper colony
+
+The first autonomous colony loop runs only in PAPER mode. On startup it ensures five generation-0 seed agents exist, each with a different genome:
+
+- momentum day trader;
+- balanced day trader;
+- news-reactive day trader;
+- conservative day trader;
+- macro swing trader.
+
+Every agent consumes the same shared intelligence run, but deterministic genome weights convert quant, news, macro and chief-trader inputs into an agent-specific strategy score. The agents can therefore reach different BUY / SELL / HOLD conclusions without paying for duplicate AI research.
+
+Before a paper order is allowed, the deterministic Risk Guard checks:
+
+- agent status and net equity;
+- confidence threshold;
+- peak-to-current drawdown;
+- trade cooldown;
+- risk budget per trade;
+- maximum position size;
+- available paper cash;
+- stop-loss and take-profit levels.
+
+Risk-reducing exits are never blocked by entry cooldown or drawdown rules. Open paper positions are also monitored every colony poll for stop-loss, take-profit and maximum-holding-time exits.
+
+Shared AI cost is allocated equally across active agents once per intelligence run. Exchange fees and simulated slippage are tracked separately. Agent net equity subtracts external AI/data/funding costs while avoiding a second subtraction of exchange fees and slippage already reflected in paper cash and mark-to-market equity.
+
+Defaults:
+
+```env
+COLONY_POLL_SECONDS=60
+AGENT_BIRTH_CAPITAL_USD=100
+PAPER_FEE_BPS=40
+PAPER_SLIPPAGE_BPS=5
+```
+
+Systemd service:
+
+```text
+deploy/systemd/tradingcenter-colony.service
 ```
 
 ## Execution modes

@@ -252,23 +252,41 @@ async def run_intelligence_cycle(
     now = datetime.now(timezone.utc).isoformat()
 
     try:
-        _, news = await _call_and_store(
-            role="news",
-            run_id=run_id,
-            providers=ai,
-            repository=repo,
-            prompt=(
-                f"Current UTC time: {now}\n"
-                f"Symbols: {json.dumps(symbols)}\n\n"
-                "Use Google Search to find only fresh, market-moving information "
-                "relevant to BTC and ETH. Prefer primary or high-quality financial "
-                "sources. Ignore generic price commentary and low-signal social "
-                "chatter. Return JSON with market_regime "
-                "(risk_on|neutral|risk_off), event_risk from 0 to 1, summary, and "
-                "events. Each event requires headline, impact "
-                "(bullish|bearish|neutral), symbols array, and confidence 0 to 1."
-            ),
-        )
+        cached_news = await repo.get_fresh_news_cache()
+        if cached_news is not None:
+            news = cached_news["output"]
+            await repo.save_cached_news_output(
+                run_id=run_id,
+                cache=cached_news,
+            )
+            print(
+                "[intelligence] reused news cache "
+                f"cache_id={cached_news['id']}",
+                flush=True,
+            )
+        else:
+            news_result, news = await _call_and_store(
+                role="news",
+                run_id=run_id,
+                providers=ai,
+                repository=repo,
+                prompt=(
+                    f"Current UTC time: {now}\n"
+                    f"Symbols: {json.dumps(symbols)}\n\n"
+                    "Use Google Search to find only fresh, market-moving information "
+                    "relevant to BTC and ETH. Prefer primary or high-quality financial "
+                    "sources. Ignore generic price commentary and low-signal social "
+                    "chatter. Return JSON with market_regime "
+                    "(risk_on|neutral|risk_off), event_risk from 0 to 1, summary, and "
+                    "events. Each event requires headline, impact "
+                    "(bullish|bearish|neutral), symbols array, and confidence 0 to 1."
+                ),
+            )
+            await repo.save_news_cache(
+                result=news_result,
+                parsed_output=news,
+                ttl_seconds=settings.news_cache_ttl_seconds,
+            )
 
         _, quant_analysis = await _call_and_store(
             role="quant",

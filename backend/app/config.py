@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 
 from pydantic import model_validator
@@ -45,6 +46,12 @@ class Settings(BaseSettings):
     quant_min_candles: int = 40
 
     intelligence_poll_seconds: int = 900
+    news_cache_ttl_seconds: int = 3600
+
+    colony_poll_seconds: int = 60
+    agent_birth_capital_usd: Decimal = Decimal("100")
+    paper_fee_bps: Decimal = Decimal("40")
+    paper_slippage_bps: Decimal = Decimal("5")
 
     @property
     def market_data_symbol_list(self) -> list[str]:
@@ -99,6 +106,23 @@ class Settings(BaseSettings):
 
         if self.intelligence_poll_seconds < 60:
             raise ValueError("INTELLIGENCE_POLL_SECONDS must be at least 60")
+
+        if self.news_cache_ttl_seconds < self.intelligence_poll_seconds:
+            raise ValueError(
+                "NEWS_CACHE_TTL_SECONDS must be >= INTELLIGENCE_POLL_SECONDS"
+            )
+
+        if self.colony_poll_seconds < 10:
+            raise ValueError("COLONY_POLL_SECONDS must be at least 10")
+
+        if self.agent_birth_capital_usd <= 0:
+            raise ValueError("AGENT_BIRTH_CAPITAL_USD must be positive")
+
+        if not Decimal("0") <= self.paper_fee_bps <= Decimal("1000"):
+            raise ValueError("PAPER_FEE_BPS must be between 0 and 1000")
+
+        if not Decimal("0") <= self.paper_slippage_bps <= Decimal("1000"):
+            raise ValueError("PAPER_SLIPPAGE_BPS must be between 0 and 1000")
 
         if self.execution_mode == ExecutionMode.LIVE:
             if not self.live_trading_enabled:

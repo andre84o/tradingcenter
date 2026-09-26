@@ -1,0 +1,90 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from app.domain.models import TradeAction
+from app.services.risk import RiskContext, evaluate_risk
+
+
+def _context(**overrides):
+    values = {
+        "agent_status": "active",
+        "net_equity_usd": Decimal("100"),
+        "peak_net_equity_usd": Decimal("100"),
+        "cash_balance_usd": Decimal("100"),
+        "position_quantity": Decimal("0"),
+        "market_price_usd": Decimal("100"),
+        "last_trade_at": None,
+        "genome": {
+            "min_confidence": 0.30,
+            "risk_per_trade_pct": 0.01,
+            "max_position_pct": 0.20,
+            "stop_loss_pct": 0.02,
+            "take_profit_rr": 2.0,
+            "max_drawdown_pct": 0.20,
+            "cooldown_minutes": 30,
+        },
+    }
+    values.update(overrides)
+    return RiskContext(**values)
+
+
+def test_buy_is_sized_by_position_cap() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(),
+    )
+
+    assert result.approved is True
+    assert result.approved_action == TradeAction.BUY
+    assert result.approved_notional_usd == Decimal("20.00")
+    assert result.stop_loss_price_usd == Decimal("98.00")
+    assert result.take_profit_price_usd == Decimal("104.000")
+
+
+def test_drawdown_guard_blocks_new_entry() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.80"),
+        context=_context(
+            net_equity_usd=Decimal("75"),
+            peak_net_equity_usd=Decimal("100"),
+        ),
+    )
+
+    assert result.approved is False
+    assert result.reason == "max_drawdown_guard"
+
+
+def test_cooldown_blocks_new_entry() -> None:
+    now = datetime(2026, 9, 26, 1, 0, tzinfo=timezone.utc)
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.80"),
+        context=_context(
+            last_trade_at=now - timedelta(minutes=5),
+        ),
+        now=now,
+    )
+
+    assert result.approved is False
+    assert result.reason == "trade_cooldown"
+
+
+def test_exit_is_not_blocked_by_drawdown_or_cooldown() -> None:
+    now = datetime(2026, 9, 26, 1, 0, tzinfo=timezone.utc)
+    result = evaluate_risk(
+        action=TradeAction.SELL,
+        confidence=Decimal("0.10"),
+        context=_context(
+            net_equity_usd=Decimal("70"),
+            peak_net_equity_usd=Decimal("100"),
+            position_quantity=Decimal("0.25"),
+            last_trade_at=now - timedelta(minutes=1),
+        ),
+        now=now,
+    )
+
+    assert result.approved is True
+    assert result.approved_action == TradeAction.CLOSE
+    assert result.approved_notional_usd == Decimal("25.00")

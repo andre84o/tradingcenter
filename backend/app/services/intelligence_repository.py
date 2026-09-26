@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -57,6 +57,81 @@ class SupabaseIntelligenceRepository:
             return None
 
         return response.json()
+
+    async def get_fresh_news_cache(self) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat()
+        rows = await self._request(
+            "GET",
+            "news_intelligence_cache",
+            params={
+                "select": "*",
+                "expires_at": f"gt.{now}",
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+        )
+        return rows[0] if rows else None
+
+    async def save_news_cache(
+        self,
+        *,
+        result: ProviderResult,
+        parsed_output: dict[str, Any],
+        ttl_seconds: int,
+    ) -> UUID:
+        expires_at = (
+            datetime.now(timezone.utc)
+            + timedelta(seconds=ttl_seconds)
+        ).isoformat()
+        rows = await self._request(
+            "POST",
+            "news_intelligence_cache",
+            json_body={
+                "provider": result.provider,
+                "model": result.model,
+                "output": parsed_output,
+                "raw_text": result.text,
+                "source_urls": result.source_urls,
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "cached_tokens": result.cached_tokens,
+                "search_queries": result.search_queries,
+                "estimated_cost_usd": str(
+                    result.estimated_cost_usd
+                ),
+                "expires_at": expires_at,
+            },
+            prefer="return=representation",
+        )
+        return UUID(str(rows[0]["id"]))
+
+    async def save_cached_news_output(
+        self,
+        *,
+        run_id: UUID,
+        cache: dict[str, Any],
+    ) -> None:
+        await self._request(
+            "POST",
+            "intelligence_outputs",
+            json_body={
+                "run_id": str(run_id),
+                "role": "news",
+                "provider": str(cache["provider"]),
+                "model": str(cache["model"]),
+                "output": cache["output"],
+                "raw_text": str(cache["raw_text"]),
+                "source_urls": cache.get("source_urls") or [],
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cached_tokens": 0,
+                "search_queries": 0,
+                "estimated_cost_usd": "0",
+                "reused_cache": True,
+                "news_cache_id": str(cache["id"]),
+            },
+            prefer="return=minimal",
+        )
 
     async def get_latest_quant_snapshots(
         self,
@@ -240,7 +315,7 @@ class SupabaseIntelligenceRepository:
                 "select": (
                     "role,provider,model,output,source_urls,input_tokens,"
                     "output_tokens,cached_tokens,search_queries,"
-                    "estimated_cost_usd,created_at"
+                    "estimated_cost_usd,reused_cache,news_cache_id,created_at"
                 ),
                 "run_id": f"eq.{run['id']}",
                 "order": "created_at.asc",
