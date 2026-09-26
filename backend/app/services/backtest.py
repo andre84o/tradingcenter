@@ -1,7 +1,8 @@
 from bisect import bisect_right
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
@@ -11,6 +12,26 @@ from app.services.risk import RiskContext, evaluate_risk
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
+ProgressCallback = Callable[[dict[str, Any]], None]
+
+
+@dataclass(slots=True)
+class PreparedMultitimeframeBacktest:
+    symbol: str
+    base_interval_minutes: int
+    evaluation_interval_minutes: int
+    history_candles: int
+    min_candles: int
+    ordered_sets: dict[int, list[dict[str, Any]]]
+    evaluation_points: list[
+        tuple[
+            dict[str, Any],
+            datetime,
+            dict[int, dict[str, Any]],
+        ]
+    ]
+    quant_snapshot_computations: int
+    vwap_estimated: bool
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -108,45 +129,47 @@ def quant_only_strategy_score(
     return max(-ONE, min(ONE, score))
 
 
-def _closed_window(
+def _emit_progress(
+    callback: ProgressCallback | None,
     *,
-    candles: list[dict[str, Any]],
-    open_times: list[datetime],
-    now: datetime,
-    interval_minutes: int,
-    history_candles: int,
-    min_candles: int,
-) -> list[dict[str, Any]] | None:
-    close_before = now - timedelta(minutes=interval_minutes)
-    end = bisect_right(open_times, close_before)
+    phase: str,
+    completed: int,
+    total: int,
+) -> None:
+    if callback is None:
+        return
 
-    if end < min_candles:
-        return None
+    callback(
+        {
+            "phase": phase,
+            "completed": completed,
+            "total": total,
+            "percent": (
+                round((completed / total) * 100, 1)
+                if total > 0
+                else 100.0
+            ),
+        }
+    )
 
-    start = max(0, end - history_candles)
-    return candles[start:end]
 
-
-def run_multitimeframe_backtest(
+def prepare_multitimeframe_backtest(
     *,
     candle_sets: dict[int, list[dict[str, Any]]],
-    genome: dict[str, Any],
     symbol: str,
     base_interval_minutes: int,
-    initial_capital_usd: Decimal,
-    fee_bps: Decimal,
-    slippage_bps: Decimal,
-    assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
     evaluation_interval_minutes: int = 15,
-    mode: BacktestMode = BacktestMode.FAITHFUL,
     history_candles: int = 120,
     min_candles: int = 40,
-) -> dict[str, Any]:
+    progress_callback: ProgressCallback | None = None,
+    progress_every: int = 100,
+) -> PreparedMultitimeframeBacktest:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
     if evaluation_interval_minutes <= 0:
         raise ValueError("evaluation_interval_minutes must be positive")
-
+    if progress_every <= 0:
+        raise ValueError("progress_every must be positive")
     if base_interval_minutes not in candle_sets:
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
@@ -160,21 +183,8 @@ def run_multitimeframe_backtest(
     if set(ordered_sets) != set(candle_sets):
         raise ValueError("Every timeframe must contain candle data")
 
-    required_timeframes = sorted(ordered_sets)
-    weights = _timeframe_weights(
-        genome=genome,
-        timeframes=required_timeframes,
-    )
-    weighted_timeframes = [
-        interval
-        for interval in required_timeframes
-        if weights[interval] > ZERO
-    ]
-    if not weighted_timeframes:
-        raise ValueError("Genome has no usable timeframe weights")
-
-    for interval in weighted_timeframes:
-        if len(ordered_sets[interval]) < min_candles:
+    for interval, candles in ordered_sets.items():
+        if len(candles) < min_candles:
             raise ValueError(
                 f"Backtest needs at least {min_candles} candles "
                 f"for {interval}m"
@@ -193,6 +203,226 @@ def run_multitimeframe_backtest(
         ]
         for interval, candles in ordered_sets.items()
     }
+
+    first_ready_at = max(
+        open_times[interval][min_candles - 1]
+        + timedelta(minutes=interval)
+        for interval in ordered_sets
+    )
+
+    due_points: list[tuple[dict[str, Any], datetime]] = []
+    last_due_at: datetime | None = None
+    for current in base_candles:
+        now = _time(current["open_time"]) + timedelta(
+            minutes=base_interval_minutes
+        )
+        if now < first_ready_at:
+            continue
+        if (
+            last_due_at is not None
+            and now
+            < last_due_at
+            + timedelta(minutes=evaluation_interval_minutes)
+        ):
+            continue
+        due_points.append((current, now))
+        last_due_at = now
+
+    if not due_points:
+        raise ValueError(
+            "No overlapping period has enough closed candles "
+            "for every timeframe"
+        )
+
+    snapshot_cache: dict[
+        tuple[int, int],
+        dict[str, Any],
+    ] = {}
+    evaluation_points: list[
+        tuple[
+            dict[str, Any],
+            datetime,
+            dict[int, dict[str, Any]],
+        ]
+    ] = []
+    quant_snapshot_computations = 0
+    total = len(due_points)
+
+    _emit_progress(
+        progress_callback,
+        phase="quant_precompute",
+        completed=0,
+        total=total,
+    )
+
+    for index, (current, now) in enumerate(due_points, start=1):
+        snapshots: dict[int, dict[str, Any]] = {}
+
+        for interval, candles in ordered_sets.items():
+            close_before = now - timedelta(minutes=interval)
+            end = bisect_right(
+                open_times[interval],
+                close_before,
+            )
+            if end < min_candles:
+                raise ValueError(
+                    "Prepared evaluation point lost required "
+                    f"history for {interval}m"
+                )
+
+            cache_key = (interval, end)
+            snapshot = snapshot_cache.get(cache_key)
+            if snapshot is None:
+                start = max(0, end - history_candles)
+                snapshot = compute_quant_snapshot(
+                    candles=candles[start:end],
+                    order_book_imbalance=0.0,
+                    exchange="backtest",
+                    symbol=symbol,
+                    interval_minutes=interval,
+                    min_candles=min_candles,
+                    as_of=now,
+                )
+                snapshot_cache[cache_key] = snapshot
+                quant_snapshot_computations += 1
+
+            snapshots[interval] = snapshot
+
+        evaluation_points.append(
+            (current, now, snapshots)
+        )
+
+        if (
+            index == total
+            or index % progress_every == 0
+        ):
+            _emit_progress(
+                progress_callback,
+                phase="quant_precompute",
+                completed=index,
+                total=total,
+            )
+
+    vwap_estimated = any(
+        bool(candle.get("_vwap_estimated"))
+        for candles in ordered_sets.values()
+        for candle in candles
+    )
+
+    return PreparedMultitimeframeBacktest(
+        symbol=symbol,
+        base_interval_minutes=base_interval_minutes,
+        evaluation_interval_minutes=evaluation_interval_minutes,
+        history_candles=history_candles,
+        min_candles=min_candles,
+        ordered_sets=ordered_sets,
+        evaluation_points=evaluation_points,
+        quant_snapshot_computations=quant_snapshot_computations,
+        vwap_estimated=vwap_estimated,
+    )
+
+
+def run_multitimeframe_backtest(
+    *,
+    candle_sets: dict[int, list[dict[str, Any]]],
+    genome: dict[str, Any],
+    symbol: str,
+    base_interval_minutes: int,
+    initial_capital_usd: Decimal,
+    fee_bps: Decimal,
+    slippage_bps: Decimal,
+    assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
+    evaluation_interval_minutes: int = 15,
+    mode: BacktestMode = BacktestMode.FAITHFUL,
+    history_candles: int = 120,
+    min_candles: int = 40,
+    prepared: PreparedMultitimeframeBacktest | None = None,
+    progress_callback: ProgressCallback | None = None,
+    progress_every: int = 250,
+) -> dict[str, Any]:
+    if not candle_sets:
+        raise ValueError("Backtest requires candle data")
+    if evaluation_interval_minutes <= 0:
+        raise ValueError("evaluation_interval_minutes must be positive")
+    if progress_every <= 0:
+        raise ValueError("progress_every must be positive")
+    if base_interval_minutes not in candle_sets:
+        raise ValueError(
+            "Base timeframe must exist in the supplied candle sets"
+        )
+
+    required_timeframes = sorted(
+        int(interval)
+        for interval, candles in candle_sets.items()
+        if candles
+    )
+    if len(required_timeframes) != len(candle_sets):
+        raise ValueError("Every timeframe must contain candle data")
+
+    weights = _timeframe_weights(
+        genome=genome,
+        timeframes=required_timeframes,
+    )
+    weighted_timeframes = [
+        interval
+        for interval in required_timeframes
+        if weights[interval] > ZERO
+    ]
+    if not weighted_timeframes:
+        raise ValueError("Genome has no usable timeframe weights")
+
+    selected_candle_sets = {
+        interval: candle_sets[interval]
+        for interval in weighted_timeframes
+    }
+
+    if prepared is None:
+        prepared = prepare_multitimeframe_backtest(
+            candle_sets=selected_candle_sets,
+            symbol=symbol,
+            base_interval_minutes=base_interval_minutes,
+            evaluation_interval_minutes=evaluation_interval_minutes,
+            history_candles=history_candles,
+            min_candles=min_candles,
+            progress_callback=progress_callback,
+            progress_every=progress_every,
+        )
+    else:
+        if prepared.symbol != symbol:
+            raise ValueError(
+                "Prepared backtest symbol does not match run symbol"
+            )
+        if (
+            prepared.base_interval_minutes
+            != base_interval_minutes
+        ):
+            raise ValueError(
+                "Prepared backtest base timeframe does not match"
+            )
+        if (
+            prepared.evaluation_interval_minutes
+            != evaluation_interval_minutes
+        ):
+            raise ValueError(
+                "Prepared backtest evaluation cadence does not match"
+            )
+        if prepared.history_candles != history_candles:
+            raise ValueError(
+                "Prepared backtest history length does not match"
+            )
+        if prepared.min_candles != min_candles:
+            raise ValueError(
+                "Prepared backtest minimum candle count does not match"
+            )
+        if not set(weighted_timeframes).issubset(
+            prepared.ordered_sets
+        ):
+            raise ValueError(
+                "Prepared backtest is missing a weighted timeframe"
+            )
+
+    ordered_sets = prepared.ordered_sets
+    base_candles = ordered_sets[base_interval_minutes]
 
     agent_id = uuid4()
     cash = initial_capital_usd
@@ -213,7 +443,6 @@ def run_multitimeframe_backtest(
     wins = 0
     losses = 0
     evaluated_steps = 0
-    last_evaluation_at: datetime | None = None
     first_evaluated_at: datetime | None = None
     last_evaluated_at: datetime | None = None
     latest_timeframe_scores: dict[str, float] = {}
@@ -230,47 +459,26 @@ def run_multitimeframe_backtest(
         else 1080
     )
 
-    for current in base_candles:
-        now = _time(current["open_time"]) + timedelta(
-            minutes=base_interval_minutes
-        )
+    total_steps = len(prepared.evaluation_points)
+    _emit_progress(
+        progress_callback,
+        phase="strategy_replay",
+        completed=0,
+        total=total_steps,
+    )
 
-        snapshots: dict[int, dict[str, Any]] = {}
-        ready = True
-
-        for interval in weighted_timeframes:
-            window = _closed_window(
-                candles=ordered_sets[interval],
-                open_times=open_times[interval],
-                now=now,
-                interval_minutes=interval,
-                history_candles=history_candles,
-                min_candles=min_candles,
-            )
-            if window is None:
-                ready = False
-                break
-
-            snapshots[interval] = compute_quant_snapshot(
-                candles=window,
-                order_book_imbalance=0.0,
-                exchange="backtest",
-                symbol=symbol,
-                interval_minutes=interval,
-                min_candles=min_candles,
-                as_of=now,
-            )
-
-        if not ready:
-            continue
-
-        if (
-            last_evaluation_at is not None
-            and now
-            < last_evaluation_at
-            + timedelta(minutes=evaluation_interval_minutes)
-        ):
-            continue
+    for step_index, (
+        current,
+        now,
+        prepared_snapshots,
+    ) in enumerate(
+        prepared.evaluation_points,
+        start=1,
+    ):
+        snapshots = {
+            interval: prepared_snapshots[interval]
+            for interval in weighted_timeframes
+        }
 
         quant_score = weighted_timeframe_score(
             snapshots=snapshots,
@@ -295,9 +503,18 @@ def run_multitimeframe_backtest(
             for interval, snapshot in snapshots.items()
         }
         evaluated_steps += 1
+        if (
+            step_index == total_steps
+            or step_index % progress_every == 0
+        ):
+            _emit_progress(
+                progress_callback,
+                phase="strategy_replay",
+                completed=step_index,
+                total=total_steps,
+            )
         first_evaluated_at = first_evaluated_at or now
         last_evaluated_at = now
-        last_evaluation_at = now
         total_ai_cost += assumed_ai_cost_per_15m_usd
 
         price = _d(current["close"])
@@ -453,11 +670,7 @@ def run_multitimeframe_backtest(
     )
     entry_gap = max(ZERO, entry_threshold - strategy_max)
     exit_gap = max(ZERO, exit_threshold + strategy_min)
-    vwap_estimated = any(
-        bool(candle.get("_vwap_estimated"))
-        for candles in ordered_sets.values()
-        for candle in candles
-    )
+    vwap_estimated = prepared.vwap_estimated
     signal_source = (
         "historical_multitimeframe_quant_research"
         if mode == BacktestMode.RESEARCH
@@ -515,6 +728,10 @@ def run_multitimeframe_backtest(
             for interval in weighted_timeframes
         },
         "evaluated_steps": evaluated_steps,
+        "quant_precomputed": True,
+        "quant_snapshot_computations": (
+            prepared.quant_snapshot_computations
+        ),
         "evaluation_started_at": (
             first_evaluated_at.isoformat()
             if first_evaluated_at

@@ -3,8 +3,9 @@ from decimal import Decimal
 
 from app.domain.models import BacktestMode
 from app.services.backtest import (
-    run_backtest,
+    prepare_multitimeframe_backtest,
     quant_only_strategy_score,
+    run_backtest,
     run_multitimeframe_backtest,
     weighted_timeframe_score,
 )
@@ -309,3 +310,98 @@ def test_backtest_reports_score_diagnostics() -> None:
     assert "strategy_score_max" in diagnostics
     assert "closest_entry_gap" in diagnostics
     assert diagnostics["entry_signal_count"] >= 0
+
+
+def test_prepared_backtest_reuses_quant_snapshots_across_modes() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(180, interval_minutes=1, end=end),
+        5: _candles(180, interval_minutes=5, end=end),
+        15: _candles(180, interval_minutes=15, end=end),
+        60: _candles(180, interval_minutes=60, end=end),
+    }
+    genome = {
+        **_genome(),
+        "weights": {
+            "quant": 1.0,
+            "news": 1.0,
+            "macro": 1.0,
+            "chief": 1.0,
+        },
+        "timeframe_weights": {
+            "1": 0.4,
+            "5": 0.3,
+            "15": 0.2,
+            "60": 0.1,
+        },
+    }
+
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+    )
+
+    faithful = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        evaluation_interval_minutes=15,
+        mode=BacktestMode.FAITHFUL,
+        prepared=prepared,
+    )
+    research = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        evaluation_interval_minutes=15,
+        mode=BacktestMode.RESEARCH,
+        prepared=prepared,
+    )
+
+    assert faithful["evaluated_steps"] == research["evaluated_steps"]
+    assert faithful["quant_precomputed"] is True
+    assert (
+        faithful["quant_snapshot_computations"]
+        == prepared.quant_snapshot_computations
+    )
+    assert (
+        prepared.quant_snapshot_computations
+        < faithful["evaluated_steps"] * 4
+    )
+
+
+def test_backtest_progress_reports_completion() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(180, interval_minutes=1, end=end),
+        5: _candles(180, interval_minutes=5, end=end),
+        15: _candles(180, interval_minutes=15, end=end),
+        60: _candles(180, interval_minutes=60, end=end),
+    }
+    events: list[dict] = []
+
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        progress_callback=events.append,
+        progress_every=2,
+    )
+
+    assert events[0]["phase"] == "quant_precompute"
+    assert events[0]["completed"] == 0
+    assert events[-1]["completed"] == len(
+        prepared.evaluation_points
+    )
+    assert events[-1]["percent"] == 100.0

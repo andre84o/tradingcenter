@@ -377,8 +377,9 @@ Current work.
 
 1. Run a 30-day momentum-day BTC/USD comparison in both FAITHFUL and RESEARCH modes.
 2. Inspect score ranges, threshold gaps, trade frequency, drawdown, fees and AI-cost assumptions.
-3. Fix backtest performance if 30-day runs are unnecessarily slow.
-4. Only after the engine is trusted, run the full matrix:
+3. Backtest performance optimization is implemented: Quant is precomputed only at Intelligence evaluation points, repeated higher-timeframe snapshots are cached, prepared Quant data can be reused across modes, and long runs expose progress events.
+4. Verify the optimized 30-day run on the VPS and compare its diagnostics with the previous engine semantics.
+5. Only after the engine is trusted, run the full matrix:
 
 ~~~text
 5 lineages
@@ -387,13 +388,13 @@ x 2 modes
 = 20 comparable runs
 ~~~
 
-5. Compare results across multiple market windows rather than tuning to one month.
+6. Compare results across multiple market windows rather than tuning to one month.
 
 No genome thresholds should be changed solely because one short backtest looks bad.
 
 ### Phase 2: backtest quality and research tooling
 
-- precompute/reuse Quant calculations so long historical runs are faster;
+- extend the prepared Quant cache across full multi-lineage experiment batches;
 - expand historical periods beyond Q2 2026;
 - add regime segmentation such as trend / range / high-volatility periods;
 - add benchmark comparisons;
