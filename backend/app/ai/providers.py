@@ -306,6 +306,10 @@ class AIProviderClient:
                 "system": system,
                 "messages": [{"role": "user", "content": prompt}],
                 "max_tokens": spec.max_output_tokens,
+                "thinking": {"type": "disabled"},
+                "output_config": {
+                    "effort": spec.reasoning_effort or "low",
+                },
             },
             timeout_seconds=120.0,
         )
@@ -317,9 +321,6 @@ class AIProviderClient:
             and block.get("type") == "text"
             and block.get("text")
         ).strip()
-        if not text:
-            raise ProviderCallError("Anthropic returned no model text")
-
         usage = payload.get("usage") or {}
 
         return self._result(

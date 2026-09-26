@@ -6,7 +6,8 @@ from uuid import uuid4
 import pytest
 
 from app.ai.catalog import estimate_cost_usd, get_model_spec
-from app.ai.providers import ProviderResult
+from app.ai.providers import AIProviderClient, ProviderResult
+from app.config import Settings
 from app.services.intelligence import (
     IntelligenceError,
     _call_and_store,
@@ -159,3 +160,48 @@ def test_call_and_store_retries_malformed_json_and_records_both_calls() -> None:
         "shared_intelligence:quant:json_retry",
     ]
     assert repository.outputs == [{"ok": True}]
+
+
+def test_anthropic_critic_disables_thinking_and_preserves_empty_usage(
+    monkeypatch,
+) -> None:
+    captured: dict = {}
+
+    async def fake_post_json(*, url, headers, json_body, timeout_seconds=90.0):
+        captured["body"] = json_body
+        return {
+            "content": [
+                {
+                    "type": "thinking",
+                    "thinking": "Internal reasoning only.",
+                }
+            ],
+            "usage": {
+                "input_tokens": 120,
+                "output_tokens": 1800,
+            },
+            "stop_reason": "max_tokens",
+        }
+
+    monkeypatch.setattr(
+        "app.ai.providers._post_json",
+        fake_post_json,
+    )
+
+    client = AIProviderClient(
+        Settings(anthropic_api_key="test-key")
+    )
+
+    result = asyncio.run(
+        client._call_anthropic(
+            get_model_spec("critic"),
+            "Return JSON only.",
+            "Review risk.",
+        )
+    )
+
+    assert captured["body"]["thinking"] == {"type": "disabled"}
+    assert captured["body"]["output_config"] == {"effort": "low"}
+    assert result.text == ""
+    assert result.output_tokens == 1800
+    assert result.finish_reason == "max_tokens"
