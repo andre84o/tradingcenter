@@ -19,10 +19,14 @@ from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
 from app.services.paper import PaperTradeError, execute_paper_order
+from app.services.quant_repository import (
+    QuantRepositoryError,
+    SupabaseQuantRepository,
+)
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.4.0",
+    version="0.5.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -65,6 +69,37 @@ def runtime_status() -> RuntimeStatus:
         day_max_hold_minutes=settings.day_max_hold_minutes,
         swing_max_hold_minutes=settings.swing_max_hold_minutes,
     )
+
+
+@protected_api.get("/quant/latest")
+async def quant_latest(symbol: str = "BTC/USD"):
+    settings = get_settings()
+    normalized_symbol = symbol.strip().upper()
+
+    if normalized_symbol not in settings.market_data_symbol_list:
+        raise HTTPException(status_code=400, detail="Unsupported symbol")
+
+    repository = SupabaseQuantRepository(
+        supabase_url=settings.supabase_url,
+        secret_key=settings.supabase_secret_key,
+    )
+
+    try:
+        snapshot = await repository.get_latest_snapshot(
+            exchange=settings.market_data_provider.lower(),
+            symbol=normalized_symbol,
+            interval_minutes=settings.market_data_candle_interval_minutes,
+        )
+    except QuantRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Quant data unavailable",
+        ) from exc
+
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="No quant snapshot available")
+
+    return snapshot
 
 
 @protected_api.post("/lifecycle/evaluate")

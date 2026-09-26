@@ -65,6 +65,19 @@ class SupabaseMarketDataRepository:
                 f"{response.status_code} {response.text[:300]}"
             )
 
+    async def upsert_candles(
+        self,
+        candles: list[dict[str, Any]],
+    ) -> None:
+        if not candles:
+            return
+
+        await self._upsert(
+            "market_candles",
+            candles,
+            on_conflict="exchange,symbol,interval_minutes,open_time",
+        )
+
     async def save_market_data(
         self,
         *,
@@ -73,11 +86,7 @@ class SupabaseMarketDataRepository:
         order_book: dict[str, Any],
     ) -> None:
         await self._insert("market_snapshots", [ticker])
-        await self._upsert(
-            "market_candles",
-            candles,
-            on_conflict="exchange,symbol,interval_minutes,open_time",
-        )
+        await self.upsert_candles(candles)
         await self._insert(
             "market_order_book_snapshots",
             [order_book],

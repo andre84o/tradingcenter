@@ -1,0 +1,17 @@
+[Unit]
+Description=TradingCenter Quant Engine
+After=network-online.target tradingcenter-market-data.service
+Wants=network-online.target tradingcenter-market-data.service
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.quant
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

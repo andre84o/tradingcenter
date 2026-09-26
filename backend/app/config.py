@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     market_data_order_book_levels: int = 10
     kraken_api_url: str = "https://api.kraken.com/0"
 
+    quant_poll_seconds: int = 60
+    quant_history_candles: int = 120
+    quant_min_candles: int = 40
+
     @property
     def market_data_symbol_list(self) -> list[str]:
         return [
@@ -73,6 +77,17 @@ class Settings(BaseSettings):
 
         if not self.market_data_symbol_list:
             raise ValueError("MARKET_DATA_SYMBOLS cannot be empty")
+
+        if self.quant_poll_seconds < 10:
+            raise ValueError("QUANT_POLL_SECONDS must be at least 10")
+
+        if self.quant_min_candles < 35:
+            raise ValueError("QUANT_MIN_CANDLES must be at least 35")
+
+        if self.quant_history_candles < self.quant_min_candles:
+            raise ValueError(
+                "QUANT_HISTORY_CANDLES must be >= QUANT_MIN_CANDLES"
+            )
 
         if self.execution_mode == ExecutionMode.LIVE:
             if not self.live_trading_enabled:

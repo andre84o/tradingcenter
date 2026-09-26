@@ -1,0 +1,88 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.services.quant import (
+    QuantComputationError,
+    compute_quant_snapshot,
+)
+
+
+def make_candles(
+    *,
+    count: int,
+    start_price: float = 100.0,
+    step: float = 0.4,
+) -> list[dict[str, str | int]]:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles: list[dict[str, str | int]] = []
+
+    for index in range(count):
+        open_price = start_price + (index * step)
+        close_price = open_price + (step * 0.6)
+        high = max(open_price, close_price) + 0.5
+        low = min(open_price, close_price) - 0.5
+
+        candles.append(
+            {
+                "open_time": (start + timedelta(minutes=index)).isoformat(),
+                "open": str(open_price),
+                "high": str(high),
+                "low": str(low),
+                "close": str(close_price),
+                "vwap": str((open_price + close_price) / 2),
+                "volume_base": str(10 + index),
+                "trade_count": 10 + index,
+            }
+        )
+
+    return candles
+
+
+def test_quant_snapshot_contains_all_core_indicators() -> None:
+    candles = make_candles(count=60)
+
+    snapshot = compute_quant_snapshot(
+        candles=candles,
+        order_book_imbalance=0.25,
+        exchange="kraken",
+        symbol="BTC/USD",
+        interval_minutes=1,
+        as_of=datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc),
+    )
+
+    assert snapshot["input_candle_count"] == 60
+    assert snapshot["rsi_14"] > 50
+    assert snapshot["atr_14"] > 0
+    assert snapshot["support_20"] < snapshot["close_price"]
+    assert snapshot["resistance_20"] > snapshot["close_price"]
+    assert -1 <= snapshot["score"] <= 1
+    assert snapshot["bias"] in {"bullish", "neutral", "bearish"}
+
+
+def test_quant_snapshot_excludes_open_candle() -> None:
+    candles = make_candles(count=41)
+
+    snapshot = compute_quant_snapshot(
+        candles=candles,
+        order_book_imbalance=0,
+        exchange="kraken",
+        symbol="ETH/USD",
+        interval_minutes=1,
+        min_candles=40,
+        as_of=datetime(2026, 1, 1, 0, 41, tzinfo=timezone.utc),
+    )
+
+    assert snapshot["input_candle_count"] == 41
+
+
+def test_quant_snapshot_rejects_insufficient_history() -> None:
+    with pytest.raises(QuantComputationError):
+        compute_quant_snapshot(
+            candles=make_candles(count=20),
+            order_book_imbalance=0,
+            exchange="kraken",
+            symbol="BTC/USD",
+            interval_minutes=1,
+            as_of=datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc),
+        )

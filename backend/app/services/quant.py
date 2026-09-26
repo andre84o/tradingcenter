@@ -1,0 +1,228 @@
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+
+class QuantComputationError(ValueError):
+    pass
+
+
+def _clip(value: float, lower: float = -1.0, upper: float = 1.0) -> float:
+    return float(np.clip(value, lower, upper))
+
+
+def _clean_number(value: float, name: str) -> float:
+    if not np.isfinite(value):
+        raise QuantComputationError(f"{name} is not finite")
+    return float(value)
+
+
+def _rsi_14(close: pd.Series) -> float:
+    delta = close.diff()
+    gains = delta.clip(lower=0)
+    losses = -delta.clip(upper=0)
+
+    avg_gain = gains.ewm(
+        alpha=1 / 14,
+        adjust=False,
+        min_periods=14,
+    ).mean()
+    avg_loss = losses.ewm(
+        alpha=1 / 14,
+        adjust=False,
+        min_periods=14,
+    ).mean()
+
+    gain = float(avg_gain.iloc[-1])
+    loss = float(avg_loss.iloc[-1])
+
+    if loss == 0:
+        return 100.0 if gain > 0 else 50.0
+
+    rs = gain / loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def compute_quant_snapshot(
+    *,
+    candles: list[dict[str, Any]],
+    order_book_imbalance: float,
+    exchange: str,
+    symbol: str,
+    interval_minutes: int,
+    min_candles: int = 40,
+    as_of: datetime | None = None,
+) -> dict[str, Any]:
+    if interval_minutes <= 0:
+        raise QuantComputationError("interval_minutes must be positive")
+
+    if min_candles < 35:
+        raise QuantComputationError(
+            "min_candles must be at least 35 for MACD warm-up"
+        )
+
+    if not candles:
+        raise QuantComputationError("No candles supplied")
+
+    frame = pd.DataFrame(candles).copy()
+    required = {
+        "open_time",
+        "open",
+        "high",
+        "low",
+        "close",
+        "vwap",
+        "volume_base",
+    }
+
+    missing = required.difference(frame.columns)
+    if missing:
+        raise QuantComputationError(
+            f"Missing candle fields: {', '.join(sorted(missing))}"
+        )
+
+    frame["open_time"] = pd.to_datetime(
+        frame["open_time"],
+        utc=True,
+        errors="coerce",
+    )
+
+    for column in ("open", "high", "low", "close", "vwap", "volume_base"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+
+    frame = (
+        frame.dropna(subset=list(required))
+        .sort_values("open_time")
+        .drop_duplicates(subset=["open_time"], keep="last")
+    )
+
+    now = as_of or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+
+    close_before = pd.Timestamp(now) - pd.Timedelta(minutes=interval_minutes)
+    frame = frame[frame["open_time"] <= close_before]
+
+    if len(frame) < min_candles:
+        raise QuantComputationError(
+            f"Need at least {min_candles} closed candles, got {len(frame)}"
+        )
+
+    close = frame["close"].astype(float)
+    high = frame["high"].astype(float)
+    low = frame["low"].astype(float)
+    volume = frame["volume_base"].astype(float)
+    candle_vwap = frame["vwap"].astype(float)
+
+    ema_12 = close.ewm(span=12, adjust=False).mean()
+    ema_26 = close.ewm(span=26, adjust=False).mean()
+    macd_series = ema_12 - ema_26
+    macd_signal_series = macd_series.ewm(span=9, adjust=False).mean()
+    macd_histogram_series = macd_series - macd_signal_series
+
+    previous_close = close.shift(1)
+    true_range = pd.concat(
+        [
+            high - low,
+            (high - previous_close).abs(),
+            (low - previous_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    atr_series = true_range.ewm(
+        alpha=1 / 14,
+        adjust=False,
+        min_periods=14,
+    ).mean()
+
+    tail_20 = frame.tail(20)
+    volume_20 = tail_20["volume_base"].astype(float)
+    vwap_values_20 = tail_20["vwap"].astype(float)
+    volume_sum = float(volume_20.sum())
+    vwap_20 = (
+        float((vwap_values_20 * volume_20).sum()) / volume_sum
+        if volume_sum > 0
+        else float(close.iloc[-1])
+    )
+
+    momentum_10_pct = float(
+        (close.iloc[-1] / close.iloc[-11] - 1.0) * 100.0
+    )
+
+    log_returns = np.log(close / close.shift(1)).dropna()
+    volatility_20_pct = float(log_returns.tail(20).std(ddof=0) * 100.0)
+
+    support_20 = float(low.tail(20).min())
+    resistance_20 = float(high.tail(20).max())
+    close_price = float(close.iloc[-1])
+    rsi_14 = _rsi_14(close)
+    macd = float(macd_series.iloc[-1])
+    macd_signal = float(macd_signal_series.iloc[-1])
+    macd_histogram = float(macd_histogram_series.iloc[-1])
+    atr_14 = float(atr_series.iloc[-1])
+
+    rsi_component = _clip((rsi_14 - 50.0) / 20.0)
+    macd_component = _clip(
+        macd_histogram / atr_14 if atr_14 > 0 else 0.0
+    )
+
+    atr_pct = (atr_14 / close_price) * 100.0 if close_price > 0 else 0.0
+    momentum_scale = max(atr_pct * 2.0, 0.01)
+    momentum_component = _clip(momentum_10_pct / momentum_scale)
+
+    vwap_component = _clip(
+        (close_price - vwap_20) / atr_14 if atr_14 > 0 else 0.0
+    )
+    order_book_component = _clip(float(order_book_imbalance))
+
+    score = _clip(
+        (
+            rsi_component
+            + macd_component
+            + momentum_component
+            + vwap_component
+            + order_book_component
+        )
+        / 5.0
+    )
+
+    if score >= 0.25:
+        bias = "bullish"
+    elif score <= -0.25:
+        bias = "bearish"
+    else:
+        bias = "neutral"
+
+    source_time = frame["open_time"].iloc[-1].to_pydatetime()
+
+    values = {
+        "rsi_14": rsi_14,
+        "macd": macd,
+        "macd_signal": macd_signal,
+        "macd_histogram": macd_histogram,
+        "atr_14": atr_14,
+        "vwap_20": vwap_20,
+        "momentum_10_pct": momentum_10_pct,
+        "volatility_20_pct": volatility_20_pct,
+        "support_20": support_20,
+        "resistance_20": resistance_20,
+        "order_book_imbalance": float(order_book_imbalance),
+        "score": score,
+    }
+
+    for name, value in values.items():
+        values[name] = _clean_number(value, name)
+
+    return {
+        "exchange": exchange,
+        "symbol": symbol,
+        "interval_minutes": interval_minutes,
+        "calculated_at": datetime.now(timezone.utc).isoformat(),
+        "source_candle_open_time": source_time.isoformat(),
+        "input_candle_count": int(len(frame)),
+        "close_price": close_price,
+        **values,
+        "bias": bias,
+    }

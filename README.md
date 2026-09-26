@@ -78,6 +78,51 @@ Systemd service template:
 deploy/systemd/tradingcenter-market-data.service
 ```
 
+## Quant engine
+
+Quant Engine v1 reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state.
+
+Indicators:
+
+- RSI 14 using Wilder-style smoothing;
+- MACD 12/26 with 9-period signal;
+- ATR 14;
+- rolling volume-weighted VWAP over 20 candles;
+- 10-candle momentum;
+- 20-candle log-return volatility;
+- 20-candle support and resistance;
+- latest order-book imbalance.
+
+The engine combines normalized indicator components into a deterministic score from `-1` to `1` and a simple `bullish`, `neutral` or `bearish` bias. This is input for later AI reasoning, not an execution instruction.
+
+Quant snapshots are stored in:
+
+```text
+public.quant_snapshots
+```
+
+The worker requires at least 40 closed candles. On first start, when stored history is insufficient, it bootstraps recent Kraken candles once and then returns to consuming the shared Supabase history.
+
+Configuration:
+
+```env
+QUANT_POLL_SECONDS=60
+QUANT_HISTORY_CANDLES=120
+QUANT_MIN_CANDLES=40
+```
+
+Systemd service template:
+
+```text
+deploy/systemd/tradingcenter-quant.service
+```
+
+Latest quant state is exposed through the protected endpoint:
+
+```text
+GET /v1/quant/latest?symbol=BTC/USD
+```
+
 ## Execution modes
 
 TradingCenter has three explicit modes:
