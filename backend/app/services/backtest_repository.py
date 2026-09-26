@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -53,6 +54,63 @@ class SupabaseBacktestRepository:
 
         rows = response.json()
         return list(reversed(rows or []))
+
+    async def get_historical_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        rows_desc: list[dict[str, Any]] = []
+        offset = 0
+        page_size = 1000
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while len(rows_desc) < limit:
+                batch = min(page_size, limit - len(rows_desc))
+                response = await client.get(
+                    f"{self.rest_url}/historical_candles",
+                    headers=self.headers,
+                    params={
+                        "select": (
+                            "open_time,open,high,low,close,"
+                            "volume_base,trade_count,source"
+                        ),
+                        "exchange": f"eq.{exchange}",
+                        "symbol": f"eq.{symbol}",
+                        "interval_minutes": f"eq.{interval_minutes}",
+                        "order": "open_time.desc",
+                        "limit": str(batch),
+                        "offset": str(offset),
+                    },
+                )
+
+                if response.status_code != 200:
+                    raise BacktestRepositoryError(
+                        "Supabase historical candle read failed: "
+                        f"{response.status_code} "
+                        f"{response.text[:400]}"
+                    )
+
+                page = response.json() or []
+                rows_desc.extend(page)
+                if len(page) < batch:
+                    break
+                offset += len(page)
+
+        rows = list(reversed(rows_desc))
+        for row in rows:
+            high = Decimal(str(row["high"]))
+            low = Decimal(str(row["low"]))
+            close = Decimal(str(row["close"]))
+            row["vwap"] = str(
+                (high + low + close) / Decimal("3")
+            )
+            row["_vwap_estimated"] = True
+
+        return rows
 
     async def save_run(
         self,

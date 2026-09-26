@@ -224,7 +224,31 @@ POST /v1/backtest/run
 
 The current backtest replays historical OHLC data through the same 1m/5m/15m/60m quant calculations, per-genome timeframe weights, deterministic Risk Guard and paper fill/fee/slippage engine used by the paper colony. Candle series are aligned by close time, so a higher-timeframe candle is never used before it has actually closed. Strategy evaluation follows the live Intelligence cadence (15 minutes by default), and the quant-only score keeps the same component weighting as the live agent strategy with unavailable news/macro/chief inputs treated as neutral rather than silently renormalizing quant upward. It also supports an assumed per-agent AI cost for each Intelligence evaluation.
 
-Multi-timeframe runs are labeled `historical_multitimeframe_quant_only`. Old Gemini news, historical order-book state and historical Kimi/Claude/OpenAI outputs are not reconstructed when they are unavailable. The result therefore measures the deterministic multi-timeframe quant/risk portion of a genome rather than pretending unavailable historical AI context existed.
+Backtests expose two explicit modes:
+
+- `faithful` (default): keeps Quant at the same component weight used by the live agent while unavailable News, Macro and Chief inputs remain neutral.
+- `research`: normalizes the deterministic multi-timeframe Quant signal so the Quant/timeframe genome can be studied independently. Research output must not be interpreted as a replay of the full live strategy.
+
+Runs include score diagnostics such as strategy/quant score ranges, entry/exit signal counts and the remaining gap to each threshold. Old Gemini news, historical order-book state and historical Kimi/Claude/OpenAI outputs are not reconstructed when they are unavailable.
+
+For longer research windows, TradingCenter has a separate `public.historical_candles` store. Kraken's downloadable OHLCVT files can be imported without mixing research archives into the live candle table. The Kraken CSV format does not include VWAP, so historical backtests derive an explicit typical-price VWAP proxy `(high + low + close) / 3` and mark `historical_vwap_estimated=true` in the result.
+
+After extracting a Kraken OHLCVT archive, import each required symbol/timeframe file with:
+
+```bash
+cd backend
+source .venv/bin/activate
+set -a
+source /etc/tradingcenter/.env
+set +a
+
+python scripts/import_kraken_ohlcvt.py \
+  --file /path/to/PAIR_1.csv \
+  --symbol BTC/USD \
+  --interval 1
+```
+
+Repeat for the configured 1m, 5m, 15m and 60m files for BTC/USD and ETH/USD. A backtest request can then set `history_days` (up to 30) to use the historical store instead of Kraken's short REST OHLC window.
 
 Backtest results are persisted in:
 

@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
-from app.domain.models import PaperOrderRequest, TradeAction
+from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
 from app.services.paper import execute_paper_order
 from app.services.quant import compute_quant_snapshot
 from app.services.risk import RiskContext, evaluate_risk
@@ -138,6 +138,7 @@ def run_multitimeframe_backtest(
     slippage_bps: Decimal,
     assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
     evaluation_interval_minutes: int = 15,
+    mode: BacktestMode = BacktestMode.FAITHFUL,
     history_candles: int = 120,
     min_candles: int = 40,
 ) -> dict[str, Any]:
@@ -216,6 +217,10 @@ def run_multitimeframe_backtest(
     first_evaluated_at: datetime | None = None
     last_evaluated_at: datetime | None = None
     latest_timeframe_scores: dict[str, float] = {}
+    quant_scores: list[Decimal] = []
+    strategy_scores: list[Decimal] = []
+    entry_signal_count = 0
+    exit_signal_count = 0
 
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     exit_threshold = _d(genome.get("exit_threshold"), "0.30")
@@ -271,10 +276,20 @@ def run_multitimeframe_backtest(
             snapshots=snapshots,
             genome=genome,
         )
-        score = quant_only_strategy_score(
-            quant_score=quant_score,
-            genome=genome,
+        score = (
+            quant_score
+            if mode == BacktestMode.RESEARCH
+            else quant_only_strategy_score(
+                quant_score=quant_score,
+                genome=genome,
+            )
         )
+        quant_scores.append(quant_score)
+        strategy_scores.append(score)
+        if score >= entry_threshold:
+            entry_signal_count += 1
+        if score <= -exit_threshold:
+            exit_signal_count += 1
         latest_timeframe_scores = {
             str(interval): float(snapshot["score"])
             for interval, snapshot in snapshots.items()
@@ -427,11 +442,36 @@ def run_multitimeframe_backtest(
         * Decimal("100")
     )
 
+    quant_min = min(quant_scores)
+    quant_max = max(quant_scores)
+    quant_mean = sum(quant_scores, ZERO) / Decimal(len(quant_scores))
+    strategy_min = min(strategy_scores)
+    strategy_max = max(strategy_scores)
+    strategy_mean = (
+        sum(strategy_scores, ZERO)
+        / Decimal(len(strategy_scores))
+    )
+    entry_gap = max(ZERO, entry_threshold - strategy_max)
+    exit_gap = max(ZERO, exit_threshold + strategy_min)
+    vwap_estimated = any(
+        bool(candle.get("_vwap_estimated"))
+        for candles in ordered_sets.values()
+        for candle in candles
+    )
+    signal_source = (
+        "historical_multitimeframe_quant_research"
+        if mode == BacktestMode.RESEARCH
+        else "historical_multitimeframe_quant_faithful"
+    )
+
     return {
-        "signal_source": "historical_multitimeframe_quant_only",
+        "signal_source": signal_source,
+        "backtest_mode": mode.value,
         "symbol": symbol,
         "evaluation_interval_minutes": evaluation_interval_minutes,
-        "quant_only_component_scaling": True,
+        "quant_only_component_scaling": (
+            mode == BacktestMode.FAITHFUL
+        ),
         "interval_minutes": base_interval_minutes,
         "timeframes": weighted_timeframes,
         "timeframe_weights": {
@@ -439,6 +479,36 @@ def run_multitimeframe_backtest(
             for interval in weighted_timeframes
         },
         "latest_timeframe_scores": latest_timeframe_scores,
+        "score_diagnostics": {
+            "quant_score_min": str(
+                quant_min.quantize(Decimal("0.00000001"))
+            ),
+            "quant_score_max": str(
+                quant_max.quantize(Decimal("0.00000001"))
+            ),
+            "quant_score_mean": str(
+                quant_mean.quantize(Decimal("0.00000001"))
+            ),
+            "strategy_score_min": str(
+                strategy_min.quantize(Decimal("0.00000001"))
+            ),
+            "strategy_score_max": str(
+                strategy_max.quantize(Decimal("0.00000001"))
+            ),
+            "strategy_score_mean": str(
+                strategy_mean.quantize(Decimal("0.00000001"))
+            ),
+            "entry_threshold": str(entry_threshold),
+            "exit_threshold": str(exit_threshold),
+            "entry_signal_count": entry_signal_count,
+            "exit_signal_count": exit_signal_count,
+            "closest_entry_gap": str(
+                entry_gap.quantize(Decimal("0.00000001"))
+            ),
+            "closest_exit_gap": str(
+                exit_gap.quantize(Decimal("0.00000001"))
+            ),
+        },
         "candle_count": len(base_candles),
         "candle_counts": {
             str(interval): len(ordered_sets[interval])
@@ -480,6 +550,7 @@ def run_multitimeframe_backtest(
         ),
         "historical_order_book_available": False,
         "historical_ai_context_available": False,
+        "historical_vwap_estimated": vwap_estimated,
     }
 
 

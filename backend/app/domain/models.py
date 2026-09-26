@@ -18,6 +18,11 @@ class ExecutionMode(StrEnum):
     LIVE = "live"
 
 
+class BacktestMode(StrEnum):
+    FAITHFUL = "faithful"
+    RESEARCH = "research"
+
+
 class TradingStyle(StrEnum):
     DAY = "day"
     SWING = "swing"
@@ -135,8 +140,10 @@ class BacktestRequest(BaseModel):
     symbol: str = Field(default="BTC/USD", min_length=3, max_length=32)
     lineage: str = Field(default="momentum-day", min_length=1, max_length=128)
     agent_id: UUID | None = None
+    mode: BacktestMode = BacktestMode.FAITHFUL
     interval_minutes: int = Field(default=1, ge=1)
     candle_limit: int = Field(default=720, ge=60, le=720)
+    history_days: int = Field(default=0, ge=0, le=30)
     initial_capital_usd: Decimal = Field(default=Decimal("100"), gt=0)
     assumed_ai_cost_per_15m_usd: Decimal = Field(
         default=Decimal("0.008"),

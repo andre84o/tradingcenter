@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+from app.domain.models import BacktestMode
 from app.services.backtest import (
     run_backtest,
     quant_only_strategy_score,
@@ -165,7 +166,7 @@ def test_multitimeframe_backtest_aligns_closed_candles() -> None:
 
     assert (
         result["signal_source"]
-        == "historical_multitimeframe_quant_only"
+        == "historical_multitimeframe_quant_faithful"
     )
     assert result["timeframes"] == [1, 5, 15, 60]
     assert result["evaluated_steps"] > 0
@@ -234,3 +235,77 @@ def test_multitimeframe_backtest_uses_intelligence_cadence() -> None:
     assert Decimal(result["ai_cost_usd"]) == (
         Decimal(result["evaluated_steps"]) * Decimal("0.01")
     )
+
+
+def test_research_mode_normalizes_quant_component() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(180, interval_minutes=1, end=end),
+        5: _candles(180, interval_minutes=5, end=end),
+        15: _candles(180, interval_minutes=15, end=end),
+        60: _candles(180, interval_minutes=60, end=end),
+    }
+    genome = {
+        **_genome(),
+        "weights": {
+            "quant": 0.5,
+            "news": 2.0,
+            "macro": 2.0,
+            "chief": 2.0,
+        },
+        "timeframe_weights": {
+            "1": 0.4,
+            "5": 0.3,
+            "15": 0.2,
+            "60": 0.1,
+        },
+    }
+
+    faithful = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.FAITHFUL,
+    )
+    research = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+    )
+
+    assert faithful["backtest_mode"] == "faithful"
+    assert research["backtest_mode"] == "research"
+    assert (
+        Decimal(
+            research["score_diagnostics"]["strategy_score_max"]
+        )
+        > Decimal(
+            faithful["score_diagnostics"]["strategy_score_max"]
+        )
+    )
+
+
+def test_backtest_reports_score_diagnostics() -> None:
+    result = run_backtest(
+        candles=_candles(),
+        genome=_genome(),
+        symbol="BTC/USD",
+        interval_minutes=15,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+
+    diagnostics = result["score_diagnostics"]
+    assert "strategy_score_max" in diagnostics
+    assert "closest_entry_gap" in diagnostics
+    assert diagnostics["entry_signal_count"] >= 0

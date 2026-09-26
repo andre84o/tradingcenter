@@ -1,4 +1,5 @@
 import asyncio
+import math
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
@@ -48,7 +49,7 @@ from app.services.quant_repository import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.9.0",
+    version="0.10.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -238,6 +239,31 @@ async def backtest_run(payload: BacktestRequest):
     kraken = KrakenMarketDataClient(settings.kraken_api_url)
 
     async def load_candles(interval: int):
+        if payload.history_days > 0:
+            history_limit = (
+                math.ceil(
+                    payload.history_days
+                    * 24
+                    * 60
+                    / interval
+                )
+                + settings.quant_history_candles
+                + 2
+            )
+            historical = await repository.get_historical_candles(
+                exchange=settings.market_data_provider.lower(),
+                symbol=symbol,
+                interval_minutes=interval,
+                limit=history_limit,
+            )
+            if len(historical) < settings.quant_min_candles:
+                raise ValueError(
+                    "Historical store has insufficient data for "
+                    f"{symbol} {interval}m; import Kraken OHLCVT "
+                    "history first"
+                )
+            return interval, historical
+
         stored = await repository.get_candles(
             exchange=settings.market_data_provider.lower(),
             symbol=symbol,
@@ -281,6 +307,7 @@ async def backtest_run(payload: BacktestRequest):
                 1,
                 settings.intelligence_poll_seconds // 60,
             ),
+            mode=payload.mode,
             history_candles=settings.quant_history_candles,
             min_candles=settings.quant_min_candles,
         )
