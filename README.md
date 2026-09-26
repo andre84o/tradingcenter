@@ -250,6 +250,38 @@ python scripts/import_kraken_ohlcvt.py \
 
 Repeat for the configured 1m, 5m, 15m and 60m files for BTC/USD and ETH/USD. A backtest request can then set `history_days` (up to 30) to use the historical store instead of Kraken's short REST OHLC window.
 
+### Current historical research dataset
+
+Kraken Q2 2026 OHLCVT data has been imported into `public.historical_candles` for the two initial research markets:
+
+| Symbol | Timeframe | Rows | Coverage |
+| --- | ---: | ---: | --- |
+| BTC/USD | 1m | 130,969 | 2026-04-01 00:00 UTC → 2026-06-30 23:59 UTC |
+| BTC/USD | 5m | 26,207 | 2026-04-01 00:00 UTC → 2026-06-30 23:55 UTC |
+| BTC/USD | 15m | 8,736 | 2026-04-01 00:00 UTC → 2026-06-30 23:45 UTC |
+| BTC/USD | 60m | 2,184 | 2026-04-01 00:00 UTC → 2026-06-30 23:00 UTC |
+| ETH/USD | 1m | 130,240 | 2026-04-01 00:00 UTC → 2026-06-30 23:59 UTC |
+| ETH/USD | 5m | 26,207 | 2026-04-01 00:00 UTC → 2026-06-30 23:55 UTC |
+| ETH/USD | 15m | 8,736 | 2026-04-01 00:00 UTC → 2026-06-30 23:45 UTC |
+| ETH/USD | 60m | 2,184 | 2026-04-01 00:00 UTC → 2026-06-30 23:00 UTC |
+
+Kraken names Bitcoin files with `XBT`, so the imported source files are:
+
+```text
+XBTUSD_1.csv
+XBTUSD_5.csv
+XBTUSD_15.csv
+XBTUSD_60.csv
+ETHUSD_1.csv
+ETHUSD_5.csv
+ETHUSD_15.csv
+ETHUSD_60.csv
+```
+
+The import is idempotent because `historical_candles` uses `(exchange, symbol, interval_minutes, open_time)` as its primary key.
+
+The current validation target is a 30-day comparison of `faithful` and `research` modes before running the full five-lineage × two-symbol matrix. A normal 30-day run uses the same 15-minute Intelligence cadence as PAPER mode, so the expected evaluation count is roughly 2,880 steps per mode after warm-up.
+
 Backtest results are persisted in:
 
 ```text
@@ -344,6 +376,8 @@ pip install -e ".[dev]"
 uvicorn app.main:app --reload --port 8100
 pytest
 ```
+
+Current backend verification: **52 tests pass**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety
 
