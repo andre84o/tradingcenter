@@ -369,6 +369,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - delayed signal-exit counterfactual analysis;
 - entry-quality and pre-entry trajectory analysis;
 - isolated research-only entry gates;
+- deterministic 24-variant run-up parameter sweep across configurable symbols/months and two execution-cost models;
 - score diagnostics;
 - separate historical research store;
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
@@ -406,14 +407,16 @@ The rising-score, fresh-signal-30m and 15m-confirmation gates rejected zero entr
 
 Immediate next work:
 
-1. Add a deterministic run-up parameter sweep:
+1. Run the implemented deterministic sweep:
    - lookbacks: 30 / 60 / 90 / 120 minutes;
-   - max run-up: 0.25 / 0.50 / 0.75 / 1.00 / 1.25 / 1.50 percent.
-2. Evaluate each variant separately on April, May and June instead of tuning and testing on one month.
-3. Run the same windows for BTC/USD and ETH/USD.
-4. Compare frictionless and configured PAPER execution costs.
-5. Reject variants that only work in one market/month.
-6. Do not modify the production genome until a rule survives independent windows.
+   - max run-up: 0.25 / 0.50 / 0.75 / 1.00 / 1.25 / 1.50 percent;
+   - BTC/USD and ETH/USD;
+   - April, May and June;
+   - frictionless and configured PAPER costs.
+2. Import late-March history before accepting April as an exact calendar-month result. The current Q2 archive begins on April 1 and cannot provide the required pre-window indicator warm-up, so the sweep explicitly skips incomplete April windows.
+3. Compare the robustness summary across completed symbol/month windows rather than selecting the best single-month return.
+4. Reject variants that only work in one market/month.
+5. Do not modify the production genome until a rule survives independent windows.
 
 FAITHFUL-mode interpretation warning:
 
@@ -430,7 +433,7 @@ No genome thresholds should be changed solely because one short backtest looks b
 
 ### Phase 2: backtest quality and research tooling
 
-- implement and persist the run-up parameter sweep described above;
+- persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
 - extend the prepared Quant cache across full multi-lineage experiment batches;
 - expand historical periods beyond Q2 2026;
 - add regime segmentation such as trend / range / high-volatility periods;

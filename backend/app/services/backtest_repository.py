@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -101,6 +102,74 @@ class SupabaseBacktestRepository:
                 offset += len(page)
 
         rows = list(reversed(rows_desc))
+        for row in rows:
+            high = Decimal(str(row["high"]))
+            low = Decimal(str(row["low"]))
+            close = Decimal(str(row["close"]))
+            row["vwap"] = str(
+                (high + low + close) / Decimal("3")
+            )
+            row["_vwap_estimated"] = True
+
+        return rows
+
+    async def get_historical_candles_between(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        def utc_iso(value: datetime) -> str:
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc).isoformat()
+
+        if end <= start:
+            raise ValueError("Historical range end must be after start")
+
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        page_size = 1000
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                response = await client.get(
+                    f"{self.rest_url}/historical_candles",
+                    headers=self.headers,
+                    params={
+                        "select": (
+                            "open_time,open,high,low,close,"
+                            "volume_base,trade_count,source"
+                        ),
+                        "exchange": f"eq.{exchange}",
+                        "symbol": f"eq.{symbol}",
+                        "interval_minutes": f"eq.{interval_minutes}",
+                        "and": (
+                            f"(open_time.gte.{utc_iso(start)},"
+                            f"open_time.lt.{utc_iso(end)})"
+                        ),
+                        "order": "open_time.asc",
+                        "limit": str(page_size),
+                        "offset": str(offset),
+                    },
+                )
+
+                if response.status_code != 200:
+                    raise BacktestRepositoryError(
+                        "Supabase historical range read failed: "
+                        f"{response.status_code} "
+                        f"{response.text[:400]}"
+                    )
+
+                page = response.json() or []
+                rows.extend(page)
+                if len(page) < page_size:
+                    break
+                offset += len(page)
+
         for row in rows:
             high = Decimal(str(row["high"]))
             low = Decimal(str(row["low"]))

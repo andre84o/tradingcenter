@@ -802,3 +802,207 @@ def run_entry_gate_experiments(
         )
 
     return outputs
+
+
+def build_price_runup_gate(
+    *,
+    base_candles: list[dict[str, Any]],
+    base_interval_minutes: int,
+    lookback_minutes: int,
+    max_runup_pct: Decimal,
+) -> EntryGate:
+    if lookback_minutes <= 0:
+        raise ValueError("lookback_minutes must be positive")
+    if max_runup_pct < ZERO:
+        raise ValueError("max_runup_pct cannot be negative")
+
+    close_times, close_prices = _close_series(
+        candles=base_candles,
+        interval_minutes=base_interval_minutes,
+    )
+
+    def gate(context: dict[str, Any]) -> bool:
+        now = _time(context["now"])
+        current_price = _d(context["price"])
+        target = now - timedelta(minutes=lookback_minutes)
+        index = bisect_right(close_times, target) - 1
+
+        if index < 0 or current_price <= ZERO:
+            return False
+
+        prior_price = close_prices[index]
+        if prior_price <= ZERO:
+            return False
+
+        runup_pct = (
+            (current_price / prior_price) - Decimal("1")
+        ) * ONE_HUNDRED
+        return runup_pct <= max_runup_pct
+
+    return gate
+
+
+def run_runup_parameter_sweep(
+    *,
+    candle_sets: dict[int, list[dict[str, Any]]],
+    genome: dict[str, Any],
+    symbol: str,
+    base_interval_minutes: int,
+    initial_capital_usd: Decimal,
+    evaluation_interval_minutes: int,
+    history_candles: int,
+    min_candles: int,
+    prepared: PreparedMultitimeframeBacktest,
+    mode: BacktestMode,
+    lookbacks_minutes: Iterable[int],
+    max_runups_pct: Iterable[Decimal],
+    cost_scenarios: Iterable[
+        tuple[str, Decimal, Decimal]
+    ],
+) -> list[dict[str, Any]]:
+    base_candles = candle_sets[base_interval_minutes]
+    outputs: list[dict[str, Any]] = []
+
+    for lookback_minutes in lookbacks_minutes:
+        for max_runup_pct in max_runups_pct:
+            gate = build_price_runup_gate(
+                base_candles=base_candles,
+                base_interval_minutes=base_interval_minutes,
+                lookback_minutes=lookback_minutes,
+                max_runup_pct=max_runup_pct,
+            )
+
+            for (
+                cost_name,
+                fee_bps,
+                slippage_bps,
+            ) in cost_scenarios:
+                result = run_multitimeframe_backtest(
+                    candle_sets=candle_sets,
+                    genome=genome,
+                    symbol=symbol,
+                    base_interval_minutes=(
+                        base_interval_minutes
+                    ),
+                    initial_capital_usd=(
+                        initial_capital_usd
+                    ),
+                    fee_bps=fee_bps,
+                    slippage_bps=slippage_bps,
+                    assumed_ai_cost_per_15m_usd=ZERO,
+                    evaluation_interval_minutes=(
+                        evaluation_interval_minutes
+                    ),
+                    mode=mode,
+                    history_candles=history_candles,
+                    min_candles=min_candles,
+                    prepared=prepared,
+                    entry_gate=gate,
+                )
+                outputs.append(
+                    {
+                        "symbol": symbol,
+                        "lookback_minutes": (
+                            lookback_minutes
+                        ),
+                        "max_runup_pct": str(
+                            max_runup_pct
+                        ),
+                        "cost_scenario": cost_name,
+                        "fee_bps": str(fee_bps),
+                        "slippage_bps": str(
+                            slippage_bps
+                        ),
+                        "return_pct": result[
+                            "return_pct"
+                        ],
+                        "max_drawdown_pct": result[
+                            "max_drawdown_pct"
+                        ],
+                        "trade_count": result[
+                            "trade_count"
+                        ],
+                        "wins": result["wins"],
+                        "losses": result["losses"],
+                        "entry_gate_rejections": result[
+                            "entry_gate_rejections"
+                        ],
+                        "exchange_fee_usd": result[
+                            "exchange_fee_usd"
+                        ],
+                        "slippage_cost_usd": result[
+                            "slippage_cost_usd"
+                        ],
+                    }
+                )
+
+    return outputs
+
+
+def summarize_runup_sweep(
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    groups: dict[
+        tuple[int, str, str],
+        list[dict[str, Any]],
+    ] = {}
+
+    for row in rows:
+        key = (
+            int(row["lookback_minutes"]),
+            str(row["max_runup_pct"]),
+            str(row["cost_scenario"]),
+        )
+        groups.setdefault(key, []).append(row)
+
+    summary: list[dict[str, Any]] = []
+    for (
+        lookback_minutes,
+        max_runup_pct,
+        cost_scenario,
+    ), items in groups.items():
+        returns = [
+            _d(item["return_pct"])
+            for item in items
+        ]
+        drawdowns = [
+            _d(item["max_drawdown_pct"])
+            for item in items
+        ]
+        positive_windows = sum(
+            1 for value in returns if value > ZERO
+        )
+        summary.append(
+            {
+                "lookback_minutes": lookback_minutes,
+                "max_runup_pct": max_runup_pct,
+                "cost_scenario": cost_scenario,
+                "windows": len(items),
+                "positive_windows": positive_windows,
+                "mean_return_pct": _number(
+                    _mean(returns)
+                ),
+                "median_return_pct": _number(
+                    _median(returns)
+                ),
+                "worst_return_pct": _number(
+                    min(returns) if returns else ZERO
+                ),
+                "mean_drawdown_pct": _number(
+                    _mean(drawdowns)
+                ),
+                "total_trades": sum(
+                    int(item["trade_count"])
+                    for item in items
+                ),
+            }
+        )
+
+    return sorted(
+        summary,
+        key=lambda item: (
+            str(item["cost_scenario"]),
+            -_d(item["mean_return_pct"]),
+            _d(item["mean_drawdown_pct"]),
+        ),
+    )

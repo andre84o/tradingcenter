@@ -44,12 +44,13 @@ The rising-score, fresh-signal and 15-minute-confirmation gates rejected zero ca
 
 ### Next
 
-1. Build a deterministic run-up parameter sweep without AI calls.
-2. Compare 30/60/90/120-minute lookbacks and several maximum-run-up thresholds across BTC/USD and ETH/USD.
-3. Run the sweep on separate April, May and June windows instead of optimizing and evaluating on the same month.
-4. Reject unstable rules before changing the production genome.
-5. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
-6. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+1. Run the implemented deterministic run-up parameter sweep without AI calls.
+2. Compare 30/60/90/120-minute lookbacks with 0.25/0.50/0.75/1.00/1.25/1.50% maximum run-up across BTC/USD and ETH/USD.
+3. Evaluate April, May and June as separate calendar windows under both frictionless and configured PAPER execution costs.
+4. Import enough late-March history to provide the exact April window with full indicator warm-up; the current Q2 archive starts on April 1, so the sweep intentionally skips an incomplete April rather than silently biasing it.
+5. Reject unstable rules before changing the production genome.
+6. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
+7. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
 
 ### Important cost-control status
 
@@ -377,6 +378,14 @@ The same runner now analyzes pre-entry score/price trajectories at -60/-30/-15/0
 
 In the latest June BTC/USD momentum-day run, B/C/D rejected zero entries while E reduced the run from 27 trades to 18 and improved the PAPER-cost result from -9.18% to -4.84%. E is therefore a hypothesis worth testing, not a production rule.
 
+The full run-up sweep is now implemented in:
+
+~~~bash
+python scripts/run_runup_sweep.py
+~~~
+
+It evaluates 24 run-up gates per window (4 lookbacks × 6 thresholds), each under frictionless and configured PAPER costs, for BTC/USD and ETH/USD across April/May/June. It writes the detailed result set to `/tmp/tradingcenter-runup-sweep.json` and makes zero AI provider calls. Exact calendar windows require full pre-window indicator warm-up; with the current Q2-only archive, April is reported as skipped until late-March candles are imported.
+
 One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro/Chief components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
 
 Backtest results are persisted in:
@@ -474,7 +483,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after entry-trajectory and gate experiments: **62 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after the deterministic run-up sweep: **65 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

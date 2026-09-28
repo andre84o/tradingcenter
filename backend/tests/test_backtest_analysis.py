@@ -9,8 +9,11 @@ from app.services.backtest_analysis import (
     analyze_entry_quality,
     analyze_pre_entry_trajectory,
     analyze_signal_exit_delays,
+    build_price_runup_gate,
     run_entry_gate_experiments,
     run_execution_cost_scenarios,
+    run_runup_parameter_sweep,
+    summarize_runup_sweep,
 )
 
 
@@ -285,3 +288,128 @@ def test_entry_gate_experiments_keep_baseline() -> None:
         == outputs[0]["result"]["evaluated_steps"]
         for item in outputs
     )
+
+
+
+def test_price_runup_gate_uses_raw_candle_history() -> None:
+    candles = _candles(
+        count=240,
+        step=Decimal("0.1"),
+    )
+    gate = build_price_runup_gate(
+        base_candles=candles,
+        base_interval_minutes=1,
+        lookback_minutes=60,
+        max_runup_pct=Decimal("4"),
+    )
+    now = datetime(
+        2026,
+        1,
+        1,
+        2,
+        0,
+        tzinfo=timezone.utc,
+    )
+    current_price = Decimal("111.9")
+
+    assert gate(
+        {
+            "now": now,
+            "price": current_price,
+        }
+    ) is False
+
+    relaxed = build_price_runup_gate(
+        base_candles=candles,
+        base_interval_minutes=1,
+        lookback_minutes=60,
+        max_runup_pct=Decimal("6"),
+    )
+    assert relaxed(
+        {
+            "now": now,
+            "price": current_price,
+        }
+    ) is True
+
+
+def test_runup_parameter_sweep_crosses_parameters_and_costs() -> None:
+    candles = _candles(
+        count=240,
+        step=Decimal("0.5"),
+    )
+    candle_sets = {1: candles}
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        min_candles=40,
+    )
+
+    rows = run_runup_parameter_sweep(
+        candle_sets=candle_sets,
+        genome=_genome(),
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        evaluation_interval_minutes=15,
+        history_candles=120,
+        min_candles=40,
+        prepared=prepared,
+        mode=BacktestMode.FAITHFUL,
+        lookbacks_minutes=(30, 60),
+        max_runups_pct=(
+            Decimal("1"),
+            Decimal("2"),
+        ),
+        cost_scenarios=(
+            ("free", Decimal("0"), Decimal("0")),
+            (
+                "paper",
+                Decimal("40"),
+                Decimal("5"),
+            ),
+        ),
+    )
+
+    assert len(rows) == 8
+    assert {
+        row["lookback_minutes"]
+        for row in rows
+    } == {30, 60}
+    assert {
+        row["cost_scenario"]
+        for row in rows
+    } == {"free", "paper"}
+
+
+def test_runup_sweep_summary_aggregates_windows() -> None:
+    rows = [
+        {
+            "lookback_minutes": 60,
+            "max_runup_pct": "1.00",
+            "cost_scenario": "paper",
+            "return_pct": "2",
+            "max_drawdown_pct": "3",
+            "trade_count": 4,
+        },
+        {
+            "lookback_minutes": 60,
+            "max_runup_pct": "1.00",
+            "cost_scenario": "paper",
+            "return_pct": "-1",
+            "max_drawdown_pct": "5",
+            "trade_count": 6,
+        },
+    ]
+
+    summary = summarize_runup_sweep(rows)
+
+    assert len(summary) == 1
+    item = summary[0]
+    assert item["windows"] == 2
+    assert item["positive_windows"] == 1
+    assert item["mean_return_pct"] == "0.50000000"
+    assert item["worst_return_pct"] == "-1.00000000"
+    assert item["total_trades"] == 10
