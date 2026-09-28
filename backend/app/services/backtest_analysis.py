@@ -1009,6 +1009,396 @@ def summarize_runup_sweep(
     )
 
 
+MARKET_STRUCTURE_GATE_MODES = (
+    "strong_support_near",
+    "no_near_strong_resistance",
+    "support_stronger_than_resistance",
+    "support_confirmed_timeframes",
+    "structure_confluence",
+)
+
+
+def _market_structure_snapshot(
+    context: dict[str, Any],
+    interval: int,
+) -> dict[str, Any]:
+    snapshots = context.get("snapshots") or {}
+    snapshot = (
+        snapshots.get(interval)
+        or snapshots.get(str(interval))
+        or {}
+    )
+    return (
+        snapshot
+        if isinstance(snapshot, dict)
+        else {}
+    )
+
+
+def _optional_decimal(
+    value: Any,
+) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except Exception:
+        return None
+    return parsed
+
+
+def build_market_structure_entry_gate(
+    *,
+    mode: str,
+    base_gate: EntryGate | None = None,
+    timeframes: tuple[int, ...] = (15, 60),
+    min_strength: Decimal = Decimal("70"),
+    max_support_distance_pct: Decimal = Decimal("1"),
+    max_resistance_distance_pct: Decimal = Decimal("0.75"),
+) -> EntryGate:
+    if mode not in MARKET_STRUCTURE_GATE_MODES:
+        raise ValueError(
+            f"Unknown market-structure gate mode: {mode}"
+        )
+    if not timeframes:
+        raise ValueError(
+            "Market-structure gate requires timeframes"
+        )
+    if min_strength < ZERO or min_strength > ONE_HUNDRED:
+        raise ValueError(
+            "min_strength must be between 0 and 100"
+        )
+    if max_support_distance_pct < ZERO:
+        raise ValueError(
+            "max_support_distance_pct cannot be negative"
+        )
+    if max_resistance_distance_pct < ZERO:
+        raise ValueError(
+            "max_resistance_distance_pct cannot be negative"
+        )
+
+    def support_state(
+        snapshot: dict[str, Any],
+    ) -> tuple[Decimal | None, Decimal | None]:
+        return (
+            _optional_decimal(
+                snapshot.get(
+                    "nearest_support_strength"
+                )
+            ),
+            _optional_decimal(
+                snapshot.get(
+                    "nearest_support_distance_pct"
+                )
+            ),
+        )
+
+    def resistance_state(
+        snapshot: dict[str, Any],
+    ) -> tuple[Decimal | None, Decimal | None]:
+        return (
+            _optional_decimal(
+                snapshot.get(
+                    "nearest_resistance_strength"
+                )
+            ),
+            _optional_decimal(
+                snapshot.get(
+                    "nearest_resistance_distance_pct"
+                )
+            ),
+        )
+
+    def strong_support_near(
+        snapshot: dict[str, Any],
+    ) -> bool:
+        strength, distance = support_state(
+            snapshot
+        )
+        return (
+            strength is not None
+            and distance is not None
+            and strength >= min_strength
+            and distance <= max_support_distance_pct
+        )
+
+    def near_strong_resistance(
+        snapshot: dict[str, Any],
+    ) -> bool:
+        strength, distance = resistance_state(
+            snapshot
+        )
+        return (
+            strength is not None
+            and distance is not None
+            and strength >= min_strength
+            and distance
+            <= max_resistance_distance_pct
+        )
+
+    def gate(context: dict[str, Any]) -> bool:
+        if (
+            base_gate is not None
+            and not bool(base_gate(context))
+        ):
+            return False
+
+        selected = [
+            _market_structure_snapshot(
+                context,
+                interval,
+            )
+            for interval in timeframes
+        ]
+        supports = [
+            state
+            for state in (
+                support_state(snapshot)
+                for snapshot in selected
+            )
+            if state[0] is not None
+        ]
+        resistances = [
+            state
+            for state in (
+                resistance_state(snapshot)
+                for snapshot in selected
+            )
+            if state[0] is not None
+        ]
+
+        has_strong_support_near = any(
+            strong_support_near(snapshot)
+            for snapshot in selected
+        )
+        has_near_strong_resistance = any(
+            near_strong_resistance(snapshot)
+            for snapshot in selected
+        )
+
+        support_strengths = [
+            strength
+            for strength, _ in supports
+            if strength is not None
+        ]
+        resistance_strengths = [
+            strength
+            for strength, _ in resistances
+            if strength is not None
+        ]
+        strongest_support = (
+            max(support_strengths)
+            if support_strengths
+            else None
+        )
+        strongest_resistance = (
+            max(resistance_strengths)
+            if resistance_strengths
+            else None
+        )
+        support_advantage = (
+            strongest_support is not None
+            and (
+                strongest_resistance is None
+                or strongest_support
+                > strongest_resistance
+            )
+        )
+        support_confirmed = all(
+            strong_support_near(snapshot)
+            for snapshot in selected
+        )
+
+        if mode == "strong_support_near":
+            return has_strong_support_near
+        if mode == "no_near_strong_resistance":
+            return not has_near_strong_resistance
+        if mode == "support_stronger_than_resistance":
+            return support_advantage
+        if mode == "support_confirmed_timeframes":
+            return support_confirmed
+
+        return (
+            has_strong_support_near
+            and not has_near_strong_resistance
+            and support_advantage
+        )
+
+    return gate
+
+
+def market_structure_entry_gate_variants(
+    *,
+    base_gate: EntryGate | None,
+    timeframes: tuple[int, ...] = (15, 60),
+    min_strength: Decimal = Decimal("70"),
+    max_support_distance_pct: Decimal = Decimal("1"),
+    max_resistance_distance_pct: Decimal = Decimal("0.75"),
+) -> list[tuple[str, EntryGate | None]]:
+    def build(mode: str) -> EntryGate:
+        return build_market_structure_entry_gate(
+            mode=mode,
+            base_gate=base_gate,
+            timeframes=timeframes,
+            min_strength=min_strength,
+            max_support_distance_pct=(
+                max_support_distance_pct
+            ),
+            max_resistance_distance_pct=(
+                max_resistance_distance_pct
+            ),
+        )
+
+    return [
+        ("A_runup_baseline", base_gate),
+        (
+            "B_strong_support_near",
+            build("strong_support_near"),
+        ),
+        (
+            "C_no_near_strong_resistance",
+            build("no_near_strong_resistance"),
+        ),
+        (
+            "D_support_stronger_than_resistance",
+            build(
+                "support_stronger_than_resistance"
+            ),
+        ),
+        (
+            "E_support_confirmed_15m_60m",
+            build("support_confirmed_timeframes"),
+        ),
+        (
+            "F_structure_confluence",
+            build("structure_confluence"),
+        ),
+    ]
+
+
+def summarize_market_structure_experiments(
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    grouped: dict[
+        str,
+        list[dict[str, Any]],
+    ] = {}
+    for row in rows:
+        grouped.setdefault(
+            str(row["variant"]),
+            [],
+        ).append(row)
+
+    summary: list[dict[str, Any]] = []
+    for variant, items in grouped.items():
+        returns = [
+            _d(item.get("return_pct"))
+            for item in items
+        ]
+        drawdowns = [
+            _d(item.get("max_drawdown_pct"))
+            for item in items
+        ]
+        total_trades = sum(
+            int(item.get("trade_count") or 0)
+            for item in items
+        )
+        total_wins = sum(
+            int(item.get("wins") or 0)
+            for item in items
+        )
+        total_losses = sum(
+            int(item.get("losses") or 0)
+            for item in items
+        )
+        total_net_pnl = sum(
+            (
+                _d(item.get("net_trade_pnl_usd"))
+                for item in items
+            ),
+            ZERO,
+        )
+
+        summary.append(
+            {
+                "variant": variant,
+                "windows": len(items),
+                "positive_windows": sum(
+                    1
+                    for value in returns
+                    if value > ZERO
+                ),
+                "mean_return_pct": _number(
+                    _mean(returns)
+                ),
+                "median_return_pct": _number(
+                    _median(returns)
+                ),
+                "worst_return_pct": _number(
+                    min(returns)
+                    if returns
+                    else ZERO
+                ),
+                "mean_drawdown_pct": _number(
+                    _mean(drawdowns)
+                ),
+                "total_trades": total_trades,
+                "wins": total_wins,
+                "losses": total_losses,
+                "win_rate_pct": _number(
+                    (
+                        Decimal(total_wins)
+                        / Decimal(total_trades)
+                        * ONE_HUNDRED
+                    )
+                    if total_trades
+                    else ZERO
+                ),
+                "total_net_trade_pnl_usd": (
+                    _number(total_net_pnl)
+                ),
+                "mean_net_pnl_per_trade_usd": (
+                    _number(
+                        total_net_pnl
+                        / Decimal(total_trades)
+                    )
+                    if total_trades
+                    else _number(ZERO)
+                ),
+                "entry_gate_rejections": sum(
+                    int(
+                        item.get(
+                            "entry_gate_rejections"
+                        )
+                        or 0
+                    )
+                    for item in items
+                ),
+            }
+        )
+
+    order = {
+        name: index
+        for index, name in enumerate(
+            (
+                "A_runup_baseline",
+                "B_strong_support_near",
+                "C_no_near_strong_resistance",
+                "D_support_stronger_than_resistance",
+                "E_support_confirmed_15m_60m",
+                "F_structure_confluence",
+            )
+        )
+    }
+    return sorted(
+        summary,
+        key=lambda item: order.get(
+            str(item["variant"]),
+            999,
+        ),
+    )
+
+
 ENTRY_PROFILE_METRICS = (
     "quant_score",
     "rsi_14",

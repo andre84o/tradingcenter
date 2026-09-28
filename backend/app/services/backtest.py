@@ -688,6 +688,9 @@ def run_multitimeframe_backtest(
             "timeframe_scores": dict(
                 latest_timeframe_scores
             ),
+            "snapshots": dict(
+                prepared_snapshots
+            ),
             "entry_threshold": entry_threshold,
             "evaluation_interval_minutes": (
                 evaluation_interval_minutes

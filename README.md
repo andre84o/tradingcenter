@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **67 passing tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **83 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -370,6 +370,14 @@ After the six-window run-up sweep, profile the surviving entries with:
 python scripts/analyze_gated_entries.py
 ~~~
 
+The deterministic market-structure entry experiment tests whether the new support/resistance engine improves the already-selected 120m / 0.25% run-up research gate. It does **not** change PAPER trading. The default variants compare the run-up baseline with: strong support within 1% on 15m or 60m; blocking strong resistance within 0.75%; support strength greater than resistance strength; strong nearby support confirmed on both 15m and 60m; and a combined structure-confluence rule. A strong level keeps the engine's existing 70/100 threshold. All variants reuse the same prepared historical Quant snapshots and make zero AI provider calls.
+
+~~~bash
+python scripts/analyze_market_structure_entries.py
+~~~
+
+Results are written to `/tmp/tradingcenter-market-structure-entry-test.json` and include per-window return, max drawdown, trades, wins/losses, gate rejections plus aggregate win rate and average net PnL per trade. Thresholds are explicit CLI arguments so later validation can reuse frozen values instead of silently tuning them in code.
+
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
 For independent out-of-sample validation, import all of Q1 from the already-downloaded Kraken archive, then score February and March. January is deliberately used as warm-up because an exact January test would require late-December 2025 candles:
@@ -567,7 +575,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after DeepSeek empty-response hardening: **78 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after market-structure entry research: **83 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 
