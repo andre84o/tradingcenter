@@ -172,6 +172,12 @@ def _postgrest_literal(value: Any) -> str:
     return f'"{escaped}"'
 
 
+def _postgrest_filter_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def _cursor_filter(
     order: tuple[str, ...],
     cursor: dict[str, Any],
@@ -246,7 +252,7 @@ def _partition_page_params(
         partition,
         strict=True,
     ):
-        params[column] = f"eq.{_postgrest_literal(value)}"
+        params[column] = f"eq.{_postgrest_filter_value(value)}"
 
     if cursor is not None:
         if len(cursor_columns) != 1:
@@ -257,7 +263,7 @@ def _partition_page_params(
         else:
             column = cursor_columns[0]
             params[column] = (
-                f"gt.{_postgrest_literal(cursor[column])}"
+                f"gt.{_postgrest_filter_value(cursor[column])}"
             )
     return params
 
