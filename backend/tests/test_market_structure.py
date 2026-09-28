@@ -114,3 +114,72 @@ def test_market_structure_uses_weak_fallback_extreme() -> None:
     assert result["market_structure_version"] == (
         "pivot-cluster-v1"
     )
+
+def test_compact_levels_drop_distance_and_rebase_to_decision_price() -> None:
+    from app.services.market_structure import (
+        compact_market_structure_levels,
+        rebase_market_structure_levels,
+    )
+
+    compact = compact_market_structure_levels(
+        {
+            "support_levels": [
+                {
+                    "price": 99.0,
+                    "strength": 80.0,
+                    "distance_pct": 1.0,
+                    "touches": 3,
+                }
+            ],
+            "resistance_levels": [
+                {
+                    "price": 101.0,
+                    "strength": 75.0,
+                    "distance_pct": 1.0,
+                    "touches": 2,
+                }
+            ],
+        }
+    )
+
+    assert all(
+        "distance_pct" not in level
+        for level in compact
+    )
+    assert {
+        level["role_at_reference"]
+        for level in compact
+    } == {"support", "resistance"}
+
+    rebased = rebase_market_structure_levels(
+        levels=compact,
+        current_price=100.5,
+    )
+
+    assert rebased["nearest_support"] == 99.0
+    assert rebased["nearest_resistance"] == 101.0
+    assert abs(
+        rebased["nearest_resistance_distance_pct"]
+        - ((101.0 - 100.5) / 100.5 * 100.0)
+    ) < 1e-9
+
+
+def test_rebase_reclassifies_old_resistance_below_current_price() -> None:
+    from app.services.market_structure import (
+        rebase_market_structure_levels,
+    )
+
+    rebased = rebase_market_structure_levels(
+        levels=[
+            {
+                "price": 100.0,
+                "strength": 90.0,
+                "role_at_reference": "resistance",
+            }
+        ],
+        current_price=101.0,
+    )
+
+    assert rebased["nearest_resistance"] is None
+    assert rebased["nearest_support"] == 100.0
+

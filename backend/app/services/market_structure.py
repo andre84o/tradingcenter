@@ -483,3 +483,133 @@ def compute_market_structure(
             else None
         ),
     }
+
+def compact_market_structure_levels(
+    structure: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Persist absolute zones without binding distance to one close price."""
+    rows: list[dict[str, Any]] = []
+    for key, role in (
+        ("support_levels", "support"),
+        ("resistance_levels", "resistance"),
+    ):
+        for raw in structure.get(key) or []:
+            if not isinstance(raw, dict):
+                continue
+            level = {
+                name: value
+                for name, value in raw.items()
+                if name != "distance_pct"
+            }
+            level["role_at_reference"] = role
+            rows.append(level)
+
+    return sorted(
+        rows,
+        key=lambda item: float(item.get("price") or 0.0),
+    )
+
+
+def rebase_market_structure_levels(
+    *,
+    levels: list[dict[str, Any]],
+    current_price: float,
+    max_levels: int = 5,
+) -> dict[str, Any]:
+    """Reclassify cached absolute zones against the actual decision price."""
+    if current_price <= 0:
+        raise ValueError("current_price must be positive")
+    if max_levels < 1:
+        raise ValueError("max_levels must be positive")
+
+    supports: list[dict[str, Any]] = []
+    resistances: list[dict[str, Any]] = []
+
+    for raw in levels:
+        if not isinstance(raw, dict):
+            continue
+        price = _safe_float(raw.get("price"))
+        if price <= 0:
+            continue
+
+        distance_pct = (
+            abs(current_price - price)
+            / current_price
+            * 100.0
+        )
+        level = {
+            **raw,
+            "distance_pct": float(distance_pct),
+        }
+        if price <= current_price:
+            supports.append(level)
+        else:
+            resistances.append(level)
+
+    nearest_support = (
+        min(
+            supports,
+            key=lambda item: float(item["distance_pct"]),
+        )
+        if supports
+        else None
+    )
+    nearest_resistance = (
+        min(
+            resistances,
+            key=lambda item: float(item["distance_pct"]),
+        )
+        if resistances
+        else None
+    )
+
+    supports = sorted(
+        supports,
+        key=lambda item: (
+            -_safe_float(item.get("strength")),
+            _safe_float(item.get("distance_pct")),
+        ),
+    )[:max_levels]
+    resistances = sorted(
+        resistances,
+        key=lambda item: (
+            -_safe_float(item.get("strength")),
+            _safe_float(item.get("distance_pct")),
+        ),
+    )[:max_levels]
+
+    return {
+        "support_levels": supports,
+        "resistance_levels": resistances,
+        "nearest_support": (
+            float(nearest_support["price"])
+            if nearest_support
+            else None
+        ),
+        "nearest_support_strength": (
+            _safe_float(nearest_support.get("strength"))
+            if nearest_support
+            else None
+        ),
+        "nearest_support_distance_pct": (
+            float(nearest_support["distance_pct"])
+            if nearest_support
+            else None
+        ),
+        "nearest_resistance": (
+            float(nearest_resistance["price"])
+            if nearest_resistance
+            else None
+        ),
+        "nearest_resistance_strength": (
+            _safe_float(nearest_resistance.get("strength"))
+            if nearest_resistance
+            else None
+        ),
+        "nearest_resistance_distance_pct": (
+            float(nearest_resistance["distance_pct"])
+            if nearest_resistance
+            else None
+        ),
+    }
+

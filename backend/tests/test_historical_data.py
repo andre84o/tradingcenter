@@ -213,3 +213,23 @@ def test_full_history_import_parsers_reject_unknown_values() -> None:
             "SOL/USD",
             allowed=("BTC/USD", "ETH/USD"),
         )
+
+def test_historical_structure_precompute_defaults() -> None:
+    from scripts.precompute_historical_market_structure import (
+        DEFAULT_HISTORY_CANDLES,
+        DEFAULT_INTERVALS,
+        DEFAULT_START,
+        DEFAULT_SYMBOLS,
+        _parse_intervals,
+        _parse_symbols,
+    )
+
+    assert DEFAULT_SYMBOLS == ("BTC/USD", "ETH/USD")
+    assert DEFAULT_INTERVALS == (15, 60, 240, 1440)
+    assert DEFAULT_HISTORY_CANDLES == 120
+    assert DEFAULT_START.isoformat().startswith("2019-01-01")
+    assert _parse_intervals("15,60,15") == [15, 60]
+    assert _parse_symbols(
+        "btc/usd,ETH/USD,BTC/USD"
+    ) == ["BTC/USD", "ETH/USD"]
+

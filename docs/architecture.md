@@ -103,6 +103,7 @@ market_snapshots
 market_candles
 market_order_book_snapshots
 historical_candles
+historical_market_structure
 quant_snapshots
 intelligence_runs
 intelligence_outputs
@@ -159,6 +160,9 @@ For each configured timeframe the engine:
 - stores structured support/resistance zones in `quant_snapshots`.
 
 The legacy 20-candle extrema remain available, but they are no longer the only market-structure representation. Live analysis now calculates the same deterministic zone model on 4h and 1d candles, giving roughly 20 days and 120 days of structural context with the default 120-candle history. Those macro snapshots are advisory context and are not direct genome timeframe weights; structure-aware trading rules still require historical and out-of-sample validation.
+
+Historical structure is also persisted separately in `public.historical_market_structure`. The cache stores absolute zone prices/widths, strength, touches, reaction/volume metadata and the structure algorithm version, but not `distance_pct`. Distances and support/resistance side must be rebased against the actual decision price when consumed. This keeps historical structure reusable and prevents stale timeframe-close distances from being treated as entry-price distances.
+
 
 ## Shared AI Intelligence
 

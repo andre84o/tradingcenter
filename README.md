@@ -32,7 +32,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **131 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **134 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -531,6 +531,22 @@ window:      2019-01-01 through 2026-06-30
 symbols:     BTC/USD, ETH/USD
 timeframes:  5m, 15m, 60m, 240m, 1440m
 1m:          excluded by default
+~~~
+
+
+After candle import, historical market structure is precomputed once into `public.historical_market_structure`:
+
+~~~bash
+nice -n 10 python scripts/precompute_historical_market_structure.py
+~~~
+
+The persistent cache defaults to 15m/60m/4h/1d for BTC/USD + ETH/USD from 2019-01-01 through 2026-06-30. It is resume-safe and keyed by symbol, timeframe, source candle, market-structure version and history length. To avoid repeating the reference-price bug found during ROOM validation, the cache stores **absolute zones only**; `distance_pct` is deliberately not persisted. Support/resistance side and distance are recalculated against the actual decision price when the cache is consumed.
+
+5m structure can be persisted later with:
+
+~~~bash
+nice -n 10 python scripts/precompute_historical_market_structure.py \
+  --intervals 5,15,60,240,1440
 ~~~
 
 This gives the market-structure research several bull, bear, crash, recovery and range regimes without immediately multiplying database size with millions of 1-minute rows. Full 1m history can be added later when intrabar execution replay over those older periods is actually needed:

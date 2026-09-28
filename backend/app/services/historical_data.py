@@ -210,3 +210,81 @@ class SupabaseHistoricalDataRepository:
                 "Supabase historical candle upsert failed: "
                 f"{response.status_code} {response.text[:400]}"
             )
+
+    async def upsert_market_structure(
+        self,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        if not rows:
+            return
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{self.rest_url}/historical_market_structure",
+                params={
+                    "on_conflict": (
+                        "exchange,symbol,interval_minutes,"
+                        "source_candle_open_time,"
+                        "market_structure_version,history_candles"
+                    )
+                },
+                headers={
+                    **self.headers,
+                    "Prefer": (
+                        "resolution=merge-duplicates,return=minimal"
+                    ),
+                },
+                json=rows,
+            )
+
+        if response.status_code not in (200, 201):
+            raise HistoricalDataRepositoryError(
+                "Supabase historical market-structure "
+                "upsert failed: "
+                f"{response.status_code} {response.text[:400]}"
+            )
+
+    async def get_latest_market_structure_time(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        market_structure_version: str,
+        history_candles: int,
+    ) -> datetime | None:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                f"{self.rest_url}/historical_market_structure",
+                headers=self.headers,
+                params={
+                    "select": "source_candle_open_time",
+                    "exchange": f"eq.{exchange.lower()}",
+                    "symbol": f"eq.{symbol.upper()}",
+                    "interval_minutes": f"eq.{interval_minutes}",
+                    "market_structure_version": (
+                        f"eq.{market_structure_version}"
+                    ),
+                    "history_candles": f"eq.{history_candles}",
+                    "order": "source_candle_open_time.desc",
+                    "limit": "1",
+                },
+            )
+
+        if response.status_code != 200:
+            raise HistoricalDataRepositoryError(
+                "Supabase historical market-structure "
+                "resume lookup failed: "
+                f"{response.status_code} {response.text[:400]}"
+            )
+
+        rows = response.json() or []
+        if not rows:
+            return None
+
+        return datetime.fromisoformat(
+            str(
+                rows[0]["source_candle_open_time"]
+            ).replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+
