@@ -7,6 +7,7 @@ from uuid import UUID
 
 from app.config import get_settings
 from app.services.research_ingestion import (
+    delete_source_workdir,
     delete_stored_source,
     download_youtube_video,
 )
@@ -50,12 +51,14 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         source_id = UUID(str(source["id"]))
         attempt = int(job["attempt_count"])
 
+        stored = None
         try:
             stored = await asyncio.to_thread(
                 download_youtube_video,
                 source_url=str(source["source_url"]),
                 data_dir=settings.research_data_dir,
                 source_id=source_id,
+                max_bytes=settings.research_max_upload_bytes,
             )
             await repository.complete_download(
                 job_id=job_id,
@@ -86,6 +89,13 @@ async def run_research_ingest_cycle() -> dict[str, int]:
                 retry_delay_seconds=delay,
             )
             failed = int(status == "failed")
+            if status == "failed":
+                await asyncio.to_thread(
+                    delete_source_workdir,
+                    data_dir=settings.research_data_dir,
+                    source_id=source_id,
+                    area="downloads",
+                )
             print(
                 "[research] ingest_error "
                 f"job_id={job_id} "

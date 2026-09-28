@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.dependencies.auth import require_authenticated_user
 from app.domain.models import (
     AuthSession,
+    BacktestMode,
     BacktestRequest,
     LifecycleRequest,
     PaperOrderRequest,
@@ -294,8 +295,9 @@ async def research_source_upload(
         file.filename or "video"
     )[:500]
 
+    stored = None
     try:
-        created = await repository.create_upload_source(
+        await repository.create_upload_source(
             source_id=source_id,
             owner_user_id=owner_user_id,
             original_filename=original_filename,
@@ -326,6 +328,14 @@ async def research_source_upload(
             detail=str(exc),
         ) from exc
     except ResearchRepositoryError as exc:
+        if stored is not None:
+            try:
+                delete_stored_source(
+                    data_dir=settings.research_data_dir,
+                    storage_key=stored.storage_key,
+                )
+            except Exception:
+                pass
         try:
             await repository.mark_upload_failed(
                 source_id=source_id,
@@ -338,6 +348,14 @@ async def research_source_upload(
             detail="Unable to store research source",
         ) from exc
     except Exception as exc:
+        if stored is not None:
+            try:
+                delete_stored_source(
+                    data_dir=settings.research_data_dir,
+                    storage_key=stored.storage_key,
+                )
+            except Exception:
+                pass
         try:
             await repository.mark_upload_failed(
                 source_id=source_id,

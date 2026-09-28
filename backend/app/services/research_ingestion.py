@@ -212,6 +212,7 @@ def download_youtube_video(
     source_url: str,
     data_dir: str,
     source_id: UUID,
+    max_bytes: int,
 ) -> StoredVideo:
     url = validate_youtube_url(source_url)
     try:
@@ -248,6 +249,7 @@ def download_youtube_video(
         "retries": 3,
         "fragment_retries": 3,
         "socket_timeout": 30,
+        "max_filesize": max_bytes,
     }
 
     try:
@@ -278,6 +280,15 @@ def download_youtube_video(
         candidates,
         key=lambda item: item.stat().st_size,
     )
+    if path.stat().st_size > max_bytes:
+        shutil.rmtree(
+            target_dir,
+            ignore_errors=True,
+        )
+        raise ResearchIngestionError(
+            "Video exceeds the configured upload limit"
+        )
+
     storage_key = path.relative_to(root).as_posix()
     mime_type, _ = mimetypes.guess_type(path.name)
 
@@ -327,3 +338,23 @@ def delete_stored_source(
             parent,
             ignore_errors=True,
         )
+
+
+def delete_source_workdir(
+    *,
+    data_dir: str,
+    source_id: UUID,
+    area: str,
+) -> None:
+    if area not in {"uploads", "downloads", "audio", "frames", "tmp"}:
+        raise ResearchIngestionError(
+            "Invalid research storage area"
+        )
+    path = resolve_storage_key(
+        data_dir,
+        (Path(area) / str(source_id)).as_posix(),
+    )
+    shutil.rmtree(
+        path,
+        ignore_errors=True,
+    )

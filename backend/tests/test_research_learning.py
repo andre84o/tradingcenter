@@ -70,3 +70,12 @@ def test_research_schema_extends_existing_learning_engine() -> None:
     assert "create table public.strategy_candidates" in migration
     assert "alter table public.ai_usage" in migration
     assert "research_job_id" in migration
+
+
+def test_youtube_downloader_uses_configured_size_limit() -> None:
+    source = Path(
+        "app/services/research_ingestion.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"max_filesize": max_bytes' in source
+    assert "path.stat().st_size > max_bytes" in source
