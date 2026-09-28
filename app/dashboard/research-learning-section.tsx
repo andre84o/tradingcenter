@@ -138,6 +138,7 @@ export function ResearchLearningSection({
 
   useEffect(() => {
     loadJobs().catch((reason) => {
+      setEnabled(false);
       setError(reason instanceof Error ? reason.message : "Research jobs unavailable");
     });
   }, [apiUrl]);
