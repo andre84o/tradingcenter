@@ -154,7 +154,7 @@ def test_timestamp_transcription_is_explicitly_configured() -> None:
     assert settings.research_audio_chunk_seconds == 900
 
 
-def test_transcription_async_client_receives_bytes(
+def test_transcription_runs_sync_multipart_in_thread(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -184,10 +184,10 @@ def test_transcription_async_client_receives_bytes(
         def __init__(self, *args, **kwargs):
             pass
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(
+        def __exit__(
             self,
             exc_type,
             exc,
@@ -195,7 +195,7 @@ def test_transcription_async_client_receives_bytes(
         ):
             return False
 
-        async def post(
+        def post(
             self,
             url,
             *,
@@ -203,11 +203,12 @@ def test_transcription_async_client_receives_bytes(
             data,
             files,
         ):
-            captured["file_payload"] = files["file"][1]
+            captured["file_payload"] = files["file"][1].read()
+            captured["data"] = data
             return FakeResponse()
 
     monkeypatch.setattr(
-        "app.services.research_media.httpx.AsyncClient",
+        "app.services.research_media.httpx.Client",
         FakeClient,
     )
 
@@ -226,4 +227,5 @@ def test_transcription_async_client_receives_bytes(
     )
 
     assert captured["file_payload"] == b"fake-audio"
+    assert captured["data"]["timestamp_granularities[]"] == "segment"
     assert result["segments"][0]["text"] == "test"
