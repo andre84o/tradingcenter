@@ -467,6 +467,8 @@ DeepSeek empty-content responses are treated as a recorded provider result rathe
 
 ```env
 INTELLIGENCE_POLL_SECONDS=900
+PYTHON_CHIEF_TRADER_ENABLED=false
+MARKET_EVENT_FEEDS_ENABLED=false
 NEWS_RESEARCH_ENABLED=false
 NEWS_CACHE_TTL_SECONDS=3600
 ```
