@@ -57,13 +57,15 @@ jobs:
       - name: Apply local PostgreSQL schema
         env:
           PGPASSWORD: tradingcenter
-        run: >-
-          psql
-          -h 127.0.0.1
-          -U tradingcenter
-          -d tradingcenter
-          -v ON_ERROR_STOP=1
-          -f postgres/migrations/001_initial.sql
+        run: |
+          for migration in postgres/migrations/*.sql; do
+            psql \
+              -h 127.0.0.1 \
+              -U tradingcenter \
+              -d tradingcenter \
+              -v ON_ERROR_STOP=1 \
+              -f "$migration"
+          done
 
       - name: Run tests
         env:
