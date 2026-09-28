@@ -450,3 +450,71 @@ def test_walk_forward_summary_reports_win_rate_and_profit_factor() -> None:
     assert summary["strategy"]["gross_profit_usd"] == "3.00000000"
     assert summary["strategy"]["gross_loss_usd"] == "1.00000000"
     assert summary["strategy"]["profit_factor"] == "3.00000000"
+
+
+
+def test_walk_forward_summary_aggregates_structure_cache_coverage() -> None:
+    rows = []
+    for index, hits, misses in (
+        (1, 8, 2),
+        (2, 10, 0),
+    ):
+        rows.append(
+            {
+                "window": {"index": index},
+                "strategy": {
+                    "return_pct": "1",
+                    "max_drawdown_pct": "1",
+                    "trade_count": 1,
+                    "wins": 1,
+                    "losses": 0,
+                },
+                "benchmarks": {
+                    "buy_and_hold": {
+                        "return_pct": "0",
+                        "max_drawdown_pct": "1",
+                        "trade_count": 1,
+                        "wins": 0,
+                        "losses": 1,
+                    },
+                    "sma_trend": {
+                        "return_pct": "0",
+                        "max_drawdown_pct": "1",
+                        "trade_count": 1,
+                        "wins": 0,
+                        "losses": 1,
+                    },
+                },
+                "regime": {
+                    "trend_regime": "range",
+                    "realized_bar_volatility_pct": "1",
+                },
+                "historical_structure_cache": {
+                    "mode": "prefer",
+                    "eligible_snapshots": hits + misses,
+                    "cache_hits": hits,
+                    "cache_misses": misses,
+                    "fallback_snapshots": misses,
+                    "invalid_rows": 0,
+                    "by_interval": {
+                        "15": {
+                            "eligible": hits + misses,
+                            "hits": hits,
+                            "misses": misses,
+                            "fallbacks": misses,
+                        }
+                    },
+                },
+            }
+        )
+
+    summary = summarize_walk_forward(rows)
+    cache = summary["historical_structure_cache"]
+
+    assert cache["windows_with_cache_overlay"] == 2
+    assert cache["eligible_snapshots"] == 20
+    assert cache["cache_hits"] == 18
+    assert cache["cache_misses"] == 2
+    assert cache["fallback_snapshots"] == 2
+    assert cache["hit_rate_pct"] == 90.0
+    assert cache["by_interval"]["15"]["hits"] == 18
