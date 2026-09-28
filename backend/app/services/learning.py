@@ -53,6 +53,7 @@ def _barrier_outcomes(
     *,
     candles: list[dict[str, Any]],
     reference_price: Decimal,
+    candle_interval_minutes: int,
 ) -> dict[str, Any]:
     outcomes: dict[str, Any] = {}
     for barrier_pct in FORWARD_BARRIERS_PCT:
@@ -84,7 +85,7 @@ def _barrier_outcomes(
                 "first_hit": first_hit,
                 "hit_time": _candle_close_time(
                     candle,
-                    1,
+                    candle_interval_minutes,
                 ).isoformat(),
             }
             break
@@ -243,6 +244,7 @@ def compute_forward_outcome(
         "barrier_outcomes": _barrier_outcomes(
             candles=eligible,
             reference_price=reference_price,
+            candle_interval_minutes=candle_interval_minutes,
         ),
         "market_regime": market_regime or {},
         "strategy_snapshot": strategy_snapshot,
@@ -293,6 +295,10 @@ def reconstruct_closed_trade_episodes(
                 continue
 
             if side != "sell" or open_quantity <= QUANTITY_EPSILON:
+                continue
+            if quantity > open_quantity + QUANTITY_EPSILON:
+                episode_rows = []
+                open_quantity = ZERO
                 continue
 
             episode_rows.append(row)
@@ -511,19 +517,30 @@ def build_trade_learning_outcome(
         else None
     )
 
+    opened_at = _time(episode["opened_at"])
+    closed_at = _time(episode["closed_at"])
+    eligible_path = [
+        candle
+        for candle in path_candles
+        if (
+            _candle_close_time(candle, 1) > opened_at
+            and _candle_close_time(candle, 1) <= closed_at
+        )
+    ]
+
     entry_price = _d(
         episode.get("average_entry_price_usd")
     )
     mfe = ZERO
     mae = ZERO
-    if entry_price > ZERO and path_candles:
+    if entry_price > ZERO and eligible_path:
         high = max(
             _d(candle.get("high"))
-            for candle in path_candles
+            for candle in eligible_path
         )
         low = min(
             _d(candle.get("low"))
-            for candle in path_candles
+            for candle in eligible_path
         )
         mfe = max(
             ZERO,
@@ -566,7 +583,7 @@ def build_trade_learning_outcome(
         "net_return_pct": _metric(net_return),
         "mfe_pct": _metric(mfe),
         "mae_pct": _metric(mae),
-        "path_data_complete": bool(path_candles),
+        "path_data_complete": bool(eligible_path),
         "outcome": outcome,
         "entry_market_regime": market_regime or {},
         "entry_strategy_snapshot": strategy_snapshot,
