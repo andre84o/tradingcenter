@@ -3,6 +3,7 @@ import asyncio
 from pathlib import Path
 
 from app.config import get_settings
+from app.services.repository_factory import create_historical_data_repository
 from app.services.historical_data import (
     SupabaseHistoricalDataRepository,
     iter_kraken_ohlcvt_file,
@@ -34,10 +35,7 @@ async def main() -> None:
             f"Interval {args.interval} is not configured for analysis"
         )
 
-    repository = SupabaseHistoricalDataRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_historical_data_repository(settings)
 
     batch = []
     imported = 0
