@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.config import get_settings
+from app.services.repository_factory import create_historical_data_repository
+from app.services.repository_factory import create_backtest_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.backtest import (
@@ -11,6 +13,21 @@ from app.services.backtest import (
     run_multitimeframe_backtest,
 )
 from app.services.backtest_repository import SupabaseBacktestRepository
+from app.services.historical_data import (
+    SupabaseHistoricalDataRepository,
+)
+from app.services.historical_structure_cache import (
+    DEFAULT_HISTORICAL_STRUCTURE_INTERVALS,
+    apply_historical_structure_cache,
+)
+from app.services.market_structure import (
+    MARKET_STRUCTURE_VERSION,
+)
+from app.services.strategy_registry import (
+    get_research_strategy_genome,
+    get_strategy_definition,
+    required_timeframes_for_genome,
+)
 
 
 def print_progress(event: dict) -> None:
@@ -39,6 +56,16 @@ async def main() -> None:
         default=["faithful", "research"],
     )
     parser.add_argument(
+        "--structure-cache-mode",
+        choices=["off", "prefer", "require"],
+        default="prefer",
+        help=(
+            "Use persisted historical market structure when available. "
+            "'prefer' falls back to candle-computed structure; "
+            "'require' fails on any eligible cache miss."
+        ),
+    )
+    parser.add_argument(
         "--ai-cost",
         default="0",
         help=(
@@ -63,15 +90,29 @@ async def main() -> None:
         None,
     )
     if genome is None:
+        genome = get_research_strategy_genome(
+            args.lineage
+        )
+    if genome is None:
         raise SystemExit(f"Unknown lineage: {args.lineage}")
 
-    repository = SupabaseBacktestRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    definition = get_strategy_definition(genome)
+    if definition.research_only and any(
+        mode != "research"
+        for mode in args.modes
+    ):
+        raise SystemExit(
+            f"{args.lineage} is research-only; use --modes research"
+        )
+
+    repository = create_backtest_repository(settings)
+    structure_repository = create_historical_data_repository(settings)
 
     candle_sets = {}
-    for interval in settings.quant_timeframe_list:
+    required_timeframes = required_timeframes_for_genome(
+        genome
+    )
+    for interval in required_timeframes:
         limit = (
             (args.days * 24 * 60 // interval)
             + settings.quant_history_candles
@@ -87,6 +128,11 @@ async def main() -> None:
         print(
             f"loaded {symbol} {interval}m candles={len(candles)}",
             flush=True,
+        )
+
+    if 1 not in candle_sets:
+        raise SystemExit(
+            f"{args.lineage} requires a 1m base timeframe"
         )
 
     base_rows = candle_sets[1]
@@ -107,7 +153,8 @@ async def main() -> None:
 
     print(
         "AI provider calls=0 "
-        "(deterministic historical replay only)",
+        "(deterministic historical replay only) "
+        f"strategy_type={definition.strategy_type}",
         flush=True,
     )
     print(
@@ -140,6 +187,64 @@ async def main() -> None:
         flush=True,
     )
 
+    structure_cache_stats = None
+    if args.structure_cache_mode != "off":
+        historical_structure_rows: dict[
+            int, list[dict]
+        ] = {}
+        cache_intervals = sorted(
+            set(required_timeframes)
+            & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+        )
+        for interval in cache_intervals:
+            first_open = datetime.fromisoformat(
+                str(
+                    candle_sets[interval][0]["open_time"]
+                ).replace("Z", "+00:00")
+            )
+            if first_open.tzinfo is None:
+                first_open = first_open.replace(
+                    tzinfo=timezone.utc
+                )
+            rows = await structure_repository.get_market_structure_between(
+                exchange=settings.market_data_provider.lower(),
+                symbol=symbol,
+                interval_minutes=interval,
+                start=first_open,
+                end=evaluation_end,
+                market_structure_version=(
+                    MARKET_STRUCTURE_VERSION
+                ),
+                history_candles=(
+                    settings.quant_history_candles
+                ),
+            )
+            historical_structure_rows[
+                interval
+            ] = rows
+            print(
+                f"structure_cache {interval}m={len(rows)}",
+                flush=True,
+            )
+
+        prepared, structure_cache_stats = (
+            apply_historical_structure_cache(
+                prepared=prepared,
+                rows_by_interval=(
+                    historical_structure_rows
+                ),
+                mode=args.structure_cache_mode,
+                expected_history_candles=(
+                    settings.quant_history_candles
+                ),
+            )
+        )
+        print(
+            "structure_cache_overlay="
+            f"{structure_cache_stats.as_dict()}",
+            flush=True,
+        )
+
     for mode_name in args.modes:
         mode = BacktestMode(mode_name)
         print(
@@ -166,6 +271,11 @@ async def main() -> None:
             progress_callback=print_progress,
             progress_every=250,
         )
+
+        if structure_cache_stats is not None:
+            result["historical_structure_cache"] = (
+                structure_cache_stats.as_dict()
+            )
 
         backtest_id = await repository.save_run(
             agent_id=None,

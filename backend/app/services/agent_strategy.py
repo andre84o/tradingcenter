@@ -3,6 +3,13 @@ from decimal import Decimal
 from typing import Any
 
 from app.domain.models import TradeAction
+from app.services.market_regime import classify_point_in_time_regime
+from app.services.strategy_registry import (
+    WEIGHTED_SIGNAL_V1,
+    evaluate_registered_strategy,
+    get_strategy_definition,
+    reference_price_from_snapshots,
+)
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -230,6 +237,59 @@ def evaluate_agent_signal(
     symbol: str,
     intelligence_run: dict[str, Any],
 ) -> AgentSignal:
+    quant_context = intelligence_run.get("quant_context") or {}
+    symbol_snapshots = quant_context.get(symbol) or {}
+    deterministic_regime = classify_point_in_time_regime(
+        symbol_snapshots
+        if isinstance(symbol_snapshots, dict)
+        else {}
+    )
+
+    definition = get_strategy_definition(genome)
+    if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
+
+        if definition.research_only:
+            return AgentSignal(
+                action=TradeAction.HOLD,
+                confidence=ZERO,
+                score=ZERO,
+                rationale=(
+                    f"strategy_type={definition.strategy_type} is research-only"
+                ),
+                snapshot={
+                    "strategy_type": definition.strategy_type,
+                    "research_only": True,
+                    "paper_entry_allowed": False,
+                    "deterministic_market_regime": (
+                        deterministic_regime
+                    ),
+                },
+            )
+
+        registered = evaluate_registered_strategy(
+            genome=genome,
+            snapshots=symbol_snapshots,
+            current_price=reference_price_from_snapshots(
+                symbol_snapshots
+            ),
+        )
+        if registered is None:
+            raise ValueError(
+                f"No registered evaluator for {definition.strategy_type}"
+            )
+        return AgentSignal(
+            action=registered.action,
+            confidence=registered.confidence,
+            score=registered.score,
+            rationale=registered.rationale,
+            snapshot={
+                **registered.snapshot,
+                "deterministic_market_regime": (
+                    deterministic_regime
+                ),
+            },
+        )
+
     outputs = {
         str(item.get("role")): item.get("output") or {}
         for item in intelligence_run.get("outputs") or []
@@ -357,6 +417,7 @@ def evaluate_agent_signal(
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,
         "timeframe_weights": genome.get("timeframe_weights") or {},
+        "deterministic_market_regime": deterministic_regime,
     }
 
     rationale = (

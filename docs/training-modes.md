@@ -54,7 +54,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 5m/15m/60m/4h/1d, plus 1m for H1 2026. This removes the old Q1/Q2-only limitation for market-structure and higher-timeframe strategy research.
 
-`public.historical_market_structure` persists absolute support/resistance zones for reusable point-in-time research. Distances are intentionally not stored because a distance calculated from a timeframe candle close can become stale relative to the actual decision price. Cached levels must be rebased whenever they are consumed.
+`public.historical_market_structure` persists absolute support/resistance zones for reusable point-in-time research. Distances are intentionally not stored because a distance calculated from a timeframe candle close can become stale relative to the actual decision price. The historical/cache adapter now matches the exact snapshot source candle, validates structure version/history length, checks close-time availability and rebases levels against the actual decision price. `prefer` mode falls back to candle-computed point-in-time structure; `require` mode fails on any eligible cache miss; `off` disables the overlay.
 
 Historical Kraken OHLCVT still does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
 
@@ -175,12 +175,14 @@ None of those findings is sufficient to promote a production entry or exit rule.
 
 The Q1 ROOM experiment is complete and archived. The next stages are intentionally ordered:
 
-1. Finish/verify the 2019-2026 historical market-structure cache on 15m/60m/4h/1d.
-2. Build a separate deterministic trend-pullback lineage using rebased support/resistance distances.
-3. Run the new lineage across multiple historical regimes with buy-and-hold/simple baselines and walk-forward validation.
-4. Evaluate DeepSeek/Kimi/Claude/Chief in shadow mode: log decisions, future returns and real `ai_usage` cost.
-5. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
-6. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
+1. Finish/verify final 2019-2026 historical market-structure cache coverage on 15m/60m/4h/1d. The cache-backed research adapter is implemented and supports `off`, fallback-safe `prefer`, and strict `require` modes.
+2. The separate deterministic `trend-pullback-v1` lineage is implemented in the strategy registry and hard-blocked from PAPER.
+3. The provider-free walk-forward/benchmark framework is implemented. After final cache coverage is verified, run `trend-pullback-v1` with `--structure-cache-mode require` across chronological test windows and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
+4. Evaluate DeepSeek/Kimi/Claude/OpenAI-synthesis in shadow mode: log analysis, future returns and real `ai_usage` cost.
+5. Add hard hourly/daily AI spend budgets plus a provider kill switch before long unattended PAPER sessions.
+6. Add colony-wide maximum daily loss and total-exposure controls before wider autonomous PAPER evaluation.
+7. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
+8. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
 
 The current momentum-day Quant score should therefore be treated as a research baseline. RSI, MACD histogram, momentum and price-vs-VWAP are correlated recent-price-strength measurements; order-book imbalance is the distinct fifth component. Improvement from run-up/support/resistance gates is evidence that entry location matters, not proof that the underlying momentum family has a durable edge.
 

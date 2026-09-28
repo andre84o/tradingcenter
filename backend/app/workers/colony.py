@@ -10,11 +10,9 @@ from app.services.agent_strategy import (
     SEED_AGENT_GENOMES,
     evaluate_agent_signal,
 )
-from app.services.colony_repository import (
-    SupabaseColonyRepository,
-)
-from app.services.intelligence_repository import (
-    SupabaseIntelligenceRepository,
+from app.services.repository_factory import (
+    create_colony_repository,
+    create_intelligence_repository,
 )
 from app.services.lifecycle import lifecycle_state, mutate_genome
 from app.services.paper import execute_paper_order
@@ -41,7 +39,7 @@ def _position_values(
 
 async def _risk_context(
     *,
-    repository: SupabaseColonyRepository,
+    repository: Any,
     agent: dict[str, Any],
     symbol: str,
     price: Decimal,
@@ -85,7 +83,7 @@ async def _risk_context(
 
 async def _execute_approved(
     *,
-    repository: SupabaseColonyRepository,
+    repository: Any,
     agent: dict[str, Any],
     symbol: str,
     price: Decimal,
@@ -139,7 +137,7 @@ async def _execute_approved(
 
 async def _process_protective_exits(
     *,
-    repository: SupabaseColonyRepository,
+    repository: Any,
     agents: list[dict[str, Any]],
     exchange: str,
 ) -> int:
@@ -242,7 +240,7 @@ async def _process_protective_exits(
 
 async def _process_lifecycle(
     *,
-    repository: SupabaseColonyRepository,
+    repository: Any,
     agent: dict[str, Any],
     exchange: str,
     settings,
@@ -350,14 +348,8 @@ async def run_once() -> None:
         raise RuntimeError(
             "Autonomous colony worker requires EXECUTION_MODE=paper"
         )
-    colony = SupabaseColonyRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
-    intelligence = SupabaseIntelligenceRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    colony = create_colony_repository(settings)
+    intelligence = create_intelligence_repository(settings)
 
     agents = await colony.ensure_seed_agents(
         seed_genomes=SEED_AGENT_GENOMES,
@@ -468,7 +460,10 @@ async def run_once() -> None:
                     confidence=signal.confidence,
                     rationale=signal.rationale,
                     strategy_score=signal.score,
-                    strategy_snapshot=signal.snapshot,
+                    strategy_snapshot={
+                        **signal.snapshot,
+                        "agent_genome": agent.get("genome") or {},
+                    },
                     intelligence_run_id=run_id,
                     market_snapshot={
                         "price_usd": str(price),

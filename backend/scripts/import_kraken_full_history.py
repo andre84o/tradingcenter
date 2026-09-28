@@ -13,6 +13,7 @@ from typing import Iterable
 import httpx
 
 from app.config import get_settings
+from app.services.repository_factory import create_historical_data_repository
 from app.services.historical_data import (
     SupabaseHistoricalDataRepository,
     iter_kraken_ohlcvt_rows,
@@ -481,10 +482,7 @@ async def main() -> None:
             + ",".join(map(str, unconfigured))
         )
 
-    repository = SupabaseHistoricalDataRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_historical_data_repository(settings)
 
     print(
         "AI provider calls=0 "

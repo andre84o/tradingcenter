@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_secret_key: str = ""
+    database_backend: str = "supabase"
+    database_url: str = ""
 
     openai_api_key: str = ""
     anthropic_api_key: str = ""
@@ -60,6 +62,11 @@ class Settings(BaseSettings):
 
     colony_poll_seconds: int = 60
     agent_birth_capital_usd: Decimal = Decimal("100")
+
+    learning_enabled: bool = False
+    learning_poll_seconds: int = 300
+    learning_horizons_minutes: str = "15,30,60,240,1440"
+    learning_decision_batch_size: int = 200
     paper_fee_bps: Decimal = Decimal("40")
     paper_slippage_bps: Decimal = Decimal("5")
 
@@ -94,6 +101,12 @@ class Settings(BaseSettings):
         )
 
     @property
+    def learning_horizon_list(self) -> list[int]:
+        return self._parse_timeframes(
+            self.learning_horizons_minutes
+        )
+
+    @property
     def analysis_timeframe_list(self) -> list[int]:
         return list(
             dict.fromkeys(
@@ -106,6 +119,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_settings(self) -> "Settings":
+        backend = self.database_backend.strip().lower()
+        if backend not in {"supabase", "postgres"}:
+            raise ValueError(
+                "DATABASE_BACKEND must be supabase or postgres"
+            )
+        self.database_backend = backend
+        if backend == "postgres" and not self.database_url.strip():
+            raise ValueError(
+                "DATABASE_URL is required when DATABASE_BACKEND=postgres"
+            )
+
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
             raise ValueError("Maximum holding time must be greater than zero")
 
@@ -188,6 +212,30 @@ class Settings(BaseSettings):
 
         if self.colony_poll_seconds < 10:
             raise ValueError("COLONY_POLL_SECONDS must be at least 10")
+
+        if self.learning_poll_seconds < 60:
+            raise ValueError(
+                "LEARNING_POLL_SECONDS must be at least 60"
+            )
+        horizons = self.learning_horizon_list
+        if not horizons or any(
+            horizon <= 0 for horizon in horizons
+        ):
+            raise ValueError(
+                "LEARNING_HORIZONS_MINUTES must contain positive values"
+            )
+        if len(set(horizons)) != len(horizons):
+            raise ValueError(
+                "LEARNING_HORIZONS_MINUTES cannot contain duplicates"
+            )
+        if self.learning_decision_batch_size <= 0:
+            raise ValueError(
+                "LEARNING_DECISION_BATCH_SIZE must be positive"
+            )
+        if self.learning_enabled and backend != "postgres":
+            raise ValueError(
+                "LEARNING_ENABLED requires DATABASE_BACKEND=postgres"
+            )
 
         if self.agent_birth_capital_usd <= 0:
             raise ValueError("AGENT_BIRTH_CAPITAL_USD must be positive")

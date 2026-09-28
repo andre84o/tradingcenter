@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
+from app.services.repository_factory import create_backtest_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.backtest import (
@@ -190,10 +191,7 @@ async def main() -> None:
         for item in SEED_AGENT_GENOMES
         if item["lineage"] == LINEAGE
     )
-    repository = SupabaseBacktestRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_backtest_repository(settings)
     exchange = (
         settings.market_data_provider.lower()
     )

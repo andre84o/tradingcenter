@@ -12,8 +12,11 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
+- Selectable TradingCenter data backend: Supabase REST remains the safe default, while local PostgreSQL 17 on the VPS can be enabled with `DATABASE_BACKEND=postgres` after a verified migration. Supabase Auth remains separate during this phase.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
+- Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
+- Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
@@ -30,12 +33,15 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Point-in-time market-regime audit metadata derived only from already-closed Quant snapshots.
 - Prepared Quant disk cache keyed by historical candles/config and reusable across monthly research windows.
 - Persistent historical market-structure cache keyed by algorithm version/history length; absolute zones are stored without stale distance percentages.
+- Direct historical market-structure cache adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead protection, cache hit/miss reporting and `off` / `prefer` / `require` modes.
+- Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
+- Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Automated backend verification is required before enabling newly feature-gated runtime behavior. The remaining known warning is an upstream Starlette/httpx deprecation warning.
+- GitHub Actions runs the backend pytest suite for backend changes. The latest merged research/cache work passed the full suite; the remaining known pytest warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -116,8 +122,8 @@ This order is intentionally fixed so research does not drift into parameter hunt
 
 1. **Q1 ROOM_0.05pct validation is complete and archived.** It reduced the measured loss/drawdown on the tiny Q1 sample but produced zero winners, and the run exposed the stale timeframe-close distance problem. Do not retune or promote that rule.
 2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
-3. **Create a separate `trend-pullback` strategy family.** Do not mutate `momentum-day` until it becomes unrecognizable. The first deterministic version should use 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance where required, and 1m/5m bounce/reversal confirmation.
-4. **Use the expanded history for benchmarks and walk-forward validation.** Test materially different bull/bear/range/volatility regimes, compare with buy-and-hold/simple deterministic baselines, and avoid treating correlated periods/symbols as independent evidence.
+3. **Validate the new research-only `trend-pullback-v1` strategy family.** The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
+4. **Run the implemented walk-forward/benchmark framework on the expanded history.** Chronological rolling windows, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, paired deltas and retrospective bull/bear/range/high-volatility breakdowns are now implemented. The current v1 keeps strategy parameters frozen and reserves each training partition for future candidate selection rather than tuning on test data.
 5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/OpenAI-synthesis outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
 7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
@@ -142,6 +148,34 @@ The intended model is **free exploration, strict promotion**:
 
 This design separates **learning**, **testing** and **deployment**. Agents are allowed to discover and test new ideas, but no single experiment may silently replace a strategy that has already earned promotion.
 
+### Learning engine v1
+
+The first self-learning layer is deliberately **observation-only**. It creates training/evaluation data but cannot mutate a genome, promote a challenger, change an entry threshold, or place an order.
+
+Two local PostgreSQL tables back the learning dataset:
+
+~~~text
+decision_forward_outcomes
+trade_learning_outcomes
+~~~
+
+`decision_forward_outcomes` labels every persisted agent decision after configurable future horizons. The default horizons are 15m, 30m, 60m, 240m and 1440m. Labels include future close return, action-aligned return, MFE/MAE, future direction, candle coverage and first-hit outcomes for symmetric 0.5% / 1% / 2% barriers. Same-candle up/down barrier hits are marked ambiguous instead of inventing an intrabar order.
+
+`trade_learning_outcomes` reconstructs completed long-only PAPER position episodes from the immutable `trades` fill ledger, including scale-ins/partial exits. It stores cash-flow-derived net PnL after exchange fees and realized slippage, trade-path MFE/MAE, entry Market Regime, immutable entry genome when available, exit reason, and entry-cycle AI cost. The AI-cost field is explicitly scoped to entry cycles only; it is not presented as full per-trade operating cost.
+
+The PAPER colony now embeds the full current agent genome inside each ordinary decision's JSON strategy snapshot so future learning remains reproducible even after the agent mutates.
+
+Learning is guarded by:
+
+~~~env
+LEARNING_ENABLED=false
+LEARNING_POLL_SECONDS=300
+LEARNING_HORIZONS_MINUTES=15,30,60,240,1440
+LEARNING_DECISION_BATCH_SIZE=200
+~~~
+
+`LEARNING_ENABLED=true` is accepted only with `DATABASE_BACKEND=postgres`. This prevents the new worker from starting during the current Supabase-to-local-PostgreSQL cutover. Apply every local migration, including `backend/postgres/migrations/002_learning_engine.sql`, before enabling `tradingcenter-learning.service`.
+
 ### Guardrails
 
 - PAPER entry/exit behavior remains unchanged until a deterministic rule survives independent historical validation.
@@ -164,7 +198,7 @@ Current rollout state:
 - The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
 - Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
 - No VPS pull, service restart or feature activation has been performed for this architecture change.
-- Activation waits for the running historical market-structure job to finish and for the backend verification suite to pass.
+- Repository-side backend verification is passing. VPS activation still waits for the running historical market-structure job to finish, followed by a VPS pull and local backend verification before any feature flag or service restart is changed.
 
 ### Market-event/news deployment status
 
@@ -215,6 +249,73 @@ history window = 120 candles
 
 The script is resume-safe, makes zero AI provider calls and does not alter PAPER. `distance_pct` is intentionally absent from persisted levels; distance is recalculated against the actual decision price.
 
+The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job finishes, the VPS pulls current `main`, and the backend suite passes locally:
+
+~~~bash
+python scripts/run_historical_backtest.py \
+  --symbol BTC/USD \
+  --lineage trend-pullback-v1 \
+  --days 30 \
+  --modes research \
+  --structure-cache-mode require
+~~~
+
+The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
+
+Historical and walk-forward runners can now consume `public.historical_market_structure` directly. Cached rows are matched **exactly** to each prepared Quant snapshot's `source_candle_open_time`, validated against the expected market-structure version/history length, then rebased to the actual decision price. `--structure-cache-mode prefer` uses cache hits and falls back to the already point-in-time candle-computed structure on misses; `require` fails on any eligible cache miss; `off` disables the overlay. This adapter does not alter Quant scores and never uses a prior stale cache row as a substitute for the exact source candle.
+
+### Point-in-time market regime metadata
+
+`backend/app/services/market_regime.py` classifies each decision context from already-closed Quant snapshots. It keeps the existing directional `regime` field for historical diagnostics and adds a six-state `primary_regime` for learning/research:
+
+~~~text
+trend_up
+trend_down
+range
+volatile
+low_volatility
+transition
+~~~
+
+Direction uses local consensus across 60m/15m/5m/1m and macro consensus across 4h/1d. Volatility is a separate axis: 5m/15m/60m volatility is square-root-of-time normalized and compared with the 4h/1d baseline, yielding `compressed`, `normal`, `expanded` or `unknown`. These thresholds are descriptive metadata, not calibrated trading thresholds.
+
+The classifier is attached to PAPER strategy snapshots, historical trade-entry audit records and the compact DeepSeek Quant context. This creates stable labels for later champion/challenger and post-trade learning without silently changing current strategy behavior. Walk-forward window-level regime summaries remain retrospective reporting metadata and are a separate concept.
+
+### Walk-forward and deterministic benchmarks
+
+`backend/app/services/walk_forward.py` now provides a provider-free chronological evaluation layer:
+
+- rolling train/test partitions;
+- configurable purge gap between training and test;
+- configurable embargo before the next test partition;
+- frozen strategy evaluation on test partitions only;
+- fee/slippage-aware buy-and-hold;
+- a long/flat SMA trend baseline whose signal uses only prior closed bars and executes at the next bar open;
+- retrospective bull/bear/range regime labels;
+- high-volatility labeling from the top quartile of observed test-window volatility when at least four windows exist;
+- compounded and mean test returns, drawdown/trade aggregates, paired benchmark deltas and regime breakdowns.
+
+The v1 train partition is deliberately **not** used to optimize parameters yet. It exists as a clean historical partition for future champion/challenger or parameter-selection logic. This prevents the framework from quietly becoming an automated curve-fitting machine, humanity having already produced enough of those.
+
+After VPS data work is complete, an example run is:
+
+~~~bash
+python scripts/run_walk_forward_benchmark.py \
+  --symbol BTC/USD \
+  --lineage trend-pullback-v1 \
+  --start 2019-01-01 \
+  --end 2026-06-30 \
+  --train-days 365 \
+  --test-days 90 \
+  --purge-minutes 1440 \
+  --embargo-days 7 \
+  --benchmark-interval 240 \
+  --benchmark-sma-lookback 20 \
+  --structure-cache-mode require
+~~~
+
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should start only after the current VPS market-structure job finishes and final cache coverage is verified.
+
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
 ~~~bash
@@ -261,6 +362,21 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 TRADING_API_URL=https://api.tradingcenter.intenzze.com
 ```
 
+## TradingCenter data backend
+
+Application data and authentication are intentionally separable. Supabase Auth continues to protect the web/API login flow, while TradingCenter application data can use either Supabase REST or the VPS-local PostgreSQL 17 database.
+
+~~~env
+DATABASE_BACKEND=supabase
+DATABASE_URL=
+~~~
+
+`DATABASE_BACKEND=supabase` remains the default so a repository pull cannot silently switch storage. For local PostgreSQL, set `DATABASE_BACKEND=postgres` only after the local schema and migrated data have been verified. `DATABASE_URL` is VPS-only and must point to the dedicated `tradingcenter` database on localhost.
+
+The local schema is versioned under `backend/postgres/migrations/`; `001_initial.sql` creates the migrated TradingCenter application schema and `002_learning_engine.sql` adds the local learning dataset. These migrations intentionally omit Supabase RLS/runtime-role assumptions. The migration tool `backend/scripts/migrate_supabase_to_postgres.py` copies public TradingCenter tables through the existing Supabase REST API, upserts into local PostgreSQL, validates per-table row counts, refuses to target a database not named `tradingcenter`, and supports `--verify-only` plus table subsets for staged cutover.
+
+Supabase data must not be deleted as part of the initial cutover. Keep it as the rollback source until the PostgreSQL-backed workers/API have been verified in production. This migration does not replace Supabase Auth.
+
 ## Market data
 
 Market Data v1 uses Kraken Spot public REST endpoints as the first provider. No Kraken account or Kraken API key is required for these public market-data requests.
@@ -305,7 +421,7 @@ deploy/systemd/tradingcenter-market-data.service
 
 ## Quant engine
 
-Quant Engine reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state. Trading calculations use 1m, 5m, 15m and 60m. Separate 4h and 1d snapshots provide higher-timeframe market-structure context.
+Quant Engine reads shared market data from the configured TradingCenter data backend and calculates deterministic indicators before any AI model sees the market state. Trading calculations use 1m, 5m, 15m and 60m. Separate 4h and 1d snapshots provide higher-timeframe market-structure context.
 
 Indicators:
 
@@ -326,7 +442,7 @@ Quant snapshots are stored in:
 public.quant_snapshots
 ```
 
-The worker requires at least 40 closed candles. On first start, when stored history is insufficient, it bootstraps recent Kraken candles once and then returns to consuming the shared Supabase history.
+The worker requires at least 40 closed candles. On first start, when stored history is insufficient, it bootstraps recent Kraken candles once and then returns to consuming the configured shared data store.
 
 Configuration:
 
@@ -395,7 +511,7 @@ Planned agent strategy families include:
 - support/resistance reaction;
 - volatility breakout.
 
-A future strategy registry should allow each genome to define its own `strategy_type`, signal weights, timeframe weights, entry rules, exit rules and risk rules. Evolution may later mutate those bounded parameters or combine compatible filters, but new strategy logic must first be deterministic, backtestable and validated out-of-sample before reaching PAPER.
+A strategy registry is now implemented in `backend/app/services/strategy_registry.py`. Genomes can identify a `strategy_type`, and each registered strategy declares its required timeframes plus whether it is research-only. The existing PAPER lineages continue to fall back to `weighted_signal_v1`; `trend_pullback_v1` is the first separate registered research strategy. Evolution may later mutate bounded parameters or combine compatible filters, but new strategy logic must still be deterministic, backtestable and validated out-of-sample before reaching PAPER.
 
 ## Shared AI intelligence
 
@@ -922,7 +1038,8 @@ backend/app/services/      Trading and colony services
 backend/app/workers/       Long-running VPS workers
 backend/tests/             Python tests
 deploy/systemd/            VPS service templates
-supabase/migrations/       Database schema
+supabase/migrations/       Supabase schema history
+backend/postgres/           Local PostgreSQL schema
 docs/                      Architecture
 ```
 

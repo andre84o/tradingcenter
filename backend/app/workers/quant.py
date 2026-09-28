@@ -3,11 +3,11 @@ import time
 
 from app.config import get_settings
 from app.services.market_data.kraken import KrakenMarketDataClient
-from app.services.market_data.repository import SupabaseMarketDataRepository
 from app.services.quant import QuantComputationError, compute_quant_snapshot
-from app.services.quant_repository import (
-    QuantRepositoryError,
-    SupabaseQuantRepository,
+from app.services.quant_repository import QuantRepositoryError
+from app.services.repository_factory import (
+    create_market_data_repository,
+    create_quant_repository,
 )
 
 
@@ -19,8 +19,8 @@ async def analyze_symbol(
     history_candles: int,
     min_candles: int,
     kraken: KrakenMarketDataClient,
-    market_repository: SupabaseMarketDataRepository,
-    quant_repository: SupabaseQuantRepository,
+    market_repository,
+    quant_repository,
 ) -> None:
     candles = await quant_repository.get_candles(
         exchange=exchange,
@@ -86,14 +86,8 @@ async def run_once() -> None:
         )
 
     kraken = KrakenMarketDataClient(settings.kraken_api_url)
-    market_repository = SupabaseMarketDataRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
-    quant_repository = SupabaseQuantRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    market_repository = create_market_data_repository(settings)
+    quant_repository = create_quant_repository(settings)
 
     jobs = [
         (symbol, interval)

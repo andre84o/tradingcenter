@@ -80,9 +80,9 @@ Responsibilities:
 - backtest engine;
 - future live exchange adapter and reconciliation.
 
-### Supabase
+### Data persistence and Supabase Auth
 
-Supabase is the shared state and persistence layer.
+Supabase Auth remains the identity/session layer. TradingCenter application data uses a selectable persistence backend: Supabase REST is the rollout-safe default, while a dedicated PostgreSQL 17 database on the VPS is supported for local storage. The two concerns are deliberately separated so moving application data does not simultaneously replace authentication.
 
 Important tables include:
 
@@ -395,10 +395,15 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - separate historical research store;
 - full Kraken BTC/USD + ETH/USD 5m/15m/60m/4h/1d history from 2019-01-01 through 2026-06-30, plus H1 2026 1m history;
 - persistent historical market-structure cache schema and resume-safe precompute tooling;
+- cache-backed historical research adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead checks and strict/fallback modes;
+- separate research-only `trend-pullback-v1` strategy registry entry, hard-blocked from PAPER;
+- chronological walk-forward/benchmark framework with purge/embargo controls, buy-and-hold/SMA baselines and regime/performance summaries;
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
-- automated backend verification target of **134 tests**.
+- deterministic point-in-time Market Regime Engine v2 with local/macro directional consensus, normalized volatility compression/expansion state and metadata-only propagation into PAPER decisions, AI context and backtest trade audits;
+- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context and entry-cycle AI-cost metadata;
+- automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
 
 ### Latest entry-research status
 
@@ -467,14 +472,15 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Finish and verify population of `public.historical_market_structure` for BTC/USD + ETH/USD on 15m/60m/4h/1d from 2019 through 2026. Persist absolute zones only and rebase distances against the actual decision price.
+1. Finish and verify final population of `public.historical_market_structure` for BTC/USD + ETH/USD on 15m/60m/4h/1d from 2019 through 2026. The cache adapter is already implemented; final coverage should be checked with strict `require` mode before broad research runs.
 2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
-3. Build a **separate trend-pullback lineage** using corrected/rebased market structure: 4h/1d trend permission; 15m/60m pullback-to-support; 5m/15m room-to-resistance where required; 1m/5m bounce confirmation.
-4. Use the 2019-2026 dataset for benchmark comparisons and walk-forward evaluation across materially different regimes.
+3. Run the already implemented **research-only `trend-pullback-v1`** through isolated smoke tests, then the 2019-2026 walk-forward/benchmark framework with cache `require` mode. Do not change its initial parameters before the first benchmark pass.
+4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
 5. Put LLM trading influence into shadow/evaluation mode before increasing its weight. Persist outputs, forward returns and actual `ai_usage` cost.
-6. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
-7. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
-8. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+6. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+7. Add colony-wide maximum daily loss / total-exposure controls before any wider autonomous PAPER rollout.
+8. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
+9. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
 
 The February/March 2026 ROOM_0.05pct validator is retained only for reproducibility:
 
@@ -505,45 +511,100 @@ After the entry hypothesis has been validated, run the broader comparison matrix
 
 No genome thresholds should be changed solely because one short backtest looks bad.
 
-### Planned strategy family: trend-pullback
+### Research strategy family: trend-pullback
 
-This is a new lineage, not a renamed momentum-day genome.
+`trend-pullback-v1` is implemented as a separate registered strategy, not a renamed or mutated `momentum-day` genome. It is marked `research_only=true`, so the PAPER colony returns HOLD if a research-only genome is ever supplied accidentally.
 
-Proposed deterministic hierarchy:
+Deterministic hierarchy:
 
 ~~~text
 4h / 1d
-  higher-timeframe trend permission
+  both must grant higher-timeframe trend permission
         ↓
 15m / 60m
-  pullback into strong support
+  at least one strong support close to decision price
         ↓
 5m / 15m
-  sufficient room to resistance
+  both must have sufficient room to nearest resistance
         ↓
 1m / 5m
-  bounce / reversal confirmation
+  bounce confirmation on both short timeframes
         ↓
 candidate BUY
 ~~~
 
-Because the initial execution scope is long spot only, the family should be allowed to stay fully out of the market when higher-timeframe structure is bearish. The first version must remain simple enough to backtest deterministically before derivatives data, LLM vetoes or ML meta-labeling are added.
+The v1 registry configuration starts with intentionally round, untuned research parameters:
+
+~~~text
+higher-timeframe minimum score       +0.05
+higher-timeframe exit invalidation   both <= -0.10
+strong support minimum strength      70 / 100
+maximum support distance             1.00%
+minimum 5m + 15m resistance room     1.00%
+bounce confirmation                  >=2 on 1m, >=1 on 5m, >=3 total
+~~~
+
+The bounce checks are positive momentum and MACD histogram on 1m/5m plus a 1m close above VWAP. These values are hypotheses to validate, not claims of edge.
+
+The evaluator combines the absolute level sets, reclassifies each zone as support or resistance against the actual decision price, and recalculates distance there. It does not trust the old timeframe-relative side or `distance_pct`.
+
+Historical research now has a direct `historical_market_structure` cache adapter. It overlays persisted zones only when the cache row matches the prepared snapshot's exact source candle open time, expected algorithm version and history length. The adapter checks that the source candle was fully closed before the decision timestamp. In `prefer` mode a miss leaves the existing candle-computed point-in-time structure untouched; in `require` mode a miss aborts the run. This prevents a nearby older cache row from silently becoming future/stale evidence.
+
+The registry separates **scoring timeframes** from **required context timeframes**. Trend-pullback keeps 1m/5m/15m/60m as weighted diagnostic timeframes while 4h/1d are required strategy context. Historical backtests therefore prepare all six timeframes without silently adding 4h/1d to the legacy weighted Quant score.
+
+Because the first execution scope is long spot only, v1 emits BUY only after every entry gate passes, HOLD otherwise, and a SELL/close signal only when both 4h and 1d are materially bearish. Fixed deterministic Risk Guard, stop loss, take profit and maximum holding time remain downstream. No AI output is required for this research strategy.
 
 ### Phase 2: backtest quality and research tooling
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
 - prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
 - use the imported 2019-2026 BTC/USD + ETH/USD history to evaluate materially different bull, bear, range and volatility regimes;
-- add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
-- add walk-forward validation and explicit purging/embargo rules before any ML stage;
+- walk-forward evaluation now has chronological rolling partitions, explicit purge/embargo gaps, fee/slippage-aware buy-and-hold and a lookahead-free SMA-trend baseline;
+- keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
 - keep correlated symbols/regimes from being counted as independent evidence;
 - add richer aggregate trade-audit comparison views and experiment persistence;
-- persist forward-return labels for signal/LLM shadow evaluation;
+- forward-return labels for persisted PAPER decisions are implemented in the local learning engine; extend the same labeled contract to LLM shadow outputs before giving LLMs more trading authority;
 - add actual AI-cost reporting from ai_usage beside trading-equity results;
 - add funding/open-interest/basis/liquidation history only after the deterministic trend-pullback baseline is measurable;
 - later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;
 - separate trading-equity performance from operating-cost-adjusted economic performance in reports;
 - keep PAPER, FAITHFUL and RESEARCH metrics clearly separated.
+
+### Walk-forward evaluation contract
+
+The deterministic walk-forward layer is intentionally separated from strategy logic.
+
+~~~text
+rolling training partition
+        |
+      purge
+        |
+        v
+frozen out-of-sample test
+        |
+   strategy result
+   buy-and-hold
+   SMA trend baseline
+        |
+      embargo
+        |
+        v
+next chronological partition
+~~~
+
+The current v1 does not fit or mutate strategy parameters on the training partition. That partition is reserved for future candidate selection. This means current results are fixed-strategy rolling out-of-sample measurements, not an optimized walk-forward training claim.
+
+Benchmark rules are fixed before results are inspected:
+
+- buy-and-hold enters at the first test bar open and liquidates at the last closed test bar;
+- round-trip fee and slippage assumptions are applied;
+- the SMA baseline is long/flat;
+- its decision for a bar is based only on closes from earlier bars;
+- any transition executes at the current bar open;
+- regime labels are retrospective reporting metadata and never become strategy inputs;
+- high-volatility labels require at least four test windows and use the top quartile of observed test-window volatility.
+
+The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
 
 ### Phase 3: PAPER validation
 
