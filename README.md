@@ -23,34 +23,118 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Kraken Q2 2026 historical BTC/USD + ETH/USD store.
 - Exact historical evaluation windows, prepared Quant caching and progress output.
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
+- Historical protective-exit replay on every available 1m high/low, with conservative stop-first handling when stop and target are touched in the same candle.
+- Trade-path diagnostics with MFE/MAE in price, percent and R, plus 15m/60m/240m post-exit movement.
+- Point-in-time market-regime audit metadata derived only from already-closed Quant snapshots.
+- Prepared Quant disk cache keyed by historical candles/config and reusable across monthly research windows.
+- Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
+- Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
 - Current automated backend verification target: **127 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
-The deterministic entry research has now progressed through three layers without changing PAPER behavior:
+The current deterministic entry hypothesis is still **research-only**:
 
-1. **Run-up guard:** the frozen 120m / 0.25% rule reduced the six-window Q2 mean return loss to roughly -1.38%, but it was still not profitable.
-2. **Strong-support filter:** requiring strong support within 1% on 15m or 60m improved the Q2 mean return to roughly -0.61% and reduced mean drawdown to roughly 0.98%. On the frozen February/March Q1 check it improved mean return from roughly -1.03% to -0.21%, cut mean drawdown from roughly 1.14% to 0.27%, and reduced 13 trades to 4 while retaining the only winner.
-3. **Entry confirmation discovery:** adding a positive 15m MACD histogram was the only tested confirmation that changed Q2 behavior. It improved the strong-support baseline from roughly -0.61% to -0.40%, reduced mean drawdown from roughly 0.98% to 0.77%, reduced trades from 28 to 22, and increased positive symbol/month windows from 1/6 to 2/6.
+~~~text
+120m run-up <= 0.25%
++ strong support within 1% on 15m or 60m
++ positive 15m MACD histogram
+~~~
 
-These are still damage-control improvements rather than a demonstrated profitable edge. The production/PAPER strategy has not been changed by these research filters.
+PAPER has **not** been changed by these filters.
 
-The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER analysis. Their purpose is to identify larger support/resistance zones, broader trend location and breakout/breakdown context. They are deliberately separate from the current 1m/5m/15m/60m trading weights so higher-timeframe structure can act as context instead of making short-horizon entries sluggish.
+After correcting historical protective exits to inspect every 1m candle's high/low, the latest Q2 baseline across BTC/USD + ETH/USD for April-June 2026 produced:
+
+~~~text
+18 completed trades
+4 winners / 14 losers
+22.22% win rate
+mean return       -0.2361%
+mean drawdown      0.6418%
+positive windows   1 / 6
+~~~
+
+Structure-based stop/target placement reduced mean drawdown to roughly 0.225%, but the six completed structure trades were all losers. A frozen 2:1 minimum reward/risk gate rejected every trade. ATR stop buffers at 0.5x / 0.75x / 1.0x / 1.25x also failed to create a profitable variant; when the 2:1 gate was removed, all six ATR trades still lost.
+
+Fixed take-profit experiments at 0.5R / 0.75R / 1R / 1.5R did not solve the problem either. The original fixed-risk baseline remained less negative than those target variants overall. Exit tuning is therefore frozen for now while entry quality is investigated.
+
+The latest entry-failure diagnostic found **22 qualifying signal candidates** across the six Q2 symbol/month windows. Sixteen of them could not form a usable structure target because the buffered resistance target was already at or below entry (invalid_structure_target). This is consistent with the winner/loser entry profile: winners generally entered with more local room to resistance and lower range position than losers.
+
+Candidate first-hit diagnostics, using the genome's 1.8% stop distance as the reference 1R, found:
+
+~~~text
++0.25R before -1R   18 / 22 candidates
++0.50R before -1R   12 / 22
++0.75R before -1R    9 / 22
++1.00R before -1R    8 / 22
+~~~
+
+Those 22 signal candidates are not identical to the 18 actual executed entries because open positions/cooldowns can prevent a qualifying signal from becoming a new trade. The current diagnostic code therefore now separates **all qualifying candidates** from **actual executed entries**, and uses each executed trade's exact initial stop distance as 1R.
+
+Q2 discovery now contains only a deliberately small entry-filter set:
+
+~~~text
+BASELINE
+ROOM_0.05pct
+ROOM_0.10pct
+ROOM_0.15pct
+ROOM_BOUNCE
+~~~
+
+ROOM_* requires the closest available 5m/15m resistance to be at least the configured distance above price. ROOM_BOUNCE is frozen for discovery at:
+
+~~~text
+local resistance room      >= 0.10%
+15m range position         <= 90%
+1m MACD                    >= 0.05% of price
+1m momentum                >= 0.15%
+~~~
+
+These thresholds are Q2 discovery hypotheses, not production settings. A promising rule must be frozen before any separate validation window is used.
+
+The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical 4h/1d BTC/USD and ETH/USD data for Q1 + Q2 2026 has already been imported, so macro-structure research can use those periods without pretending unavailable candles existed.
 
 ### Next
 
-1. **Done:** deterministic news taxonomy plus normalized `severity`, `confidence`, `source_quality`, `event_time` and `surprise` fields.
-2. **Done:** deterministic Python `event_risk` calculation, currently informational only and not connected to Risk Guard.
-3. Keep Gemini news discovery disabled until the taxonomy/event-risk scaffolding has been observed safely in the live Intelligence pipeline.
-4. **Implemented for research:** structure-based stop-loss / take-profit replay using 15m/60m/4h/1d support/resistance.
-5. **Implemented for research:** frozen 2:1 reward/risk entry variant. Run Q2 discovery, then freeze before separate out-of-sample validation.
-6. **Implemented for research:** protective exits now replay every base 1m candle using high/low; if both stop and target are touched in the same 1m candle, stop wins conservatively.
-7. **Implemented for research:** trade audit now records MFE/MAE, R-normalized excursions, post-exit movement and point-in-time market regime. Re-run Q2 A/B/C plus the frozen ATR-buffer discovery set before out-of-sample validation.
-8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
-9. Keep the current PAPER strategy unchanged until the new rules have deterministic, out-of-sample evidence.
+1. Run the updated entry-failure diagnostic with the existing prepared Quant cache and compare **actual-entry first-hit** behavior against all signal candidates.
+2. Measure the frozen Q2 ROOM_0.05pct, ROOM_0.10pct, ROOM_0.15pct and ROOM_BOUNCE discovery variants. Do not tune more thresholds on the same Q2 sample.
+3. If one entry rule shows materially better trade quality without collapsing the sample to near-zero, freeze that exact rule before a separate validation run.
+4. Keep ATR/target exit research frozen unless entry quality improves enough to justify reopening exit design.
+5. Keep Gemini Google Search/news discovery disabled. News taxonomy and deterministic event-risk remain scaffolding only and are not connected to PAPER permissioning.
+6. Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+7. Keep the current PAPER strategy unchanged until deterministic evidence survives a separate validation window.
 
+### Current research commands
+
+The current Q2 entry diagnostic reuses the prepared Quant cache:
+
+~~~bash
+cd /opt/tradingcenter/app/backend
+source .venv/bin/activate
+
+set -a
+source /etc/tradingcenter/.env
+set +a
+
+nice -n 10 python scripts/analyze_entry_failure_modes.py
+~~~
+
+Expected cache behavior on unchanged Q2 candles/config:
+
+~~~text
+BTC/USD  quant_cache=hit
+ETH/USD  quant_cache=hit
+~~~
+
+The generated detailed report is written to:
+
+~~~text
+/tmp/tradingcenter-entry-failure-analysis.json
+~~~
+
+Use --rebuild-cache only when a fresh Quant precompute is intentionally required. Changing a research-only entry gate does not require Quant to be recomputed.
 ### Important cost-control status
 
 Backtest and research scripts do **not** call Gemini, DeepSeek, Kimi, Claude or OpenAI. Their `--ai-cost` value is simulated accounting only.
@@ -230,7 +314,7 @@ The shared intelligence worker runs once for the entire BTC/ETH market context i
 
 Central model configuration lives in `backend/app/ai/catalog.py`:
 
-- **Gemini 3.8 Flash**: fresh news discovery and source grounding with Google Search.
+- **Gemini 3.8 Flash**: optional news/event classification and interpretation. Google Search discovery is currently disabled.
 - **DeepSeek V4.1 Flash**: interpretation of deterministic quant measurements.
 - **Kimi K3**: macro and cross-asset synthesis over the shared research.
 - **Claude Sonnet 5**: independent critic and risk review.
@@ -238,7 +322,7 @@ Central model configuration lives in `backend/app/ai/catalog.py`:
 
 The chain is sequential where context depends on earlier work. Gemini research and deterministic quant interpretation feed macro analysis, Claude reviews the combined evidence, and the chief trader sees all prior outputs.
 
-The worker defaults to one shared run every 15 minutes. Gemini news research is cached for one hour, so the expensive Google Search step is normally refreshed only once per hour while DeepSeek, Kimi, Claude and OpenAI continue to evaluate fresh quant state every 15 minutes.
+The worker defaults to one shared run every 15 minutes. Gemini Google Search discovery is currently hard-disabled with NEWS_RESEARCH_ENABLED=false; when disabled, the worker skips both the Gemini news call and the cached-news path. DeepSeek, Kimi, Claude and OpenAI can continue to evaluate the shared deterministic context.
 
 ### News taxonomy and deterministic event risk
 

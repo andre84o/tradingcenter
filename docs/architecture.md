@@ -168,7 +168,8 @@ Current roles:
 
 ~~~text
 Gemini
-  fresh news discovery and source grounding
+  optional event/news classification and interpretation
+  Google Search discovery currently disabled
 
 DeepSeek
   interpretation of deterministic quant measurements
@@ -185,7 +186,7 @@ OpenAI
 
 The Intelligence cadence defaults to 15 minutes.
 
-Gemini news research is cached longer than the core Intelligence cycle so fresh quant state can be re-evaluated without unnecessarily repeating expensive search work.
+Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When disabled, the Intelligence worker does not perform a Gemini news call or read the news cache; downstream analysis receives neutral news context instead.
 
 AI output is advisory. No AI provider can execute an order directly.
 
@@ -339,7 +340,7 @@ BTC/USD: 1m / 5m / 15m / 60m
 ETH/USD: 1m / 5m / 15m / 60m
 ~~~
 
-The live/PAPER pipeline also maintains 4h and 1d macro-structure snapshots. Those higher-timeframe historical series are not yet part of the documented Q2 research import and must be imported before they are used in historical strategy validation.
+The live/PAPER pipeline also maintains 4h and 1d macro-structure snapshots. Historical 240m/1440m Kraken candles for BTC/USD and ETH/USD have already been imported across Q1 + Q2 2026. Each symbol currently has 1,086 four-hour candles and 181 daily candles available for macro-structure research.
 
 The current archive contains roughly:
 
@@ -395,8 +396,15 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
-- automated backend test suite with a current target of 92 passing tests.
+- automated backend test suite with a current target of **127 passing tests**.
 
+### Latest entry-research status
+
+The corrected Q2 baseline for the current research entry hypothesis (120m/0.25% run-up + strong support on 15m/60m + positive 15m MACD histogram) produced 18 completed trades, 4 winners, mean return about -0.236% and mean drawdown about 0.642% across six BTC/USD + ETH/USD symbol/month windows.
+
+Exit-only experiments did not establish a profitable edge. Structure stops reduced drawdown but all six structure trades lost; fixed targets at 0.5R/0.75R/1R/1.5R were not better than the baseline overall; ATR stop buffers also produced zero winners in the surviving six-trade sample.
+
+The current research focus is therefore entry location. Across 22 qualifying Q2 signal candidates, 16 structure plans failed with invalid_structure_target, meaning the buffered resistance target was already at/below entry. Winner/loser feature profiling also showed more local room to resistance and lower local range position among winners. The next frozen discovery set tests only local resistance room (0.05%/0.10%/0.15%) plus one ROOM_BOUNCE composite. These remain research-only and cannot change PAPER.
 ## Roadmap
 
 ### Phase 1: validate the deterministic strategy layer
@@ -457,15 +465,14 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Keep the production/PAPER entry and exit rules unchanged while the 4h/1d macro-structure layer is observed.
-2. Import 240m and 1440m historical BTC/USD + ETH/USD candles before testing macro support/resistance rules in backtests.
-3. Historical backtests now support an optional research-only structure risk plan: nearest strong support can define stop distance, nearest meaningful resistance can define target distance, and a frozen minimum reward/risk filter can reject weak candidates. The PAPER Risk Guard remains unchanged.
-4. Historical protective exits now scan every base 1m candle with high/low. Same-candle stop + target collisions use a conservative stop-first rule because OHLC does not reveal intraminute order.
-5. Trade auditing now records exact structure-risk metadata, MFE/MAE and R-normalized excursions, post-exit 15/60/240-minute movement, and a point-in-time regime label built only from already-closed Quant snapshots.
-6. ATR/target exit research is now frozen while entry quality is diagnosed. The entry-failure tool separates all qualifying signals from actual executed entries, measures first-hit paths using exact trade risk for executions, and runs a small Q2 discovery set: closest 5m/15m resistance room >=0.05%/0.10%/0.15%, plus a frozen ROOM_BOUNCE composite (room >=0.10%, 15m range position <=90%, 1m MACD >=0.05% of price, 1m momentum >=0.15%). Any candidate rule must be frozen before Q1 validation.
-7. Use 4h/1d zones for major support/resistance, breakout/breakdown and retest context. Keep 1m/5m/15m for entry timing and 1h for local structure.
-8. Freeze any promising structure rule before validating it on separate windows; do not optimize thresholds on the validation period.
-
+1. Keep PAPER entry/exit behavior unchanged while the Q2 entry-filter discovery set is measured.
+2. Separate first-hit behavior for all qualifying signals from actual executed entries; use each executed trade's exact initial stop distance as 1R.
+3. Compare ROOM_0.05pct, ROOM_0.10pct, ROOM_0.15pct and the frozen ROOM_BOUNCE composite on the same Q2 discovery windows.
+4. Do not add more threshold variants on Q2. If one rule is materially better and still leaves a meaningful sample, freeze it before a separate validation window.
+5. Keep structure-stop, ATR-buffer and fixed-target research frozen unless entry quality improves enough to justify reopening exit design.
+6. Continue using 4h/1d zones as macro structure context; historical 240m/1440m data is already available across Q1 + Q2 2026.
+7. Keep Gemini Google Search discovery disabled until the local news-ingestion/event-risk path is ready for controlled observation.
+8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
 FAITHFUL-mode interpretation warning:
 
 ~~~text
@@ -482,7 +489,7 @@ No genome thresholds should be changed solely because one short backtest looks b
 ### Phase 2: backtest quality and research tooling
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
-- prepared Quant data is now reusable across monthly windows and persisted to a fingerprinted local disk cache for structure-risk research; extend the same cache pattern to broader multi-lineage experiment batches;
+- prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
 - expand historical periods beyond Q2 2026;
 - add regime segmentation such as trend / range / high-volatility periods;
 - add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
