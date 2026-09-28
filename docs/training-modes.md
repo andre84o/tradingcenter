@@ -52,7 +52,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### Current historical limitations
 
-The research store contains BTC/USD and ETH/USD trading timeframes for Q1/Q2 2026 plus imported 240m/1440m macro history for Q1/Q2. For the frozen February/March Q1 ROOM_0.05pct validation, 2025Q4 240m/1440m history must be imported as warm-up only so February begins with at least 40 closed daily candles available. The 2025Q4 candles are not validation observations.
+The research store contains BTC/USD and ETH/USD trading timeframes for Q1/Q2 2026 plus imported 240m/1440m macro history for Q1/Q2. The frozen February/March Q1 ROOM_0.05pct validator intentionally uses only 1m/5m/15m/60m, because the baseline entry logic and room gate use only those timeframes and momentum-day has no 240m/1440m trading weights. This keeps February valid without inventing a dependency on unavailable pre-2026 macro candles.
 
 Historical Kraken OHLCVT does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
 
@@ -163,6 +163,6 @@ Current evidence:
 - the 120m / 0.25% run-up rule reduced losses but remained negative;
 - the strong-support-near rule improved both Q2 and the frozen February/March Q1 check, but Q1 still had only four surviving trades and no positive symbol/month window;
 - positive 15m MACD histogram was the only tested Q2 confirmation that changed the strong-support baseline, improving mean return and drawdown modestly while remaining negative overall;
-- 4h/1d macro history is available for Q1/Q2 2026; 2025Q4 macro candles are used only as warm-up for the frozen February/March Q1 ROOM_0.05pct validation.
+- 4h/1d macro history is available for Q1/Q2 2026, but the frozen February/March ROOM_0.05pct validation excludes macro snapshots because that entry rule does not use them.
 
 No one of those findings is sufficient by itself to promote a new production entry or exit rule. ROOM_0.05pct is now frozen as the sole local-resistance candidate for the February/March Q1 out-of-sample check; the validation window must not be used to retune the threshold.

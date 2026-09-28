@@ -474,14 +474,13 @@ Immediate next work:
 7. Keep Gemini Google Search discovery disabled until the local news-ingestion/event-risk path is ready for controlled observation.
 8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
 
-The current out-of-sample entry validation is deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule. Before running it, import 2025Q4 240m/1440m candles as warm-up only:
+The current out-of-sample entry validation is deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule:
 
 ~~~bash
-python scripts/import_kraken_macro_history.py --quarters 2025Q4
 nice -n 10 python scripts/validate_room_005_q1_oos.py
 ~~~
 
-The validation script exposes no threshold/month tuning flags. Q1 is a validation surface, not a continuation of Q2 parameter search.
+This validator intentionally loads only 1m/5m/15m/60m. The frozen baseline and ROOM_0.05pct entry gate do not consume 240m/1440m, and momentum-day has no macro trading weights. Excluding unused macro snapshots avoids changing the rule merely to satisfy a daily-candle warm-up requirement. The validation script exposes no threshold/month tuning flags. Q1 is a validation surface, not a continuation of Q2 parameter search.
 FAITHFUL-mode interpretation warning:
 
 ~~~text

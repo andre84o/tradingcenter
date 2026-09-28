@@ -130,10 +130,10 @@ async def main() -> None:
     exchange = (
         settings.market_data_provider.lower()
     )
-    timeframes = settings.analysis_timeframe_list
-    base_interval = min(
+    timeframes = list(
         settings.quant_timeframe_list
     )
+    base_interval = min(timeframes)
     evaluation_interval = max(
         1,
         settings.intelligence_poll_seconds // 60,
@@ -152,6 +152,8 @@ async def main() -> None:
         "validation=2026-02,2026-03 "
         "frozen_rule=ROOM_0_05pct "
         "threshold=0.05% "
+        "timeframes=1,5,15,60 "
+        "macro_context=excluded_not_used_by_rule "
         "threshold_tuning=false",
         flush=True,
     )
@@ -182,11 +184,10 @@ async def main() -> None:
                 in sorted(missing.items())
             )
             raise SystemExit(
-                "Insufficient Q1 OOS warm-up for "
-                f"{symbol}: {details}. "
-                "Import 2025Q4 macro history first with "
-                "python scripts/import_kraken_macro_history.py "
-                "--quarters 2025Q4"
+                "Insufficient Q1 OOS trading-timeframe "
+                f"warm-up for {symbol}: {details}. "
+                "Import Q1 2026 1m/5m/15m/60m history "
+                "before running the frozen validation."
             )
 
         fingerprint = prepared_backtest_fingerprint(
@@ -451,6 +452,13 @@ async def main() -> None:
         ],
         "symbols": list(SYMBOLS),
         "lineage": LINEAGE,
+        "validation_timeframes": list(timeframes),
+        "macro_context_included": False,
+        "macro_context_exclusion_reason": (
+            "The frozen baseline and ROOM_0_05pct gate "
+            "use only 1m/5m/15m/60m and momentum-day has "
+            "no 240m/1440m trading weights."
+        ),
         "frozen_rule": summary[
             "frozen_rule"
         ],

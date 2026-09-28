@@ -99,7 +99,7 @@ The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure sna
 ### Next
 
 1. **Frozen for validation:** ROOM_0.05pct is the only Q2 room variant carried forward because it improved loss/drawdown while retaining seven trades. ROOM_0.10pct and ROOM_BOUNCE are not promoted because they left only two and one trade respectively.
-2. Import 2025Q4 4h/1d history as warm-up only, then run the locked February + March 2026 Q1 out-of-sample comparison with `validate_room_005_q1_oos.py`.
+2. Run the locked February + March 2026 Q1 out-of-sample comparison with `validate_room_005_q1_oos.py`. The validator intentionally uses only the 1m/5m/15m/60m trading timeframes because neither the frozen baseline nor ROOM_0.05pct uses 4h/1d, and momentum-day has no 240m/1440m trading weights.
 3. Do not change the 0.05% threshold, months, baseline entry rule or cost model based on Q1 results. Q1 is validation, not another tuning surface.
 4. Keep ATR/target exit research frozen unless entry quality improves enough to justify reopening exit design.
 5. Keep Gemini Google Search/news discovery disabled. News taxonomy and deterministic event-risk remain scaffolding only and are not connected to PAPER permissioning.
@@ -124,11 +124,10 @@ nice -n 10 python scripts/analyze_entry_failure_modes.py
 Frozen Q1 out-of-sample validation is intentionally locked to February + March 2026 and ROOM_0.05pct:
 
 ~~~bash
-python scripts/import_kraken_macro_history.py --quarters 2025Q4
 nice -n 10 python scripts/validate_room_005_q1_oos.py
 ~~~
 
-The 2025Q4 import is warm-up only. The validation script does not expose threshold/month tuning flags and writes:
+The validator uses only the already-imported 1m/5m/15m/60m trading timeframes. Macro 240m/1440m context is excluded because it is not part of the frozen baseline or room gate and has zero trading weight for momentum-day. The validation script does not expose threshold/month tuning flags and writes:
 
 ~~~text
 /tmp/tradingcenter-room-005-q1-oos.json
