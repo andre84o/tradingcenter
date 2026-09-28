@@ -418,7 +418,7 @@ The implemented flow is:
 
 `public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> selected events -> Kimi/Claude/Chief interpretation -> Risk Guard later`
 
-The taxonomy now includes `geopolitics` in addition to macro, regulation, infrastructure, market/industry and low-signal events. Every source failure is isolated so one unavailable feed does not abort the Intelligence cycle. External event data is cached through the existing news cache, so the default one-hour TTL also protects the Alpha Vantage free quota. BLS/BEA values are treated as low-severity macro observations until release-time expectations/forecast surprise data is added; the system does not invent a surprise value.
+The taxonomy now includes `geopolitics` in addition to macro, regulation, infrastructure, market/industry and low-signal events. Every source failure is isolated so one unavailable feed does not abort the Intelligence cycle. External event data is cached through the existing news cache, so the default one-hour TTL also protects the Alpha Vantage free quota. BLS/BEA values are treated as macro observations with `event_risk=0` until release-time timestamps and expectation/forecast surprise data are added; the system does not invent a surprise value.
 
 When `MARKET_EVENT_FEEDS_ENABLED=true`, local feeds take precedence over Gemini news discovery. `NEWS_RESEARCH_ENABLED` remains false by default, so Gemini Google Search stays off unless it is explicitly re-enabled later. This keeps the preferred **local push instead of AI pull** architecture.
 
