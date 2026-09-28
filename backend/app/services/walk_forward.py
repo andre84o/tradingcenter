@@ -254,6 +254,9 @@ def buy_and_hold_benchmark(
         "trade_count": 1,
         "wins": int(ending > initial_capital_usd),
         "losses": int(ending <= initial_capital_usd),
+        "trade_pnl_usd": [
+            _pct(ending - initial_capital_usd)
+        ],
         "fee_bps": _pct(fee_bps),
         "slippage_bps": _pct(slippage_bps),
         "lookahead_free": True,
@@ -294,6 +297,7 @@ def sma_trend_benchmark(
     wins = 0
     losses = 0
     first_entry_time: datetime | None = None
+    trade_pnl_usd: list[Decimal] = []
     equity_curve = [initial_capital_usd]
     previous_closes: list[Decimal] = []
     last_window_close: Decimal | None = None
@@ -337,7 +341,9 @@ def sma_trend_benchmark(
                 fill = open_price * (ONE - slippage_rate)
                 cash = quantity * fill * (ONE - fee_rate)
                 quantity = ZERO
-                if cash > entry_equity:
+                trade_pnl = cash - entry_equity
+                trade_pnl_usd.append(trade_pnl)
+                if trade_pnl > ZERO:
                     wins += 1
                 else:
                     losses += 1
@@ -364,7 +370,9 @@ def sma_trend_benchmark(
         fill = last_window_close * (ONE - slippage_rate)
         cash = quantity * fill * (ONE - fee_rate)
         quantity = ZERO
-        if cash > entry_equity:
+        trade_pnl = cash - entry_equity
+        trade_pnl_usd.append(trade_pnl)
+        if trade_pnl > ZERO:
             wins += 1
         else:
             losses += 1
@@ -397,6 +405,10 @@ def sma_trend_benchmark(
         ),
         "wins": wins,
         "losses": losses,
+        "trade_pnl_usd": [
+            _pct(value)
+            for value in trade_pnl_usd
+        ],
         "fee_bps": _pct(fee_bps),
         "slippage_bps": _pct(slippage_bps),
         "lookahead_free": True,
@@ -641,6 +653,10 @@ def _aggregate_rows(
             "trade_count": 0,
             "wins": 0,
             "losses": 0,
+            "win_rate_pct": None,
+            "gross_profit_usd": "0.00000000",
+            "gross_loss_usd": "0.00000000",
+            "profit_factor": None,
         }
 
     returns = [
@@ -652,6 +668,58 @@ def _aggregate_rows(
         for row in rows
     ]
     mean_return = _mean(returns)
+
+    wins = sum(
+        int(row.get("wins") or 0)
+        for row in rows
+    )
+    losses = sum(
+        int(row.get("losses") or 0)
+        for row in rows
+    )
+    completed = wins + losses
+
+    pnl_values: list[Decimal] = []
+    for row in rows:
+        direct = row.get("trade_pnl_usd")
+        if isinstance(direct, list):
+            pnl_values.extend(
+                _d(value)
+                for value in direct
+            )
+            continue
+
+        audit = row.get("trade_audit")
+        if isinstance(audit, list):
+            pnl_values.extend(
+                _d(item.get("net_pnl_usd"))
+                for item in audit
+                if isinstance(item, dict)
+            )
+
+    gross_profit = sum(
+        (
+            value
+            for value in pnl_values
+            if value > ZERO
+        ),
+        ZERO,
+    )
+    gross_loss = abs(
+        sum(
+            (
+                value
+                for value in pnl_values
+                if value < ZERO
+            ),
+            ZERO,
+        )
+    )
+    profit_factor = (
+        gross_profit / gross_loss
+        if gross_loss > ZERO
+        else None
+    )
 
     return {
         "windows": len(rows),
@@ -679,13 +747,23 @@ def _aggregate_rows(
             int(row.get("trade_count") or 0)
             for row in rows
         ),
-        "wins": sum(
-            int(row.get("wins") or 0)
-            for row in rows
+        "wins": wins,
+        "losses": losses,
+        "win_rate_pct": (
+            _pct(
+                Decimal(wins)
+                / Decimal(completed)
+                * ONE_HUNDRED
+            )
+            if completed > 0
+            else None
         ),
-        "losses": sum(
-            int(row.get("losses") or 0)
-            for row in rows
+        "gross_profit_usd": _pct(gross_profit),
+        "gross_loss_usd": _pct(gross_loss),
+        "profit_factor": (
+            _pct(profit_factor)
+            if profit_factor is not None
+            else None
         ),
     }
 
