@@ -541,7 +541,7 @@ input {
   font-weight: 650;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 .module-code {
@@ -568,7 +568,7 @@ input {
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   padding-top: 0.8rem;
   font-size: 0.75rem;
-  color: #64748b;
+  color: #cbd5e1;
 }
 
 .detail-row:first-child {
@@ -598,7 +598,7 @@ input {
 
 .metric-label {
   font-size: 0.72rem;
-  color: #64748b;
+  color: #cbd5e1;
 }
 
 .metric-value {
@@ -614,7 +614,7 @@ input {
   padding: 0.26rem 0.48rem;
   background: rgba(255, 255, 255, 0.025);
   font-size: 0.6rem;
-  color: #64748b;
+  color: #cbd5e1;
 }
 
 .environment-row {

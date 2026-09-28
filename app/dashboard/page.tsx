@@ -471,7 +471,7 @@ export default async function DashboardPage() {
                 <p className="text-lg font-semibold tracking-tight text-white">{module.name}</p>
                 <p className="mt-2 min-h-10 text-sm leading-5 text-slate-300">{module.description}</p>
                 <div className="mt-5 h-px bg-gradient-to-r from-white/10 via-white/[0.04] to-transparent" />
-                <div className="mt-4 flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-slate-600">
+                <div className="mt-4 flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-slate-400">
                   <span>Module 0{index + 1}</span>
                   <span className="transition group-hover:text-cyan-300">System</span>
                 </div>
