@@ -56,6 +56,11 @@ def test_quant_snapshot_contains_all_core_indicators() -> None:
     assert snapshot["atr_14"] > 0
     assert snapshot["support_20"] < snapshot["close_price"]
     assert snapshot["resistance_20"] > snapshot["close_price"]
+    assert snapshot["market_structure_version"] == "pivot-cluster-v1"
+    assert isinstance(snapshot["support_levels"], list)
+    assert isinstance(snapshot["resistance_levels"], list)
+    assert snapshot["nearest_support"] is not None
+    assert snapshot["nearest_support_strength"] is not None
     assert -1 <= snapshot["score"] <= 1
     assert snapshot["bias"] in {"bullish", "neutral", "bearish"}
 

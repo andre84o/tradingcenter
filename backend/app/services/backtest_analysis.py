@@ -1021,6 +1021,10 @@ ENTRY_PROFILE_METRICS = (
     "support_distance_pct",
     "resistance_distance_pct",
     "range_position_pct",
+    "nearest_support_strength",
+    "nearest_support_distance_pct",
+    "nearest_resistance_strength",
+    "nearest_resistance_distance_pct",
 )
 
 
@@ -1101,6 +1105,18 @@ def _entry_snapshot_features(
             resistance_distance_pct
         ),
         "range_position_pct": range_position_pct,
+        "nearest_support_strength": _d(
+            snapshot.get("nearest_support_strength")
+        ),
+        "nearest_support_distance_pct": _d(
+            snapshot.get("nearest_support_distance_pct")
+        ),
+        "nearest_resistance_strength": _d(
+            snapshot.get("nearest_resistance_strength")
+        ),
+        "nearest_resistance_distance_pct": _d(
+            snapshot.get("nearest_resistance_distance_pct")
+        ),
     }
 
 

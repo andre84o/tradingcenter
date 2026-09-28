@@ -11,6 +11,7 @@ from app.config import Settings
 from app.services.intelligence import (
     IntelligenceError,
     _call_and_store,
+    compact_quant_context,
     parse_json_object,
     validate_final_decisions,
 )
@@ -205,3 +206,46 @@ def test_anthropic_critic_disables_thinking_and_preserves_empty_usage(
     assert result.text == ""
     assert result.output_tokens == 1800
     assert result.finish_reason == "max_tokens"
+
+
+
+def test_compact_quant_context_keeps_market_structure() -> None:
+    snapshots = {
+        "BTC/USD": {
+            "15": {
+                "id": 1,
+                "interval_minutes": 15,
+                "close_price": 100,
+                "support_levels": [
+                    {
+                        "price": 95,
+                        "strength": 80,
+                        "strength_label": "strong",
+                    }
+                ],
+                "resistance_levels": [
+                    {
+                        "price": 105,
+                        "strength": 75,
+                        "strength_label": "strong",
+                    }
+                ],
+                "nearest_support": 95,
+                "nearest_support_strength": 80,
+                "nearest_support_distance_pct": 5,
+                "nearest_resistance": 105,
+                "nearest_resistance_strength": 75,
+                "nearest_resistance_distance_pct": 5,
+                "market_structure_version": "pivot-cluster-v1",
+            }
+        }
+    }
+
+    compact = compact_quant_context(snapshots)
+
+    assert compact["BTC/USD"]["15"][
+        "nearest_support_strength"
+    ] == 80
+    assert compact["BTC/USD"]["15"][
+        "support_levels"
+    ][0]["strength_label"] == "strong"

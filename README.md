@@ -178,6 +178,25 @@ Latest quant state is exposed through the protected endpoint:
 GET /v1/quant/latest?symbol=BTC/USD&interval_minutes=15
 ```
 
+## Deterministic support/resistance engine
+
+TradingCenter now derives support/resistance zones directly from the same closed OHLCV candles used by Quant instead of treating the lowest/highest value from the last 20 candles as the only market structure.
+
+The first deterministic level engine:
+
+- finds confirmed pivot highs and pivot lows using only candles already closed at the evaluation time;
+- clusters nearby pivots into price zones using ATR-aware tolerance;
+- scores every zone from 0 to 100 using repeated touches, reaction size in ATR units, relative volume, recency and support/resistance role reversal;
+- labels zones as `weak`, `moderate` or `strong`;
+- exposes the nearest support/resistance price, strength and distance in percent;
+- keeps up to five support and resistance zones per timeframe;
+- preserves the old `support_20` and `resistance_20` fields for compatibility;
+- does **not** change the current Quant score or production entry threshold yet.
+
+Because the engine runs inside `compute_quant_snapshot`, the same no-lookahead logic is available to live PAPER snapshots and historical backtests on 1m/5m/15m/60m. The Intelligence layer receives the structured levels and is explicitly told to consider repeated touches, role reversals, distance and agreement across timeframes.
+
+This is market context, not a guarantee that price will respect a level. Structure-based entry/exit rules must be validated separately before they are allowed to change PAPER behavior.
+
 ## Planned strategy and signal expansion
 
 This is a later research phase, not part of the current Q1/Q2 validation block. The goal is to let different agents use genuinely different deterministic trading signals and strategy families instead of only weighting the same Quant inputs differently.
@@ -546,7 +565,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after out-of-sample directional validation: **72 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after deterministic market-structure support/resistance: **76 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

@@ -4,6 +4,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.services.market_structure import compute_market_structure
+
 
 class QuantComputationError(ValueError):
     pass
@@ -166,6 +168,11 @@ def compute_quant_snapshot(
     macd_signal = float(macd_signal_series.iloc[-1])
     macd_histogram = float(macd_histogram_series.iloc[-1])
     atr_14 = float(atr_series.iloc[-1])
+    market_structure = compute_market_structure(
+        frame=frame,
+        atr_14=atr_14,
+        interval_minutes=interval_minutes,
+    )
 
     rsi_component = _clip((rsi_14 - 50.0) / 20.0)
     macd_component = _clip(
@@ -228,5 +235,6 @@ def compute_quant_snapshot(
         "input_candle_count": int(len(frame)),
         "close_price": close_price,
         **values,
+        **market_structure,
         "bias": bias,
     }

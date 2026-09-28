@@ -136,6 +136,15 @@ def compact_quant_context(
         "volatility_20_pct",
         "support_20",
         "resistance_20",
+        "market_structure_version",
+        "support_levels",
+        "resistance_levels",
+        "nearest_support",
+        "nearest_support_strength",
+        "nearest_support_distance_pct",
+        "nearest_resistance",
+        "nearest_resistance_strength",
+        "nearest_resistance_distance_pct",
         "order_book_imbalance",
         "score",
         "bias",
@@ -313,8 +322,12 @@ async def run_intelligence_cycle(
             prompt=(
                 "Deterministic quant snapshots:\n"
                 f"{json.dumps(quant_context, separators=(',', ':'))}\n\n"
-                "Interpret the supplied multi-timeframe measurements. Do not "
-                "recalculate indicators and do not use outside market facts. "
+                "Interpret the supplied multi-timeframe measurements. Pay "
+                "special attention to strong/weak support and resistance zones, "
+                "distance to the nearest level, repeated touches, role reversals "
+                "and agreement across timeframes. Treat levels as probabilistic "
+                "context, never guarantees. Do not recalculate indicators and "
+                "do not use outside market facts. "
                 "Return a JSON object with a symbols object keyed by BTC/USD and "
                 "ETH/USD. Each symbol must contain composite bias "
                 "(bullish|neutral|bearish), strength from 0 to 1, a timeframes "

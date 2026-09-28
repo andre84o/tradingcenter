@@ -145,6 +145,20 @@ The Quant Engine calculates:
 
 Each genome applies its own weights to the four timeframes.
 
+## Deterministic market structure
+
+The Quant layer now derives reproducible support/resistance zones from closed OHLCV candles before AI analysis.
+
+For each configured timeframe the engine:
+
+- confirms local pivot highs/lows without using future candles beyond the current snapshot;
+- clusters nearby pivots with an ATR-aware price tolerance;
+- scores zone strength from repeated touches, post-touch reaction in ATR units, relative volume, recency and role reversal;
+- exposes strong/moderate/weak labels plus nearest-level distance;
+- stores structured support/resistance zones in `quant_snapshots`.
+
+The legacy 20-candle extrema remain available, but they are no longer the only market-structure representation. The new levels are intentionally advisory context: the existing Quant score is unchanged until structure-aware trading rules survive historical and out-of-sample validation.
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.
@@ -377,7 +391,8 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
 - persisted backtest results;
 - live dashboard repository;
-- automated backend test suite with a current target of 72 passing tests.
+- deterministic support/resistance zone detection with strength scoring and multi-timeframe AI context;
+- automated backend test suite with a current target of 76 passing tests.
 
 ## Roadmap
 
