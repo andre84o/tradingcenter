@@ -149,6 +149,24 @@ TABLES = (
             "history_candles",
         ),
         frozenset({"levels"}),
+        partition_columns=(
+            "exchange",
+            "symbol",
+            "interval_minutes",
+            "market_structure_version",
+            "history_candles",
+        ),
+        partitions=tuple(
+            (
+                "kraken",
+                symbol,
+                interval,
+                "pivot-cluster-v1",
+                120,
+            )
+            for symbol in ("BTC/USD", "ETH/USD")
+            for interval in (1, 5, 15, 60, 240, 1440)
+        ),
     ),
 )
 
