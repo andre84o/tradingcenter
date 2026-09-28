@@ -831,6 +831,28 @@ async def run_intelligence_cycle(
             ),
         )
 
+        if settings.python_chief_trader_enabled:
+            critic_instruction = (
+                "Act as an independent critic. Look for contradictions, "
+                "overconfidence, stale assumptions, event risk, weak evidence and "
+                "reasons not to add exposure. You may only reduce risk; you do not "
+                "create BUY/SELL decisions. Return JSON with global risk_level "
+                "(low|medium|high), contradictions array, invalidations array, "
+                "and a per_symbol object keyed by BTC/USD and ETH/USD. Each symbol "
+                "must contain risk_level (low|medium|high), block_entry boolean, "
+                "and warning. Set block_entry=true only when the supplied evidence "
+                "supports blocking new exposure. Also include positioning_note."
+            )
+        else:
+            critic_instruction = (
+                "Act as an independent critic. Look for contradictions, "
+                "overconfidence, stale assumptions, event risk, weak evidence and "
+                "reasons not to trade. Return JSON with risk_level "
+                "(low|medium|high), contradictions array, invalidations array, "
+                "per_symbol object for BTC/USD and ETH/USD containing risk and "
+                "warning, plus positioning_note."
+            )
+
         _, critic = await _call_and_store(
             role="critic",
             run_id=run_id,
@@ -845,15 +867,7 @@ async def run_intelligence_cycle(
                 f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
                 "Macro:\n"
                 f"{json.dumps(macro, separators=(',', ':'))}\n\n"
-                "Act as an independent critic. Look for contradictions, "
-                "overconfidence, stale assumptions, event risk, weak evidence and "
-                "reasons not to add exposure. You may only reduce risk; you do not "
-                "create BUY/SELL decisions. Return JSON with global risk_level "
-                "(low|medium|high), contradictions array, invalidations array, "
-                "and a per_symbol object keyed by BTC/USD and ETH/USD. Each symbol "
-                "must contain risk_level (low|medium|high), block_entry boolean, "
-                "and warning. Set block_entry=true only when the supplied evidence "
-                "supports blocking new exposure. Also include positioning_note."
+                + critic_instruction
             ),
         )
 
