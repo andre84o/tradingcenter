@@ -121,9 +121,21 @@ def test_call_and_store_retries_malformed_json_and_records_both_calls() -> None:
     class FakeProviders:
         def __init__(self) -> None:
             self.calls = 0
+            self.options: list[tuple[str | None, int | None]] = []
 
-        async def call(self, *, role: str, system: str, prompt: str):
+        async def call(
+            self,
+            *,
+            role: str,
+            system: str,
+            prompt: str,
+            reasoning_effort_override: str | None = None,
+            max_output_tokens_override: int | None = None,
+        ):
             self.calls += 1
+            self.options.append(
+                (reasoning_effort_override, max_output_tokens_override)
+            )
             text = '{"broken":' if self.calls == 1 else '{"ok":true}'
             return ProviderResult(
                 role=role,
@@ -165,6 +177,10 @@ def test_call_and_store_retries_malformed_json_and_records_both_calls() -> None:
 
     assert parsed == {"ok": True}
     assert providers.calls == 2
+    assert providers.options == [
+        (None, None),
+        ("none", 2048),
+    ]
     assert repository.usages == [
         "shared_intelligence:quant",
         "shared_intelligence:quant:json_retry",
@@ -218,12 +234,67 @@ def test_deepseek_empty_content_preserves_usage_for_bounded_retry(
     assert result.finish_reason == "length"
 
 
+def test_deepseek_retry_override_disables_reasoning_and_caps_output(
+    monkeypatch,
+) -> None:
+    captured: dict = {}
+
+    async def fake_post_json(*, url, headers, json_body, timeout_seconds=90.0):
+        captured["body"] = json_body
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"ok":true}',
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+            },
+        }
+
+    monkeypatch.setattr(
+        "app.ai.providers._post_json",
+        fake_post_json,
+    )
+
+    client = AIProviderClient(
+        Settings(deepseek_api_key="test-key")
+    )
+    result = asyncio.run(
+        client._call_deepseek(
+            get_model_spec("quant"),
+            "Return JSON only.",
+            "Analyze quant context.",
+            reasoning_effort_override="none",
+            max_output_tokens_override=2048,
+        )
+    )
+
+    assert captured["body"]["reasoning_effort"] == "none"
+    assert captured["body"]["max_tokens"] == 2048
+    assert captured["body"]["response_format"] == {"type": "json_object"}
+    assert result.text == '{"ok":true}'
+    assert result.finish_reason == "stop"
+
+
 def test_call_and_store_retries_empty_provider_output_and_records_usage() -> None:
     class FakeProviders:
         def __init__(self) -> None:
             self.calls = 0
 
-        async def call(self, *, role: str, system: str, prompt: str):
+        async def call(
+            self,
+            *,
+            role: str,
+            system: str,
+            prompt: str,
+            reasoning_effort_override: str | None = None,
+            max_output_tokens_override: int | None = None,
+        ):
             self.calls += 1
             return ProviderResult(
                 role=role,

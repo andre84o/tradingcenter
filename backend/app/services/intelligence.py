@@ -297,6 +297,10 @@ def compact_quant_analysis_context(
     return compacted
 
 
+QUANT_JSON_RETRY_REASONING_EFFORT = "none"
+QUANT_JSON_RETRY_MAX_OUTPUT_TOKENS = 2048
+
+
 def _retry_prompt(prompt: str, role: str) -> str:
     return (
         prompt
@@ -321,10 +325,24 @@ async def _call_and_store(
     current_prompt = prompt
 
     for attempt in (1, 2):
+        provider_overrides: dict[str, Any] = {}
+        if attempt == 2 and role == "quant":
+            provider_overrides = {
+                "reasoning_effort_override": QUANT_JSON_RETRY_REASONING_EFFORT,
+                "max_output_tokens_override": QUANT_JSON_RETRY_MAX_OUTPUT_TOKENS,
+            }
+            print(
+                "[intelligence] quant JSON retry "
+                f"reasoning_effort={QUANT_JSON_RETRY_REASONING_EFFORT} "
+                f"max_output_tokens={QUANT_JSON_RETRY_MAX_OUTPUT_TOKENS}",
+                flush=True,
+            )
+
         result = await providers.call(
             role=role,
             system=SYSTEM_INSTRUCTION,
             prompt=current_prompt,
+            **provider_overrides,
         )
 
         await repository.record_usage(

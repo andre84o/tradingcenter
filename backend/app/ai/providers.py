@@ -131,13 +131,21 @@ class AIProviderClient:
         role: str,
         system: str,
         prompt: str,
+        reasoning_effort_override: str | None = None,
+        max_output_tokens_override: int | None = None,
     ) -> ProviderResult:
         spec = get_model_spec(role)
 
         if spec.provider == "gemini":
             return await self._call_gemini(spec, system, prompt)
         if spec.provider == "deepseek":
-            return await self._call_deepseek(spec, system, prompt)
+            return await self._call_deepseek(
+                spec,
+                system,
+                prompt,
+                reasoning_effort_override=reasoning_effort_override,
+                max_output_tokens_override=max_output_tokens_override,
+            )
         if spec.provider == "kimi":
             return await self._call_kimi(spec, system, prompt)
         if spec.provider == "anthropic":
@@ -202,8 +210,21 @@ class AIProviderClient:
         spec: ModelSpec,
         system: str,
         prompt: str,
+        *,
+        reasoning_effort_override: str | None = None,
+        max_output_tokens_override: int | None = None,
     ) -> ProviderResult:
         key = _require_key(self.settings.deepseek_api_key, "DeepSeek")
+        reasoning_effort = (
+            reasoning_effort_override
+            if reasoning_effort_override is not None
+            else spec.reasoning_effort or "low"
+        )
+        max_output_tokens = (
+            max_output_tokens_override
+            if max_output_tokens_override is not None
+            else spec.max_output_tokens
+        )
         payload = await _post_json(
             url="https://api.deepseek.com/chat/completions",
             headers={
@@ -217,8 +238,8 @@ class AIProviderClient:
                     {"role": "user", "content": prompt},
                 ],
                 "response_format": {"type": "json_object"},
-                "reasoning_effort": spec.reasoning_effort or "low",
-                "max_tokens": spec.max_output_tokens,
+                "reasoning_effort": reasoning_effort,
+                "max_tokens": max_output_tokens,
                 "stream": False,
             },
         )
