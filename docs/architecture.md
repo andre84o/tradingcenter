@@ -394,7 +394,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
 - persisted backtest results;
 - live dashboard repository;
-- deterministic support/resistance zone detection with strength scoring and multi-timeframe AI context;
+- deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
 - automated backend test suite with a current target of 92 passing tests.
 
 ## Roadmap
@@ -413,6 +413,9 @@ Completed in this phase:
 6. Signal-exit delay analysis shows that a 15-minute delay is mildly helpful in the June sample, while 60/120-minute delays are not.
 7. Entry-quality diagnostics show weak post-entry price behavior, making entry timing the current research focus.
 8. Research-only entry gates have been implemented without changing the production genome.
+9. A strong-support-near filter survived the February/March Q1 check as a loss-reduction filter, although the surviving sample remained too small and still negative overall.
+10. Q2 confirmation discovery found that only positive 15m MACD histogram changed the strong-support results; it improved loss/drawdown modestly but did not create a profitable edge.
+11. Live/PAPER now maintains separate 4h/1d market-structure snapshots for major support/resistance context without adding those timeframes to the current trading-score weights.
 
 Latest June BTC/USD momentum-day FAITHFUL result:
 
@@ -454,11 +457,12 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Import the full Q1 2026 archive range for BTC/USD and ETH/USD at 1m/5m/15m/60m.
-2. Use January only as warm-up, then score February and March as four independent symbol/month windows.
-3. Re-run the unchanged 120m / 0.25% gate and compare only the direction of the pre-declared Q2 feature hypotheses.
-4. Treat low winner counts as insufficient evidence rather than forcing a threshold.
-5. Do not modify the production genome until a rule survives independent windows.
+1. Keep the production/PAPER entry and exit rules unchanged while the 4h/1d macro-structure layer is observed.
+2. Import 240m and 1440m historical BTC/USD + ETH/USD candles before testing macro support/resistance rules in backtests.
+3. Extend trade auditing so every simulated BUY/SELL can be inspected against exact historical price movement, support/resistance zones, gate decisions, stop/take-profit levels and exit reason.
+4. Measure maximum favorable/adverse excursion and post-exit movement so premature exits, overly wide stops and missed breakouts can be studied without pretending the future high/low was knowable at entry.
+5. Use 4h/1d zones for major support/resistance, breakout/breakdown and retest context. Keep 1m/5m/15m for entry timing and 1h for local structure.
+6. Freeze any promising structure rule before validating it on separate windows; do not optimize thresholds on the validation period.
 
 FAITHFUL-mode interpretation warning:
 

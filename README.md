@@ -13,7 +13,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
-- Deterministic 1m / 5m / 15m / 60m Quant Engine.
+- Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour Gemini news cache.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
@@ -25,31 +25,29 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **89 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **92 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
-The completed April/May/June BTC/USD + ETH/USD run-up sweep shows that the strictest run-up region reduces losses materially but does not yet create a profitable deterministic edge.
+The deterministic entry research has now progressed through three layers without changing PAPER behavior:
 
-| Variant | Windows | Positive | Mean return | Median return | Worst | Mean drawdown | Trades |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 120m / 0.25% | 6 | 1 | -1.38% | -1.20% | -2.92% | 1.71% | 42 |
-| 90m / 0.25% | 6 | 1 | -1.61% | -1.18% | -3.83% | 1.91% | 47 |
-| 60m / 0.25% | 6 | 0 | -2.83% | -2.85% | -5.54% | 2.98% | 63 |
-| 30m / 0.25% | 6 | 0 | -3.48% | -2.90% | -7.97% | 3.85% | 91 |
+1. **Run-up guard:** the frozen 120m / 0.25% rule reduced the six-window Q2 mean return loss to roughly -1.38%, but it was still not profitable.
+2. **Strong-support filter:** requiring strong support within 1% on 15m or 60m improved the Q2 mean return to roughly -0.61% and reduced mean drawdown to roughly 0.98%. On the frozen February/March Q1 check it improved mean return from roughly -1.03% to -0.21%, cut mean drawdown from roughly 1.14% to 0.27%, and reduced 13 trades to 4 while retaining the only winner.
+3. **Entry confirmation discovery:** adding a positive 15m MACD histogram was the only tested confirmation that changed Q2 behavior. It improved the strong-support baseline from roughly -0.61% to -0.40%, reduced mean drawdown from roughly 0.98% to 0.77%, reduced trades from 28 to 22, and increased positive symbol/month windows from 1/6 to 2/6.
 
-The configured PAPER baseline averaged roughly -8.07% across the same six symbol/month windows. The 120m / 0.25% gate therefore reduces loss and drawdown substantially, but only one of six windows is positive. It remains a research hypothesis rather than a PAPER rule.
+These are still damage-control improvements rather than a demonstrated profitable edge. The production/PAPER strategy has not been changed by these research filters.
 
-The next deterministic research block compares the 42 entries that survive the 120m / 0.25% gate. Winner and loser entries are profiled across 1m/5m/15m/60m Quant score, RSI, normalized MACD, ATR%, momentum, VWAP distance, volatility, and support/resistance position. The output ranks standardized winner/loser separation for exploration only; it does not automatically create a new trading rule.
+The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER analysis. Their purpose is to identify larger support/resistance zones, broader trend location and breakout/breakdown context. They are deliberately separate from the current 1m/5m/15m/60m trading weights so higher-timeframe structure can act as context instead of making short-horizon entries sluggish.
 
 ### Next
 
-1. Import the full Kraken Q1 2026 BTC/USD + ETH/USD archive range into the historical store. The already-downloaded archive can be reused.
-2. Use January as indicator warm-up and score February/March as independent out-of-sample windows for both markets.
-3. Run the same 120m / 0.25% gate and compare the Q1 winner/loser feature directions with the Q2 exploratory profile using `--validate-q2-hypotheses`.
-4. Do not tune thresholds on Q1 before reading the directional replication result; Q1 is the independent check.
-5. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
-6. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+1. Keep the current PAPER strategy unchanged while the new 4h / 1d structure layer warms up and is observed.
+2. Import historical 240m and 1440m candles for BTC/USD and ETH/USD before using macro-structure rules in historical validation.
+3. Build a trade/decision audit view that explains each BUY/SELL with exact price, time, entry gates, support/resistance context, exit reason, fees/slippage and what price did after entry/exit.
+4. Use 4h / 1d structure to study major support/resistance zones, breakout/breakdown and retest behavior rather than tuning short indicators blindly.
+5. Freeze any promising macro-structure rule before validating it on separate historical windows.
+6. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
+7. Only after strategy, auditability and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
 
 ### Important cost-control status
 
@@ -132,7 +130,7 @@ deploy/systemd/tradingcenter-market-data.service
 
 ## Quant engine
 
-Quant Engine reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state. It now runs across 1m, 5m, 15m and 60m timeframes.
+Quant Engine reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state. Trading calculations use 1m, 5m, 15m and 60m. Separate 4h and 1d snapshots provide higher-timeframe market-structure context.
 
 Indicators:
 
@@ -194,7 +192,7 @@ The first deterministic level engine:
 - preserves the old `support_20` and `resistance_20` fields for compatibility;
 - does **not** change the current Quant score or production entry threshold yet.
 
-Because the engine runs inside `compute_quant_snapshot`, the same no-lookahead logic is available to live PAPER snapshots and historical backtests on 1m/5m/15m/60m. The Intelligence layer receives the structured levels and is explicitly told to consider repeated touches, role reversals, distance and agreement across timeframes.
+Because the engine runs inside `compute_quant_snapshot`, the same closed-candle/no-lookahead logic is available to live/PAPER snapshots on 1m/5m/15m/60m plus the new 4h/1d macro snapshots. Historical research still uses only the timeframes actually imported into `historical_candles`; 240m/1440m must therefore be imported before historical macro-structure backtests are valid. The Intelligence layer receives the structured levels and is explicitly told to consider repeated touches, role reversals, distance, cross-timeframe agreement and the 4h/1d structural backdrop.
 
 This is market context, not a guarantee that price will respect a level. Structure-based entry/exit rules must be validated separately before they are allowed to change PAPER behavior.
 

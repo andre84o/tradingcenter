@@ -52,7 +52,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### Current historical limitations
 
-The imported research dataset currently covers Kraken Q2 2026 for BTC/USD and ETH/USD at 1m / 5m / 15m / 60m. Live/PAPER also computes 4h and 1d macro market-structure snapshots, but those higher-timeframe historical series are not yet part of the documented Q2 import.
+The imported research dataset currently covers Kraken Q2 2026 for BTC/USD and ETH/USD at 1m / 5m / 15m / 60m. Live/PAPER also computes 4h and 1d macro market-structure snapshots for major support/resistance and broader breakout/breakdown context, but those higher-timeframe historical series are not yet part of the documented Q2 import. Historical macro-structure claims are therefore not valid until 240m/1440m candles have also been imported.
 
 Historical Kraken OHLCVT does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
 
@@ -158,4 +158,11 @@ Short selling, leverage, futures and derivatives must be implemented as explicit
 
 A research rule should move toward PAPER only after it survives multiple independent historical windows and both initial symbols without relying on one tuned month.
 
-The latest June experiment found that a 60-minute run-up guard capped at 1% materially improved the BTC/USD momentum-day sample, while three other entry gates changed nothing. That rule remains research-only until cross-window and cross-symbol validation is complete.
+Current evidence:
+
+- the 120m / 0.25% run-up rule reduced losses but remained negative;
+- the strong-support-near rule improved both Q2 and the frozen February/March Q1 check, but Q1 still had only four surviving trades and no positive symbol/month window;
+- positive 15m MACD histogram was the only tested Q2 confirmation that changed the strong-support baseline, improving mean return and drawdown modestly while remaining negative overall;
+- 4h/1d macro structure is now available in live/PAPER context, but it is not yet historically validated because 240m/1440m research candles have not been imported.
+
+No one of those findings is sufficient by itself to promote a new production entry or exit rule. The next research emphasis is explainable trade auditing plus higher-timeframe support/resistance, breakout/breakdown and retest context.
