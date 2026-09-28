@@ -225,7 +225,7 @@ python scripts/run_historical_backtest.py \
   --modes research
 ~~~
 
-The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Support/resistance distance is recalculated from absolute level prices against the actual decision price, never trusted from a stale stored `distance_pct`. The strategy remains hard-blocked from PAPER.
+The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
 
 The current historical runner still recomputes point-in-time Quant and market structure from historical candles. It does **not yet read `public.historical_market_structure` directly**. The persistent cache is still being completed so the next research step can verify it and then add a cache-backed adapter for broad 2019-2026 runs without changing the strategy semantics.
 
