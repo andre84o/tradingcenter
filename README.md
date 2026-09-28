@@ -32,7 +32,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **129 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **131 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -507,6 +507,40 @@ Backtests expose two explicit modes:
 Runs include score diagnostics such as strategy/quant score ranges, entry/exit signal counts and the remaining gap to each threshold. Old Gemini news, historical order-book state and historical Kimi/Claude/OpenAI outputs are not reconstructed when they are unavailable.
 
 For longer research windows, TradingCenter has a separate `public.historical_candles` store. Kraken's downloadable OHLCVT files can be imported without mixing research archives into the live candle table. The Kraken CSV format does not include VWAP, so historical backtests derive an explicit typical-price VWAP proxy `(high + low + close) / 3` and mark `historical_vwap_estimated=true` in the result.
+
+### Full BTC/ETH structure-history import
+
+Kraken's official full OHLCVT archive currently covers each market from its first Kraken trade through 2026-06-30. TradingCenter has a selective importer for that archive:
+
+~~~bash
+cd /opt/tradingcenter/app/backend
+source .venv/bin/activate
+set -a
+source /etc/tradingcenter/.env
+set +a
+
+nice -n 10 python scripts/import_kraken_full_history.py --download
+~~~
+
+The downloader is resumable between Kraken's five official multipart files, verifies the assembled archive against Kraken's published SHA-256, and streams only the requested BTC/USD + ETH/USD CSV members into `public.historical_candles`. Re-running the import is safe because the historical table upserts on its existing primary key.
+
+The structure-first defaults are deliberately:
+
+~~~text
+window:      2019-01-01 through 2026-06-30
+symbols:     BTC/USD, ETH/USD
+timeframes:  5m, 15m, 60m, 240m, 1440m
+1m:          excluded by default
+~~~
+
+This gives the market-structure research several bull, bear, crash, recovery and range regimes without immediately multiplying database size with millions of 1-minute rows. Full 1m history can be added later when intrabar execution replay over those older periods is actually needed:
+
+~~~bash
+nice -n 10 python scripts/import_kraken_full_history.py \
+  --intervals 1,5,15,60,240,1440
+~~~
+
+The archive is large (roughly five 2 GB parts), so the downloader refuses to start unless at least 12 GiB is free in the archive directory. It stores its resume state beside the archive and supports `--restart-download` if a corrupted/abandoned download must be discarded.
 
 After extracting a Kraken OHLCVT archive, import each required symbol/timeframe file with:
 

@@ -163,3 +163,53 @@ def test_macro_history_import_targets_q1_q2_and_4h_1d() -> None:
         ("ETH/USD", 240, "ETHUSD_240.csv"),
         ("ETH/USD", 1440, "ETHUSD_1440.csv"),
     }
+
+
+def test_full_history_import_defaults_target_structure_timeframes() -> None:
+    from scripts.import_kraken_full_history import (
+        DEFAULT_INTERVALS,
+        DEFAULT_START,
+        DEFAULT_SYMBOLS,
+        FULL_ARCHIVE_PART_URLS,
+        FULL_ARCHIVE_SHA256,
+        target_basename,
+    )
+
+    assert DEFAULT_SYMBOLS == ("BTC/USD", "ETH/USD")
+    assert DEFAULT_INTERVALS == (5, 15, 60, 240, 1440)
+    assert DEFAULT_START.isoformat().startswith("2019-01-01")
+    assert len(FULL_ARCHIVE_PART_URLS) == 5
+    assert len(FULL_ARCHIVE_SHA256) == 64
+    assert target_basename(
+        symbol="BTC/USD",
+        interval_minutes=240,
+    ) == "XBTUSD_240.csv"
+    assert target_basename(
+        symbol="ETH/USD",
+        interval_minutes=15,
+    ) == "ETHUSD_15.csv"
+
+
+def test_full_history_import_parsers_reject_unknown_values() -> None:
+    from scripts.import_kraken_full_history import (
+        _parse_csv_list,
+        _parse_intervals,
+    )
+
+    assert _parse_intervals("5,15,5,60") == [
+        5,
+        15,
+        60,
+    ]
+    assert _parse_csv_list(
+        "btc/usd,ETH/USD,BTC/USD",
+        allowed=("BTC/USD", "ETH/USD"),
+    ) == ["BTC/USD", "ETH/USD"]
+
+    with pytest.raises(ValueError):
+        _parse_intervals("5,7")
+    with pytest.raises(ValueError):
+        _parse_csv_list(
+            "SOL/USD",
+            allowed=("BTC/USD", "ETH/USD"),
+        )
