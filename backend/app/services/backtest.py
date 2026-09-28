@@ -533,7 +533,7 @@ def quant_only_strategy_score(
     denominator = sum(
         (
             abs(_d(weights.get(role), "1"))
-            for role in ("quant", "news", "macro", "chief")
+            for role in ("quant", "news", "macro")
         ),
         ZERO,
     )
