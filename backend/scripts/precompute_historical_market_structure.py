@@ -7,6 +7,8 @@ from typing import Any
 import pandas as pd
 
 from app.config import get_settings
+from app.services.repository_factory import create_historical_data_repository
+from app.services.repository_factory import create_backtest_repository
 from app.services.backtest_repository import (
     SupabaseBacktestRepository,
 )
@@ -396,14 +398,8 @@ async def main() -> None:
 
     settings = get_settings()
     exchange = settings.market_data_provider.lower()
-    read_repository = SupabaseBacktestRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
-    write_repository = SupabaseHistoricalDataRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    read_repository = create_backtest_repository(settings)
+    write_repository = create_historical_data_repository(settings)
 
     print(
         "AI provider calls=0 PAPER strategy changed=false "
