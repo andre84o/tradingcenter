@@ -152,6 +152,20 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 - Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
 - Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
 
+### Python-chief deployment status
+
+The Python-chief architecture is implemented in the repository but remains disabled by default with `PYTHON_CHIEF_TRADER_ENABLED=false`.
+
+Current rollout state:
+
+- OpenAI keeps the legacy chief-decision role while the flag is false, preserving current PAPER behavior.
+- When the flag is enabled, OpenAI becomes synthesis/explanation only and cannot affect BUY/SELL/HOLD.
+- Claude `block_entry` and deterministic `event_risk` can block new exposure through Risk Guard only in Python-chief mode; they cannot block risk-reducing exits.
+- The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
+- Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
+- No VPS pull, service restart or feature activation has been performed for this architecture change.
+- Activation waits for the running historical market-structure job to finish and for the backend verification suite to pass.
+
 ### Market-event/news deployment status
 
 The deterministic external-news layer is implemented in the repository and merged to `main`.
@@ -442,7 +456,7 @@ Market-event ingestion is now implemented behind `MARKET_EVENT_FEEDS_ENABLED=fal
 
 The implemented flow is:
 
-`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> selected events -> Kimi/Claude/Chief interpretation -> Risk Guard later`
+`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> Kimi/Claude analysis -> Python Decision Engine -> Python Risk Guard -> OpenAI explanation`
 
 The taxonomy now includes `geopolitics` in addition to macro, regulation, infrastructure, market/industry and low-signal events. Every source failure is isolated so one unavailable feed does not abort the Intelligence cycle. External event data is cached through the existing news cache, so the default one-hour TTL also protects the Alpha Vantage free quota. BLS/BEA values are treated as macro observations with `event_risk=0` until release-time timestamps and expectation/forecast surprise data are added; the system does not invent a surprise value.
 
