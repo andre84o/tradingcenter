@@ -1,30 +1,136 @@
 # Training and execution modes
 
+TradingCenter has three execution modes plus two historical backtest semantics. The distinction matters because the project deliberately refuses to pretend that unavailable historical AI context existed.
+
 ## BACKTEST
 
-Backtest replays historical market data. It is used to reject weak strategies quickly and to measure behavior across different market regimes.
+BACKTEST replays historical market data through deterministic Quant, Risk Guard and paper execution logic.
+
+Historical research scripts:
+
+- read stored candle history;
+- calculate Quant snapshots locally;
+- reuse prepared snapshots across experiments;
+- simulate fees, slippage and optional AI accounting cost;
+- **do not call Gemini, DeepSeek, Kimi, Claude or OpenAI**.
+
+The CLI historical runner defaults simulated AI cost to zero. The protected API still accepts `assumed_ai_cost_per_15m_usd`; that field changes accounting behavior only and does not trigger provider calls.
 
 Backtest results are not proof of future profitability.
 
+### FAITHFUL
+
+FAITHFUL keeps the live genome's component weights while unavailable historical components remain neutral:
+
+~~~text
+News  = 0
+Macro = 0
+Chief = 0
+~~~
+
+This answers:
+
+> What would this genome do if only historically reconstructable Quant evidence were available while preserving its live component weighting?
+
+It is not a replay of the full PAPER strategy.
+
+With the current seed genomes, only `momentum-day` can theoretically reach its entry threshold from Quant alone. The other four seed lineages can therefore produce zero-entry FAITHFUL runs by construction.
+
+### RESEARCH
+
+RESEARCH normalizes the multi-timeframe Quant signal and is intended for deterministic strategy experiments:
+
+- timeframe weighting;
+- entry/exit research;
+- execution-cost sensitivity;
+- trade-frequency analysis;
+- entry-gate experiments;
+- parameter sweeps;
+- walk-forward validation.
+
+RESEARCH results must not be described as full AI-agent performance.
+
+### Current historical limitations
+
+The imported research dataset currently covers Kraken Q2 2026 for BTC/USD and ETH/USD at 1m / 5m / 15m / 60m.
+
+Historical Kraken OHLCVT does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
+
+- uses order-book imbalance = 0;
+- uses the marked OHLC-derived VWAP proxy;
+- does not reconstruct old News/Macro/Chief outputs;
+- is currently bounded to the imported research history.
+
 ## PAPER
 
-Paper mode is the default operational mode.
+PAPER is the default operational mode.
 
-Agents receive real market data, real news, real macro information and real AI responses. Orders are simulated using the current market price plus configurable fees and slippage.
+Agents receive live market data, live Quant state and the latest shared AI Intelligence run. Orders are simulated using the current paper fee/slippage configuration.
 
-AI API usage remains a real cost and must be charged to the agent's lifecycle accounting.
+Current PAPER implementation includes:
+
+- five seed lineages;
+- shared Intelligence rather than per-agent duplicate AI research;
+- provider retry handling and JSON validation;
+- Gemini news caching;
+- AI token/cost recording;
+- equal allocation of shared Intelligence cost across active agents per run;
+- deterministic Risk Guard;
+- long-spot paper positions;
+- stop-loss, take-profit and maximum-holding exits;
+- agent death/reproduction lifecycle;
+- persisted decisions, risk evaluations, fills, accounts and positions.
+
+AI API usage in PAPER is a real external cost even though the orders are simulated.
+
+### PAPER cost-control gap
+
+Shared Intelligence and caching reduce cost, but the repository does **not** yet contain a hard hourly/daily AI spend cap or automatic provider-call shutdown.
+
+Before long unattended PAPER sessions, implement:
+
+1. configurable hourly and daily spend budgets;
+2. a deterministic pre-call budget check;
+3. automatic refusal of new provider calls after the cap is reached;
+4. clear logging/dashboard state showing that Intelligence is paused for budget;
+5. manual reset/override only from trusted backend configuration.
 
 ## LIVE
 
-Live mode will eventually use the same decision pipeline as paper mode, but send approved orders to an exchange adapter.
+LIVE is not implemented.
 
-Live mode:
+The backend reports:
 
-- cannot be enabled from the Next.js dashboard;
-- requires backend environment configuration;
-- requires a non-paper exchange provider;
-- requires the explicit confirmation string `ENABLE_REAL_MONEY`;
-- is not implemented in the current phase.
+~~~text
+live_execution_implemented = false
+~~~
+
+Configuration already prevents accidental LIVE startup unless explicit backend flags are set, but there is no real exchange-order adapter yet.
+
+LIVE must not be enabled until the project has:
+
+- private Kraken authentication;
+- real order submission/status/fill handling;
+- persistent exchange IDs;
+- idempotent order submission;
+- balance/order/fill reconciliation;
+- startup recovery;
+- emergency stop;
+- maximum daily loss;
+- maximum colony exposure;
+- operational alerts;
+- credentials with withdrawals disabled;
+- controlled small-capital rollout.
+
+The first planned LIVE scope remains:
+
+~~~text
+BTC/USD
+ETH/USD
+spot only
+no leverage
+no futures
+~~~
 
 ## Position duration
 
@@ -35,15 +141,21 @@ Default limits:
 - day: 1,080 minutes / 18 hours;
 - swing: 4,320 minutes / 72 hours.
 
-A time-exit check is independent of the AI's opinion. Once the maximum holding time is reached, the position becomes eligible for forced closure by the risk/execution layer.
+A time exit is deterministic and independent of the AI's opinion. Once the maximum holding time is reached, the position becomes eligible for forced closure by the risk/execution layer.
 
-## Initial paper limitations
+## Current broker limitations
 
-The first paper broker models long spot positions only:
+The paper broker models long spot positions only:
 
 - BUY opens or increases a long position;
 - SELL reduces an existing long position;
 - CLOSE closes the full long position;
 - HOLD performs no trade.
 
-Short-selling and leveraged products must be implemented as explicit exchange capabilities later rather than being faked into the spot model.
+Short selling, leverage, futures and derivatives must be implemented as explicit exchange capabilities later rather than being faked into the current spot model.
+
+## Promotion rule
+
+A research rule should move toward PAPER only after it survives multiple independent historical windows and both initial symbols without relying on one tuned month.
+
+The latest June experiment found that a 60-minute run-up guard capped at 1% materially improved the BTC/USD momentum-day sample, while three other entry gates changed nothing. That rule remains research-only until cross-window and cross-symbol validation is complete.

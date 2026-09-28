@@ -5,6 +5,58 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 - **Next.js / Vercel**: authenticated dashboard, observability, agent genealogy, PnL and AI-cost reporting.
 - **Python / VPS**: market ingestion, AI analysis, risk controls, colony lifecycle and exchange execution.
 
+## Project status
+
+Current phase: **deterministic strategy validation before wider PAPER evaluation and any LIVE implementation**.
+
+### Done
+
+- Supabase-authenticated Next.js dashboard and protected FastAPI API.
+- Kraken public market-data ingestion for BTC/USD and ETH/USD.
+- Deterministic 1m / 5m / 15m / 60m Quant Engine.
+- Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour Gemini news cache.
+- Five generation-0 PAPER agents with distinct genomes.
+- Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
+- Shared AI cost allocation across active agents.
+- Agent death/reproduction lifecycle with deterministic genome mutation.
+- Multi-timeframe historical backtesting with FAITHFUL and RESEARCH modes.
+- Kraken Q2 2026 historical BTC/USD + ETH/USD store.
+- Exact historical evaluation windows, prepared Quant caching and progress output.
+- Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
+- Deterministic execution-cost, signal-exit and entry-quality analysis.
+- Pre-entry trajectory analysis and isolated entry-gate experiments.
+- Current automated backend verification: **62 passing tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+
+### Current research finding
+
+The latest manually verified 30-day BTC/USD `momentum-day` FAITHFUL run for June 2026 showed:
+
+| Scenario | Return | Trades | Wins | Losses | Max drawdown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frictionless execution | -3.50% | 27 | 7 | 20 | n/a in the comparison output |
+| Current PAPER cost model | -9.18% | 27 | 2 | 25 | 9.18% |
+| 80 bps fee stress | -13.96% | 27 | 1 | 26 | n/a in the comparison output |
+| 60m run-up guard, max 1% | -4.84% | 18 | 2 | 16 | 5.34% |
+
+The run-up guard removed nine losing trades without removing either of the two net winners in that single window. This is **not** enough evidence to promote the rule into PAPER. The same hypothesis still needs validation across BTC/ETH and multiple independent April/May/June windows.
+
+The rising-score, fresh-signal and 15-minute-confirmation gates rejected zero candidate entries in that run, so they currently add no useful filtering.
+
+### Next
+
+1. Build a deterministic run-up parameter sweep without AI calls.
+2. Compare 30/60/90/120-minute lookbacks and several maximum-run-up thresholds across BTC/USD and ETH/USD.
+3. Run the sweep on separate April, May and June windows instead of optimizing and evaluating on the same month.
+4. Reject unstable rules before changing the production genome.
+5. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
+6. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+
+### Important cost-control status
+
+Backtest and research scripts do **not** call Gemini, DeepSeek, Kimi, Claude or OpenAI. Their `--ai-cost` value is simulated accounting only.
+
+The live PAPER Intelligence pipeline does make real provider calls and records estimated usage cost. Shared Intelligence and the Gemini news cache already reduce duplicate spend, but a hard hourly/daily AI budget and provider-spend kill switch are **not implemented yet**. That is an explicit near-term safety item.
+
 ## Authentication
 
 The public home page is the sign-in screen. The dashboard and all non-public application routes are protected with Supabase Auth and cookie-based SSR sessions.
@@ -323,7 +375,9 @@ The same runner now analyzes pre-entry score/price trajectories at -60/-30/-15/0
 - D: the 15-minute Quant score must confirm the entry with a positive score;
 - E: the prior 60-minute price run-up must not exceed 1%.
 
-These are research hypotheses only. A variant is not promoted into PAPER logic from a single month of backtest data.
+In the latest June BTC/USD momentum-day run, B/C/D rejected zero entries while E reduced the run from 27 trades to 18 and improved the PAPER-cost result from -9.18% to -4.84%. E is therefore a hypothesis worth testing, not a production rule.
+
+One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro/Chief components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
 
 Backtest results are persisted in:
 
@@ -422,6 +476,27 @@ pytest
 
 Current backend verification target after entry-trajectory and gate experiments: **62 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
-## Safety
+## Safety and remaining production gaps
 
-AI providers never receive exchange secrets. The frontend never receives exchange secrets. Live trading cannot be enabled from the dashboard and requires explicit backend environment configuration.
+Already enforced:
+
+- AI providers never receive exchange secrets.
+- The frontend never receives exchange secrets.
+- The autonomous colony worker requires PAPER mode.
+- LIVE cannot be enabled from the dashboard.
+- LIVE configuration is hard-gated by backend settings.
+- Risk-reducing exits can bypass entry restrictions so a position is not trapped by cooldown/drawdown checks.
+
+Still missing before real-money use:
+
+- hard AI hourly/daily spend cap and automatic Intelligence shutdown on budget breach;
+- Kraken private authentication and order adapter;
+- exchange WebSocket/private order and fill tracking;
+- startup and continuous exchange reconciliation;
+- persistent exchange order IDs and idempotent order submission;
+- maximum daily loss and colony-wide exposure limits;
+- emergency kill switch;
+- operational alerting;
+- controlled canary rollout with deliberately small real capital.
+
+The repository currently exposes `live_execution_implemented=false`. LIVE trading is not implemented.

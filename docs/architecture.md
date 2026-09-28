@@ -362,12 +362,19 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - deterministic genome mutation;
 - multi-timeframe backtesting;
 - FAITHFUL and RESEARCH backtest modes;
+- exact 30-day evaluation windows and warm-up isolation;
+- prepared Quant snapshot caching and progress reporting;
+- per-trade audit records and exit-reason summaries;
+- deterministic execution-cost scenarios;
+- delayed signal-exit counterfactual analysis;
+- entry-quality and pre-entry trajectory analysis;
+- isolated research-only entry gates;
 - score diagnostics;
 - separate historical research store;
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
 - persisted backtest results;
 - live dashboard repository;
-- automated backend test suite.
+- automated backend test suite with 62 passing tests.
 
 ## Roadmap
 
@@ -375,40 +382,69 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 
 Current work.
 
-1. Run a 30-day momentum-day BTC/USD comparison in both FAITHFUL and RESEARCH modes.
-2. Inspect score ranges, threshold gaps, trade frequency, drawdown, fees and AI-cost assumptions.
-3. Backtest performance optimization is implemented: Quant is precomputed only at Intelligence evaluation points, repeated higher-timeframe snapshots are cached, prepared Quant data can be reused across modes, and long runs expose progress events.
-4. Exact historical evaluation windows and per-trade audit output are implemented. Warm-up data is excluded from scored results, and every closed trade records its exit reason, holding time, fees, slippage and PnL.
-5. The zero-AI-cost June audit showed that execution costs and weak trade timing both matter. Deterministic research tooling now compares frictionless/configured/stress execution costs, delayed signal exits and 15/30/60/120-minute post-entry returns without calling AI providers.
-6. Entry-trajectory diagnostics and isolated research gates are implemented. The baseline is compared with rising-score, fresh-signal, 15m-confirmation and 60m-runup-guard hypotheses while keeping the production genome unchanged.
-7. Use the experiment results to reject weak entry hypotheses. Do not combine or promote a gate until it remains useful across additional windows and symbols.
-8. Only after the engine is trusted, run the full matrix:
+Completed in this phase:
+
+1. 30-day BTC/USD momentum-day validation runs execute on an exact 2,880-step 15-minute cadence.
+2. Quant snapshot preparation is cached and reused so long historical runs no longer recompute every timeframe on every 1-minute candle.
+3. Per-trade audit data exposes entry/exit timestamps, strategy/Quant/timeframe scores, exit reason, holding time, fees, slippage and PnL.
+4. AI-cost assumptions can be isolated from trading performance. Historical research scripts make zero provider calls.
+5. Execution-cost scenarios show that trading friction materially worsens the current momentum strategy, but frictionless performance is still negative.
+6. Signal-exit delay analysis shows that a 15-minute delay is mildly helpful in the June sample, while 60/120-minute delays are not.
+7. Entry-quality diagnostics show weak post-entry price behavior, making entry timing the current research focus.
+8. Research-only entry gates have been implemented without changing the production genome.
+
+Latest June BTC/USD momentum-day FAITHFUL result:
 
 ~~~text
-5 lineages
-x 2 symbols
-x 2 modes
-= 20 comparable runs
+baseline PAPER costs       -9.1824%   27 trades   2 wins / 25 losses
+frictionless               -3.5000%   27 trades   7 wins / 20 losses
+80 bps fee stress          -13.9631%  27 trades   1 win  / 26 losses
+60m run-up <= 1% gate      -4.8408%   18 trades   2 wins / 16 losses
 ~~~
 
-9. Compare results across multiple market windows rather than tuning to one month.
+The rising-score, fresh-signal-30m and 15m-confirmation gates rejected zero entries in that sample. The 60m run-up guard rejected 18 candidate entry evaluations and removed nine completed losing trades without removing either winner, so it is the only current entry hypothesis worth broader validation.
+
+Immediate next work:
+
+1. Add a deterministic run-up parameter sweep:
+   - lookbacks: 30 / 60 / 90 / 120 minutes;
+   - max run-up: 0.25 / 0.50 / 0.75 / 1.00 / 1.25 / 1.50 percent.
+2. Evaluate each variant separately on April, May and June instead of tuning and testing on one month.
+3. Run the same windows for BTC/USD and ETH/USD.
+4. Compare frictionless and configured PAPER execution costs.
+5. Reject variants that only work in one market/month.
+6. Do not modify the production genome until a rule survives independent windows.
+
+FAITHFUL-mode interpretation warning:
+
+~~~text
+momentum-day can cross its current entry threshold from Quant alone.
+balanced-day, news-reactive-day, conservative-day and macro-swing cannot.
+~~~
+
+This follows from the current component weights and thresholds. In FAITHFUL mode News/Macro/Chief stay neutral rather than renormalizing Quant. Therefore a zero-trade FAITHFUL run for those four lineages is expected by construction and is not a meaningful verdict on their full PAPER strategy.
+
+After the entry hypothesis has been validated, run the broader comparison matrix with this caveat explicitly reflected in reporting.
 
 No genome thresholds should be changed solely because one short backtest looks bad.
 
 ### Phase 2: backtest quality and research tooling
 
+- implement and persist the run-up parameter sweep described above;
 - extend the prepared Quant cache across full multi-lineage experiment batches;
 - expand historical periods beyond Q2 2026;
 - add regime segmentation such as trend / range / high-volatility periods;
-- add benchmark comparisons;
+- add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
 - add richer aggregate trade-audit comparison views and experiment persistence;
-- persist deterministic strategy experiments and parameter sweeps;
 - add walk-forward validation instead of optimizing and testing on the same window;
-- keep PAPER and RESEARCH metrics clearly separated.
+- separate trading-equity performance from operating-cost-adjusted economic performance in reports;
+- keep PAPER, FAITHFUL and RESEARCH metrics clearly separated.
 
 ### Phase 3: PAPER validation
 
-Run the autonomous colony continuously on live data.
+Run the autonomous colony continuously on live data only after the deterministic strategy experiments are understood.
+
+Before unattended PAPER operation, add a hard AI spend budget with at least hourly/daily limits and an automatic stop for new Intelligence provider calls when the configured budget is exhausted. Backtests must remain provider-free.
 
 Measure:
 
@@ -438,6 +474,7 @@ Before real-money trading:
 - database/RLS review;
 - exchange reconciliation;
 - emergency stop;
+- hard AI provider-spend kill switch;
 - maximum daily loss;
 - maximum total exposure;
 - duplicate-order protection;
@@ -454,11 +491,14 @@ LIVE implementation must add:
 - private Kraken authentication;
 - order submission;
 - order status;
-- fills;
+- private order/fill streaming where appropriate;
 - balances;
-- reconciliation;
+- persistent exchange order IDs;
+- idempotent submission and duplicate-order protection;
+- reconciliation against exchange balances/orders/fills;
 - startup recovery;
 - emergency stop;
+- maximum daily loss and total-exposure enforcement;
 - strict permission checks;
 - credentials without withdrawal permission.
 
