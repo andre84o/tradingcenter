@@ -121,6 +121,25 @@ This order is intentionally fixed so research does not drift into parameter hunt
 7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
 8. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier and model maker/limit non-fills/partial fills rather than assuming every limit order fills.
 
+### Planned self-learning agent loop
+
+After the deterministic strategy foundation is measurable, TradingCenter should evolve agents through controlled experience rather than direct live self-modification.
+
+The intended model is **free exploration, strict promotion**:
+
+1. Every agent starts from a versioned baseline strategy that remains available as the current champion.
+2. Every PAPER trade stores the decision context, market regime, signals, entry/exit path, fees, slippage, AI/API cost and final outcome.
+3. Post-trade analysis identifies recurring failure/success patterns and may propose changes to entry logic, exits, signal weights, timeframe use, risk settings or other registered deterministic strategy components.
+4. A proposed change creates a separate **challenger** strategy/version. The active champion is never rewritten directly because of one trade or one short losing streak.
+5. Challengers may experiment broadly with PAPER capital and current live market data, subject to bounded risk and compute/API budgets. Exploration should not be artificially narrow merely to protect the champion.
+6. Challengers must also be tested against historical replay and walk-forward windows so that improvement on today's regime alone is not enough.
+7. Promotion requires evidence that the challenger improves risk-adjusted **net** performance after exchange costs and AI/API costs across enough observations/regimes. Failed challengers are archived or discarded.
+8. Promoted challengers become the new champion while the previous champion remains versioned for rollback and comparison.
+9. A replay dataset of prior trades/failure cases should remain available so agents do not repeatedly relearn the same mistakes or forget older market regimes.
+10. Each agent receives explicit hourly/daily AI budgets, experiment limits and PAPER risk limits. Learning quality is measured together with the cost of learning, not only gross PnL.
+
+This design separates **learning**, **testing** and **deployment**. Agents are allowed to discover and test new ideas, but no single experiment may silently replace a strategy that has already earned promotion.
+
 ### Guardrails
 
 - PAPER entry/exit behavior remains unchanged until a deterministic rule survives independent historical validation.
