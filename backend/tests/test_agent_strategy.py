@@ -277,5 +277,6 @@ def test_regime_metadata_does_not_change_weighted_signal() -> None:
     assert enriched.snapshot[
         "deterministic_market_regime"
     ]["primary_regime"] == "trend_up"
-    assert enriched.action == TradeAction.BUY
+    assert enriched.action == baseline.action
+    assert enriched.score == baseline.score
     assert enriched.snapshot["components"]["quant"] == 1.0
