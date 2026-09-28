@@ -15,7 +15,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
-- Python is the trading decision authority: OpenAI is synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
+- Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
@@ -35,7 +35,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **134 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Automated backend verification is required before enabling newly feature-gated runtime behavior. The remaining known warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -118,7 +118,7 @@ This order is intentionally fixed so research does not drift into parameter hunt
 2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
 3. **Create a separate `trend-pullback` strategy family.** Do not mutate `momentum-day` until it becomes unrecognizable. The first deterministic version should use 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance where required, and 1m/5m bounce/reversal confirmation.
 4. **Use the expanded history for benchmarks and walk-forward validation.** Test materially different bull/bear/range/volatility regimes, compare with buy-and-hold/simple deterministic baselines, and avoid treating correlated periods/symbols as independent evidence.
-5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/Chief outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
+5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/OpenAI-synthesis outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
 7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
 8. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier and model maker/limit non-fills/partial fills rather than assuming every limit order fills.
@@ -927,7 +927,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after actual-entry first-hit diagnostics, local-resistance entry-filter discovery, prepared-Quant caching, intrabar execution and prior Intelligence hardening: **127 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Backend verification must be rerun after decision-architecture changes before any VPS activation. The remaining known test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 
