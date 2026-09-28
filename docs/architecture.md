@@ -333,32 +333,31 @@ This is deliberately more useful than merely reporting "0 trades" and then chang
 
 ## Historical research dataset
 
-A separate public.historical_candles table keeps research archives isolated from live market data.
+A separate `public.historical_candles` table keeps research archives isolated from live market data.
 
-Current imported Kraken Q2 2026 data covers:
-
-~~~text
-2026-04-01 through 2026-06-30
-
-BTC/USD: 1m / 5m / 15m / 60m
-ETH/USD: 1m / 5m / 15m / 60m
-~~~
-
-The live/PAPER pipeline also maintains 4h and 1d macro-structure snapshots. Historical 240m/1440m Kraken candles for BTC/USD and ETH/USD have already been imported across Q1 + Q2 2026. Each symbol currently has 1,086 four-hour candles and 181 daily candles available for macro-structure research.
-
-The current archive contains roughly:
+Current Kraken coverage:
 
 ~~~text
-BTC/USD 1m   130,969 rows
-BTC/USD 5m    26,207 rows
-BTC/USD 15m    8,736 rows
-BTC/USD 60m    2,184 rows
+BTC/USD
+  1m:   2026-01-01 → 2026-06-30   260,478 rows
+  5m:   2019-01-01 → 2026-06-30   787,108 rows
+  15m:  2019-01-01 → 2026-06-30   262,576 rows
+  60m:  2019-01-01 → 2026-06-30    65,681 rows
+  240m: 2019-01-01 → 2026-06-30    16,426 rows
+  1d:   2019-01-01 → 2026-06-30     2,738 rows
 
-ETH/USD 1m   130,240 rows
-ETH/USD 5m    26,207 rows
-ETH/USD 15m    8,736 rows
-ETH/USD 60m    2,184 rows
+ETH/USD
+  1m:   2026-01-01 → 2026-06-30   259,115 rows
+  5m:   2019-01-01 → 2026-06-30   783,552 rows
+  15m:  2019-01-01 → 2026-06-30   262,536 rows
+  60m:  2019-01-01 → 2026-06-30    65,679 rows
+  240m: 2019-01-01 → 2026-06-30    16,425 rows
+  1d:   2019-01-01 → 2026-06-30     2,738 rows
 ~~~
+
+The 2019-2026 5m+ archive provides substantially broader regime coverage than the earlier Q1/Q2-only research store. Full 1m history before 2026 is intentionally not imported yet because current structure precomputation does not require it.
+
+A separate `public.historical_market_structure` cache stores deterministic absolute support/resistance zones. The default precompute scope is 15m/60m/4h/1d with 120 closed candles of point-in-time context. The cache is resume-safe and versioned by algorithm/history length. It deliberately does not persist `distance_pct`; support/resistance side and distance are recalculated against the actual decision price.
 
 Kraken OHLCVT archives do not contain historical order books or VWAP. Historical research therefore:
 
@@ -396,11 +395,12 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - out-of-sample directional hypothesis validation that compares Q1 winner/loser feature direction with the Q2 exploratory profile without threshold fitting;
 - score diagnostics;
 - separate historical research store;
-- Kraken Q2 2026 BTC/USD + ETH/USD research history;
+- full Kraken BTC/USD + ETH/USD 5m/15m/60m/4h/1d history from 2019-01-01 through 2026-06-30, plus H1 2026 1m history;
+- persistent historical market-structure cache schema and resume-safe precompute tooling;
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
-- automated backend test suite with a current target of **128 passing tests**.
+- automated backend verification target of **134 tests**.
 
 ### Latest entry-research status
 
@@ -469,13 +469,13 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Finish the locked February/March 2026 Q1 out-of-sample validation of BASELINE versus ROOM_0.05pct. Do not retune the threshold or validation months after seeing the result.
-2. After that result is recorded, build a **separate trend-pullback lineage** rather than continuing to patch momentum-day. The intended information hierarchy is: 4h/1d trend permission; 15m/60m pullback-to-support; 5m/15m room-to-resistance; 1m/5m bounce confirmation.
-3. Expand historical coverage across multiple bull/bear/range/volatility regimes and add buy-and-hold plus simple deterministic benchmarks. Move toward walk-forward validation with enough observations to distinguish signal from noise.
-4. Put LLM trading influence into shadow/evaluation mode before increasing its weight. Persist the existing DeepSeek/Kimi/Claude/Chief outputs, measure forward returns and actual ai_usage cost, and require demonstrated predictive value before any LLM component receives material trading weight. Event-risk veto/advisory use is preferred while directional value is unproven.
-5. After a deterministic pullback baseline exists, add orthogonal derivatives/microstructure data such as funding, open interest, basis and liquidation activity using sources that can be reproduced historically and live.
-6. Delay LightGBM/XGBoost meta-labeling and large offline genome evolution until the system has hundreds/thousands of labeled candidate entries. Use purged walk-forward validation and net performance after costs. ML should first decide whether to accept a deterministic candidate, not replace the strategy with an opaque end-to-end model.
-7. Revisit maker/limit execution only with a realistic fill model. Measure actual Kraken fees rather than permanently assuming the current 40 bps PAPER fee.
+1. Finish and verify population of `public.historical_market_structure` for BTC/USD + ETH/USD on 15m/60m/4h/1d from 2019 through 2026. Persist absolute zones only and rebase distances against the actual decision price.
+2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
+3. Build a **separate trend-pullback lineage** using corrected/rebased market structure: 4h/1d trend permission; 15m/60m pullback-to-support; 5m/15m room-to-resistance where required; 1m/5m bounce confirmation.
+4. Use the 2019-2026 dataset for benchmark comparisons and walk-forward evaluation across materially different regimes.
+5. Put LLM trading influence into shadow/evaluation mode before increasing its weight. Persist outputs, forward returns and actual `ai_usage` cost.
+6. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
+7. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
 8. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
 
 The current out-of-sample entry validation remains deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule:
@@ -535,7 +535,7 @@ Because the initial execution scope is long spot only, the family should be allo
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
 - prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
-- expand historical periods well beyond Q1/Q2 2026 and cover materially different bull, bear, range and volatility regimes;
+- use the imported 2019-2026 BTC/USD + ETH/USD history to evaluate materially different bull, bear, range and volatility regimes;
 - add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
 - add walk-forward validation and explicit purging/embargo rules before any ML stage;
 - keep correlated symbols/regimes from being counted as independent evidence;

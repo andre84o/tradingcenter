@@ -52,14 +52,16 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### Current historical limitations
 
-The research store contains BTC/USD and ETH/USD trading timeframes for Q1/Q2 2026 plus imported 240m/1440m macro history for Q1/Q2. The frozen February/March Q1 ROOM_0.05pct validator intentionally uses only 1m/5m/15m/60m, because the baseline entry logic and room gate use only those timeframes and momentum-day has no 240m/1440m trading weights. This keeps February valid without inventing a dependency on unavailable pre-2026 macro candles.
+The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 5m/15m/60m/4h/1d, plus 1m for H1 2026. This removes the old Q1/Q2-only limitation for market-structure and higher-timeframe strategy research.
 
-Historical Kraken OHLCVT does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
+`public.historical_market_structure` persists absolute support/resistance zones for reusable point-in-time research. Distances are intentionally not stored because a distance calculated from a timeframe candle close can become stale relative to the actual decision price. Cached levels must be rebased whenever they are consumed.
 
-- uses order-book imbalance = 0;
+Historical Kraken OHLCVT still does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
+
+- uses order-book imbalance = 0 when historical order-book state is unavailable;
 - uses the marked OHLC-derived VWAP proxy;
 - does not reconstruct old News/Macro/Chief outputs;
-- is currently bounded to the imported research history.
+- keeps 1m pre-2026 execution replay out of scope until that history is explicitly imported.
 
 ## PAPER
 
@@ -161,22 +163,24 @@ A research rule should move toward PAPER only after it survives multiple indepen
 Current evidence:
 
 - the 120m / 0.25% run-up rule reduced losses but remained negative;
-- the strong-support-near rule improved both Q2 and the frozen February/March Q1 check, but Q1 still had only four surviving trades and no positive symbol/month window;
-- positive 15m MACD histogram was the only tested Q2 confirmation that changed the strong-support baseline, improving mean return and drawdown modestly while remaining negative overall;
-- 4h/1d macro history is available for Q1/Q2 2026, but the frozen February/March ROOM_0.05pct validation excludes macro snapshots because that entry rule does not use them.
+- momentum-day has not established a durable profitable edge;
+- the February/March Q1 ROOM_0.05pct run reduced measured mean loss/drawdown from -0.0915% / 0.1461% to -0.0390% / 0.0917%, but only one losing trade survived;
+- that Q1 run also exposed a market-structure reference-price flaw: stored timeframe-relative distances were not equivalent to distance from the actual decision/entry price;
+- full 2019-2026 BTC/USD + ETH/USD 5m+ history is now available for broader regime testing;
+- historical structure caching now stores absolute levels so future distance rules can be rebased correctly.
 
-No one of those findings is sufficient by itself to promote a new production entry or exit rule. ROOM_0.05pct is now frozen as the sole local-resistance candidate for the February/March Q1 out-of-sample check; the validation window must not be used to retune the threshold.
+None of those findings is sufficient to promote a production entry or exit rule. ROOM_0.05pct is archived and must not be retuned on Q1; because its old distance semantics used timeframe snapshot closes, it is not considered validation of the intended entry-price-relative rule.
 
 ### Research sequence after ROOM_0.05pct
 
-The next stages are intentionally ordered:
+The Q1 ROOM experiment is complete and archived. The next stages are intentionally ordered:
 
-1. Record the frozen Q1 ROOM_0.05pct result without retuning it.
-2. Build a separate deterministic trend-pullback lineage using higher-timeframe trend permission, pullback-to-support, room-to-resistance and short-horizon bounce confirmation.
-3. Expand historical coverage across multiple market regimes and add buy-and-hold/simple baselines plus walk-forward validation.
-4. Evaluate DeepSeek/Kimi/Claude/Chief in shadow mode: log decisions, future returns and real ai_usage cost. Do not assume that multiple LLM interpretations of the same Quant context are independent alpha.
-5. Add orthogonal derivatives/microstructure features such as funding, open interest, basis and liquidation data only after the deterministic strategy baseline exists.
-6. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist. Use purged walk-forward validation and net-after-cost fitness.
+1. Finish/verify the 2019-2026 historical market-structure cache on 15m/60m/4h/1d.
+2. Build a separate deterministic trend-pullback lineage using rebased support/resistance distances.
+3. Run the new lineage across multiple historical regimes with buy-and-hold/simple baselines and walk-forward validation.
+4. Evaluate DeepSeek/Kimi/Claude/Chief in shadow mode: log decisions, future returns and real `ai_usage` cost.
+5. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
+6. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
 
 The current momentum-day Quant score should therefore be treated as a research baseline. RSI, MACD histogram, momentum and price-vs-VWAP are correlated recent-price-strength measurements; order-book imbalance is the distinct fifth component. Improvement from run-up/support/resistance gates is evidence that entry location matters, not proof that the underlying momentum family has a durable edge.
 
