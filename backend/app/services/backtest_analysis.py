@@ -2705,6 +2705,268 @@ def _entry_snapshot_features(
     }
 
 
+ENTRY_STRUCTURE_REPORT_TIMEFRAMES = (
+    1,
+    5,
+    15,
+    60,
+    240,
+    1440,
+)
+
+
+def _structure_number_or_none(
+    value: Any,
+) -> str | None:
+    parsed = _optional_decimal(value)
+    return (
+        _number(parsed)
+        if parsed is not None
+        else None
+    )
+
+
+def _serialize_structure_levels(
+    raw_levels: Any,
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_levels, list):
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for level in raw_levels:
+        if not isinstance(level, dict):
+            continue
+        rows.append(
+            {
+                "price": _structure_number_or_none(
+                    level.get("price")
+                ),
+                "zone_low": _structure_number_or_none(
+                    level.get("zone_low")
+                ),
+                "zone_high": _structure_number_or_none(
+                    level.get("zone_high")
+                ),
+                "strength": _structure_number_or_none(
+                    level.get("strength")
+                ),
+                "strength_label": level.get(
+                    "strength_label"
+                ),
+                "distance_pct": (
+                    _structure_number_or_none(
+                        level.get("distance_pct")
+                    )
+                ),
+                "touches": int(
+                    level.get("touches") or 0
+                ),
+                "role_reversal": bool(
+                    level.get("role_reversal")
+                ),
+                "last_touch_open_time": level.get(
+                    "last_touch_open_time"
+                ),
+                "source": level.get("source"),
+            }
+        )
+    return rows
+
+
+def collect_entry_structure_snapshots(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    trade_audit: list[dict[str, Any]],
+    report_timeframes: tuple[int, ...] = (
+        ENTRY_STRUCTURE_REPORT_TIMEFRAMES
+    ),
+    support_gate_timeframes: tuple[int, ...] = (
+        15,
+        60,
+    ),
+    support_min_strength: Decimal = Decimal(
+        "70"
+    ),
+    support_max_distance_pct: Decimal = Decimal(
+        "1"
+    ),
+) -> list[dict[str, Any]]:
+    snapshots_by_time = {
+        now: snapshots
+        for _, now, snapshots in (
+            prepared.evaluation_points
+        )
+    }
+    rows: list[dict[str, Any]] = []
+
+    for trade in trade_audit:
+        entry_time = _time(trade["entry_time"])
+        snapshots = snapshots_by_time.get(entry_time)
+        if snapshots is None:
+            continue
+
+        entry_price = _optional_decimal(
+            trade.get("entry_market_price_usd")
+        )
+        net_pnl = _d(trade.get("net_pnl_usd"))
+        qualifying_support_timeframes: list[
+            int
+        ] = []
+        timeframe_rows: dict[str, Any] = {}
+
+        for interval in report_timeframes:
+            snapshot = (
+                snapshots.get(interval)
+                or snapshots.get(str(interval))
+            )
+            if not isinstance(snapshot, dict):
+                continue
+
+            support_price = _optional_decimal(
+                snapshot.get("nearest_support")
+            )
+            support_strength = _optional_decimal(
+                snapshot.get(
+                    "nearest_support_strength"
+                )
+            )
+            support_distance = _optional_decimal(
+                snapshot.get(
+                    "nearest_support_distance_pct"
+                )
+            )
+            resistance_price = _optional_decimal(
+                snapshot.get(
+                    "nearest_resistance"
+                )
+            )
+            resistance_strength = _optional_decimal(
+                snapshot.get(
+                    "nearest_resistance_strength"
+                )
+            )
+            resistance_distance = _optional_decimal(
+                snapshot.get(
+                    "nearest_resistance_distance_pct"
+                )
+            )
+
+            gate_qualified = (
+                interval in support_gate_timeframes
+                and support_strength is not None
+                and support_distance is not None
+                and support_strength
+                >= support_min_strength
+                and support_distance
+                <= support_max_distance_pct
+            )
+            if gate_qualified:
+                qualifying_support_timeframes.append(
+                    interval
+                )
+
+            timeframe_rows[str(interval)] = {
+                "close_price_usd": (
+                    _structure_number_or_none(
+                        snapshot.get("close_price")
+                    )
+                ),
+                "market_structure_version": (
+                    snapshot.get(
+                        "market_structure_version"
+                    )
+                ),
+                "nearest_support": {
+                    "price_usd": (
+                        _number(support_price)
+                        if support_price is not None
+                        else None
+                    ),
+                    "strength": (
+                        _number(support_strength)
+                        if support_strength is not None
+                        else None
+                    ),
+                    "distance_pct": (
+                        _number(support_distance)
+                        if support_distance is not None
+                        else None
+                    ),
+                    "entry_gate_qualified": (
+                        gate_qualified
+                    ),
+                },
+                "nearest_resistance": {
+                    "price_usd": (
+                        _number(resistance_price)
+                        if resistance_price is not None
+                        else None
+                    ),
+                    "strength": (
+                        _number(resistance_strength)
+                        if resistance_strength is not None
+                        else None
+                    ),
+                    "distance_pct": (
+                        _number(resistance_distance)
+                        if resistance_distance is not None
+                        else None
+                    ),
+                },
+                "support_levels": (
+                    _serialize_structure_levels(
+                        snapshot.get(
+                            "support_levels"
+                        )
+                    )
+                ),
+                "resistance_levels": (
+                    _serialize_structure_levels(
+                        snapshot.get(
+                            "resistance_levels"
+                        )
+                    )
+                ),
+            }
+
+        rows.append(
+            {
+                "entry_time": entry_time.isoformat(),
+                "entry_price_usd": (
+                    _number(entry_price)
+                    if entry_price is not None
+                    else None
+                ),
+                "outcome": (
+                    "winner"
+                    if net_pnl > ZERO
+                    else "loser"
+                ),
+                "net_pnl_usd": _number(net_pnl),
+                "exit_reason": trade.get(
+                    "exit_reason"
+                ),
+                "support_gate_timeframes": list(
+                    support_gate_timeframes
+                ),
+                "support_gate_min_strength": (
+                    _number(support_min_strength)
+                ),
+                "support_gate_max_distance_pct": (
+                    _number(
+                        support_max_distance_pct
+                    )
+                ),
+                "qualifying_support_timeframes": (
+                    qualifying_support_timeframes
+                ),
+                "timeframes": timeframe_rows,
+            }
+        )
+
+    return rows
+
+
 def collect_entry_indicator_samples(
     *,
     prepared: PreparedMultitimeframeBacktest,

@@ -25,6 +25,7 @@ from app.services.backtest_analysis import (
     build_structure_risk_plan,
     build_support_entry_confirmation_gate,
     collect_entry_indicator_samples,
+    collect_entry_structure_snapshots,
     collect_entry_reward_risk_candidates,
     summarize_candidate_first_hits,
     summarize_entry_indicator_samples,
@@ -242,6 +243,86 @@ def _print_structure_failures(
             f"reasons=[{reasons}]",
             flush=True,
         )
+
+
+def _fmt_usd(value: Any) -> str:
+    if value is None:
+        return "none"
+    return f"$" + format(
+        Decimal(str(value)),
+        ",.2f",
+    )
+
+
+def _fmt_value(value: Any) -> str:
+    return (
+        "none"
+        if value is None
+        else str(value)
+    )
+
+
+def _print_entry_structures(
+    rows: list[dict[str, Any]],
+) -> None:
+    print(
+        "\n=== ACTUAL ENTRY SUPPORT / RESISTANCE ===",
+        flush=True,
+    )
+    for row in rows:
+        gate_tfs = ",".join(
+            f"{value}m"
+            for value in row.get(
+                "qualifying_support_timeframes",
+                [],
+            )
+        ) or "none"
+        print(
+            f"{row.get('symbol', 'unknown')} "
+            f"{row.get('month', '')} "
+            f"time={row['entry_time']} "
+            f"entry={_fmt_usd(row['entry_price_usd'])} "
+            f"outcome={row['outcome']} "
+            f"support_gate_by={gate_tfs}",
+            flush=True,
+        )
+        for interval, structure in (
+            row.get("timeframes") or {}
+        ).items():
+            support = (
+                structure.get("nearest_support")
+                or {}
+            )
+            resistance = (
+                structure.get(
+                    "nearest_resistance"
+                )
+                or {}
+            )
+            marker = (
+                " [ENTRY-GATE]"
+                if support.get(
+                    "entry_gate_qualified"
+                )
+                else ""
+            )
+            print(
+                f"  {interval}m "
+                f"support="
+                f"{_fmt_usd(support.get('price_usd'))} "
+                f"strength="
+                f"{_fmt_value(support.get('strength'))} "
+                f"distance="
+                f"{_fmt_value(support.get('distance_pct'))}%"
+                f"{marker} | "
+                f"resistance="
+                f"{_fmt_usd(resistance.get('price_usd'))} "
+                f"strength="
+                f"{_fmt_value(resistance.get('strength'))} "
+                f"distance="
+                f"{_fmt_value(resistance.get('distance_pct'))}%",
+                flush=True,
+            )
 
 
 def _print_feature_summary(
@@ -512,6 +593,9 @@ async def main() -> None:
         dict[str, Any]
     ] = []
     all_trade_samples: list[
+        dict[str, Any]
+    ] = []
+    all_entry_structures: list[
         dict[str, Any]
     ] = []
     baseline_windows: list[
@@ -1009,6 +1093,30 @@ async def main() -> None:
                 trade_samples
             )
 
+            entry_structures = (
+                collect_entry_structure_snapshots(
+                    prepared=prepared,
+                    trade_audit=baseline[
+                        "trade_audit"
+                    ],
+                    support_gate_timeframes=(
+                        entry_tfs
+                    ),
+                    support_min_strength=(
+                        args.support_min
+                    ),
+                    support_max_distance_pct=(
+                        args.support_max_distance
+                    ),
+                )
+            )
+            for structure in entry_structures:
+                structure["symbol"] = symbol
+                structure["month"] = month
+            all_entry_structures.extend(
+                entry_structures
+            )
+
             print(
                 f"candidates={len(candidates)} "
                 f"baseline_trades="
@@ -1105,6 +1213,9 @@ async def main() -> None:
             f"{row['windows']}",
             flush=True,
         )
+    _print_entry_structures(
+        all_entry_structures
+    )
     _print_structure_failures(
         rr_summary
     )
@@ -1202,6 +1313,9 @@ async def main() -> None:
             "windows": entry_filter_rows,
             "summary": entry_filter_summary,
         },
+        "actual_entry_structure_snapshots": (
+            all_entry_structures
+        ),
         "structure_availability": (
             rr_summary
         ),

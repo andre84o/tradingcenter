@@ -20,6 +20,7 @@ from app.services.backtest_analysis import (
     build_price_runup_gate,
     build_resistance_room_entry_gate,
     build_support_entry_confirmation_gate,
+    collect_entry_structure_snapshots,
     summarize_frozen_room_oos,
 )
 from app.services.backtest_cache import (
@@ -116,6 +117,72 @@ def _warmup_counts(
     }
 
 
+def _fmt_usd(value: Any) -> str:
+    if value is None:
+        return "none"
+    return "$" + format(
+        Decimal(str(value)),
+        ",.2f",
+    )
+
+
+def _print_entry_structures(
+    *,
+    variant: str,
+    rows: list[dict[str, Any]],
+) -> None:
+    if not rows:
+        return
+    print(
+        f"entry_structure variant={variant}",
+        flush=True,
+    )
+    for row in rows:
+        gate_tfs = ",".join(
+            f"{value}m"
+            for value in row[
+                "qualifying_support_timeframes"
+            ]
+        ) or "none"
+        print(
+            f"  time={row['entry_time']} "
+            f"entry={_fmt_usd(row['entry_price_usd'])} "
+            f"outcome={row['outcome']} "
+            f"support_gate_by={gate_tfs}",
+            flush=True,
+        )
+        for interval, structure in (
+            row["timeframes"].items()
+        ):
+            support = structure[
+                "nearest_support"
+            ]
+            resistance = structure[
+                "nearest_resistance"
+            ]
+            gate_mark = (
+                " [ENTRY-GATE]"
+                if support[
+                    "entry_gate_qualified"
+                ]
+                else ""
+            )
+            print(
+                f"    {interval}m "
+                f"support="
+                f"{_fmt_usd(support['price_usd'])} "
+                f"strength={support['strength']} "
+                f"distance={support['distance_pct']}%"
+                f"{gate_mark} | "
+                f"resistance="
+                f"{_fmt_usd(resistance['price_usd'])} "
+                f"strength={resistance['strength']} "
+                f"distance="
+                f"{resistance['distance_pct']}%",
+                flush=True,
+            )
+
+
 async def main() -> None:
     settings = get_settings()
     genome = next(
@@ -159,6 +226,9 @@ async def main() -> None:
     )
 
     rows: list[dict[str, Any]] = []
+    entry_structures: list[
+        dict[str, Any]
+    ] = []
     cache_report: list[dict[str, Any]] = []
 
     for symbol in SYMBOLS:
@@ -402,6 +472,41 @@ async def main() -> None:
                     f"{row['losses']}",
                     flush=True,
                 )
+                structures = (
+                    collect_entry_structure_snapshots(
+                        prepared=prepared,
+                        trade_audit=result[
+                            "trade_audit"
+                        ],
+                        report_timeframes=(
+                            1,
+                            5,
+                            15,
+                            60,
+                        ),
+                        support_gate_timeframes=(
+                            15,
+                            60,
+                        ),
+                        support_min_strength=(
+                            Decimal("70")
+                        ),
+                        support_max_distance_pct=(
+                            Decimal("1")
+                        ),
+                    )
+                )
+                for structure in structures:
+                    structure["symbol"] = symbol
+                    structure["month"] = month
+                    structure["variant"] = variant
+                entry_structures.extend(
+                    structures
+                )
+                _print_entry_structures(
+                    variant=variant,
+                    rows=structures,
+                )
 
     summary = summarize_frozen_room_oos(rows)
     print(
@@ -468,6 +573,9 @@ async def main() -> None:
         ),
         "cache": cache_report,
         "windows": rows,
+        "actual_entry_structure_snapshots": (
+            entry_structures
+        ),
         "summary": summary,
     }
     OUTPUT.write_text(

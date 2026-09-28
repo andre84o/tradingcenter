@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from app.domain.models import BacktestMode
 from app.services.backtest import (
+    PreparedMultitimeframeBacktest,
     prepare_multitimeframe_backtest,
 )
 from app.services.backtest_analysis import (
@@ -14,6 +15,7 @@ from app.services.backtest_analysis import (
     build_price_runup_gate,
     build_resistance_room_entry_gate,
     build_room_bounce_entry_gate,
+    collect_entry_structure_snapshots,
     evaluate_directional_hypotheses,
     run_entry_gate_experiments,
     run_execution_cost_scenarios,
@@ -975,3 +977,103 @@ def test_frozen_room_oos_summary_reports_paired_deltas() -> None:
     assert result["comparison"][
         "trade_count_delta"
     ] == -4
+
+
+def test_collect_entry_structure_snapshots_marks_support_gate() -> None:
+    now = datetime(
+        2026,
+        1,
+        1,
+        12,
+        0,
+        tzinfo=timezone.utc,
+    )
+    current = {
+        "open_time": (
+            "2026-01-01T11:59:00+00:00"
+        ),
+        "close": "100",
+    }
+    snapshots = {
+        15: {
+            "close_price": "100",
+            "nearest_support": "99.6",
+            "nearest_support_strength": "82",
+            "nearest_support_distance_pct": "0.4",
+            "nearest_resistance": "101",
+            "nearest_resistance_strength": "65",
+            "nearest_resistance_distance_pct": "1",
+            "support_levels": [
+                {
+                    "price": 99.6,
+                    "zone_low": 99.5,
+                    "zone_high": 99.7,
+                    "strength": 82,
+                    "strength_label": "strong",
+                    "distance_pct": 0.4,
+                    "touches": 3,
+                    "role_reversal": True,
+                    "source": "pivot_cluster",
+                }
+            ],
+            "resistance_levels": [],
+            "market_structure_version": (
+                "pivot-cluster-v1"
+            ),
+        },
+        60: {
+            "close_price": "100",
+            "nearest_support": "97",
+            "nearest_support_strength": "75",
+            "nearest_support_distance_pct": "3",
+            "nearest_resistance": "103",
+            "nearest_resistance_strength": "70",
+            "nearest_resistance_distance_pct": "3",
+            "support_levels": [],
+            "resistance_levels": [],
+        },
+    }
+    prepared = PreparedMultitimeframeBacktest(
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        history_candles=120,
+        min_candles=40,
+        ordered_sets={1: [current]},
+        evaluation_points=[
+            (current, now, snapshots),
+        ],
+        quant_snapshot_computations=0,
+        vwap_estimated=False,
+        evaluation_start=None,
+        evaluation_end=None,
+    )
+    rows = collect_entry_structure_snapshots(
+        prepared=prepared,
+        trade_audit=[
+            {
+                "entry_time": now.isoformat(),
+                "entry_market_price_usd": "100",
+                "net_pnl_usd": "1.25",
+                "exit_reason": "signal_exit",
+            }
+        ],
+    )
+
+    assert len(rows) == 1
+    assert rows[0][
+        "qualifying_support_timeframes"
+    ] == [15]
+    fifteen = rows[0]["timeframes"]["15"]
+    assert fifteen["nearest_support"][
+        "price_usd"
+    ] == "99.60000000"
+    assert fifteen["nearest_support"][
+        "entry_gate_qualified"
+    ] is True
+    assert fifteen["support_levels"][0][
+        "touches"
+    ] == 3
+    assert rows[0]["timeframes"]["60"][
+        "nearest_support"
+    ]["entry_gate_qualified"] is False

@@ -28,10 +28,11 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Point-in-time market-regime audit metadata derived only from already-closed Quant snapshots.
 - Prepared Quant disk cache keyed by historical candles/config and reusable across monthly research windows.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
+- Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **128 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **129 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -144,6 +145,21 @@ The generated detailed report is written to:
 
 ~~~text
 /tmp/tradingcenter-entry-failure-analysis.json
+
+The console now also prints:
+
+~~~text
+=== ACTUAL ENTRY SUPPORT / RESISTANCE ===
+BTC/USD 2026-05 time=... entry=$... support_gate_by=15m
+  1m  support=$... strength=... distance=...% | resistance=$...
+  5m  support=$... strength=... distance=...% | resistance=$...
+  15m support=$... strength=... distance=...% [ENTRY-GATE] | resistance=$...
+  60m support=$... strength=... distance=...% | resistance=$...
+  240m ...
+  1440m ...
+~~~
+
+The JSON field `actual_entry_structure_snapshots` additionally contains the full support/resistance zone lists (up to the market-structure engine's configured maximum) for each available timeframe.
 ~~~
 
 Use --rebuild-cache only when a fresh Quant precompute is intentionally required. Changing a research-only entry gate does not require Quant to be recomputed.
