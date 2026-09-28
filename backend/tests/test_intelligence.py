@@ -274,6 +274,14 @@ def test_gemini_cost_uses_current_introductory_rates() -> None:
     assert cost == Decimal("0.01512500")
 
 
+def test_openai_synthesis_alias_keeps_legacy_storage_role() -> None:
+    spec = get_model_spec("synthesis")
+
+    assert spec.provider == "openai"
+    assert spec.role == "chief_trader"
+    assert get_model_spec("chief_trader").provider == "openai"
+
+
 def test_quant_model_keeps_reasoning_with_expanded_output_budget() -> None:
     spec = get_model_spec("quant")
 

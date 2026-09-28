@@ -15,6 +15,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
+- Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
@@ -34,7 +35,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **134 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Automated backend verification is required before enabling newly feature-gated runtime behavior. The remaining known warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -117,7 +118,7 @@ This order is intentionally fixed so research does not drift into parameter hunt
 2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
 3. **Create a separate `trend-pullback` strategy family.** Do not mutate `momentum-day` until it becomes unrecognizable. The first deterministic version should use 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance where required, and 1m/5m bounce/reversal confirmation.
 4. **Use the expanded history for benchmarks and walk-forward validation.** Test materially different bull/bear/range/volatility regimes, compare with buy-and-hold/simple deterministic baselines, and avoid treating correlated periods/symbols as independent evidence.
-5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/Chief outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
+5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/OpenAI-synthesis outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
 7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
 8. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier and model maker/limit non-fills/partial fills rather than assuming every limit order fills.
@@ -150,6 +151,20 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 - Do not tune `ROOM_0.05pct` on Q1 after viewing its result.
 - Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
 - Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+
+### Python-chief deployment status
+
+The Python-chief architecture is implemented in the repository but remains disabled by default with `PYTHON_CHIEF_TRADER_ENABLED=false`.
+
+Current rollout state:
+
+- OpenAI keeps the legacy chief-decision role while the flag is false, preserving current PAPER behavior.
+- When the flag is enabled, OpenAI becomes synthesis/explanation only and cannot affect BUY/SELL/HOLD.
+- Claude `block_entry` and deterministic `event_risk` can block new exposure through Risk Guard only in Python-chief mode; they cannot block risk-reducing exits.
+- The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
+- Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
+- No VPS pull, service restart or feature activation has been performed for this architecture change.
+- Activation waits for the running historical market-structure job to finish and for the backend verification suite to pass.
 
 ### Market-event/news deployment status
 
@@ -392,11 +407,11 @@ Central model configuration lives in `backend/app/ai/catalog.py`:
 - **DeepSeek V4.1 Flash**: interpretation of deterministic quant measurements.
 - **Kimi K3**: macro and cross-asset synthesis over the shared research.
 - **Claude Sonnet 5**: independent critic and risk review.
-- **GPT-5.6 Terra**: chief-trader synthesis into advisory BUY / SELL / HOLD intents.
+- **GPT-5.6 Terra**: legacy chief-trader synthesis while `PYTHON_CHIEF_TRADER_ENABLED=false`; synthesis/explanation only when Python-chief mode is enabled.
 
-The chain is sequential where context depends on earlier work. Gemini research and deterministic quant interpretation feed macro analysis, Claude reviews the combined evidence, and the chief trader sees all prior outputs.
+The chain is sequential where context depends on earlier work. Gemini or local event ingestion supplies news context, deterministic Quant is interpreted by DeepSeek, Kimi assesses macro context, and Claude reviews the combined evidence. In Python-chief mode, Python produces the trade action while OpenAI separately summarizes the shared evidence without feeding back into the decision.
 
-The worker defaults to one shared run every 15 minutes. Gemini Google Search discovery is currently hard-disabled with NEWS_RESEARCH_ENABLED=false; when disabled, the worker skips both the Gemini news call and the cached-news path. DeepSeek, Kimi, Claude and OpenAI can continue to evaluate the shared deterministic context.
+The worker defaults to one shared run every 15 minutes. Gemini Google Search discovery is currently hard-disabled with `NEWS_RESEARCH_ENABLED=false`; when disabled, the worker skips both the Gemini news call and the cached-news path. DeepSeek, Kimi, Claude and OpenAI can continue to evaluate the shared deterministic context.
 
 ### News taxonomy and deterministic event risk
 
@@ -410,11 +425,11 @@ News is not treated as equally important. The Intelligence layer now defines fiv
 
 Each retained event is normalized to structured fields including `category`, `severity`, `impact`, `confidence`, `source_quality`, `event_time`, `symbols` and `surprise`. Surprise matters because a fully expected central-bank decision is not equivalent to an unexpected one.
 
-Python now computes the final event-risk score deterministically using category, severity, source quality, confidence and surprise. The current method is `max_weighted_event_v1`, which uses the highest weighted event as the aggregate event risk. This score is informational only for now and is **not wired into Risk Guard or PAPER permissions yet**. Gemini will later be responsible for discovery, grounding and classification, but Gemini news research is currently hard-disabled by default with `NEWS_RESEARCH_ENABLED=false`. When disabled, Intelligence does not read the news cache and does not make a Gemini news call; downstream models receive an explicit neutral news context instead.
+Python computes the final event-risk score deterministically using category, severity, source quality, confidence and surprise. The current method is `max_weighted_event_v1`, which uses the highest weighted event as the aggregate event risk. In Python-chief mode the score is carried into Risk Guard and can block new exposure at the configured/default threshold; risk-reducing exits still bypass that entry restriction. With Python-chief mode disabled, event risk remains observational for compatibility with current PAPER behavior.
 
-The intended lifecycle is:
+The enabled Python-chief lifecycle is:
 
-`Market Data -> Quant -> 4h/1d Structure -> News Taxonomy -> Deterministic Event Risk -> DeepSeek/Kimi/Claude/Chief -> Candidate Intent -> Deterministic Risk Guard -> PAPER`
+`Market Data -> Quant / Event Risk -> DeepSeek + Kimi + Claude -> Python Decision Engine -> Python Risk Guard -> PAPER`, with OpenAI synthesis running as a non-authoritative sidecar over the shared analysis.
 
 ### Planned free news/data ingestion sources
 
@@ -441,7 +456,7 @@ Market-event ingestion is now implemented behind `MARKET_EVENT_FEEDS_ENABLED=fal
 
 The implemented flow is:
 
-`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> selected events -> Kimi/Claude/Chief interpretation -> Risk Guard later`
+`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> Kimi/Claude analysis -> Python Decision Engine -> Python Risk Guard`, with OpenAI explanation kept outside the decision path.
 
 The taxonomy now includes `geopolitics` in addition to macro, regulation, infrastructure, market/industry and low-signal events. Every source failure is isolated so one unavailable feed does not abort the Intelligence cycle. External event data is cached through the existing news cache, so the default one-hour TTL also protects the Alpha Vantage free quota. BLS/BEA values are treated as macro observations with `event_risk=0` until release-time timestamps and expectation/forecast surprise data are added; the system does not invent a surprise value.
 
@@ -452,6 +467,8 @@ DeepSeek empty-content responses are treated as a recorded provider result rathe
 
 ```env
 INTELLIGENCE_POLL_SECONDS=900
+PYTHON_CHIEF_TRADER_ENABLED=false
+MARKET_EVENT_FEEDS_ENABLED=false
 NEWS_RESEARCH_ENABLED=false
 NEWS_CACHE_TTL_SECONDS=3600
 ```
@@ -462,7 +479,7 @@ It stores:
 - `public.intelligence_outputs`
 - token and estimated cost entries in `public.ai_usage`
 
-AI output is advisory only. The intelligence worker cannot execute an order. A later deterministic Risk Guard must approve any trading intent before the execution layer can act.
+AI output cannot execute an order. The colony already routes requested actions through deterministic Risk Guard before the execution layer can act. In Python-chief mode, OpenAI is additionally removed from trade-direction scoring and Claude can only supply risk-reducing flags.
 
 Latest completed shared intelligence is available through the protected endpoint:
 
@@ -480,7 +497,7 @@ The first autonomous colony loop runs only in PAPER mode. On startup it ensures 
 - conservative day trader;
 - macro swing trader.
 
-Every agent consumes the same shared intelligence run, but deterministic genome weights convert quant, news, macro and chief-trader inputs into an agent-specific strategy score. The agents can therefore reach different BUY / SELL / HOLD conclusions without paying for duplicate AI research.
+Every agent consumes the same shared intelligence run. In legacy mode, deterministic genome weights still combine quant, news, macro and the OpenAI chief intent. In Python-chief mode, OpenAI is removed from the numerator and its old weight is retained only as a neutral normalization reserve so existing thresholds are not silently amplified. Python then converts Quant/News/Macro into each agent's BUY / SELL / HOLD request.
 
 Before a paper order is allowed, the deterministic Risk Guard checks:
 
@@ -491,7 +508,8 @@ Before a paper order is allowed, the deterministic Risk Guard checks:
 - risk budget per trade;
 - maximum position size;
 - available paper cash;
-- stop-loss and take-profit levels.
+- stop-loss and take-profit levels;
+- in Python-chief mode, deterministic event risk and Claude's structured `block_entry` risk flag.
 
 Historical research now supports **structure-aware stop/target placement** through a backtest-only risk-plan hook. The frozen first hypothesis places the stop 0.25% below the nearest strong support (strength >= 70), places the target 0.10% below the nearest meaningful resistance (strength >= 45), searches 15m/60m/4h/1d structure, and optionally rejects entries below 2:1 reward-to-risk. Position sizing is recalculated from the structure-derived stop distance. The hook defaults to disabled and is not used by the PAPER colony or live Risk Guard.
 
@@ -533,11 +551,11 @@ TradingCenter includes a protected deterministic historical backtest endpoint:
 POST /v1/backtest/run
 ```
 
-The current backtest replays historical OHLC data through the same 1m/5m/15m/60m quant calculations, per-genome timeframe weights, deterministic Risk Guard and paper fill/fee/slippage engine used by the paper colony. Candle series are aligned by close time, so a higher-timeframe candle is never used before it has actually closed. Strategy evaluation follows the live Intelligence cadence (15 minutes by default), and the quant-only score keeps the same component weighting as the live agent strategy with unavailable news/macro/chief inputs treated as neutral rather than silently renormalizing quant upward. It also supports an assumed per-agent AI cost for each Intelligence evaluation.
+The current backtest replays historical OHLC data through the same 1m/5m/15m/60m quant calculations, per-genome timeframe weights, deterministic Risk Guard and paper fill/fee/slippage engine used by the paper colony. Candle series are aligned by close time, so a higher-timeframe candle is never used before it has actually closed. Strategy evaluation follows the live Intelligence cadence (15 minutes by default), and the quant-only score keeps the historical component normalization with unavailable News/Macro and the legacy chief/reserve slot treated as neutral rather than silently renormalizing Quant upward. It also supports an assumed per-agent AI cost for each Intelligence evaluation.
 
 Backtests expose two explicit modes:
 
-- `faithful` (default): keeps Quant at the same component weight used by the live agent while unavailable News, Macro and Chief inputs remain neutral.
+- `faithful` (default): keeps Quant at the same component weight and legacy normalization used by the live genome while unavailable News/Macro/OpenAI context remains neutral.
 - `research`: normalizes the deterministic multi-timeframe Quant signal so the Quant/timeframe genome can be studied independently. Research output must not be interpreted as a replay of the full live strategy.
 
 Runs include score diagnostics such as strategy/quant score ranges, entry/exit signal counts and the remaining gap to each threshold. Old Gemini news, historical order-book state and historical Kimi/Claude/OpenAI outputs are not reconstructed when they are unavailable.
@@ -794,7 +812,7 @@ python scripts/run_runup_sweep.py
 
 It evaluates 24 run-up gates per window (4 lookbacks × 6 thresholds), each under frictionless and configured PAPER costs, for BTC/USD and ETH/USD across April/May/June. It writes the detailed result set to `/tmp/tradingcenter-runup-sweep.json` and makes zero AI provider calls. The historical store now contains the required pre-window warm-up data; the old Q2-only archive limitation no longer applies.
 
-One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro/Chief components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
+One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
 
 Backtest results are persisted in:
 
@@ -850,12 +868,47 @@ Each agent starts with a defined birth capital.
 
 ## AI roles
 
-- **Gemini**: optional future interpretation/classification of pre-filtered news events; Google Search grounding is currently disabled.
-- **DeepSeek**: quantitative reasoning over deterministic market metrics.
-- **Kimi**: macroeconomic and long-context analysis.
-- **Anthropic Claude**: independent critic, risk review and post-trade review.
-- **OpenAI**: chief-trader orchestration / final decision lineage.
-- **Python**: exact PnL, indicators, risk, position sizing and accounting.
+The Python-chief architecture is implemented behind `PYTHON_CHIEF_TRADER_ENABLED`. It defaults to `false` so pulling the repository cannot silently change current PAPER behavior. It should be enabled only after the current VPS research job is finished and the backend verification suite has been run.
+
+When Python-chief mode is enabled:
+
+- **Gemini**: optional interpretation/classification of pre-filtered news events; Google Search grounding remains separately controlled and is currently disabled.
+- **DeepSeek**: quantitative interpretation over deterministic market metrics. The deterministic Quant score remains the primary numeric input; DeepSeek output is retained for analysis/shadow evaluation.
+- **Kimi**: macroeconomic and cross-asset interpretation. It remains replaceable if later shadow evaluation shows weak predictive value.
+- **Anthropic Claude**: independent critic. It returns structured risk warnings and may set `block_entry=true`; it can only reduce risk and cannot create a trade.
+- **OpenAI**: optional synthesis/explanation only. It summarizes agreement, disagreement, evidence quality and uncertainty, is excluded from BUY/SELL/HOLD scoring, and a failed synthesis call does not fail the Python-chief Intelligence run.
+- **Python**: the actual Chief Trader. It combines each agent genome's deterministic Quant/News/Macro inputs into BUY/SELL/HOLD, preserves the legacy score scale with a neutral reserve for the removed OpenAI chief component, and passes every requested action through deterministic Risk Guard.
+
+Enabled decision path:
+
+~~~text
+market data + event/news feeds
+          |
+          v
+ deterministic Python features
+          |
+   +------+------+------+
+   |             |      |
+DeepSeek        Kimi   Claude
+ Quant          Macro  Critic
+   +-------------+------+
+          |
+          v
+ Python Decision Engine
+   BUY / SELL / HOLD
+          |
+          v
+ Python Risk Guard
+ event risk + critic block
+          |
+          v
+        PAPER
+
+OpenAI receives the shared analysis for synthesis/explanation only.
+Its output cannot change the Python decision.
+~~~
+
+With `PYTHON_CHIEF_TRADER_ENABLED=false`, the existing legacy OpenAI chief-decision path remains active for compatibility. For database compatibility, synthesis output is still persisted with the legacy `chief_trader` role until that storage constraint is migrated.
 
 ## Structure
 
@@ -891,7 +944,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after actual-entry first-hit diagnostics, local-resistance entry-filter discovery, prepared-Quant caching, intrabar execution and prior Intelligence hardening: **127 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Backend verification must be rerun after decision-architecture changes before any VPS activation. The remaining known test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

@@ -20,6 +20,11 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     "chief_trader": ModelSpec(
         "chief_trader", "openai", "gpt-5.6-terra", 1800, "medium"
     ),
+    # Persist synthesis output with the legacy chief_trader database role until
+    # the existing storage constraint is migrated.
+    "synthesis": ModelSpec(
+        "chief_trader", "openai", "gpt-5.6-terra", 1800, "medium"
+    ),
 }
 
 

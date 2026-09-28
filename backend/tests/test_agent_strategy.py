@@ -5,8 +5,8 @@ from app.services.agent_strategy import (
 )
 
 
-def _run():
-    return {
+def _run(*, python_chief: bool = False):
+    run = {
         "outputs": [
             {
                 "role": "quant",
@@ -35,6 +35,19 @@ def _run():
                 "role": "macro",
                 "output": {"macro_regime": "neutral"},
             },
+            {
+                "role": "critic",
+                "output": {
+                    "risk_level": "low",
+                    "per_symbol": {
+                        "BTC/USD": {
+                            "risk_level": "low",
+                            "block_entry": False,
+                            "warning": "",
+                        }
+                    },
+                },
+            },
         ],
         "final_decisions": {
             "decisions": [
@@ -46,6 +59,9 @@ def _run():
             ]
         },
     }
+    if python_chief:
+        run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+    return run
 
 
 def test_seed_genomes_can_reach_different_conclusions() -> None:
@@ -67,15 +83,26 @@ def test_seed_genomes_can_reach_different_conclusions() -> None:
 
 
 def test_strategy_snapshot_contains_shared_components() -> None:
-    signal = evaluate_agent_signal(
+    legacy = evaluate_agent_signal(
         genome=SEED_AGENT_GENOMES[0],
         symbol="BTC/USD",
         intelligence_run=_run(),
     )
+    python_signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=_run(python_chief=True),
+    )
 
-    assert signal.snapshot["components"]["quant"] == 1.0
-    assert signal.snapshot["components"]["news"] == -1.0
-    assert "chief" in signal.snapshot["components"]
+    assert legacy.snapshot["components"]["quant"] == 1.0
+    assert legacy.snapshot["components"]["news"] == -1.0
+    assert "chief" in legacy.snapshot["components"]
+    assert legacy.snapshot["decision_engine"] == "legacy_ai_chief_v1"
+
+    assert "chief" not in python_signal.snapshot["components"]
+    assert python_signal.snapshot["decision_engine"] == "python_weighted_v2"
+    assert python_signal.snapshot["llm_synthesis_used_for_decision"] is False
+    assert python_signal.snapshot["critic_risk_level"] == "low"
 
 
 
@@ -99,3 +126,85 @@ def test_unweighted_macro_structure_does_not_change_quant_score() -> None:
     )
 
     assert signal.snapshot["components"]["quant"] == 1.0
+
+
+def test_openai_final_decision_is_ignored_by_python_strategy() -> None:
+    bullish_run = _run(python_chief=True)
+    bullish_run["final_decisions"]["decisions"][0] = {
+        "symbol": "BTC/USD",
+        "action": "buy",
+        "confidence": 1.0,
+    }
+    bearish_run = _run(python_chief=True)
+    bearish_run["final_decisions"]["decisions"][0] = {
+        "symbol": "BTC/USD",
+        "action": "sell",
+        "confidence": 1.0,
+    }
+
+    bullish = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=bullish_run,
+    )
+    bearish = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=bearish_run,
+    )
+
+    assert bullish.action == bearish.action
+    assert bullish.score == bearish.score
+
+
+def test_critic_block_is_risk_metadata_not_trade_direction() -> None:
+    run = _run(python_chief=True)
+    for output in run["outputs"]:
+        if output["role"] == "critic":
+            output["output"]["per_symbol"]["BTC/USD"] = {
+                "risk_level": "high",
+                "block_entry": True,
+                "warning": "Evidence conflict is too high.",
+            }
+
+    signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.BUY
+    assert signal.snapshot["critic_risk_level"] == "high"
+    assert signal.snapshot["critic_block_entry"] is True
+
+
+def test_python_chief_preserves_neutral_legacy_score_scale() -> None:
+    legacy = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=_run(),
+    )
+    python_signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=_run(python_chief=True),
+    )
+
+    assert legacy.score == python_signal.score
+    assert legacy.action == python_signal.action
+    assert python_signal.snapshot["weights"]["neutral_reserve"] == 0.9
+
+
+def test_python_chief_carries_event_risk_to_risk_guard_metadata() -> None:
+    run = _run(python_chief=True)
+    for output in run["outputs"]:
+        if output["role"] == "news":
+            output["output"]["event_risk"] = 0.82
+
+    signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.snapshot["event_risk"] == 0.82

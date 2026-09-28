@@ -45,6 +45,9 @@ async def _risk_context(
     agent: dict[str, Any],
     symbol: str,
     price: Decimal,
+    event_risk: Decimal = Decimal("0"),
+    critic_risk_level: str = "low",
+    critic_block_entry: bool = False,
 ) -> tuple[RiskContext, dict[str, Any] | None]:
     account = await repository.get_account(agent["id"])
     position = await repository.get_position(
@@ -72,6 +75,9 @@ async def _risk_context(
             market_price_usd=price,
             last_trade_at=last_trade,
             genome=agent.get("genome") or {},
+            event_risk=event_risk,
+            critic_risk_level=critic_risk_level,
+            critic_block_entry=critic_block_entry,
         ),
         position,
     )
@@ -438,6 +444,16 @@ async def run_once() -> None:
                     agent=agent,
                     symbol=symbol,
                     price=price,
+                    event_risk=_d(
+                        signal.snapshot.get("event_risk"),
+                    ),
+                    critic_risk_level=str(
+                        signal.snapshot.get("critic_risk_level")
+                        or "low"
+                    ),
+                    critic_block_entry=bool(
+                        signal.snapshot.get("critic_block_entry")
+                    ),
                 )
                 approval = evaluate_risk(
                     action=signal.action,
@@ -478,6 +494,13 @@ async def run_once() -> None:
                         ),
                         "position_quantity": str(
                             context.position_quantity
+                        ),
+                        "event_risk": str(context.event_risk),
+                        "critic_risk_level": (
+                            context.critic_risk_level
+                        ),
+                        "critic_block_entry": (
+                            context.critic_block_entry
                         ),
                     },
                 )

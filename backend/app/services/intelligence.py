@@ -831,6 +831,28 @@ async def run_intelligence_cycle(
             ),
         )
 
+        if settings.python_chief_trader_enabled:
+            critic_instruction = (
+                "Act as an independent critic. Look for contradictions, "
+                "overconfidence, stale assumptions, event risk, weak evidence and "
+                "reasons not to add exposure. You may only reduce risk; you do not "
+                "create BUY/SELL decisions. Return JSON with global risk_level "
+                "(low|medium|high), contradictions array, invalidations array, "
+                "and a per_symbol object keyed by BTC/USD and ETH/USD. Each symbol "
+                "must contain risk_level (low|medium|high), block_entry boolean, "
+                "and warning. Set block_entry=true only when the supplied evidence "
+                "supports blocking new exposure. Also include positioning_note."
+            )
+        else:
+            critic_instruction = (
+                "Act as an independent critic. Look for contradictions, "
+                "overconfidence, stale assumptions, event risk, weak evidence and "
+                "reasons not to trade. Return JSON with risk_level "
+                "(low|medium|high), contradictions array, invalidations array, "
+                "per_symbol object for BTC/USD and ETH/USD containing risk and "
+                "warning, plus positioning_note."
+            )
+
         _, critic = await _call_and_store(
             role="critic",
             run_id=run_id,
@@ -845,43 +867,94 @@ async def run_intelligence_cycle(
                 f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
                 "Macro:\n"
                 f"{json.dumps(macro, separators=(',', ':'))}\n\n"
-                "Act as an independent critic. Look for contradictions, "
-                "overconfidence, stale assumptions, event risk, weak evidence and "
-                "reasons not to trade. Return JSON with risk_level "
-                "(low|medium|high), contradictions array, invalidations array, "
-                "per_symbol object for BTC/USD and ETH/USD containing risk and "
-                "warning, plus positioning_note."
+                + critic_instruction
             ),
         )
 
-        _, chief = await _call_and_store(
-            role="chief_trader",
-            run_id=run_id,
-            providers=ai,
-            repository=repo,
-            prompt=(
-                f"Current UTC time: {now}\n"
-                "Deterministic market context:\n"
-                f"{json.dumps(quant_context, separators=(',', ':'))}\n"
-                "Fresh news:\n"
-                f"{json.dumps(news, separators=(',', ':'))}\n"
-                "Quant interpretation:\n"
-                f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
-                "Macro analysis:\n"
-                f"{json.dumps(macro, separators=(',', ':'))}\n"
-                "Independent critic:\n"
-                f"{json.dumps(critic, separators=(',', ':'))}\n\n"
-                "Synthesize the evidence. HOLD is fully valid and preferable when "
-                "evidence is weak or conflicting. These are advisory intents only; "
-                "a deterministic Risk Guard will later decide whether an order is "
-                "allowed. Return JSON with a decisions array containing exactly one "
-                "object for each supplied symbol. Each object requires symbol, "
-                "action (buy|sell|hold), confidence 0 to 1, thesis, and risk_note. "
-                "Also include portfolio_note."
-            ),
-        )
+        if settings.python_chief_trader_enabled:
+            synthesis_available = False
+            try:
+                _, synthesis = await _call_and_store(
+                    role="synthesis",
+                    run_id=run_id,
+                    providers=ai,
+                    repository=repo,
+                    prompt=(
+                        f"Current UTC time: {now}\n"
+                        "Deterministic market context:\n"
+                        f"{json.dumps(quant_context, separators=(',', ':'))}\n"
+                        "Fresh news:\n"
+                        f"{json.dumps(news, separators=(',', ':'))}\n"
+                        "Quant interpretation:\n"
+                        f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
+                        "Macro analysis:\n"
+                        f"{json.dumps(macro, separators=(',', ':'))}\n"
+                        "Independent critic:\n"
+                        f"{json.dumps(critic, separators=(',', ':'))}\n\n"
+                        "You are a synthesis/explanation analyst only. Python, "
+                        "not you, will produce every BUY/SELL/HOLD action and "
+                        "position decision. Do not output, imply or recommend a "
+                        "trade action, position size or order. Explain agreement, "
+                        "disagreement, evidence quality and uncertainty. Return "
+                        "JSON with market_summary, a per_symbol object keyed by "
+                        "BTC/USD and ETH/USD where each symbol contains "
+                        "evidence_for, evidence_against, risk_summary and "
+                        "uncertainties, plus portfolio_observations. Do not "
+                        "include an action field."
+                    ),
+                )
+                synthesis_available = bool(synthesis)
+            except Exception as exc:
+                print(
+                    "[intelligence] optional OpenAI synthesis failed "
+                    f"error={type(exc).__name__}: {exc}",
+                    flush=True,
+                )
 
-        final_decisions = validate_final_decisions(chief, symbols=symbols)
+            final_decisions = {
+                "decision_engine": "python_agent_strategy_v2",
+                "decisions": [],
+                "portfolio_note": (
+                    "Final trade actions are produced per agent by deterministic "
+                    "Python strategy scoring and then gated by deterministic "
+                    "Risk Guard."
+                ),
+                "openai_synthesis_advisory_only": True,
+                "synthesis_available": synthesis_available,
+            }
+        else:
+            _, chief = await _call_and_store(
+                role="chief_trader",
+                run_id=run_id,
+                providers=ai,
+                repository=repo,
+                prompt=(
+                    f"Current UTC time: {now}\n"
+                    "Deterministic market context:\n"
+                    f"{json.dumps(quant_context, separators=(',', ':'))}\n"
+                    "Fresh news:\n"
+                    f"{json.dumps(news, separators=(',', ':'))}\n"
+                    "Quant interpretation:\n"
+                    f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
+                    "Macro analysis:\n"
+                    f"{json.dumps(macro, separators=(',', ':'))}\n"
+                    "Independent critic:\n"
+                    f"{json.dumps(critic, separators=(',', ':'))}\n\n"
+                    "Synthesize the evidence. HOLD is fully valid and preferable "
+                    "when evidence is weak or conflicting. These are advisory "
+                    "intents only; a deterministic Risk Guard will later decide "
+                    "whether an order is allowed. Return JSON with a decisions "
+                    "array containing exactly one object for each supplied symbol. "
+                    "Each object requires symbol, action (buy|sell|hold), "
+                    "confidence 0 to 1, thesis, and risk_note. Also include "
+                    "portfolio_note."
+                ),
+            )
+            final_decisions = validate_final_decisions(
+                chief,
+                symbols=symbols,
+            )
+            final_decisions["decision_engine"] = "legacy_ai_chief_v1"
 
         total_cost = await repo.complete_run(
             run_id=run_id,
