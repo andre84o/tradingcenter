@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,8 @@ from app.services.research_ingestion import (
     validate_youtube_url,
 )
 from app.services.research_media import (
+    AudioChunk,
+    _transcribe_chunk,
     expected_periodic_count,
     parse_scene_timestamps,
     transcript_trigger_points,
@@ -149,3 +152,78 @@ def test_timestamp_transcription_is_explicitly_configured() -> None:
 
     assert settings.research_transcription_model == "whisper-1"
     assert settings.research_audio_chunk_seconds == 900
+
+
+def test_transcription_async_client_receives_bytes(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    audio_path = tmp_path / "chunk.mp3"
+    audio_path.write_bytes(b"fake-audio")
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "language": "en",
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 1.0,
+                        "text": "test",
+                    }
+                ],
+            }
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(
+            self,
+            exc_type,
+            exc,
+            traceback,
+        ):
+            return False
+
+        async def post(
+            self,
+            url,
+            *,
+            headers,
+            data,
+            files,
+        ):
+            captured["file_payload"] = files["file"][1]
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        "app.services.research_media.httpx.AsyncClient",
+        FakeClient,
+    )
+
+    result = asyncio.run(
+        _transcribe_chunk(
+            chunk=AudioChunk(
+                index=0,
+                path=audio_path,
+                start_seconds=0.0,
+                duration_seconds=1.0,
+            ),
+            api_key="test-key",
+            model="whisper-1",
+            timeout_seconds=60,
+        )
+    )
+
+    assert captured["file_payload"] == b"fake-audio"
+    assert result["segments"][0]["text"] == "test"

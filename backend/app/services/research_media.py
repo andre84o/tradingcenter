@@ -257,25 +257,27 @@ async def _transcribe_chunk(
     last_error: Exception | None = None
     for attempt in range(1, 4):
         try:
-            with chunk.path.open("rb") as handle:
-                files = {
-                    "file": (
-                        chunk.path.name,
-                        handle,
-                        "audio/mpeg",
-                    )
-                }
-                async with httpx.AsyncClient(
-                    timeout=timeout
-                ) as client:
-                    response = await client.post(
-                        "https://api.openai.com/v1/audio/transcriptions",
-                        headers={
-                            "Authorization": f"Bearer {api_key}",
-                        },
-                        data=data,
-                        files=files,
-                    )
+            audio_bytes = await asyncio.to_thread(
+                chunk.path.read_bytes
+            )
+            files = {
+                "file": (
+                    chunk.path.name,
+                    audio_bytes,
+                    "audio/mpeg",
+                )
+            }
+            async with httpx.AsyncClient(
+                timeout=timeout
+            ) as client:
+                response = await client.post(
+                    "https://api.openai.com/v1/audio/transcriptions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                    },
+                    data=data,
+                    files=files,
+                )
 
             if (
                 response.status_code == 429
