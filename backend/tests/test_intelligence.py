@@ -11,6 +11,7 @@ from app.config import Settings
 from app.services.intelligence import (
     IntelligenceError,
     _call_and_store,
+    compact_quant_analysis_context,
     compact_quant_context,
     parse_json_object,
     validate_final_decisions,
@@ -358,3 +359,73 @@ def test_compact_quant_context_keeps_market_structure() -> None:
     assert levels[0]["strength_label"] == "strong"
     assert len(levels) == 3
     assert "avg_volume_ratio" not in levels[0]
+
+
+def test_compact_quant_analysis_context_removes_redundant_payload() -> None:
+    snapshots = {
+        "BTC/USD": {
+            "1": {
+                "id": 1,
+                "calculated_at": "2026-09-28T08:00:00Z",
+                "close_price": 100,
+                "rsi_14": 48,
+                "macd_histogram": 1.5,
+                "order_book_imbalance": 0.25,
+                "support_20": 90,
+                "resistance_20": 110,
+                "support_levels": [{"price": 95, "strength": 80}],
+                "resistance_levels": [{"price": 105, "strength": 75}],
+                "score": 0.1,
+                "bias": "neutral",
+            },
+            "15": {
+                "id": 2,
+                "close_price": 101,
+                "rsi_14": 52,
+                "macd_histogram": 2.5,
+                "order_book_imbalance": 0.25,
+                "support_levels": [
+                    {"price": 96, "strength": 90, "touches": 4},
+                    {"price": 94, "strength": 80, "touches": 3},
+                    {"price": 92, "strength": 70, "touches": 2},
+                ],
+                "resistance_levels": [
+                    {"price": 106, "strength": 88},
+                    {"price": 108, "strength": 78},
+                    {"price": 110, "strength": 68},
+                ],
+                "nearest_support": 96,
+                "nearest_support_strength": 90,
+                "nearest_support_distance_pct": 4.95,
+                "nearest_resistance": 106,
+                "nearest_resistance_strength": 88,
+                "nearest_resistance_distance_pct": 4.95,
+                "score": 0.3,
+                "bias": "bullish",
+            },
+            "240": {
+                "id": 3,
+                "close_price": 102,
+                "order_book_imbalance": 0.25,
+                "support_levels": [{"price": 85, "strength": 95}],
+                "resistance_levels": [{"price": 120, "strength": 92}],
+                "nearest_support": 85,
+                "nearest_resistance": 120,
+                "score": 0.4,
+                "bias": "bullish",
+            },
+        }
+    }
+
+    compact = compact_quant_analysis_context(snapshots)
+    btc = compact["BTC/USD"]
+
+    assert btc["live_order_book_imbalance"] == 0.25
+    assert "id" not in btc["timeframes"]["1"]
+    assert "calculated_at" not in btc["timeframes"]["1"]
+    assert "support_20" not in btc["timeframes"]["1"]
+    assert "order_book_imbalance" not in btc["timeframes"]["1"]
+    assert "support_levels" not in btc["timeframes"]["1"]
+    assert len(btc["timeframes"]["15"]["support_levels"]) == 2
+    assert len(btc["timeframes"]["15"]["resistance_levels"]) == 2
+    assert btc["timeframes"]["240"]["support_levels"][0]["strength"] == 95

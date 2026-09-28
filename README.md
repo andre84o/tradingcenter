@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **92 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **93 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -238,7 +238,7 @@ The chain is sequential where context depends on earlier work. Gemini research a
 
 The worker defaults to one shared run every 15 minutes. Gemini news research is cached for one hour, so the expensive Google Search step is normally refreshed only once per hour while DeepSeek, Kimi, Claude and OpenAI continue to evaluate fresh quant state every 15 minutes.
 
-DeepSeek empty-content responses are treated as a recorded provider result rather than immediately aborting the entire Intelligence cycle. The shared Intelligence retry path records the first attempt's usage/cost and makes one bounded retry with a stricter compact-JSON instruction. Provider diagnostics log finish reason and token counts when DeepSeek returns empty content. To keep the Quant prompt bounded after the market-structure upgrade, only the three strongest support and resistance zones per timeframe are sent to AI, while the full deterministic level set remains stored in Quant snapshots.
+DeepSeek empty-content responses are treated as a recorded provider result rather than immediately aborting the entire Intelligence cycle. The shared Intelligence retry path records the first attempt's usage/cost and makes one bounded retry with a stricter compact-JSON instruction. Provider diagnostics log finish reason and token counts when DeepSeek returns empty content. The persisted Intelligence audit context still keeps the broader deterministic Quant snapshot, while DeepSeek now receives a dedicated smaller analysis context: IDs/timestamps and legacy duplicate fields are omitted, live order-book imbalance is sent once per symbol instead of repeated on every timeframe, 1m/5m keep nearest-level context only, and 15m/60m/4h/1d include at most the two strongest support/resistance zones per side. The Quant analyst output is also explicitly bounded to short timeframe notes and small signal/risk arrays. This reduces provider token pressure without changing deterministic indicators, agent genomes, Risk Guard rules or PAPER execution behavior.
 
 ```env
 INTELLIGENCE_POLL_SECONDS=900
@@ -604,7 +604,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after macro-structure timeframes: **92 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after compact Quant AI context: **93 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

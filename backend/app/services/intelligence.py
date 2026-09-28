@@ -199,6 +199,104 @@ def compact_quant_context(
     }
 
 
+QUANT_ANALYSIS_LEVEL_LIMIT = 2
+QUANT_ANALYSIS_LEVEL_FIELDS = (
+    "price",
+    "strength",
+    "strength_label",
+    "touches",
+    "role_reversal",
+    "avg_reaction_atr",
+    "distance_pct",
+)
+QUANT_ANALYSIS_FIELDS = (
+    "close_price",
+    "rsi_14",
+    "macd_histogram",
+    "atr_14",
+    "vwap_20",
+    "momentum_10_pct",
+    "volatility_20_pct",
+    "nearest_support",
+    "nearest_support_strength",
+    "nearest_support_distance_pct",
+    "nearest_resistance",
+    "nearest_resistance_strength",
+    "nearest_resistance_distance_pct",
+    "score",
+    "bias",
+)
+QUANT_ANALYSIS_STRUCTURE_INTERVALS = {"15", "60", "240", "1440"}
+
+
+def _compact_quant_analysis_levels(
+    value: Any,
+) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+
+    compacted: list[dict[str, Any]] = []
+    for item in value[:QUANT_ANALYSIS_LEVEL_LIMIT]:
+        if not isinstance(item, dict):
+            continue
+        compacted.append(
+            {
+                field: item.get(field)
+                for field in QUANT_ANALYSIS_LEVEL_FIELDS
+                if item.get(field) is not None
+            }
+        )
+    return compacted
+
+
+def compact_quant_analysis_context(
+    snapshots: dict[str, dict[str, dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    """Build the smaller context used only by the DeepSeek Quant analyst."""
+
+    compacted: dict[str, dict[str, Any]] = {}
+
+    for symbol, interval_map in snapshots.items():
+        live_order_book_imbalance = None
+        for interval in ("1", "5", "15", "60", "240", "1440"):
+            snapshot = interval_map.get(interval)
+            if (
+                snapshot is not None
+                and snapshot.get("order_book_imbalance") is not None
+            ):
+                live_order_book_imbalance = snapshot["order_book_imbalance"]
+                break
+
+        timeframes: dict[str, dict[str, Any]] = {}
+        for interval, snapshot in interval_map.items():
+            timeframe = {
+                field: snapshot.get(field)
+                for field in QUANT_ANALYSIS_FIELDS
+                if snapshot.get(field) is not None
+            }
+
+            if interval in QUANT_ANALYSIS_STRUCTURE_INTERVALS:
+                support_levels = _compact_quant_analysis_levels(
+                    snapshot.get("support_levels")
+                )
+                resistance_levels = _compact_quant_analysis_levels(
+                    snapshot.get("resistance_levels")
+                )
+                if support_levels:
+                    timeframe["support_levels"] = support_levels
+                if resistance_levels:
+                    timeframe["resistance_levels"] = resistance_levels
+
+            timeframes[interval] = timeframe
+
+        compacted[symbol] = {
+            "live_order_book_imbalance": live_order_book_imbalance,
+            "timeframes": timeframes,
+        }
+
+    return compacted
+
+
 def _retry_prompt(prompt: str, role: str) -> str:
     return (
         prompt
@@ -316,6 +414,7 @@ async def run_intelligence_cycle(
         )
 
     quant_context = compact_quant_context(snapshots)
+    quant_analysis_context = compact_quant_analysis_context(snapshots)
     run_id = await repo.create_run(
         exchange=exchange,
         symbols=symbols,
@@ -366,15 +465,17 @@ async def run_intelligence_cycle(
                 ttl_seconds=settings.news_cache_ttl_seconds,
             )
 
-        _, quant_analysis = await _call_and_store(
+        quant_result, quant_analysis = await _call_and_store(
             role="quant",
             run_id=run_id,
             providers=ai,
             repository=repo,
             prompt=(
-                "Deterministic quant snapshots:\n"
-                f"{json.dumps(quant_context, separators=(',', ':'))}\n\n"
-                "Interpret the supplied multi-timeframe measurements. Pay "
+                "Deterministic quant analysis context:\n"
+                f"{json.dumps(quant_analysis_context, separators=(',', ':'))}\n\n"
+                "Interpret the supplied multi-timeframe measurements. "
+                "live_order_book_imbalance is one current microstructure reading "
+                "per symbol; do not reinterpret it as a 4h/1d measurement. Pay "
                 "special attention to strong/weak support and resistance zones, "
                 "distance to the nearest level, repeated touches, role reversals "
                 "and agreement across timeframes. Treat 240m (4h) and 1440m (1d) "
@@ -383,13 +484,23 @@ async def run_intelligence_cycle(
                 "direct short-horizon entry weights. Treat levels as probabilistic "
                 "context, never guarantees. Do not recalculate indicators and "
                 "do not use outside market facts. "
-                "Return a JSON object with a symbols object keyed by BTC/USD and "
-                "ETH/USD. Each symbol must contain composite bias "
+                "Return a compact JSON object with a symbols object keyed by "
+                "BTC/USD and ETH/USD. Each symbol must contain composite bias "
                 "(bullish|neutral|bearish), strength from 0 to 1, a timeframes "
                 "object describing 1m/5m/15m/60m agreement or conflict and, when "
-                "available, 240m/1440m structural context, key_signals array and "
-                "risk_flags array. Also include cross_market_note."
+                "available, 240m/1440m structural context. Each timeframe entry "
+                "must contain bias plus one short note no longer than 120 "
+                "characters. key_signals and risk_flags must each contain at most "
+                "5 short items. Also include cross_market_note no longer than 240 "
+                "characters."
             ),
+        )
+        print(
+            "[intelligence] quant completed "
+            f"input_tokens={quant_result.input_tokens} "
+            f"output_tokens={quant_result.output_tokens} "
+            f"finish_reason={quant_result.finish_reason or 'unknown'}",
+            flush=True,
         )
 
         _, macro = await _call_and_store(
