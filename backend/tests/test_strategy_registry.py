@@ -120,6 +120,57 @@ def test_trend_pullback_rebases_levels_instead_of_trusting_stale_distance() -> N
     assert signal.snapshot["room_to_resistance_pct"]["15"] == 2.0
 
 
+def test_trend_pullback_reclassifies_old_resistance_as_support() -> None:
+    snapshots = _snapshots()
+    snapshots[15]["support_levels"] = []
+    snapshots[15]["resistance_levels"] = [
+        {
+            "price": "99.50",
+            "strength": "82",
+            "distance_pct": "99",
+        },
+        {
+            "price": "102.00",
+            "strength": "65",
+            "distance_pct": "0.01",
+        },
+    ]
+
+    signal = evaluate_registered_strategy(
+        genome=TREND_PULLBACK_RESEARCH_GENOME,
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.BUY
+    assert signal.snapshot["supports"]["15"]["price"] == 99.5
+    assert signal.snapshot["supports"]["15"]["distance_pct"] == 0.5
+    assert signal.snapshot["room_to_resistance_pct"]["15"] == 2.0
+
+
+def test_trend_pullback_reclassifies_old_support_as_resistance() -> None:
+    snapshots = _snapshots()
+    snapshots[5]["support_levels"] = [
+        {
+            "price": "101.50",
+            "strength": "55",
+            "distance_pct": "88",
+        }
+    ]
+    snapshots[5]["resistance_levels"] = []
+
+    signal = evaluate_registered_strategy(
+        genome=TREND_PULLBACK_RESEARCH_GENOME,
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.BUY
+    assert signal.snapshot["room_to_resistance_pct"]["5"] == 1.5
+
+
 def test_trend_pullback_waits_when_higher_timeframe_trend_is_not_allowed() -> None:
     snapshots = _snapshots()
     snapshots[1440]["score"] = "0.00"
