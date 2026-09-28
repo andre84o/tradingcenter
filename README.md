@@ -30,12 +30,15 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Point-in-time market-regime audit metadata derived only from already-closed Quant snapshots.
 - Prepared Quant disk cache keyed by historical candles/config and reusable across monthly research windows.
 - Persistent historical market-structure cache keyed by algorithm version/history length; absolute zones are stored without stale distance percentages.
+- Direct historical market-structure cache adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead protection, cache hit/miss reporting and `off` / `prefer` / `require` modes.
+- Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
+- Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Automated backend verification is required before enabling newly feature-gated runtime behavior. The remaining known warning is an upstream Starlette/httpx deprecation warning.
+- GitHub Actions runs the backend pytest suite for backend changes. The latest merged research/cache work passed the full suite; the remaining known pytest warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -164,7 +167,7 @@ Current rollout state:
 - The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
 - Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
 - No VPS pull, service restart or feature activation has been performed for this architecture change.
-- Activation waits for the running historical market-structure job to finish and for the backend verification suite to pass.
+- Repository-side backend verification is passing. VPS activation still waits for the running historical market-structure job to finish, followed by a VPS pull and local backend verification before any feature flag or service restart is changed.
 
 ### Market-event/news deployment status
 
@@ -215,14 +218,15 @@ history window = 120 candles
 
 The script is resume-safe, makes zero AI provider calls and does not alter PAPER. `distance_pct` is intentionally absent from persisted levels; distance is recalculated against the actual decision price.
 
-The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job is left undisturbed and the branch is later deployed/tested:
+The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job finishes, the VPS pulls current `main`, and the backend suite passes locally:
 
 ~~~bash
 python scripts/run_historical_backtest.py \
   --symbol BTC/USD \
   --lineage trend-pullback-v1 \
   --days 30 \
-  --modes research
+  --modes research \
+  --structure-cache-mode require
 ~~~
 
 The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
@@ -258,10 +262,11 @@ python scripts/run_walk_forward_benchmark.py \
   --purge-minutes 1440 \
   --embargo-days 7 \
   --benchmark-interval 240 \
-  --benchmark-sma-lookback 20
+  --benchmark-sma-lookback 20 \
+  --structure-cache-mode require
 ~~~
 
-The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only the matching persistent structure rows for cache-eligible timeframes. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should wait for the current VPS market-structure job to finish and final cache coverage to be verified.
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should start only after the current VPS market-structure job finishes and final cache coverage is verified.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
