@@ -239,6 +239,7 @@ def compute_forward_outcome(
         "mfe_pct": _metric(mfe),
         "mae_pct": _metric(mae),
         "future_direction": future_direction,
+        "candle_samples": len(eligible),
         "barrier_outcomes": _barrier_outcomes(
             candles=eligible,
             reference_price=reference_price,
@@ -565,6 +566,7 @@ def build_trade_learning_outcome(
         "net_return_pct": _metric(net_return),
         "mfe_pct": _metric(mfe),
         "mae_pct": _metric(mae),
+        "path_data_complete": bool(path_candles),
         "outcome": outcome,
         "entry_market_regime": market_regime or {},
         "entry_strategy_snapshot": strategy_snapshot,
