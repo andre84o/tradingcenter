@@ -1,5 +1,8 @@
+from decimal import Decimal
+
 from app.services.backtest_analysis import (
     build_market_structure_entry_gate,
+    build_structure_risk_plan,
     build_support_entry_confirmation_gate,
     summarize_market_structure_experiments,
 )
@@ -280,3 +283,74 @@ def test_support_confirmation_multi_tf_needs_1m_and_5m_momentum() -> None:
     assert gate(
         _confirmation_context(five_momentum="-0.01")
     ) is False
+
+
+def _risk_context(
+    *,
+    price: str = "100",
+    support_15: str = "98",
+    resistance_15: str = "106",
+    support_strength: str = "80",
+    resistance_strength: str = "70",
+) -> dict:
+    return {
+        "price": price,
+        "snapshots": {
+            15: {
+                "nearest_support": support_15,
+                "nearest_support_strength": support_strength,
+                "nearest_resistance": resistance_15,
+                "nearest_resistance_strength": resistance_strength,
+            },
+            60: {},
+            240: {},
+            1440: {},
+        },
+    }
+
+
+def test_structure_risk_plan_places_stop_and_target_around_levels() -> None:
+    plan = build_structure_risk_plan(
+        timeframes=(15, 60, 240, 1440),
+        stop_buffer_pct=Decimal("0.25"),
+        target_buffer_pct=Decimal("0.10"),
+    )
+    result = plan(_risk_context())
+
+    assert result["approved"] is True
+    assert result["support_timeframe_minutes"] == 15
+    assert result["resistance_timeframe_minutes"] == 15
+    assert result["stop_loss_price_usd"] < Decimal("98")
+    assert result["take_profit_price_usd"] < Decimal("106")
+    assert result["take_profit_price_usd"] > Decimal("100")
+    assert result["reward_risk"] > Decimal("2")
+
+
+def test_structure_risk_plan_rejects_reward_risk_below_two() -> None:
+    plan = build_structure_risk_plan(
+        timeframes=(15,),
+        min_reward_risk=Decimal("2"),
+    )
+    result = plan(
+        _risk_context(
+            support_15="98",
+            resistance_15="103",
+        )
+    )
+
+    assert result["approved"] is False
+    assert result["reason"] == "reward_risk_below_minimum"
+    assert result["reward_risk"] < Decimal("2")
+
+
+def test_structure_risk_plan_rejects_missing_meaningful_support() -> None:
+    plan = build_structure_risk_plan(
+        timeframes=(15,),
+        min_support_strength=Decimal("70"),
+    )
+    result = plan(_risk_context(support_strength="60"))
+
+    assert result == {
+        "approved": False,
+        "reason": "no_meaningful_support",
+    }

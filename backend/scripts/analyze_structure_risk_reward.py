@@ -1,0 +1,351 @@
+import argparse
+import asyncio
+import json
+from calendar import monthrange
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from app.config import get_settings
+from app.domain.models import BacktestMode
+from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.backtest import prepare_multitimeframe_backtest, run_multitimeframe_backtest
+from app.services.backtest_analysis import (
+    build_market_structure_entry_gate,
+    build_price_runup_gate,
+    build_structure_risk_plan,
+    build_support_entry_confirmation_gate,
+    summarize_market_structure_experiments,
+)
+from app.services.backtest_repository import SupabaseBacktestRepository
+
+DEFAULT_MONTHS = ("2026-04", "2026-05", "2026-06")
+DEFAULT_SYMBOLS = ("BTC/USD", "ETH/USD")
+
+
+def _parse_csv(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _month_window(value: str) -> tuple[datetime, datetime]:
+    try:
+        year_text, month_text = value.split("-", 1)
+        year, month = int(year_text), int(month_text)
+        monthrange(year, month)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid month {value!r}; expected YYYY-MM") from exc
+    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    end = (
+        datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+        if month == 12
+        else datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    )
+    return start, end
+
+
+def _open_time(row: dict[str, Any]) -> datetime:
+    parsed = datetime.fromisoformat(str(row["open_time"]).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+async def _load_window(
+    *,
+    repository: SupabaseBacktestRepository,
+    exchange: str,
+    symbol: str,
+    timeframes: list[int],
+    history_candles: int,
+    evaluation_start: datetime,
+    evaluation_end: datetime,
+) -> dict[int, list[dict[str, Any]]]:
+    async def load(interval: int):
+        warmup_start = evaluation_start - timedelta(
+            minutes=interval * history_candles * 2
+        )
+        rows = await repository.get_historical_candles_between(
+            exchange=exchange,
+            symbol=symbol,
+            interval_minutes=interval,
+            start=warmup_start,
+            end=evaluation_end,
+        )
+        return interval, rows
+
+    return dict(await asyncio.gather(*[load(interval) for interval in timeframes]))
+
+
+def _warmup_complete(
+    *,
+    candle_sets: dict[int, list[dict[str, Any]]],
+    evaluation_start: datetime,
+    required: int,
+) -> tuple[bool, dict[int, int]]:
+    counts = {
+        interval: sum(1 for row in rows if _open_time(row) < evaluation_start)
+        for interval, rows in candle_sets.items()
+    }
+    return all(count >= required for count in counts.values()), counts
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Research structure-based stop/target placement and frozen 2:1 R/R."
+    )
+    parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
+    parser.add_argument("--months", default=",".join(DEFAULT_MONTHS))
+    parser.add_argument("--lineage", default="momentum-day")
+    parser.add_argument("--lookback", type=int, default=120)
+    parser.add_argument("--max-runup", type=Decimal, default=Decimal("0.25"))
+    parser.add_argument("--entry-structure-timeframes", default="15,60")
+    parser.add_argument("--risk-structure-timeframes", default="15,60,240,1440")
+    parser.add_argument("--support-min", type=Decimal, default=Decimal("70"))
+    parser.add_argument("--resistance-min", type=Decimal, default=Decimal("45"))
+    parser.add_argument("--support-max-distance", type=Decimal, default=Decimal("1"))
+    parser.add_argument("--stop-buffer", type=Decimal, default=Decimal("0.25"))
+    parser.add_argument("--target-buffer", type=Decimal, default=Decimal("0.10"))
+    parser.add_argument("--min-rr", type=Decimal, default=Decimal("2"))
+    parser.add_argument(
+        "--output",
+        default="/tmp/tradingcenter-structure-risk-reward.json",
+    )
+    args = parser.parse_args()
+
+    if args.lookback <= 0 or args.max_runup < 0 or args.min_rr < 0:
+        raise SystemExit("lookback must be positive; max-runup/min-rr cannot be negative")
+    if not Decimal("0") <= args.support_min <= Decimal("100"):
+        raise SystemExit("--support-min must be between 0 and 100")
+    if not Decimal("0") <= args.resistance_min <= Decimal("100"):
+        raise SystemExit("--resistance-min must be between 0 and 100")
+    if args.support_max_distance < 0 or args.stop_buffer < 0 or args.target_buffer < 0:
+        raise SystemExit("distance/buffer values cannot be negative")
+
+    settings = get_settings()
+    symbols = [value.upper() for value in _parse_csv(args.symbols)]
+    months = _parse_csv(args.months)
+    entry_tfs = tuple(int(v) for v in _parse_csv(args.entry_structure_timeframes))
+    risk_tfs = tuple(int(v) for v in _parse_csv(args.risk_structure_timeframes))
+    if not entry_tfs or not risk_tfs:
+        raise SystemExit("structure timeframes cannot be empty")
+    missing = sorted((set(entry_tfs) | set(risk_tfs)) - set(settings.analysis_timeframe_list))
+    if missing:
+        raise SystemExit("Structure timeframes are not configured: " + ",".join(map(str, missing)))
+
+    genome = next((item for item in SEED_AGENT_GENOMES if item["lineage"] == args.lineage), None)
+    if genome is None:
+        raise SystemExit(f"Unknown lineage: {args.lineage}")
+
+    repository = SupabaseBacktestRepository(
+        supabase_url=settings.supabase_url,
+        secret_key=settings.supabase_secret_key,
+    )
+    exchange = settings.market_data_provider.lower()
+    timeframes = settings.analysis_timeframe_list
+    base_interval = min(settings.quant_timeframe_list)
+    evaluation_interval = max(1, settings.intelligence_poll_seconds // 60)
+
+    print("AI provider calls=0 (structure risk/reward research only)", flush=True)
+    print(
+        "PAPER strategy changed=false "
+        "entry=120m/0.25%+strong_support_15m_60m+positive_15m_macd "
+        f"risk_tfs={','.join(map(str, risk_tfs))} "
+        f"support_min={args.support_min} resistance_min={args.resistance_min} "
+        f"stop_buffer={args.stop_buffer}% target_buffer={args.target_buffer}% "
+        f"min_rr={args.min_rr}",
+        flush=True,
+    )
+
+    rows: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+
+    for symbol in symbols:
+        for month in months:
+            start, end = _month_window(month)
+            print(f"\n=== {symbol} {month} ===", flush=True)
+            candle_sets = await _load_window(
+                repository=repository,
+                exchange=exchange,
+                symbol=symbol,
+                timeframes=timeframes,
+                history_candles=settings.quant_history_candles,
+                evaluation_start=start,
+                evaluation_end=end,
+            )
+            ready, warmup_counts = _warmup_complete(
+                candle_sets=candle_sets,
+                evaluation_start=start,
+                required=settings.quant_min_candles,
+            )
+            if not ready:
+                skipped.append({"symbol": symbol, "month": month, "warmup_counts": warmup_counts})
+                print(f"SKIP insufficient warm-up counts={warmup_counts}", flush=True)
+                continue
+
+            def progress(update: dict[str, Any]) -> None:
+                print(
+                    f"{update['phase']} {update['completed']}/{update['total']} "
+                    f"({update['percent']}%)",
+                    flush=True,
+                )
+
+            prepared = prepare_multitimeframe_backtest(
+                candle_sets=candle_sets,
+                symbol=symbol,
+                base_interval_minutes=base_interval,
+                evaluation_interval_minutes=evaluation_interval,
+                history_candles=settings.quant_history_candles,
+                min_candles=settings.quant_min_candles,
+                evaluation_start=start,
+                evaluation_end=end,
+                progress_callback=progress,
+                progress_every=250,
+            )
+            runup_gate = build_price_runup_gate(
+                base_candles=candle_sets[base_interval],
+                base_interval_minutes=base_interval,
+                lookback_minutes=args.lookback,
+                max_runup_pct=args.max_runup,
+            )
+            support_gate = build_market_structure_entry_gate(
+                mode="strong_support_near",
+                base_gate=runup_gate,
+                timeframes=entry_tfs,
+                min_strength=args.support_min,
+                max_support_distance_pct=args.support_max_distance,
+            )
+            entry_gate = build_support_entry_confirmation_gate(
+                mode="15m_macd_hist_positive",
+                base_gate=support_gate,
+            )
+            structure_plan = build_structure_risk_plan(
+                timeframes=risk_tfs,
+                min_support_strength=args.support_min,
+                min_resistance_strength=args.resistance_min,
+                stop_buffer_pct=args.stop_buffer,
+                target_buffer_pct=args.target_buffer,
+                min_reward_risk=Decimal("0"),
+            )
+            rr_plan = build_structure_risk_plan(
+                timeframes=risk_tfs,
+                min_support_strength=args.support_min,
+                min_resistance_strength=args.resistance_min,
+                stop_buffer_pct=args.stop_buffer,
+                target_buffer_pct=args.target_buffer,
+                min_reward_risk=args.min_rr,
+            )
+            variants = (
+                ("A_fixed_genome_risk", None),
+                ("B_structure_stop_target", structure_plan),
+                ("C_structure_stop_target_rr2", rr_plan),
+            )
+
+            for variant, risk_plan in variants:
+                result = run_multitimeframe_backtest(
+                    candle_sets=candle_sets,
+                    genome=genome,
+                    symbol=symbol,
+                    base_interval_minutes=base_interval,
+                    initial_capital_usd=Decimal("100"),
+                    fee_bps=settings.paper_fee_bps,
+                    slippage_bps=settings.paper_slippage_bps,
+                    assumed_ai_cost_per_15m_usd=Decimal("0"),
+                    evaluation_interval_minutes=evaluation_interval,
+                    mode=BacktestMode.FAITHFUL,
+                    history_candles=settings.quant_history_candles,
+                    min_candles=settings.quant_min_candles,
+                    prepared=prepared,
+                    entry_gate=entry_gate,
+                    entry_risk_plan=risk_plan,
+                )
+                rr_values = [
+                    Decimal(str(trade["entry_risk_plan"]["reward_risk"]))
+                    for trade in result["trade_audit"]
+                    if trade.get("entry_risk_plan")
+                    and trade["entry_risk_plan"].get("reward_risk") is not None
+                ]
+                mean_rr = (
+                    sum(rr_values, Decimal("0")) / Decimal(len(rr_values))
+                    if rr_values else None
+                )
+                row = {
+                    "symbol": symbol,
+                    "month": month,
+                    "variant": variant,
+                    "return_pct": result["return_pct"],
+                    "max_drawdown_pct": result["max_drawdown_pct"],
+                    "trade_count": result["trade_count"],
+                    "wins": result["wins"],
+                    "losses": result["losses"],
+                    "entry_gate_rejections": result["entry_gate_rejections"],
+                    "entry_risk_plan_rejections": result["entry_risk_plan_rejections"],
+                    "net_trade_pnl_usd": result["net_trade_pnl_usd"],
+                    "mean_entry_reward_risk": str(mean_rr) if mean_rr is not None else None,
+                    "exit_reason_counts": result["exit_reason_counts"],
+                }
+                rows.append(row)
+                print(
+                    f"{variant}: return={row['return_pct']}% dd={row['max_drawdown_pct']}% "
+                    f"trades={row['trade_count']} W/L={row['wins']}/{row['losses']} "
+                    f"risk_rejections={row['entry_risk_plan_rejections']} "
+                    f"mean_rr={row['mean_entry_reward_risk']}",
+                    flush=True,
+                )
+
+    summary = summarize_market_structure_experiments(rows)
+    print("\n=== STRUCTURE RISK/REWARD SUMMARY ===", flush=True)
+    for item in summary:
+        print(
+            f"{item['variant']}: mean_return={item['mean_return_pct']}% "
+            f"mean_dd={item['mean_drawdown_pct']}% trades={item['total_trades']} "
+            f"win_rate={item['win_rate_pct']}% "
+            f"avg_net_pnl_trade={item['mean_net_pnl_per_trade_usd']} "
+            f"positive_windows={item['positive_windows']}/{item['windows']}",
+            flush=True,
+        )
+
+    payload = {
+        "lineage": args.lineage,
+        "mode": "faithful",
+        "production_strategy_changed": False,
+        "ai_provider_calls": 0,
+        "entry_hypothesis": {
+            "lookback_minutes": args.lookback,
+            "max_runup_pct": str(args.max_runup),
+            "strong_support_timeframes": list(entry_tfs),
+            "minimum_support_strength": str(args.support_min),
+            "support_max_distance_pct": str(args.support_max_distance),
+            "confirmation": "positive_15m_macd_histogram",
+        },
+        "risk_hypothesis": {
+            "structure_timeframes": list(risk_tfs),
+            "minimum_support_strength": str(args.support_min),
+            "minimum_resistance_strength": str(args.resistance_min),
+            "stop_buffer_pct": str(args.stop_buffer),
+            "target_buffer_pct": str(args.target_buffer),
+            "minimum_reward_risk": str(args.min_rr),
+        },
+        "cost_model": {
+            "fee_bps": str(settings.paper_fee_bps),
+            "slippage_bps": str(settings.paper_slippage_bps),
+            "ai_cost_per_evaluation_usd": "0",
+        },
+        "symbols": symbols,
+        "months": months,
+        "variants": [name for name, _ in (
+            ("A_fixed_genome_risk", None),
+            ("B_structure_stop_target", None),
+            ("C_structure_stop_target_rr2", None),
+        )],
+        "windows": rows,
+        "summary": summary,
+        "skipped": skipped,
+    }
+    output = Path(args.output)
+    output.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    print(f"\nresults_json={output}", flush=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -510,3 +510,73 @@ def test_entry_gate_can_block_candidate_entries() -> None:
     assert blocked["trade_count"] == 0
     assert blocked["entry_gate_enabled"] is True
     assert blocked["entry_gate_rejections"] >= 1
+
+
+def test_entry_risk_plan_can_reject_candidate_entries() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(count=1800, interval_minutes=1, end=end),
+        5: _candles(count=360, interval_minutes=5, end=end),
+        15: _candles(count=180, interval_minutes=15, end=end),
+        60: _candles(count=80, interval_minutes=60, end=end),
+    }
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=_genome(),
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        min_candles=40,
+        entry_risk_plan=lambda context: {
+            "approved": False,
+            "reason": "research_reject",
+        },
+    )
+
+    assert result["trade_count"] == 0
+    assert result["entry_risk_plan_enabled"] is True
+    assert result["entry_risk_plan_rejections"] >= 1
+
+
+def test_entry_risk_plan_is_written_to_trade_audit() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(count=1800, interval_minutes=1, end=end),
+        5: _candles(count=360, interval_minutes=5, end=end),
+        15: _candles(count=180, interval_minutes=15, end=end),
+        60: _candles(count=80, interval_minutes=60, end=end),
+    }
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=_genome(),
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        min_candles=40,
+        entry_risk_plan=lambda context: {
+            "approved": True,
+            "reason": "approved_structure_risk_plan",
+            "stop_loss_price_usd": (
+                Decimal(str(context["price"])) * Decimal("0.98")
+            ),
+            "take_profit_price_usd": (
+                Decimal(str(context["price"])) * Decimal("1.04")
+            ),
+            "stop_loss_pct": Decimal("0.02"),
+            "take_profit_rr": Decimal("2"),
+            "reward_risk": Decimal("2"),
+        },
+    )
+
+    assert result["trade_count"] >= 1
+    first = result["trade_audit"][0]
+    assert first["entry_risk_plan"]["reason"] == (
+        "approved_structure_risk_plan"
+    )
+    assert first["entry_risk_plan"]["reward_risk"] == "2"

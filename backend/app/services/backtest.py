@@ -14,6 +14,7 @@ ZERO = Decimal("0")
 ONE = Decimal("1")
 ProgressCallback = Callable[[dict[str, Any]], None]
 EntryGate = Callable[[dict[str, Any]], bool]
+EntryRiskPlan = Callable[[dict[str, Any]], dict[str, Any] | None]
 
 
 @dataclass(slots=True)
@@ -133,6 +134,9 @@ def _build_trade_audit_record(
         "entry_timeframe_scores": (
             entry.get("entry_timeframe_scores")
             or {}
+        ),
+        "entry_risk_plan": entry.get(
+            "entry_risk_plan"
         ),
         "stop_loss_price_usd": (
             _money(
@@ -484,6 +488,7 @@ def run_multitimeframe_backtest(
     progress_callback: ProgressCallback | None = None,
     progress_every: int = 250,
     entry_gate: EntryGate | None = None,
+    entry_risk_plan: EntryRiskPlan | None = None,
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
@@ -598,6 +603,7 @@ def run_multitimeframe_backtest(
     entry_signal_count = 0
     exit_signal_count = 0
     entry_gate_rejections = 0
+    entry_risk_plan_rejections = 0
     evaluation_history: list[dict[str, Any]] = []
     trade_audit: list[dict[str, Any]] = []
     exit_reason_counts: dict[str, int] = {}
@@ -720,6 +726,7 @@ def run_multitimeframe_backtest(
             )
 
         forced_reason: str | None = None
+        candidate_risk_plan: dict[str, Any] | None = None
         if quantity > ZERO:
             if stop_loss is not None and price <= stop_loss:
                 forced_reason = "stop_loss_exit"
@@ -739,22 +746,63 @@ def run_multitimeframe_backtest(
                 entry_gate is None
                 or bool(entry_gate(gate_context))
             )
-            if entry_allowed:
-                requested_action = TradeAction.BUY
-                confidence = abs(score)
-            else:
+            if not entry_allowed:
                 entry_gate_rejections += 1
                 requested_action = TradeAction.HOLD
                 confidence = ONE - min(
                     ONE,
                     abs(score),
                 )
+            else:
+                if entry_risk_plan is not None:
+                    candidate_risk_plan = entry_risk_plan(
+                        gate_context
+                    )
+                    if (
+                        not candidate_risk_plan
+                        or not bool(
+                            candidate_risk_plan.get(
+                                "approved"
+                            )
+                        )
+                    ):
+                        entry_risk_plan_rejections += 1
+                        requested_action = TradeAction.HOLD
+                        confidence = ONE - min(
+                            ONE,
+                            abs(score),
+                        )
+                    else:
+                        requested_action = TradeAction.BUY
+                        confidence = abs(score)
+                else:
+                    requested_action = TradeAction.BUY
+                    confidence = abs(score)
         elif quantity > ZERO and score <= -exit_threshold:
             requested_action = TradeAction.SELL
             confidence = abs(score)
         else:
             requested_action = TradeAction.HOLD
             confidence = ONE - min(ONE, abs(score))
+
+        risk_genome = genome
+        if (
+            requested_action == TradeAction.BUY
+            and candidate_risk_plan is not None
+        ):
+            risk_genome = {
+                **genome,
+                "stop_loss_pct": str(
+                    candidate_risk_plan[
+                        "stop_loss_pct"
+                    ]
+                ),
+                "take_profit_rr": str(
+                    candidate_risk_plan[
+                        "take_profit_rr"
+                    ]
+                ),
+            }
 
         context = RiskContext(
             agent_status="active",
@@ -764,7 +812,7 @@ def run_multitimeframe_backtest(
             position_quantity=quantity,
             market_price_usd=price,
             last_trade_at=last_trade_at,
-            genome=genome,
+            genome=risk_genome,
         )
         approval = evaluate_risk(
             action=requested_action,
@@ -809,9 +857,36 @@ def run_multitimeframe_backtest(
 
         if fill.action == TradeAction.BUY:
             opened_at = opened_at or now
-            stop_loss = approval.stop_loss_price_usd
-            take_profit = approval.take_profit_price_usd
+            stop_loss = (
+                _d(
+                    candidate_risk_plan[
+                        "stop_loss_price_usd"
+                    ]
+                )
+                if candidate_risk_plan is not None
+                else approval.stop_loss_price_usd
+            )
+            take_profit = (
+                _d(
+                    candidate_risk_plan[
+                        "take_profit_price_usd"
+                    ]
+                )
+                if candidate_risk_plan is not None
+                else approval.take_profit_price_usd
+            )
             if not was_open:
+                risk_plan_audit = None
+                if candidate_risk_plan is not None:
+                    risk_plan_audit = {
+                        key: (
+                            str(value)
+                            if isinstance(value, Decimal)
+                            else value
+                        )
+                        for key, value
+                        in candidate_risk_plan.items()
+                    }
                 open_trade = {
                     "entry_time": now,
                     "entry_market_price_usd": price,
@@ -833,12 +908,9 @@ def run_multitimeframe_backtest(
                     "cash_balance_before_usd": (
                         fill.cash_balance_before_usd
                     ),
-                    "stop_loss_price_usd": (
-                        approval.stop_loss_price_usd
-                    ),
-                    "take_profit_price_usd": (
-                        approval.take_profit_price_usd
-                    ),
+                    "stop_loss_price_usd": stop_loss,
+                    "take_profit_price_usd": take_profit,
+                    "entry_risk_plan": risk_plan_audit,
                 }
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
@@ -1032,6 +1104,12 @@ def run_multitimeframe_backtest(
         "evaluated_steps": evaluated_steps,
         "entry_gate_enabled": entry_gate is not None,
         "entry_gate_rejections": entry_gate_rejections,
+        "entry_risk_plan_enabled": (
+            entry_risk_plan is not None
+        ),
+        "entry_risk_plan_rejections": (
+            entry_risk_plan_rejections
+        ),
         "evaluation_window_started_at": (
             prepared.evaluation_start.isoformat()
             if prepared.evaluation_start

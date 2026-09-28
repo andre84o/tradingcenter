@@ -16,6 +16,7 @@ from app.services.backtest import (
 ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
 EntryGate = Callable[[dict[str, Any]], bool]
+EntryRiskPlan = Callable[[dict[str, Any]], dict[str, Any] | None]
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -1275,6 +1276,134 @@ def market_structure_entry_gate_variants(
         ),
     ]
 
+
+
+def build_structure_risk_plan(
+    *,
+    timeframes: tuple[int, ...] = (15, 60, 240, 1440),
+    min_support_strength: Decimal = Decimal("70"),
+    min_resistance_strength: Decimal = Decimal("45"),
+    stop_buffer_pct: Decimal = Decimal("0.25"),
+    target_buffer_pct: Decimal = Decimal("0.10"),
+    min_reward_risk: Decimal = Decimal("0"),
+) -> EntryRiskPlan:
+    if not timeframes:
+        raise ValueError("Structure risk plan requires timeframes")
+    if not ZERO <= min_support_strength <= ONE_HUNDRED:
+        raise ValueError("min_support_strength must be between 0 and 100")
+    if not ZERO <= min_resistance_strength <= ONE_HUNDRED:
+        raise ValueError("min_resistance_strength must be between 0 and 100")
+    if stop_buffer_pct < ZERO or target_buffer_pct < ZERO:
+        raise ValueError("Structure buffers cannot be negative")
+    if min_reward_risk < ZERO:
+        raise ValueError("min_reward_risk cannot be negative")
+
+    hundred = Decimal("100")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        supports: list[tuple[Decimal, int, Decimal, Decimal]] = []
+        resistances: list[tuple[Decimal, int, Decimal, Decimal]] = []
+
+        for interval in timeframes:
+            snapshot = _market_structure_snapshot(context, interval)
+            support = _optional_decimal(snapshot.get("nearest_support"))
+            support_strength = _optional_decimal(
+                snapshot.get("nearest_support_strength")
+            )
+            if (
+                support is not None
+                and support_strength is not None
+                and ZERO < support < entry_price
+                and support_strength >= min_support_strength
+            ):
+                supports.append(
+                    (entry_price - support, interval, support, support_strength)
+                )
+
+            resistance = _optional_decimal(
+                snapshot.get("nearest_resistance")
+            )
+            resistance_strength = _optional_decimal(
+                snapshot.get("nearest_resistance_strength")
+            )
+            if (
+                resistance is not None
+                and resistance_strength is not None
+                and resistance > entry_price
+                and resistance_strength >= min_resistance_strength
+            ):
+                resistances.append(
+                    (
+                        resistance - entry_price,
+                        interval,
+                        resistance,
+                        resistance_strength,
+                    )
+                )
+
+        if not supports:
+            return {"approved": False, "reason": "no_meaningful_support"}
+        if not resistances:
+            return {"approved": False, "reason": "no_meaningful_resistance"}
+
+        _, support_tf, support_price, support_strength = min(
+            supports, key=lambda item: item[0]
+        )
+        _, resistance_tf, resistance_price, resistance_strength = min(
+            resistances, key=lambda item: item[0]
+        )
+
+        stop_loss_price = support_price * (
+            Decimal("1") - stop_buffer_pct / hundred
+        )
+        take_profit_price = resistance_price * (
+            Decimal("1") - target_buffer_pct / hundred
+        )
+        risk = entry_price - stop_loss_price
+        reward = take_profit_price - entry_price
+        if risk <= ZERO:
+            return {"approved": False, "reason": "invalid_structure_stop"}
+        if reward <= ZERO:
+            return {"approved": False, "reason": "invalid_structure_target"}
+
+        reward_risk = reward / risk
+        stop_loss_pct = risk / entry_price
+        if reward_risk < min_reward_risk:
+            return {
+                "approved": False,
+                "reason": "reward_risk_below_minimum",
+                "reward_risk": reward_risk,
+                "minimum_reward_risk": min_reward_risk,
+                "support_price_usd": support_price,
+                "resistance_price_usd": resistance_price,
+                "support_timeframe_minutes": support_tf,
+                "resistance_timeframe_minutes": resistance_tf,
+            }
+
+        return {
+            "approved": True,
+            "reason": "approved_structure_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": stop_loss_pct,
+            "take_profit_rr": reward_risk,
+            "reward_risk": reward_risk,
+            "minimum_reward_risk": min_reward_risk,
+            "support_price_usd": support_price,
+            "support_strength": support_strength,
+            "support_timeframe_minutes": support_tf,
+            "resistance_price_usd": resistance_price,
+            "resistance_strength": resistance_strength,
+            "resistance_timeframe_minutes": resistance_tf,
+            "stop_buffer_pct": stop_buffer_pct,
+            "target_buffer_pct": target_buffer_pct,
+        }
+
+    return plan
 
 
 SUPPORT_ENTRY_CONFIRMATION_MODES = (

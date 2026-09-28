@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **100 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **105 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -44,8 +44,8 @@ The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure
 1. **Done:** deterministic news taxonomy plus normalized `severity`, `confidence`, `source_quality`, `event_time` and `surprise` fields.
 2. **Done:** deterministic Python `event_risk` calculation, currently informational only and not connected to Risk Guard.
 3. Keep Gemini news discovery disabled until the taxonomy/event-risk scaffolding has been observed safely in the live Intelligence pipeline.
-4. Research **structure-based stop-loss and take-profit placement** using validated support/resistance rather than arbitrary fixed percentages alone.
-5. Add a deterministic **risk/reward entry gate**, initially researching a minimum 2:1 reward-to-risk requirement before any PAPER change.
+4. **Implemented for research:** structure-based stop-loss / take-profit replay using 15m/60m/4h/1d support/resistance.
+5. **Implemented for research:** frozen 2:1 reward/risk entry variant. Run Q2 discovery, then freeze before separate out-of-sample validation.
 6. Backtest the combined news-risk + market-structure + R/R logic across separate Q1/Q2 windows for BTC/USD and ETH/USD. Freeze hypotheses before out-of-sample validation.
 7. Build the trade/decision audit view with exact entry/exit, news/event context, 1m/5m/15m/60m/4h/1d structure, stop/target, fees/slippage, MFE/MAE and post-exit price behavior.
 8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
@@ -324,7 +324,7 @@ Before a paper order is allowed, the deterministic Risk Guard checks:
 - available paper cash;
 - stop-loss and take-profit levels.
 
-Planned research will extend this with **structure-aware stop/target placement** and an explicit **reward-to-risk gate**. The initial hypothesis is to reject entries whose meaningful resistance/support target does not offer at least 2:1 potential reward relative to the deterministic stop distance. This remains a research rule until it passes historical and out-of-sample validation; it does not change current PAPER behavior yet.
+Historical research now supports **structure-aware stop/target placement** through a backtest-only risk-plan hook. The frozen first hypothesis places the stop 0.25% below the nearest strong support (strength >= 70), places the target 0.10% below the nearest meaningful resistance (strength >= 45), searches 15m/60m/4h/1d structure, and optionally rejects entries below 2:1 reward-to-risk. Position sizing is recalculated from the structure-derived stop distance. The hook defaults to disabled and is not used by the PAPER colony or live Risk Guard.
 
 Risk-reducing exits are never blocked by entry cooldown or drawdown rules. Open paper positions are also monitored every colony poll for stop-loss, take-profit and maximum-holding-time exits.
 
@@ -448,6 +448,21 @@ python scripts/analyze_support_entry_confirmations.py
 ~~~
 
 Any confirmation that looks useful on Q2 must be frozen before it is checked on Q1. Breakout/retest and relative-volume confirmation are intentionally left for a later deterministic signal block rather than approximated from fields that do not yet represent those concepts directly.
+
+
+The next research block isolates exit/risk design while keeping the strongest current entry hypothesis fixed: 120m/0.25% run-up guard + strong support within 1% on 15m/60m + positive 15m MACD histogram. It compares the existing genome stop/target with structure-derived stop/target and then the same structure plan with a frozen minimum 2:1 R/R gate:
+
+~~~bash
+python scripts/analyze_structure_risk_reward.py
+~~~
+
+Variants:
+
+- **A_fixed_genome_risk:** current fixed genome stop-loss / take-profit logic.
+- **B_structure_stop_target:** stop below nearest strong support and target below nearest meaningful resistance; no minimum R/R filter.
+- **C_structure_stop_target_rr2:** same structure levels, but candidate entries below 2:1 reward/risk are rejected.
+
+The default structure search uses 15m/60m/240m/1440m, support strength >= 70, resistance strength >= 45, a 0.25% stop buffer below support and a 0.10% target buffer below resistance. The script is deterministic, makes zero AI calls, writes /tmp/tradingcenter-structure-risk-reward.json, and does **not** change PAPER behavior.
 
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
@@ -660,7 +675,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after news-taxonomy scaffolding, compact Quant AI context, DeepSeek retry hardening and macro-history import support: **100 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after structure risk/reward research support, news-taxonomy scaffolding, compact Quant AI context, DeepSeek retry hardening and macro-history import support: **105 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 
