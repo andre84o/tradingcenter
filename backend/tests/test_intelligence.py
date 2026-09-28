@@ -684,6 +684,10 @@ def test_compact_quant_analysis_context_removes_redundant_payload() -> None:
     btc = compact["BTC/USD"]
 
     assert btc["live_order_book_imbalance"] == 0.25
+    regime = btc["deterministic_market_regime"]
+    assert regime["regime"] == "trending_up"
+    assert regime["primary_regime"] == "trend_up"
+    assert regime["decision_effect"] == "metadata_only"
     assert "id" not in btc["timeframes"]["1"]
     assert "calculated_at" not in btc["timeframes"]["1"]
     assert "support_20" not in btc["timeframes"]["1"]
