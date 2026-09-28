@@ -1,8 +1,10 @@
 import asyncio
 import math
 from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.dependencies.auth import require_authenticated_user
@@ -14,6 +16,7 @@ from app.domain.models import (
     RuntimeStatus,
     TimeExitRequest,
     UsernameLoginRequest,
+    ResearchUrlRequest,
 )
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.auth import (
@@ -39,6 +42,16 @@ from app.services.repository_factory import (
     create_quant_repository,
 )
 from app.services.quant_repository import QuantRepositoryError
+from app.services.research_ingestion import (
+    ResearchIngestionError,
+    delete_stored_source,
+    store_uploaded_video,
+    validate_youtube_url,
+)
+from app.services.research_repository import (
+    PostgresResearchRepository,
+    ResearchRepositoryError,
+)
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -48,9 +61,19 @@ from app.services.strategy_registry import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.11.0",
+    version="0.12.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
+
+_app_settings = get_settings()
+if _app_settings.cors_allowed_origin_list:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_app_settings.cors_allowed_origin_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
 public_api = APIRouter(prefix="/v1")
 protected_api = APIRouter(
@@ -158,6 +181,173 @@ async def dashboard_overview():
         raise HTTPException(
             status_code=503,
             detail="Dashboard data unavailable",
+        ) from exc
+
+
+def _require_research_repository():
+    settings = get_settings()
+    if not settings.research_learning_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="Research Learning is not enabled",
+        )
+    if not settings.database_url:
+        raise HTTPException(
+            status_code=503,
+            detail="Research database is unavailable",
+        )
+    return (
+        settings,
+        PostgresResearchRepository(
+            database_url=settings.database_url
+        ),
+    )
+
+
+@protected_api.get("/research/jobs")
+async def research_jobs(
+    limit: int = 20,
+    user=Depends(require_authenticated_user),
+):
+    settings = get_settings()
+    if not settings.research_learning_enabled:
+        return {"enabled": False, "jobs": []}
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 100",
+        )
+
+    repository = PostgresResearchRepository(
+        database_url=settings.database_url
+    )
+    try:
+        jobs = await repository.list_jobs(
+            owner_user_id=UUID(str(user["id"])),
+            limit=limit,
+        )
+    except ResearchRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research jobs unavailable",
+        ) from exc
+    return {"enabled": True, "jobs": jobs}
+
+
+@protected_api.get("/research/jobs/{job_id}")
+async def research_job(
+    job_id: UUID,
+    user=Depends(require_authenticated_user),
+):
+    _, repository = _require_research_repository()
+    try:
+        job = await repository.get_job(
+            owner_user_id=UUID(str(user["id"])),
+            job_id=job_id,
+        )
+    except ResearchRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research job unavailable",
+        ) from exc
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Research job not found",
+        )
+    return job
+
+
+@protected_api.post("/research/sources/url")
+async def research_source_url(
+    payload: ResearchUrlRequest,
+    user=Depends(require_authenticated_user),
+):
+    _, repository = _require_research_repository()
+    try:
+        source_url = validate_youtube_url(payload.url)
+        return await repository.create_url_source(
+            owner_user_id=UUID(str(user["id"])),
+            source_url=source_url,
+        )
+    except ResearchIngestionError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except ResearchRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to queue research source",
+        ) from exc
+
+
+@protected_api.post("/research/sources/upload")
+async def research_source_upload(
+    file: UploadFile = File(...),
+    user=Depends(require_authenticated_user),
+):
+    settings, repository = _require_research_repository()
+    source_id = uuid4()
+    owner_user_id = UUID(str(user["id"]))
+    original_filename = str(
+        file.filename or "video"
+    )[:500]
+
+    try:
+        created = await repository.create_upload_source(
+            source_id=source_id,
+            owner_user_id=owner_user_id,
+            original_filename=original_filename,
+            mime_type=file.content_type,
+        )
+        stored = await store_uploaded_video(
+            upload=file,
+            data_dir=settings.research_data_dir,
+            source_id=source_id,
+            max_bytes=settings.research_max_upload_bytes,
+        )
+        return await repository.complete_upload(
+            source_id=source_id,
+            storage_key=stored.storage_key,
+            content_sha256=stored.content_sha256,
+            size_bytes=stored.size_bytes,
+        )
+    except ResearchIngestionError as exc:
+        try:
+            await repository.mark_upload_failed(
+                source_id=source_id,
+                error=str(exc),
+            )
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except ResearchRepositoryError as exc:
+        try:
+            await repository.mark_upload_failed(
+                source_id=source_id,
+                error=str(exc),
+            )
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to store research source",
+        ) from exc
+    except Exception as exc:
+        try:
+            await repository.mark_upload_failed(
+                source_id=source_id,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=500,
+            detail="Research upload failed",
         ) from exc
 
 

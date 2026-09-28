@@ -67,6 +67,15 @@ class Settings(BaseSettings):
     learning_poll_seconds: int = 300
     learning_horizons_minutes: str = "15,30,60,240,1440"
     learning_decision_batch_size: int = 200
+
+    research_learning_enabled: bool = False
+    research_data_dir: str = "/opt/tradingcenter/data/research"
+    research_max_upload_bytes: int = 8589934592
+    research_worker_poll_seconds: int = 10
+    research_worker_lease_minutes: int = 180
+    research_failed_retention_hours: int = 24
+    cors_allowed_origins: str = "http://localhost:3000"
+
     paper_fee_bps: Decimal = Decimal("40")
     paper_slippage_bps: Decimal = Decimal("5")
 
@@ -105,6 +114,14 @@ class Settings(BaseSettings):
         return self._parse_timeframes(
             self.learning_horizons_minutes
         )
+
+    @property
+    def cors_allowed_origin_list(self) -> list[str]:
+        return [
+            value.strip()
+            for value in self.cors_allowed_origins.split(",")
+            if value.strip()
+        ]
 
     @property
     def analysis_timeframe_list(self) -> list[int]:
@@ -235,6 +252,31 @@ class Settings(BaseSettings):
         if self.learning_enabled and backend != "postgres":
             raise ValueError(
                 "LEARNING_ENABLED requires DATABASE_BACKEND=postgres"
+            )
+
+        if (
+            self.research_learning_enabled
+            and not self.database_url.strip()
+        ):
+            raise ValueError(
+                "DATABASE_URL is required when "
+                "RESEARCH_LEARNING_ENABLED=true"
+            )
+        if self.research_max_upload_bytes <= 0:
+            raise ValueError(
+                "RESEARCH_MAX_UPLOAD_BYTES must be positive"
+            )
+        if self.research_worker_poll_seconds < 3:
+            raise ValueError(
+                "RESEARCH_WORKER_POLL_SECONDS must be at least 3"
+            )
+        if self.research_worker_lease_minutes < 10:
+            raise ValueError(
+                "RESEARCH_WORKER_LEASE_MINUTES must be at least 10"
+            )
+        if self.research_failed_retention_hours < 1:
+            raise ValueError(
+                "RESEARCH_FAILED_RETENTION_HOURS must be at least 1"
             )
 
         if self.agent_birth_capital_usd <= 0:

@@ -176,6 +176,49 @@ LEARNING_DECISION_BATCH_SIZE=200
 
 `LEARNING_ENABLED=true` is accepted only with `DATABASE_BACKEND=postgres`. This prevents the new worker from starting during the current Supabase-to-local-PostgreSQL cutover. Apply every local migration, including `backend/postgres/migrations/002_learning_engine.sql`, before enabling `tradingcenter-learning.service`.
 
+### Research Learning video ingestion
+
+Research Learning extends the existing learning/test/promotion architecture; it is not a second self-learning system. Video is an additional research source that will feed the same strategy-candidate, deterministic backtest and walk-forward gates.
+
+The first ingestion layer is implemented behind:
+
+~~~env
+RESEARCH_LEARNING_ENABLED=false
+RESEARCH_DATA_DIR=/opt/tradingcenter/data/research
+RESEARCH_MAX_UPLOAD_BYTES=8589934592
+RESEARCH_WORKER_POLL_SECONDS=10
+RESEARCH_WORKER_LEASE_MINUTES=180
+RESEARCH_FAILED_RETENTION_HOURS=24
+CORS_ALLOWED_ORIGINS=http://localhost:3000
+~~~
+
+Local PostgreSQL migration `003_research_learning.sql` adds:
+
+~~~text
+research_sources
+research_jobs
+research_segments
+strategy_candidates
+ai_usage.research_job_id
+~~~
+
+The dashboard accepts a direct video upload or a public HTTPS YouTube URL. Uploads stream to VPS disk instead of being buffered into memory. YouTube jobs are downloaded by `app.workers.research` using yt-dlp. The current worker stops at `ready_for_analysis`; transcription, scene detection, visual analysis and rule extraction are deliberately separate next stages rather than fake-completed work.
+
+Temporary storage lives under `RESEARCH_DATA_DIR` with separate upload/download/audio/frame/tmp directories. The default retention policy deletes raw source material after a future processing job reaches `completed`. Failed jobs keep their source for the configured retry window before cleanup. `keep_24h` and `keep_source` are schema-supported retention modes.
+
+Only YouTube hosts are accepted in the initial URL ingestion implementation. This intentionally avoids turning the backend into a generic URL fetcher/SSRF surface. Protected or DRM-restricted content is not bypassed.
+
+The Research API is authenticated and owner-scoped:
+
+~~~text
+GET  /v1/research/jobs
+GET  /v1/research/jobs/{job_id}
+POST /v1/research/sources/upload
+POST /v1/research/sources/url
+~~~
+
+A dedicated ingestion worker handles long downloads so the existing post-trade Learning Engine is not blocked by media work. Both feed the same research architecture and local PostgreSQL, but they remain separate processes because their workloads and polling cadence are materially different.
+
 ### Guardrails
 
 - PAPER entry/exit behavior remains unchanged until a deterministic rule survives independent historical validation.

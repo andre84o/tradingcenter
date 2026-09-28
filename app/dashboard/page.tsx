@@ -217,7 +217,11 @@ export default async function DashboardPage() {
           </div>
         </header>
 
-        <DashboardViewShell research={<ResearchLearningSection />}>
+        <DashboardViewShell
+          research={
+            <ResearchLearningSection apiUrl={apiUrl ?? ""} />
+          }
+        >
         <section className="glass-panel glass-panel-strong hero-glass relative overflow-hidden p-6 sm:p-8 lg:p-10">
           <div className="glass-highlight" />
           <div className="hero-market-glow" aria-hidden="true" />
