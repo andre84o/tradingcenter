@@ -64,6 +64,14 @@ else
   echo "[research-setup] migration 003 already applied"
 fi
 
+HAS_MEDIA_SCHEMA="$(psql "$DATABASE_URL" -Atqc "select to_regclass('public.research_frames') is not null;")"
+if [[ "$HAS_MEDIA_SCHEMA" != "t" ]]; then
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/004_research_media.sql"
+else
+  echo "[research-setup] migration 004 already applied"
+fi
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -79,8 +87,18 @@ set_env "RESEARCH_LEARNING_ENABLED" "true"
 set_env "RESEARCH_DATA_DIR" "$DATA_DIR"
 set_env "RESEARCH_MAX_UPLOAD_BYTES" "8589934592"
 set_env "RESEARCH_WORKER_POLL_SECONDS" "10"
-set_env "RESEARCH_WORKER_LEASE_MINUTES" "180"
+set_env "RESEARCH_WORKER_LEASE_MINUTES" "360"
 set_env "RESEARCH_FAILED_RETENTION_HOURS" "24"
+set_env "RESEARCH_TRANSCRIPTION_MODEL" "whisper-1"
+set_env "RESEARCH_AUDIO_CHUNK_SECONDS" "900"
+set_env "RESEARCH_TRANSCRIPTION_TIMEOUT_SECONDS" "900"
+set_env "RESEARCH_MEDIA_TIMEOUT_SECONDS" "21600"
+set_env "RESEARCH_SCENE_THRESHOLD" "0.35"
+set_env "RESEARCH_PERIODIC_FRAME_SECONDS" "10"
+set_env "RESEARCH_MAX_SCENE_FRAMES" "500"
+set_env "RESEARCH_MAX_PERIODIC_FRAMES" "1200"
+set_env "RESEARCH_MAX_TRIGGER_FRAMES" "200"
+set_env "RESEARCH_FRAME_WIDTH" "1280"
 set_env "CORS_ALLOWED_ORIGINS" "$FRONTEND_ORIGINS"
 
 echo "[research-setup] installing systemd worker"
@@ -88,7 +106,8 @@ sudo install -m 0644 \
   "$APP_ROOT/deploy/systemd/tradingcenter-research.service" \
   "/etc/systemd/system/$RESEARCH_SERVICE"
 sudo systemctl daemon-reload
-sudo systemctl enable --now "$RESEARCH_SERVICE"
+sudo systemctl enable "$RESEARCH_SERVICE"
+sudo systemctl restart "$RESEARCH_SERVICE"
 
 echo "[research-setup] restarting API for new endpoints/config"
 sudo systemctl restart "$API_SERVICE"
@@ -97,8 +116,19 @@ echo "[research-setup] verification"
 systemctl is-active "$API_SERVICE"
 systemctl is-active "$RESEARCH_SERVICE"
 
-curl -fsS http://127.0.0.1:8100/health
-printf '\n'
+HEALTH_OK=false
+for _ in {1..15}; do
+  if curl -fsS http://127.0.0.1:8100/health; then
+    printf '\n'
+    HEALTH_OK=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$HEALTH_OK" != "true" ]]; then
+  echo "TradingCenter API did not become healthy" >&2
+  exit 1
+fi
 
 psql "$DATABASE_URL" -Atqc "
 select table_name
@@ -108,6 +138,7 @@ where table_schema = 'public'
     'research_sources',
     'research_jobs',
     'research_segments',
+    'research_frames',
     'strategy_candidates'
   )
 order by table_name;

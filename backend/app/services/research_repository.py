@@ -7,6 +7,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 
 class ResearchRepositoryError(RuntimeError):
@@ -131,6 +132,7 @@ class PostgresResearchRepository:
                            set status = 'ready_for_analysis',
                                stage = 'transcribe',
                                progress_pct = 10,
+                               attempt_count = 0,
                                started_at = coalesce(started_at, now()),
                                updated_at = now(),
                                error = null
@@ -402,6 +404,7 @@ class PostgresResearchRepository:
                            set status = 'ready_for_analysis',
                                stage = 'transcribe',
                                progress_pct = 10,
+                               attempt_count = 0,
                                lease_until = null,
                                worker_id = null,
                                updated_at = now(),
@@ -415,6 +418,372 @@ class PostgresResearchRepository:
                 f"Research download completion failed: {exc}"
             ) from exc
 
+    async def _claim_analysis_stage(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+        stage: str,
+        running_status: str,
+        progress_pct: int,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        with candidate as (
+                            select j.id
+                            from public.research_jobs j
+                            where j.status = 'ready_for_analysis'
+                              and j.stage = %s
+                              and j.available_at <= now()
+                              and j.attempt_count < j.max_attempts
+                            order by j.created_at
+                            for update of j skip locked
+                            limit 1
+                        )
+                        update public.research_jobs j
+                           set status = %s,
+                               progress_pct = %s,
+                               attempt_count = j.attempt_count + 1,
+                               claimed_at = now(),
+                               lease_until = now() + (%s * interval '1 minute'),
+                               worker_id = %s,
+                               started_at = coalesce(j.started_at, now()),
+                               updated_at = now(),
+                               error = null
+                          from candidate
+                         where j.id = candidate.id
+                        returning j.*
+                        """,
+                        (
+                            stage,
+                            running_status,
+                            progress_pct,
+                            lease_minutes,
+                            worker_id,
+                        ),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        return None
+
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'processing',
+                               updated_at = now()
+                         where id = %s
+                        returning *
+                        """,
+                        (job["source_id"],),
+                    )
+                    source = await cur.fetchone()
+                    if source is None:
+                        raise ResearchRepositoryError(
+                            "Claimed research source is missing"
+                        )
+                    return {
+                        "job": dict(job),
+                        "source": dict(source),
+                    }
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research stage claim failed: {exc}"
+            ) from exc
+
+    async def claim_transcription_job(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+    ) -> dict[str, Any] | None:
+        return await self._claim_analysis_stage(
+            worker_id=worker_id,
+            lease_minutes=lease_minutes,
+            stage="transcribe",
+            running_status="transcribing",
+            progress_pct=12,
+        )
+
+    async def claim_scene_job(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+    ) -> dict[str, Any] | None:
+        return await self._claim_analysis_stage(
+            worker_id=worker_id,
+            lease_minutes=lease_minutes,
+            stage="detect_scenes",
+            running_status="detecting_scenes",
+            progress_pct=38,
+        )
+
+    async def save_transcription(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        segments: list[dict[str, Any]],
+        duration_seconds: float,
+        language: str | None,
+        provider: str,
+        model: str,
+        cost_usd: Any,
+        chunk_count: int,
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        delete from public.research_segments
+                        where source_id = %s
+                        """,
+                        (source_id,),
+                    )
+                    if segments:
+                        await cur.executemany(
+                            """
+                            insert into public.research_segments (
+                                source_id, job_id, segment_index,
+                                start_seconds, end_seconds,
+                                transcript, metadata
+                            )
+                            values (
+                                %(source_id)s, %(job_id)s,
+                                %(segment_index)s,
+                                %(start_seconds)s, %(end_seconds)s,
+                                %(transcript)s, %(metadata)s
+                            )
+                            """,
+                            [
+                                {
+                                    **segment,
+                                    "source_id": source_id,
+                                    "job_id": job_id,
+                                    "metadata": Jsonb(
+                                        segment.get("metadata") or {}
+                                    ),
+                                }
+                                for segment in segments
+                            ],
+                        )
+
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set duration_seconds = %s,
+                               status = 'ready_for_analysis',
+                               metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            duration_seconds,
+                            Jsonb(
+                                {
+                                    "transcription": {
+                                        "provider": provider,
+                                        "model": model,
+                                        "language": language,
+                                        "segment_count": len(segments),
+                                        "chunk_count": chunk_count,
+                                    }
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'detect_scenes',
+                               progress_pct = 35,
+                               attempt_count = 0,
+                               lease_until = null,
+                               worker_id = null,
+                               available_at = now(),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        """,
+                        (job_id,),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.ai_usage (
+                            research_job_id,
+                            provider,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            cost_usd,
+                            purpose
+                        )
+                        values (
+                            %s, %s, %s,
+                            0, 0, 0,
+                            %s,
+                            'research_transcription'
+                        )
+                        """,
+                        (
+                            job_id,
+                            provider,
+                            model,
+                            cost_usd,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research transcription save failed: {exc}"
+            ) from exc
+
+    async def get_transcript_segments(
+        self,
+        *,
+        job_id: UUID,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            segment_index,
+                            start_seconds,
+                            end_seconds,
+                            transcript,
+                            metadata
+                        from public.research_segments
+                        where job_id = %s
+                        order by segment_index
+                        """,
+                        (job_id,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research transcript read failed: {exc}"
+            ) from exc
+
+    async def save_frames(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        frames: list[dict[str, Any]],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        delete from public.research_frames
+                        where job_id = %s
+                        """,
+                        (job_id,),
+                    )
+                    if frames:
+                        await cur.executemany(
+                            """
+                            insert into public.research_frames (
+                                source_id,
+                                job_id,
+                                frame_kind,
+                                frame_index,
+                                timestamp_seconds,
+                                storage_key,
+                                trigger_terms,
+                                scene_score,
+                                metadata
+                            )
+                            values (
+                                %(source_id)s,
+                                %(job_id)s,
+                                %(frame_kind)s,
+                                %(frame_index)s,
+                                %(timestamp_seconds)s,
+                                %(storage_key)s,
+                                %(trigger_terms)s,
+                                %(scene_score)s,
+                                %(metadata)s
+                            )
+                            """,
+                            [
+                                {
+                                    **frame,
+                                    "source_id": source_id,
+                                    "job_id": job_id,
+                                    "trigger_terms": Jsonb(
+                                        frame.get("trigger_terms") or []
+                                    ),
+                                    "metadata": Jsonb(
+                                        frame.get("metadata") or {}
+                                    ),
+                                }
+                                for frame in frames
+                            ],
+                        )
+
+                    counts: dict[str, int] = {}
+                    for frame in frames:
+                        kind = str(frame["frame_kind"])
+                        counts[kind] = (
+                            counts.get(kind, 0) + 1
+                        )
+
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "keyframes": {
+                                        "counts": counts,
+                                        "total": len(frames),
+                                    }
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'analyze_visuals',
+                               progress_pct = 55,
+                               attempt_count = 0,
+                               lease_until = null,
+                               worker_id = null,
+                               available_at = now(),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        """,
+                        (job_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research frame save failed: {exc}"
+            ) from exc
+
     async def fail_or_retry_job(
         self,
         *,
@@ -422,7 +791,15 @@ class PostgresResearchRepository:
         source_id: UUID,
         error: str,
         retry_delay_seconds: int,
+        retry_status: str = "queued",
     ) -> str:
+        if retry_status not in {
+            "queued",
+            "ready_for_analysis",
+        }:
+            raise ValueError(
+                "Unsupported research retry status"
+            )
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -469,11 +846,11 @@ class PostgresResearchRepository:
                             (source_id,),
                         )
                     else:
-                        status = "queued"
+                        status = retry_status
                         await cur.execute(
                             """
                             update public.research_jobs
-                               set status = 'queued',
+                               set status = %s,
                                    error = %s,
                                    available_at = now()
                                      + (%s * interval '1 second'),
@@ -483,9 +860,26 @@ class PostgresResearchRepository:
                              where id = %s
                             """,
                             (
+                                retry_status,
                                 error[:2000],
                                 retry_delay_seconds,
                                 job_id,
+                            ),
+                        )
+                        await cur.execute(
+                            """
+                            update public.research_sources
+                               set status = %s,
+                                   updated_at = now()
+                             where id = %s
+                            """,
+                            (
+                                (
+                                    "queued"
+                                    if retry_status == "queued"
+                                    else "ready_for_analysis"
+                                ),
+                                source_id,
                             ),
                         )
             return status
@@ -604,7 +998,11 @@ class PostgresResearchRepository:
                     await cur.execute(
                         """
                         update public.research_jobs
-                           set status = 'queued',
+                           set status = case
+                                 when status = 'downloading'
+                                   then 'queued'
+                                 else 'ready_for_analysis'
+                               end,
                                available_at = now(),
                                lease_until = null,
                                worker_id = null,
@@ -613,13 +1011,35 @@ class PostgresResearchRepository:
                                  error,
                                  'worker lease expired'
                                )
-                         where status = 'downloading'
+                         where status in (
+                                 'downloading',
+                                 'transcribing',
+                                 'detecting_scenes'
+                               )
                            and lease_until is not null
                            and lease_until < now()
-                        returning id
+                        returning id, source_id, status
                         """
                     )
-                    return len(await cur.fetchall())
+                    rows = await cur.fetchall()
+                    for row in rows:
+                        await cur.execute(
+                            """
+                            update public.research_sources
+                               set status = %s,
+                                   updated_at = now()
+                             where id = %s
+                            """,
+                            (
+                                (
+                                    "queued"
+                                    if row["status"] == "queued"
+                                    else "ready_for_analysis"
+                                ),
+                                row["source_id"],
+                            ),
+                        )
+                    return len(rows)
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research lease recovery failed: {exc}"

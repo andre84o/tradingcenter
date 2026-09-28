@@ -144,10 +144,18 @@ export function ResearchLearningSection({
   }, [apiUrl]);
 
   useEffect(() => {
-    if (
-      !activeJob ||
-      !["queued", "downloading"].includes(activeJob.status)
-    ) {
+    if (!activeJob) {
+      return;
+    }
+    const processing =
+      ["queued", "downloading", "transcribing", "detecting_scenes"].includes(
+        activeJob.status,
+      ) ||
+      (
+        activeJob.status === "ready_for_analysis" &&
+        ["transcribe", "detect_scenes"].includes(activeJob.stage)
+      );
+    if (!processing) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -445,19 +453,15 @@ export function ResearchLearningSection({
             {pipelineSteps.map((step, index) => {
               const done =
                 activeJob?.status === "completed" ||
-                (activeJob && index < currentStage) ||
-                (
-                  activeJob?.status === "ready_for_analysis" &&
-                  index === 0
-                );
+                Boolean(activeJob && index < currentStage);
               const next =
                 activeJob?.status === "ready_for_analysis" &&
-                index === 1;
+                index === currentStage;
               const active =
-                activeJob &&
-                activeJob.status !== "ready_for_analysis" &&
+                Boolean(activeJob) &&
+                activeJob?.status !== "ready_for_analysis" &&
                 index === currentStage &&
-                !["completed", "failed"].includes(activeJob.status);
+                !["completed", "failed"].includes(activeJob?.status ?? "");
 
               return (
                 <div key={step} className="environment-row">
