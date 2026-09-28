@@ -98,6 +98,33 @@ def test_neutral_news_context_has_zero_event_risk() -> None:
     assert news["events"] == []
 
 
+def test_macro_observation_does_not_raise_event_risk() -> None:
+    news = normalize_news_output(
+        {
+            "market_regime": "neutral",
+            "summary": "Latest macro observations.",
+            "events": [
+                {
+                    "headline": "BLS CPI all items: 321.5",
+                    "category": "macro",
+                    "severity": "low",
+                    "impact": "neutral",
+                    "confidence": 0.95,
+                    "source_quality": "primary",
+                    "symbols": ["BTC/USD", "ETH/USD"],
+                    "surprise": 0,
+                    "is_observation": True,
+                }
+            ],
+        },
+        symbols=["BTC/USD", "ETH/USD"],
+    )
+
+    assert news["events"][0]["is_observation"] is True
+    assert news["events"][0]["event_risk"] == 0.0
+    assert news["event_risk"] == 0.0
+
+
 def test_news_taxonomy_scores_critical_macro_above_low_signal() -> None:
     news = normalize_news_output(
         {
