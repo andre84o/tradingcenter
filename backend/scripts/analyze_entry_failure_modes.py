@@ -20,6 +20,8 @@ from app.services.backtest_analysis import (
     analyze_candidate_first_hits,
     build_market_structure_entry_gate,
     build_price_runup_gate,
+    build_resistance_room_entry_gate,
+    build_room_bounce_entry_gate,
     build_structure_risk_plan,
     build_support_entry_confirmation_gate,
     collect_entry_indicator_samples,
@@ -27,6 +29,8 @@ from app.services.backtest_analysis import (
     summarize_candidate_first_hits,
     summarize_entry_indicator_samples,
     summarize_entry_reward_risk_candidates,
+    summarize_market_structure_experiments,
+    trade_audit_entry_candidates,
 )
 from app.services.backtest_cache import (
     load_prepared_backtest_cache,
@@ -345,6 +349,30 @@ async def main() -> None:
         action="store_true",
     )
     parser.add_argument(
+        "--room-thresholds",
+        default="0.05,0.10,0.15",
+    )
+    parser.add_argument(
+        "--bounce-room",
+        type=Decimal,
+        default=Decimal("0.10"),
+    )
+    parser.add_argument(
+        "--bounce-max-range-position",
+        type=Decimal,
+        default=Decimal("90"),
+    )
+    parser.add_argument(
+        "--bounce-min-1m-macd-pct",
+        type=Decimal,
+        default=Decimal("0.05"),
+    )
+    parser.add_argument(
+        "--bounce-min-1m-momentum-pct",
+        type=Decimal,
+        default=Decimal("0.15"),
+    )
+    parser.add_argument(
         "--output",
         default=(
             "/tmp/"
@@ -352,6 +380,23 @@ async def main() -> None:
         ),
     )
     args = parser.parse_args()
+    room_thresholds = tuple(
+        Decimal(value)
+        for value in _parse_csv(
+            args.room_thresholds
+        )
+    )
+    if (
+        not room_thresholds
+        or any(
+            value < 0
+            for value in room_thresholds
+        )
+    ):
+        raise SystemExit(
+            "--room-thresholds must contain "
+            "non-negative values"
+        )
 
     settings = get_settings()
     symbols = [
@@ -458,6 +503,12 @@ async def main() -> None:
         dict[str, Any]
     ] = []
     all_first_hits: list[
+        dict[str, Any]
+    ] = []
+    actual_entry_first_hits: list[
+        dict[str, Any]
+    ] = []
+    entry_filter_rows: list[
         dict[str, Any]
     ] = []
     all_trade_samples: list[
@@ -655,6 +706,50 @@ async def main() -> None:
                 base_gate=support_gate,
             )
         )
+        room_variants = []
+        for threshold in room_thresholds:
+            room_gate = (
+                build_resistance_room_entry_gate(
+                    base_gate=entry_gate,
+                    timeframes=(5, 15),
+                    min_distance_pct=threshold,
+                )
+            )
+            label = str(threshold).replace(
+                ".",
+                "_",
+            )
+            room_variants.append(
+                (
+                    f"ROOM_{label}pct",
+                    room_gate,
+                )
+            )
+
+        bounce_gate = (
+            build_room_bounce_entry_gate(
+                base_gate=entry_gate,
+                resistance_timeframes=(5, 15),
+                min_resistance_distance_pct=(
+                    args.bounce_room
+                ),
+                max_15m_range_position_pct=(
+                    args.bounce_max_range_position
+                ),
+                min_1m_macd_pct=(
+                    args.bounce_min_1m_macd_pct
+                ),
+                min_1m_momentum_pct=(
+                    args.bounce_min_1m_momentum_pct
+                ),
+            )
+        )
+        filter_variants = (
+            ("BASELINE", entry_gate),
+            *room_variants,
+            ("ROOM_BOUNCE", bounce_gate),
+        )
+
         structure_plan = (
             build_structure_risk_plan(
                 timeframes=risk_tfs,
@@ -790,6 +885,115 @@ async def main() -> None:
                 }
             )
 
+            actual_entries = (
+                trade_audit_entry_candidates(
+                    trade_audit=baseline[
+                        "trade_audit"
+                    ],
+                    symbol=symbol,
+                    month=month,
+                )
+            )
+            actual_entry_first_hits.extend(
+                analyze_candidate_first_hits(
+                    candidates=actual_entries,
+                    base_candles=candle_sets[
+                        base_interval
+                    ],
+                    base_interval_minutes=(
+                        base_interval
+                    ),
+                    initial_risk_pct=(
+                        stop_loss_pct
+                    ),
+                    max_hold_minutes=(
+                        max_hold_minutes
+                    ),
+                    evaluation_end=end,
+                )
+            )
+
+            for (
+                filter_name,
+                filter_gate,
+            ) in filter_variants:
+                if filter_name == "BASELINE":
+                    filter_result = baseline
+                else:
+                    filter_result = (
+                        run_multitimeframe_backtest(
+                            candle_sets=candle_sets,
+                            genome=genome,
+                            symbol=symbol,
+                            base_interval_minutes=(
+                                base_interval
+                            ),
+                            initial_capital_usd=(
+                                Decimal("100")
+                            ),
+                            fee_bps=(
+                                settings.paper_fee_bps
+                            ),
+                            slippage_bps=(
+                                settings.paper_slippage_bps
+                            ),
+                            assumed_ai_cost_per_15m_usd=(
+                                Decimal("0")
+                            ),
+                            evaluation_interval_minutes=(
+                                evaluation_interval
+                            ),
+                            mode=BacktestMode.FAITHFUL,
+                            history_candles=(
+                                settings.quant_history_candles
+                            ),
+                            min_candles=(
+                                settings.quant_min_candles
+                            ),
+                            prepared=prepared,
+                            entry_gate=filter_gate,
+                        )
+                    )
+
+                entry_filter_rows.append(
+                    {
+                        "symbol": symbol,
+                        "month": month,
+                        "variant": filter_name,
+                        "return_pct": (
+                            filter_result[
+                                "return_pct"
+                            ]
+                        ),
+                        "max_drawdown_pct": (
+                            filter_result[
+                                "max_drawdown_pct"
+                            ]
+                        ),
+                        "trade_count": (
+                            filter_result[
+                                "trade_count"
+                            ]
+                        ),
+                        "wins": (
+                            filter_result["wins"]
+                        ),
+                        "losses": (
+                            filter_result["losses"]
+                        ),
+                        "entry_gate_rejections": (
+                            filter_result[
+                                "entry_gate_rejections"
+                            ]
+                        ),
+                        "net_trade_pnl_usd": (
+                            filter_result[
+                                "net_trade_pnl_usd"
+                            ]
+                        ),
+                    }
+                )
+
             trade_samples = (
                 collect_entry_indicator_samples(
                     prepared=prepared,
@@ -820,6 +1024,16 @@ async def main() -> None:
             all_first_hits
         )
     )
+    actual_entry_first_hit_summary = (
+        summarize_candidate_first_hits(
+            actual_entry_first_hits
+        )
+    )
+    entry_filter_summary = (
+        summarize_market_structure_experiments(
+            entry_filter_rows
+        )
+    )
     rr_summary = (
         summarize_entry_reward_risk_candidates(
             all_candidates
@@ -846,6 +1060,51 @@ async def main() -> None:
     _print_first_hit_summary(
         first_hit_summary
     )
+    print(
+        "\n=== ACTUAL ENTRY FIRST-HIT SUMMARY ===",
+        flush=True,
+    )
+    for row in actual_entry_first_hit_summary:
+        profit = row[
+            "profit_before_full_stop"
+        ]
+        print(
+            f"{row['symbol']} "
+            f"regime={row['regime']} "
+            f"entries={row['candidates']} "
+            f"+0.25R_before_-1R="
+            f"{profit['0.25R']['profit_first']}/"
+            f"{row['candidates']} "
+            f"+0.5R_before_-1R="
+            f"{profit['0.5R']['profit_first']}/"
+            f"{row['candidates']} "
+            f"+0.75R_before_-1R="
+            f"{profit['0.75R']['profit_first']}/"
+            f"{row['candidates']} "
+            f"+1R_before_-1R="
+            f"{profit['1R']['profit_first']}/"
+            f"{row['candidates']}",
+            flush=True,
+        )
+
+    print(
+        "\n=== ENTRY FILTER DISCOVERY SUMMARY ===",
+        flush=True,
+    )
+    for row in entry_filter_summary:
+        print(
+            f"{row['variant']}: "
+            f"mean_return={row['mean_return_pct']}% "
+            f"mean_dd={row['mean_drawdown_pct']}% "
+            f"trades={row['total_trades']} "
+            f"wins={row['wins']} "
+            f"losses={row['losses']} "
+            f"win_rate={row['win_rate_pct']}% "
+            f"positive_windows="
+            f"{row['positive_windows']}/"
+            f"{row['windows']}",
+            flush=True,
+        )
     _print_structure_failures(
         rr_summary
     )
@@ -909,6 +1168,40 @@ async def main() -> None:
         "first_hit_summary": (
             first_hit_summary
         ),
+        "actual_entry_first_hit_samples": (
+            actual_entry_first_hits
+        ),
+        "actual_entry_first_hit_summary": (
+            actual_entry_first_hit_summary
+        ),
+        "entry_filter_discovery": {
+            "room_thresholds_pct": [
+                str(value)
+                for value in room_thresholds
+            ],
+            "room_bounce": {
+                "min_resistance_distance_pct": (
+                    str(args.bounce_room)
+                ),
+                "max_15m_range_position_pct": (
+                    str(
+                        args.bounce_max_range_position
+                    )
+                ),
+                "min_1m_macd_pct": (
+                    str(
+                        args.bounce_min_1m_macd_pct
+                    )
+                ),
+                "min_1m_momentum_pct": (
+                    str(
+                        args.bounce_min_1m_momentum_pct
+                    )
+                ),
+            },
+            "windows": entry_filter_rows,
+            "summary": entry_filter_summary,
+        },
         "structure_availability": (
             rr_summary
         ),

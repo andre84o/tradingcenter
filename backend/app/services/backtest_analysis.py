@@ -1281,6 +1281,153 @@ def market_structure_entry_gate_variants(
 
 
 
+def build_resistance_room_entry_gate(
+    *,
+    base_gate: EntryGate | None,
+    timeframes: tuple[int, ...] = (5, 15),
+    min_distance_pct: Decimal,
+) -> EntryGate:
+    if not timeframes:
+        raise ValueError(
+            "Resistance-room gate requires timeframes"
+        )
+    if min_distance_pct < ZERO:
+        raise ValueError(
+            "min_distance_pct cannot be negative"
+        )
+
+    def gate(context: dict[str, Any]) -> bool:
+        if (
+            base_gate is not None
+            and not bool(base_gate(context))
+        ):
+            return False
+
+        distances: list[Decimal] = []
+        for interval in timeframes:
+            snapshot = _market_structure_snapshot(
+                context,
+                interval,
+            )
+            distance = _optional_decimal(
+                snapshot.get(
+                    "nearest_resistance_distance_pct"
+                )
+            )
+            if (
+                distance is not None
+                and distance >= ZERO
+            ):
+                distances.append(distance)
+
+        if not distances:
+            return False
+
+        return min(distances) >= min_distance_pct
+
+    return gate
+
+
+def build_room_bounce_entry_gate(
+    *,
+    base_gate: EntryGate | None,
+    resistance_timeframes: tuple[int, ...] = (
+        5,
+        15,
+    ),
+    min_resistance_distance_pct: Decimal = (
+        Decimal("0.10")
+    ),
+    max_15m_range_position_pct: Decimal = (
+        Decimal("90")
+    ),
+    min_1m_macd_pct: Decimal = Decimal("0.05"),
+    min_1m_momentum_pct: Decimal = Decimal("0.15"),
+) -> EntryGate:
+    if (
+        max_15m_range_position_pct < ZERO
+        or max_15m_range_position_pct
+        > ONE_HUNDRED
+    ):
+        raise ValueError(
+            "max_15m_range_position_pct must be "
+            "between 0 and 100"
+        )
+
+    room_gate = build_resistance_room_entry_gate(
+        base_gate=base_gate,
+        timeframes=resistance_timeframes,
+        min_distance_pct=(
+            min_resistance_distance_pct
+        ),
+    )
+
+    def gate(context: dict[str, Any]) -> bool:
+        if not bool(room_gate(context)):
+            return False
+
+        one = _market_structure_snapshot(
+            context,
+            1,
+        )
+        fifteen = _market_structure_snapshot(
+            context,
+            15,
+        )
+
+        one_close = _optional_decimal(
+            one.get("close_price")
+        )
+        one_macd = _optional_decimal(
+            one.get("macd")
+        )
+        one_momentum = _optional_decimal(
+            one.get("momentum_10_pct")
+        )
+        support = _optional_decimal(
+            fifteen.get("support_20")
+        )
+        resistance = _optional_decimal(
+            fifteen.get("resistance_20")
+        )
+        close = _optional_decimal(
+            fifteen.get("close_price")
+        )
+
+        if (
+            one_close is None
+            or one_close <= ZERO
+            or one_macd is None
+            or one_momentum is None
+            or support is None
+            or resistance is None
+            or close is None
+            or resistance <= support
+        ):
+            return False
+
+        macd_pct = (
+            one_macd
+            / one_close
+            * ONE_HUNDRED
+        )
+        range_position_pct = (
+            (close - support)
+            / (resistance - support)
+            * ONE_HUNDRED
+        )
+
+        return (
+            macd_pct >= min_1m_macd_pct
+            and one_momentum
+            >= min_1m_momentum_pct
+            and range_position_pct
+            <= max_15m_range_position_pct
+        )
+
+    return gate
+
+
 def build_structure_risk_plan(
     *,
     timeframes: tuple[int, ...] = (15, 60, 240, 1440),
@@ -1634,6 +1781,66 @@ def _r_label(value: Decimal) -> str:
     return f"{normalized}R"
 
 
+def trade_audit_entry_candidates(
+    *,
+    trade_audit: list[dict[str, Any]],
+    symbol: str,
+    month: str | None = None,
+) -> list[dict[str, Any]]:
+    outputs: list[dict[str, Any]] = []
+
+    for trade in trade_audit:
+        entry_price = _optional_decimal(
+            trade.get("entry_market_price_usd")
+        )
+        stop_price = _optional_decimal(
+            trade.get("stop_loss_price_usd")
+        )
+        if (
+            entry_price is None
+            or entry_price <= ZERO
+        ):
+            continue
+
+        one_r = (
+            entry_price - stop_price
+            if stop_price is not None
+            and ZERO < stop_price < entry_price
+            else None
+        )
+        regime = (
+            trade.get("entry_market_regime")
+            or {}
+        )
+        row = {
+            "time": str(trade["entry_time"]),
+            "price": _number(entry_price),
+            "symbol": symbol,
+            "regime": str(
+                regime.get("regime")
+                or "unknown"
+            ),
+            "source": "actual_entry",
+            "net_pnl_usd": trade.get(
+                "net_pnl_usd"
+            ),
+            "exit_reason": trade.get(
+                "exit_reason"
+            ),
+            "one_r_usd": (
+                _number(one_r)
+                if one_r is not None
+                and one_r > ZERO
+                else None
+            ),
+        }
+        if month is not None:
+            row["month"] = month
+        outputs.append(row)
+
+    return outputs
+
+
 def analyze_candidate_first_hits(
     *,
     candidates: list[dict[str, Any]],
@@ -1693,7 +1900,15 @@ def analyze_candidate_first_hits(
         if entry_price <= ZERO:
             continue
 
-        one_r = entry_price * initial_risk_pct
+        candidate_one_r = _optional_decimal(
+            candidate.get("one_r_usd")
+        )
+        one_r = (
+            candidate_one_r
+            if candidate_one_r is not None
+            and candidate_one_r > ZERO
+            else entry_price * initial_risk_pct
+        )
         horizon_end = entry_time + timedelta(
             minutes=max_hold_minutes
         )

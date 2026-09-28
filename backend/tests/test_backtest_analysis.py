@@ -12,11 +12,14 @@ from app.services.backtest_analysis import (
     analyze_pre_entry_trajectory,
     analyze_signal_exit_delays,
     build_price_runup_gate,
+    build_resistance_room_entry_gate,
+    build_room_bounce_entry_gate,
     evaluate_directional_hypotheses,
     run_entry_gate_experiments,
     run_execution_cost_scenarios,
     run_runup_parameter_sweep,
     summarize_candidate_first_hits,
+    trade_audit_entry_candidates,
     summarize_entry_indicator_samples,
     summarize_runup_sweep,
 )
@@ -807,4 +810,127 @@ def test_candidate_first_hit_summary_groups_symbol_and_regime() -> None:
             "profit_before_full_stop"
         ]["0.5R"]["profit_first_rate_pct"]
         == "100.00000000"
+    )
+
+
+def test_resistance_room_gate_uses_closest_local_resistance() -> None:
+    gate = build_resistance_room_entry_gate(
+        base_gate=lambda context: True,
+        timeframes=(5, 15),
+        min_distance_pct=Decimal("0.10"),
+    )
+    context = {
+        "snapshots": {
+            5: {
+                "nearest_resistance_distance_pct": "0.08",
+            },
+            15: {
+                "nearest_resistance_distance_pct": "0.30",
+            },
+        }
+    }
+
+    assert gate(context) is False
+
+    context["snapshots"][5][
+        "nearest_resistance_distance_pct"
+    ] = "0.12"
+    assert gate(context) is True
+
+
+def test_room_bounce_gate_requires_room_range_macd_and_momentum() -> None:
+    gate = build_room_bounce_entry_gate(
+        base_gate=lambda context: True,
+    )
+    context = {
+        "snapshots": {
+            1: {
+                "close_price": "100",
+                "macd": "0.06",
+                "momentum_10_pct": "0.16",
+            },
+            5: {
+                "nearest_resistance_distance_pct": "0.20",
+            },
+            15: {
+                "nearest_resistance_distance_pct": "0.20",
+                "support_20": "90",
+                "resistance_20": "101.2",
+                "close_price": "100",
+            },
+        }
+    }
+
+    assert gate(context) is True
+
+    context["snapshots"][15][
+        "close_price"
+    ] = "101.1"
+    assert gate(context) is False
+
+
+def test_trade_audit_entry_candidates_preserve_exact_risk() -> None:
+    rows = trade_audit_entry_candidates(
+        trade_audit=[
+            {
+                "entry_time": (
+                    "2026-01-01T12:00:00+00:00"
+                ),
+                "entry_market_price_usd": "100",
+                "stop_loss_price_usd": "98",
+                "net_pnl_usd": "1",
+                "exit_reason": "take_profit_exit",
+                "entry_market_regime": {
+                    "regime": "mixed"
+                },
+            }
+        ],
+        symbol="BTC/USD",
+        month="2026-01",
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["one_r_usd"] == "2.00000000"
+    assert rows[0]["source"] == "actual_entry"
+    assert rows[0]["month"] == "2026-01"
+
+
+def test_candidate_first_hit_uses_per_entry_r_override() -> None:
+    start = datetime(
+        2026,
+        1,
+        1,
+        tzinfo=timezone.utc,
+    )
+    candles = [
+        {
+            "open_time": start.isoformat(),
+            "open": "100",
+            "high": "100.6",
+            "low": "99.5",
+            "close": "100",
+        }
+    ]
+    samples = analyze_candidate_first_hits(
+        candidates=[
+            {
+                "time": start.isoformat(),
+                "price": "100",
+                "one_r_usd": "1",
+                "symbol": "BTC/USD",
+                "regime": "mixed",
+            }
+        ],
+        base_candles=candles,
+        base_interval_minutes=1,
+        initial_risk_pct=Decimal("0.02"),
+        max_hold_minutes=10,
+    )
+
+    assert samples[0]["one_r_usd"] == "1.00000000"
+    assert (
+        samples[0][
+            "profit_before_full_stop"
+        ]["0.5R"]
+        == "profit_first"
     )
