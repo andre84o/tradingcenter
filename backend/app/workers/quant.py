@@ -98,7 +98,7 @@ async def run_once() -> None:
     jobs = [
         (symbol, interval)
         for symbol in settings.market_data_symbol_list
-        for interval in settings.quant_timeframe_list
+        for interval in settings.analysis_timeframe_list
     ]
     results = await asyncio.gather(
         *[
@@ -140,7 +140,10 @@ async def run_forever() -> None:
     print(
         "[quant] started "
         f"symbols={','.join(settings.market_data_symbol_list)} "
-        f"timeframes={','.join(map(str, settings.quant_timeframe_list))} "
+        f"trading_timeframes="
+        f"{','.join(map(str, settings.quant_timeframe_list))} "
+        f"macro_structure_timeframes="
+        f"{','.join(map(str, settings.macro_structure_timeframe_list))} "
         f"poll_seconds={settings.quant_poll_seconds}",
         flush=True,
     )

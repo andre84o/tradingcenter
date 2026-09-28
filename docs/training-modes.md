@@ -52,7 +52,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### Current historical limitations
 
-The imported research dataset currently covers Kraken Q2 2026 for BTC/USD and ETH/USD at 1m / 5m / 15m / 60m.
+The imported research dataset currently covers Kraken Q2 2026 for BTC/USD and ETH/USD at 1m / 5m / 15m / 60m. Live/PAPER also computes 4h and 1d macro market-structure snapshots, but those higher-timeframe historical series are not yet part of the documented Q2 import.
 
 Historical Kraken OHLCVT does not provide the live order-book snapshots or historical AI outputs used by PAPER. Historical research therefore:
 

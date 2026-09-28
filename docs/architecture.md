@@ -126,7 +126,8 @@ ETH/USD
 Live workers maintain:
 
 - ticker and 24-hour statistics;
-- 1m / 5m / 15m / 60m OHLC state;
+- 1m / 5m / 15m / 60m trading OHLC state;
+- 4h / 1d OHLC state for macro market structure;
 - order-book snapshots;
 - spread and depth;
 - deterministic order-book imbalance.
@@ -143,7 +144,7 @@ The Quant Engine calculates:
 - order-book imbalance;
 - a normalized score from -1 to 1.
 
-Each genome applies its own weights to the four timeframes.
+Each genome applies its own trading weights to 1m/5m/15m/60m. The 4h/1d snapshots are kept outside those direct weights and provide broader support/resistance and breakout/breakdown context to shared Intelligence.
 
 ## Deterministic market structure
 
@@ -157,7 +158,7 @@ For each configured timeframe the engine:
 - exposes strong/moderate/weak labels plus nearest-level distance;
 - stores structured support/resistance zones in `quant_snapshots`.
 
-The legacy 20-candle extrema remain available, but they are no longer the only market-structure representation. The new levels are intentionally advisory context: the existing Quant score is unchanged until structure-aware trading rules survive historical and out-of-sample validation.
+The legacy 20-candle extrema remain available, but they are no longer the only market-structure representation. Live analysis now calculates the same deterministic zone model on 4h and 1d candles, giving roughly 20 days and 120 days of structural context with the default 120-candle history. Those macro snapshots are advisory context and are not direct genome timeframe weights; structure-aware trading rules still require historical and out-of-sample validation.
 
 ## Shared AI Intelligence
 
@@ -338,6 +339,8 @@ BTC/USD: 1m / 5m / 15m / 60m
 ETH/USD: 1m / 5m / 15m / 60m
 ~~~
 
+The live/PAPER pipeline also maintains 4h and 1d macro-structure snapshots. Those higher-timeframe historical series are not yet part of the documented Q2 research import and must be imported before they are used in historical strategy validation.
+
 The current archive contains roughly:
 
 ~~~text
@@ -365,7 +368,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - authenticated Next.js dashboard;
 - protected FastAPI backend;
 - Kraken public market data;
-- 1m / 5m / 15m / 60m Quant Engine;
+- 1m / 5m / 15m / 60m trading Quant Engine plus 4h / 1d macro-structure snapshots;
 - shared AI Intelligence pipeline;
 - five autonomous PAPER agents;
 - deterministic Risk Guard;
@@ -392,7 +395,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring and multi-timeframe AI context;
-- automated backend test suite with a current target of 89 passing tests.
+- automated backend test suite with a current target of 92 passing tests.
 
 ## Roadmap
 

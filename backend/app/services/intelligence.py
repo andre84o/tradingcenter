@@ -284,10 +284,11 @@ async def run_intelligence_cycle(
 
     exchange = settings.market_data_provider.lower()
     symbols = settings.market_data_symbol_list
+    analysis_intervals = settings.analysis_timeframe_list
     snapshots = await repo.get_latest_quant_snapshots(
         exchange=exchange,
         symbols=symbols,
-        interval_minutes=settings.quant_timeframe_list,
+        interval_minutes=analysis_intervals,
     )
 
     missing = [
@@ -301,6 +302,19 @@ async def run_intelligence_cycle(
             "Missing quant snapshots for: " + ", ".join(missing)
         )
 
+    missing_macro = [
+        f"{symbol}:{interval}m"
+        for symbol in symbols
+        for interval in settings.macro_structure_timeframe_list
+        if str(interval) not in snapshots.get(symbol, {})
+    ]
+    if missing_macro:
+        print(
+            "[intelligence] macro structure warming up "
+            f"missing={','.join(missing_macro)}",
+            flush=True,
+        )
+
     quant_context = compact_quant_context(snapshots)
     run_id = await repo.create_run(
         exchange=exchange,
@@ -308,7 +322,8 @@ async def run_intelligence_cycle(
         quant_snapshot_ids=[
             int(snapshots[symbol][str(interval)]["id"])
             for symbol in symbols
-            for interval in settings.quant_timeframe_list
+            for interval in analysis_intervals
+            if str(interval) in snapshots.get(symbol, {})
         ],
         quant_context=quant_context,
     )
@@ -362,15 +377,18 @@ async def run_intelligence_cycle(
                 "Interpret the supplied multi-timeframe measurements. Pay "
                 "special attention to strong/weak support and resistance zones, "
                 "distance to the nearest level, repeated touches, role reversals "
-                "and agreement across timeframes. Treat levels as probabilistic "
+                "and agreement across timeframes. Treat 240m (4h) and 1440m (1d) "
+                "as higher-timeframe market-structure context for major zones, "
+                "breakout/breakdown risk and broader trend location. They are not "
+                "direct short-horizon entry weights. Treat levels as probabilistic "
                 "context, never guarantees. Do not recalculate indicators and "
                 "do not use outside market facts. "
                 "Return a JSON object with a symbols object keyed by BTC/USD and "
                 "ETH/USD. Each symbol must contain composite bias "
                 "(bullish|neutral|bearish), strength from 0 to 1, a timeframes "
-                "object describing 1m/5m/15m/60m agreement or conflict, "
-                "key_signals array and risk_flags array. Also include "
-                "cross_market_note."
+                "object describing 1m/5m/15m/60m agreement or conflict and, when "
+                "available, 240m/1440m structural context, key_signals array and "
+                "risk_flags array. Also include cross_market_note."
             ),
         )
 

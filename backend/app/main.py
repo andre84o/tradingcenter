@@ -105,7 +105,7 @@ async def quant_latest(
 
     if normalized_symbol not in settings.market_data_symbol_list:
         raise HTTPException(status_code=400, detail="Unsupported symbol")
-    if interval_minutes not in settings.quant_timeframe_list:
+    if interval_minutes not in settings.analysis_timeframe_list:
         raise HTTPException(status_code=400, detail="Unsupported timeframe")
 
     repository = SupabaseQuantRepository(

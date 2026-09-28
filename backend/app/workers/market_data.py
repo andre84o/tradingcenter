@@ -81,7 +81,7 @@ async def run_once() -> None:
                 symbol=symbol,
                 client=client,
                 repository=repository,
-                candle_intervals=settings.quant_timeframe_list,
+                candle_intervals=settings.analysis_timeframe_list,
                 candle_write_limit=settings.market_data_candle_write_limit,
                 order_book_levels=settings.market_data_order_book_levels,
             )
@@ -114,6 +114,7 @@ async def run_forever() -> None:
         "[market-data] started "
         f"provider={settings.market_data_provider} "
         f"symbols={','.join(settings.market_data_symbol_list)} "
+        f"timeframes={','.join(map(str, settings.analysis_timeframe_list))} "
         f"poll_seconds={settings.market_data_poll_seconds}",
         flush=True,
     )

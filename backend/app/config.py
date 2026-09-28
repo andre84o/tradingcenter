@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     quant_history_candles: int = 120
     quant_min_candles: int = 40
     quant_timeframes: str = "1,5,15,60"
+    macro_structure_timeframes: str = "240,1440"
 
     intelligence_poll_seconds: int = 900
     news_cache_ttl_seconds: int = 3600
@@ -62,15 +63,38 @@ class Settings(BaseSettings):
             if symbol.strip()
         ]
 
-    @property
-    def quant_timeframe_list(self) -> list[int]:
+    @staticmethod
+    def _parse_timeframes(value: str) -> list[int]:
         values: list[int] = []
-        for raw in self.quant_timeframes.split(","):
+        for raw in value.split(","):
             raw = raw.strip()
             if not raw:
                 continue
             values.append(int(raw))
         return values
+
+    @property
+    def quant_timeframe_list(self) -> list[int]:
+        return self._parse_timeframes(
+            self.quant_timeframes
+        )
+
+    @property
+    def macro_structure_timeframe_list(self) -> list[int]:
+        return self._parse_timeframes(
+            self.macro_structure_timeframes
+        )
+
+    @property
+    def analysis_timeframe_list(self) -> list[int]:
+        return list(
+            dict.fromkeys(
+                [
+                    *self.quant_timeframe_list,
+                    *self.macro_structure_timeframe_list,
+                ]
+            )
+        )
 
     @model_validator(mode="after")
     def validate_settings(self) -> "Settings":
@@ -133,6 +157,18 @@ class Settings(BaseSettings):
             for interval in self.quant_timeframe_list
         ):
             raise ValueError("QUANT_TIMEFRAMES contains an unsupported interval")
+
+        if not self.macro_structure_timeframe_list:
+            raise ValueError(
+                "MACRO_STRUCTURE_TIMEFRAMES cannot be empty"
+            )
+        if any(
+            interval not in supported_intervals
+            for interval in self.macro_structure_timeframe_list
+        ):
+            raise ValueError(
+                "MACRO_STRUCTURE_TIMEFRAMES contains an unsupported interval"
+            )
 
         if self.intelligence_poll_seconds < 60:
             raise ValueError("INTELLIGENCE_POLL_SECONDS must be at least 60")

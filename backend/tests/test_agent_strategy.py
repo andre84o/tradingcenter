@@ -76,3 +76,26 @@ def test_strategy_snapshot_contains_shared_components() -> None:
     assert signal.snapshot["components"]["quant"] == 1.0
     assert signal.snapshot["components"]["news"] == -1.0
     assert "chief" in signal.snapshot["components"]
+
+
+
+def test_unweighted_macro_structure_does_not_change_quant_score() -> None:
+    intelligence_run = _run()
+    intelligence_run["quant_context"] = {
+        "BTC/USD": {
+            "1": {"score": 1.0},
+            "5": {"score": 1.0},
+            "15": {"score": 1.0},
+            "60": {"score": 1.0},
+            "240": {"score": -1.0},
+            "1440": {"score": -1.0},
+        }
+    }
+
+    signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=intelligence_run,
+    )
+
+    assert signal.snapshot["components"]["quant"] == 1.0

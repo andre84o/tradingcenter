@@ -29,9 +29,9 @@ async def main() -> None:
         raise SystemExit("--batch-size must be between 1 and 5000")
 
     settings = get_settings()
-    if args.interval not in settings.quant_timeframe_list:
+    if args.interval not in settings.analysis_timeframe_list:
         raise SystemExit(
-            f"Interval {args.interval} is not in QUANT_TIMEFRAMES"
+            f"Interval {args.interval} is not configured for analysis"
         )
 
     repository = SupabaseHistoricalDataRepository(

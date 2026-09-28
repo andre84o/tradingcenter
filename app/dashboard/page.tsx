@@ -122,6 +122,13 @@ function pct(value: string | number | null | undefined, digits = 2) {
   return `${Number.isFinite(parsed) ? parsed.toFixed(digits) : "0.00"}%`;
 }
 
+function timeframeLabel(intervalMinutes: number) {
+  if (intervalMinutes === 1440) return "1d";
+  if (intervalMinutes === 240) return "4h";
+  if (intervalMinutes === 60) return "1h";
+  return `${intervalMinutes}m`;
+}
+
 export default async function DashboardPage() {
   const supabase = await createClient();
   const { data: claimsData } = await supabase.auth.getClaims();
@@ -355,11 +362,11 @@ export default async function DashboardPage() {
               </h2>
             </div>
             <div className="space-y-2">
-              {(overview?.latest_quant ?? []).slice(0, 8).map((row) => (
+              {(overview?.latest_quant ?? []).slice(0, 12).map((row) => (
                 <div key={`${row.symbol}-${row.interval_minutes}`} className="environment-row">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white">
-                      {row.symbol} · {row.interval_minutes}m
+                      {row.symbol} · {timeframeLabel(row.interval_minutes)}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-300">
                       RSI {Number(row.rsi_14).toFixed(1)} · score {Number(row.score).toFixed(3)}
