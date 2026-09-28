@@ -395,10 +395,13 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - separate historical research store;
 - full Kraken BTC/USD + ETH/USD 5m/15m/60m/4h/1d history from 2019-01-01 through 2026-06-30, plus H1 2026 1m history;
 - persistent historical market-structure cache schema and resume-safe precompute tooling;
+- cache-backed historical research adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead checks and strict/fallback modes;
+- separate research-only `trend-pullback-v1` strategy registry entry, hard-blocked from PAPER;
+- chronological walk-forward/benchmark framework with purge/embargo controls, buy-and-hold/SMA baselines and regime/performance summaries;
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
-- automated backend verification target of **134 tests**.
+- automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
 
 ### Latest entry-research status
 
@@ -467,14 +470,15 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Finish and verify population of `public.historical_market_structure` for BTC/USD + ETH/USD on 15m/60m/4h/1d from 2019 through 2026. Persist absolute zones only and rebase distances against the actual decision price.
+1. Finish and verify final population of `public.historical_market_structure` for BTC/USD + ETH/USD on 15m/60m/4h/1d from 2019 through 2026. The cache adapter is already implemented; final coverage should be checked with strict `require` mode before broad research runs.
 2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
-3. Build a **separate trend-pullback lineage** using corrected/rebased market structure: 4h/1d trend permission; 15m/60m pullback-to-support; 5m/15m room-to-resistance where required; 1m/5m bounce confirmation.
-4. Use the 2019-2026 dataset for benchmark comparisons and walk-forward evaluation across materially different regimes.
+3. Run the already implemented **research-only `trend-pullback-v1`** through isolated smoke tests, then the 2019-2026 walk-forward/benchmark framework with cache `require` mode. Do not change its initial parameters before the first benchmark pass.
+4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
 5. Put LLM trading influence into shadow/evaluation mode before increasing its weight. Persist outputs, forward returns and actual `ai_usage` cost.
-6. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
-7. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
-8. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+6. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+7. Add colony-wide maximum daily loss / total-exposure controls before any wider autonomous PAPER rollout.
+8. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
+9. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
 
 The February/March 2026 ROOM_0.05pct validator is retained only for reproducibility:
 
