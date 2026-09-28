@@ -13,7 +13,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "lineage": "momentum-day",
         "trading_style": "day",
         "timeframe_weights": {"1": 0.40, "5": 0.30, "15": 0.20, "60": 0.10},
-        "weights": {"quant": 1.5, "news": 0.5, "macro": 0.3, "chief": 0.9},
+        "weights": {"quant": 1.5, "news": 0.5, "macro": 0.3},
         "entry_threshold": 0.26,
         "exit_threshold": 0.22,
         "min_confidence": 0.26,
@@ -23,12 +23,13 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.0,
         "max_drawdown_pct": 0.18,
         "cooldown_minutes": 20,
+        "max_event_risk": 0.75,
     },
     {
         "lineage": "balanced-day",
         "trading_style": "day",
         "timeframe_weights": {"1": 0.25, "5": 0.30, "15": 0.30, "60": 0.15},
-        "weights": {"quant": 1.0, "news": 0.9, "macro": 0.7, "chief": 1.1},
+        "weights": {"quant": 1.0, "news": 0.9, "macro": 0.7},
         "entry_threshold": 0.34,
         "exit_threshold": 0.30,
         "min_confidence": 0.34,
@@ -38,12 +39,13 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.1,
         "max_drawdown_pct": 0.16,
         "cooldown_minutes": 30,
+        "max_event_risk": 0.75,
     },
     {
         "lineage": "news-reactive-day",
         "trading_style": "day",
         "timeframe_weights": {"1": 0.35, "5": 0.30, "15": 0.25, "60": 0.10},
-        "weights": {"quant": 0.7, "news": 1.6, "macro": 0.6, "chief": 0.8},
+        "weights": {"quant": 0.7, "news": 1.6, "macro": 0.6},
         "entry_threshold": 0.31,
         "exit_threshold": 0.28,
         "min_confidence": 0.31,
@@ -53,12 +55,13 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 1.8,
         "max_drawdown_pct": 0.15,
         "cooldown_minutes": 30,
+        "max_event_risk": 0.75,
     },
     {
         "lineage": "conservative-day",
         "trading_style": "day",
         "timeframe_weights": {"1": 0.15, "5": 0.25, "15": 0.35, "60": 0.25},
-        "weights": {"quant": 1.0, "news": 0.5, "macro": 0.5, "chief": 1.4},
+        "weights": {"quant": 1.0, "news": 0.5, "macro": 0.5},
         "entry_threshold": 0.48,
         "exit_threshold": 0.40,
         "min_confidence": 0.48,
@@ -68,12 +71,13 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.4,
         "max_drawdown_pct": 0.10,
         "cooldown_minutes": 45,
+        "max_event_risk": 0.65,
     },
     {
         "lineage": "macro-swing",
         "trading_style": "swing",
         "timeframe_weights": {"1": 0.05, "5": 0.10, "15": 0.35, "60": 0.50},
-        "weights": {"quant": 0.6, "news": 0.8, "macro": 1.7, "chief": 0.9},
+        "weights": {"quant": 0.6, "news": 0.8, "macro": 1.7},
         "entry_threshold": 0.30,
         "exit_threshold": 0.27,
         "min_confidence": 0.30,
@@ -83,6 +87,7 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.2,
         "max_drawdown_pct": 0.18,
         "cooldown_minutes": 90,
+        "max_event_risk": 0.75,
     },
 ]
 
@@ -182,20 +187,30 @@ def _quant_score(
     return direction * strength, used
 
 
-def _chief_score(
-    final_decisions: dict[str, Any],
+def _critic_guard(
+    critic: dict[str, Any],
     symbol: str,
-) -> Decimal:
-    for item in final_decisions.get("decisions") or []:
-        if str(item.get("symbol") or "").upper() != symbol.upper():
-            continue
-        direction = _signed_label(str(item.get("action") or ""))
-        confidence = max(
-            ZERO,
-            min(ONE, _d(item.get("confidence"), "0")),
-        )
-        return direction * confidence
-    return ZERO
+) -> tuple[str, bool, str]:
+    global_risk = str(critic.get("risk_level") or "low").strip().lower()
+    if global_risk not in {"low", "medium", "high"}:
+        global_risk = "low"
+
+    per_symbol = critic.get("per_symbol") or {}
+    item = per_symbol.get(symbol) if isinstance(per_symbol, dict) else None
+    if not isinstance(item, dict):
+        item = {}
+
+    risk_level = str(
+        item.get("risk_level")
+        or item.get("risk")
+        or global_risk
+    ).strip().lower()
+    if risk_level not in {"low", "medium", "high"}:
+        risk_level = global_risk
+
+    block_entry = item.get("block_entry") is True
+    warning = str(item.get("warning") or "").strip()[:400]
+    return risk_level, block_entry, warning
 
 
 def evaluate_agent_signal(
@@ -225,21 +240,26 @@ def evaluate_agent_signal(
             )
         )
     )
-    chief = _chief_score(
-        intelligence_run.get("final_decisions") or {},
+    critic_risk_level, critic_block_entry, critic_warning = _critic_guard(
+        outputs.get("critic", {}),
         symbol,
+    )
+    event_risk = max(
+        ZERO,
+        min(
+            ONE,
+            _d(outputs.get("news", {}).get("event_risk"), "0"),
+        ),
     )
 
     weights = genome.get("weights") or {}
     w_quant = _d(weights.get("quant"), "1")
     w_news = _d(weights.get("news"), "1")
     w_macro = _d(weights.get("macro"), "1")
-    w_chief = _d(weights.get("chief"), "1")
     denominator = (
         abs(w_quant)
         + abs(w_news)
         + abs(w_macro)
-        + abs(w_chief)
     )
     if denominator <= ZERO:
         denominator = ONE
@@ -248,7 +268,6 @@ def evaluate_agent_signal(
         quant * w_quant
         + news * w_news
         + macro * w_macro
-        + chief * w_chief
     ) / denominator
     score = max(-ONE, min(ONE, score))
 
@@ -272,18 +291,22 @@ def evaluate_agent_signal(
         confidence = ONE - min(ONE, abs(score))
 
     snapshot = {
+        "decision_engine": "python_weighted_v2",
+        "llm_synthesis_used_for_decision": False,
         "components": {
             "quant": float(quant),
             "news": float(news),
             "macro": float(macro),
-            "chief": float(chief),
         },
         "weights": {
             "quant": float(w_quant),
             "news": float(w_news),
             "macro": float(w_macro),
-            "chief": float(w_chief),
         },
+        "event_risk": float(event_risk),
+        "critic_risk_level": critic_risk_level,
+        "critic_block_entry": critic_block_entry,
+        "critic_warning": critic_warning,
         "entry_threshold": float(entry_threshold),
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,
@@ -293,7 +316,10 @@ def evaluate_agent_signal(
     rationale = (
         f"strategy_score={score:.4f}; "
         f"quant={quant:.3f}; news={news:.3f}; "
-        f"macro={macro:.3f}; chief={chief:.3f}"
+        f"macro={macro:.3f}; "
+        f"event_risk={event_risk:.3f}; "
+        f"critic_risk={critic_risk_level}; "
+        f"critic_block_entry={critic_block_entry}"
     )
 
     return AgentSignal(
