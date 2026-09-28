@@ -1,0 +1,523 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+
+class LearningRepositoryError(RuntimeError):
+    pass
+
+
+class PostgresLearningRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError(
+                "DATABASE_URL is required for learning"
+            )
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(
+        self,
+    ) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def get_pending_decisions(
+        self,
+        *,
+        horizon_minutes: int,
+        now: datetime,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        cutoff = now - timedelta(
+            minutes=horizon_minutes
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select d.id, d.agent_id, d.symbol,
+                               d.action, d.confidence,
+                               d.strategy_score,
+                               d.strategy_snapshot,
+                               d.market_snapshot,
+                               d.intelligence_run_id,
+                               d.created_at
+                          from public.agent_decisions d
+                          left join public.decision_forward_outcomes o
+                            on o.decision_id = d.id
+                           and o.horizon_minutes = %s
+                         where d.created_at <= %s
+                           and o.id is null
+                         order by d.created_at desc, d.id desc
+                         limit %s
+                        """,
+                        (
+                            horizon_minutes,
+                            cutoff,
+                            limit,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Pending decision read failed: {exc}"
+            ) from exc
+
+    async def get_market_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+        interval_minutes: int = 1,
+    ) -> list[dict[str, Any]]:
+        query_start = start - timedelta(
+            minutes=interval_minutes
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select open_time, open, high, low, close
+                          from public.market_candles
+                         where exchange = %s
+                           and symbol = %s
+                           and interval_minutes = %s
+                           and open_time >= %s
+                           and open_time < %s
+                         order by open_time asc
+                        """,
+                        (
+                            exchange,
+                            symbol,
+                            interval_minutes,
+                            query_start,
+                            end,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Learning candle read failed: {exc}"
+            ) from exc
+
+    async def save_forward_outcome(
+        self,
+        outcome: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.decision_forward_outcomes (
+                            decision_id, agent_id, symbol,
+                            horizon_minutes, decision_at,
+                            reference_price_usd, horizon_at,
+                            horizon_close_time,
+                            horizon_close_price_usd,
+                            forward_return_pct,
+                            action_aligned_return_pct,
+                            action_alignment_semantics,
+                            mfe_pct, mae_pct,
+                            future_direction,
+                            candle_samples,
+                            barrier_outcomes,
+                            market_regime,
+                            strategy_snapshot
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            %s
+                        )
+                        on conflict (
+                            decision_id, horizon_minutes
+                        )
+                        do update set
+                            horizon_close_time =
+                                excluded.horizon_close_time,
+                            horizon_close_price_usd =
+                                excluded.horizon_close_price_usd,
+                            forward_return_pct =
+                                excluded.forward_return_pct,
+                            action_aligned_return_pct =
+                                excluded.action_aligned_return_pct,
+                            mfe_pct = excluded.mfe_pct,
+                            mae_pct = excluded.mae_pct,
+                            future_direction =
+                                excluded.future_direction,
+                            candle_samples =
+                                excluded.candle_samples,
+                            barrier_outcomes =
+                                excluded.barrier_outcomes,
+                            market_regime =
+                                excluded.market_regime,
+                            strategy_snapshot =
+                                excluded.strategy_snapshot,
+                            labeled_at = now()
+                        """,
+                        (
+                            outcome["decision_id"],
+                            outcome["agent_id"],
+                            outcome["symbol"],
+                            outcome["horizon_minutes"],
+                            outcome["decision_at"],
+                            outcome["reference_price_usd"],
+                            outcome["horizon_at"],
+                            outcome["horizon_close_time"],
+                            outcome[
+                                "horizon_close_price_usd"
+                            ],
+                            outcome["forward_return_pct"],
+                            outcome[
+                                "action_aligned_return_pct"
+                            ],
+                            outcome[
+                                "action_alignment_semantics"
+                            ],
+                            outcome["mfe_pct"],
+                            outcome["mae_pct"],
+                            outcome["future_direction"],
+                            outcome["candle_samples"],
+                            Jsonb(
+                                outcome["barrier_outcomes"]
+                            ),
+                            Jsonb(
+                                outcome.get(
+                                    "market_regime"
+                                )
+                                or {}
+                            ),
+                            Jsonb(
+                                outcome.get(
+                                    "strategy_snapshot"
+                                )
+                                or {}
+                            ),
+                        ),
+                    )
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Forward outcome write failed: {exc}"
+            ) from exc
+
+    async def get_all_paper_trades(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select id, agent_id, decision_id,
+                               symbol, side, quantity,
+                               average_price,
+                               realized_pnl_usd,
+                               exchange_fee_usd,
+                               slippage_cost_usd,
+                               opened_at, closed_at,
+                               created_at
+                          from public.trades
+                         where execution_mode = 'paper'
+                           and simulated = true
+                         order by agent_id, symbol,
+                                  created_at, id
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Paper trade read failed: {exc}"
+            ) from exc
+
+    async def get_existing_closing_trade_ids(
+        self,
+    ) -> set[str]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select closing_trade_id
+                          from public.trade_learning_outcomes
+                        """
+                    )
+                    return {
+                        str(row["closing_trade_id"])
+                        for row in await cur.fetchall()
+                    }
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Trade learning key read failed: {exc}"
+            ) from exc
+
+    async def get_decisions(
+        self,
+        decision_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        if not decision_ids:
+            return []
+        uuids = [
+            UUID(str(value))
+            for value in decision_ids
+        ]
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select d.id, d.agent_id, d.symbol,
+                               d.action, d.confidence,
+                               d.rationale_summary,
+                               d.market_snapshot,
+                               d.strategy_score,
+                               d.strategy_snapshot,
+                               d.intelligence_run_id,
+                               d.created_at,
+                               r.reason as risk_reason
+                          from public.agent_decisions d
+                          left join public.risk_evaluations r
+                            on r.decision_id = d.id
+                         where d.id = any(%s::uuid[])
+                        """,
+                        (uuids,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Learning decision detail read failed: {exc}"
+            ) from exc
+
+    async def get_entry_ai_cost(
+        self,
+        *,
+        agent_id: str,
+        entry_decision_ids: list[str],
+    ) -> Decimal:
+        if not entry_decision_ids:
+            return Decimal("0")
+        uuids = [
+            UUID(str(value))
+            for value in entry_decision_ids
+        ]
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select coalesce(
+                            sum(c.allocated_ai_cost_usd),
+                            0
+                        ) as total
+                          from public.agent_cycles c
+                         where c.agent_id = %s
+                           and c.intelligence_run_id in (
+                               select distinct
+                                      d.intelligence_run_id
+                                 from public.agent_decisions d
+                                where d.id = any(%s::uuid[])
+                                  and d.intelligence_run_id
+                                      is not null
+                           )
+                        """,
+                        (
+                            UUID(str(agent_id)),
+                            uuids,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return Decimal(
+                        str(
+                            row["total"]
+                            if row is not None
+                            else 0
+                        )
+                    )
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Entry AI cost read failed: {exc}"
+            ) from exc
+
+    async def save_trade_learning_outcome(
+        self,
+        outcome: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.trade_learning_outcomes (
+                            closing_trade_id, agent_id,
+                            symbol, entry_trade_ids,
+                            exit_trade_ids,
+                            entry_decision_ids,
+                            exit_decision_ids,
+                            opened_at, closed_at,
+                            holding_minutes,
+                            quantity_bought,
+                            quantity_sold,
+                            average_entry_price_usd,
+                            average_exit_price_usd,
+                            entry_cash_out_usd,
+                            exit_cash_in_usd,
+                            net_trade_pnl_usd,
+                            net_return_pct,
+                            exchange_fee_usd,
+                            slippage_cost_usd,
+                            mfe_pct, mae_pct,
+                            path_data_available, outcome,
+                            entry_market_regime,
+                            entry_strategy_snapshot,
+                            entry_genome, exit_reason,
+                            entry_ai_cost_usd,
+                            ai_cost_scope,
+                            economic_pnl_after_entry_ai_cost_usd
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s
+                        )
+                        on conflict (closing_trade_id)
+                        do update set
+                            net_trade_pnl_usd =
+                                excluded.net_trade_pnl_usd,
+                            net_return_pct =
+                                excluded.net_return_pct,
+                            mfe_pct = excluded.mfe_pct,
+                            mae_pct = excluded.mae_pct,
+                            path_data_available =
+                                excluded.path_data_available,
+                            outcome = excluded.outcome,
+                            entry_market_regime =
+                                excluded.entry_market_regime,
+                            entry_strategy_snapshot =
+                                excluded.entry_strategy_snapshot,
+                            entry_genome =
+                                excluded.entry_genome,
+                            exit_reason =
+                                excluded.exit_reason,
+                            entry_ai_cost_usd =
+                                excluded.entry_ai_cost_usd,
+                            economic_pnl_after_entry_ai_cost_usd =
+                                excluded.economic_pnl_after_entry_ai_cost_usd,
+                            updated_at = now()
+                        """,
+                        (
+                            outcome["closing_trade_id"],
+                            outcome["agent_id"],
+                            outcome["symbol"],
+                            [
+                                UUID(value)
+                                for value in outcome[
+                                    "entry_trade_ids"
+                                ]
+                            ],
+                            [
+                                UUID(value)
+                                for value in outcome[
+                                    "exit_trade_ids"
+                                ]
+                            ],
+                            [
+                                UUID(value)
+                                for value in outcome[
+                                    "entry_decision_ids"
+                                ]
+                            ],
+                            [
+                                UUID(value)
+                                for value in outcome[
+                                    "exit_decision_ids"
+                                ]
+                            ],
+                            outcome["opened_at"],
+                            outcome["closed_at"],
+                            outcome["holding_minutes"],
+                            outcome["quantity_bought"],
+                            outcome["quantity_sold"],
+                            outcome[
+                                "average_entry_price_usd"
+                            ],
+                            outcome[
+                                "average_exit_price_usd"
+                            ],
+                            outcome["entry_cash_out_usd"],
+                            outcome["exit_cash_in_usd"],
+                            outcome["net_trade_pnl_usd"],
+                            outcome["net_return_pct"],
+                            outcome["exchange_fee_usd"],
+                            outcome["slippage_cost_usd"],
+                            outcome["mfe_pct"],
+                            outcome["mae_pct"],
+                            outcome["path_data_available"],
+                            outcome["outcome"],
+                            Jsonb(
+                                outcome.get(
+                                    "entry_market_regime"
+                                )
+                                or {}
+                            ),
+                            Jsonb(
+                                outcome.get(
+                                    "entry_strategy_snapshot"
+                                )
+                                or {}
+                            ),
+                            Jsonb(
+                                outcome.get(
+                                    "entry_genome"
+                                )
+                                or {}
+                            ),
+                            outcome["exit_reason"],
+                            outcome["entry_ai_cost_usd"],
+                            outcome["ai_cost_scope"],
+                            outcome[
+                                "economic_pnl_after_entry_ai_cost_usd"
+                            ],
+                        ),
+                    )
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Trade learning outcome write failed: {exc}"
+            ) from exc

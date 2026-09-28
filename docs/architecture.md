@@ -402,6 +402,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
 - deterministic point-in-time Market Regime Engine v2 with local/macro directional consensus, normalized volatility compression/expansion state and metadata-only propagation into PAPER decisions, AI context and backtest trade audits;
+- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context and entry-cycle AI-cost metadata;
 - automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
 
 ### Latest entry-research status
@@ -562,7 +563,7 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 - keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
 - keep correlated symbols/regimes from being counted as independent evidence;
 - add richer aggregate trade-audit comparison views and experiment persistence;
-- persist forward-return labels for signal/LLM shadow evaluation;
+- forward-return labels for persisted PAPER decisions are implemented in the local learning engine; extend the same labeled contract to LLM shadow outputs before giving LLMs more trading authority;
 - add actual AI-cost reporting from ai_usage beside trading-equity results;
 - add funding/open-interest/basis/liquidation history only after the deterministic trend-pullback baseline is measurable;
 - later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;

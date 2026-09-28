@@ -30,3 +30,34 @@ def test_news_research_is_disabled_by_default() -> None:
     assert settings.news_research_enabled is False
     assert settings.market_event_feeds_enabled is False
     assert settings.python_chief_trader_enabled is False
+
+
+def test_learning_is_disabled_by_default() -> None:
+    settings = Settings()
+
+    assert settings.learning_enabled is False
+    assert settings.learning_horizon_list == [
+        15,
+        30,
+        60,
+        240,
+        1440,
+    ]
+
+
+def test_learning_requires_local_postgres_backend() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="LEARNING_ENABLED requires DATABASE_BACKEND=postgres",
+    ):
+        Settings(learning_enabled=True)
+
+
+def test_learning_rejects_duplicate_horizons() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="cannot contain duplicates",
+    ):
+        Settings(
+            learning_horizons_minutes="15,15,60",
+        )
