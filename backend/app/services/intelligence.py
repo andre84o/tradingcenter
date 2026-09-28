@@ -176,6 +176,7 @@ def normalize_news_output(
                     if str(symbol).strip().upper() in normalized_symbols
                 ]
 
+            is_observation = bool(raw.get("is_observation"))
             event_score = (
                 NEWS_CATEGORY_WEIGHTS[category]
                 * NEWS_SEVERITY_WEIGHTS[severity]
@@ -183,6 +184,8 @@ def normalize_news_output(
                 * confidence
                 * (0.50 + 0.50 * surprise)
             )
+            if is_observation:
+                event_score = 0.0
             event_score = round(max(0.0, min(1.0, event_score)), 4)
             scores.append(event_score)
 
@@ -208,6 +211,7 @@ def normalize_news_output(
                     ),
                     "symbols": list(dict.fromkeys(event_symbols)),
                     "surprise": surprise,
+                    "is_observation": is_observation,
                     "event_risk": event_score,
                 }
             )
