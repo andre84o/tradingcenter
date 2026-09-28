@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **83 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **89 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -395,6 +395,17 @@ python scripts/analyze_market_structure_entries.py \\
 
 The runner now reports Quant precompute progress for each symbol/month so a long deterministic replay does not appear stalled. It still makes zero AI provider calls.
 
+
+The frozen strong-support-near rule also reduced Q1 February/March mean return loss from roughly -1.03% to -0.21%, reduced mean drawdown from roughly 1.14% to 0.27%, and cut 13 trades to 4 while keeping the only winner. That is evidence that the level filter can reject weak entries, but it is not yet a profitable edge: none of the four Q1 symbol/month windows finished positive and the surviving sample is small.
+
+The next discovery-only block keeps that support filter unchanged and tests simple zero-threshold entry confirmations instead of tuning numeric cutoffs: positive 1m/5m momentum, positive 15m Quant state, 1m price above VWAP, positive 15m MACD histogram, a fast 1m momentum+VWAP bounce, and 1m+5m momentum agreement. It does not change PAPER behavior and makes zero AI calls:
+
+~~~bash
+python scripts/analyze_support_entry_confirmations.py
+~~~
+
+Any confirmation that looks useful on Q2 must be frozen before it is checked on Q1. Breakout/retest and relative-volume confirmation are intentionally left for a later deterministic signal block rather than approximated from fields that do not yet represent those concepts directly.
+
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
 For independent out-of-sample validation, import all of Q1 from the already-downloaded Kraken archive, then score February and March. January is deliberately used as warm-up because an exact January test would require late-December 2025 candles:
@@ -592,7 +603,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after market-structure entry research: **83 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after market-structure entry research: **89 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

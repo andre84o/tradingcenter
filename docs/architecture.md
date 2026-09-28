@@ -392,7 +392,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring and multi-timeframe AI context;
-- automated backend test suite with a current target of 76 passing tests.
+- automated backend test suite with a current target of 89 passing tests.
 
 ## Roadmap
 

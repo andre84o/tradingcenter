@@ -1276,6 +1276,161 @@ def market_structure_entry_gate_variants(
     ]
 
 
+
+SUPPORT_ENTRY_CONFIRMATION_MODES = (
+    "1m_momentum_positive",
+    "5m_momentum_positive",
+    "15m_quant_positive",
+    "1m_above_vwap",
+    "15m_macd_hist_positive",
+    "fast_bounce_confirmation",
+    "multi_tf_momentum_confirmation",
+)
+
+
+def build_support_entry_confirmation_gate(
+    *,
+    mode: str,
+    base_gate: EntryGate | None,
+) -> EntryGate:
+    if mode not in SUPPORT_ENTRY_CONFIRMATION_MODES:
+        raise ValueError(
+            f"Unknown support-entry confirmation mode: {mode}"
+        )
+
+    def snapshot(
+        context: dict[str, Any],
+        interval: int,
+    ) -> dict[str, Any]:
+        return _market_structure_snapshot(
+            context,
+            interval,
+        )
+
+    def positive(
+        item: dict[str, Any],
+        field: str,
+    ) -> bool:
+        value = _optional_decimal(item.get(field))
+        return value is not None and value > ZERO
+
+    def above_vwap(
+        item: dict[str, Any],
+    ) -> bool:
+        close = _optional_decimal(
+            item.get("close_price")
+        )
+        vwap = _optional_decimal(
+            item.get("vwap_20")
+        )
+        return (
+            close is not None
+            and vwap is not None
+            and vwap > ZERO
+            and close > vwap
+        )
+
+    def gate(context: dict[str, Any]) -> bool:
+        if (
+            base_gate is not None
+            and not bool(base_gate(context))
+        ):
+            return False
+
+        one_minute = snapshot(context, 1)
+        five_minute = snapshot(context, 5)
+        fifteen_minute = snapshot(context, 15)
+
+        if mode == "1m_momentum_positive":
+            return positive(
+                one_minute,
+                "momentum_10_pct",
+            )
+        if mode == "5m_momentum_positive":
+            return positive(
+                five_minute,
+                "momentum_10_pct",
+            )
+        if mode == "15m_quant_positive":
+            return positive(
+                fifteen_minute,
+                "score",
+            )
+        if mode == "1m_above_vwap":
+            return above_vwap(one_minute)
+        if mode == "15m_macd_hist_positive":
+            return positive(
+                fifteen_minute,
+                "macd_histogram",
+            )
+        if mode == "fast_bounce_confirmation":
+            return (
+                positive(
+                    one_minute,
+                    "momentum_10_pct",
+                )
+                and above_vwap(one_minute)
+            )
+
+        return (
+            positive(
+                one_minute,
+                "momentum_10_pct",
+            )
+            and positive(
+                five_minute,
+                "momentum_10_pct",
+            )
+        )
+
+    return gate
+
+
+def support_entry_confirmation_gate_variants(
+    *,
+    base_gate: EntryGate,
+) -> list[tuple[str, EntryGate]]:
+    def build(mode: str) -> EntryGate:
+        return build_support_entry_confirmation_gate(
+            mode=mode,
+            base_gate=base_gate,
+        )
+
+    return [
+        (
+            "A_strong_support_baseline",
+            base_gate,
+        ),
+        (
+            "B_1m_momentum_positive",
+            build("1m_momentum_positive"),
+        ),
+        (
+            "C_5m_momentum_positive",
+            build("5m_momentum_positive"),
+        ),
+        (
+            "D_15m_quant_positive",
+            build("15m_quant_positive"),
+        ),
+        (
+            "E_1m_above_vwap",
+            build("1m_above_vwap"),
+        ),
+        (
+            "F_15m_macd_hist_positive",
+            build("15m_macd_hist_positive"),
+        ),
+        (
+            "G_fast_bounce_confirmation",
+            build("fast_bounce_confirmation"),
+        ),
+        (
+            "H_multi_tf_momentum_confirmation",
+            build("multi_tf_momentum_confirmation"),
+        ),
+    ]
+
 def summarize_market_structure_experiments(
     rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -1387,6 +1542,14 @@ def summarize_market_structure_experiments(
                 "D_support_stronger_than_resistance",
                 "E_support_confirmed_15m_60m",
                 "F_structure_confluence",
+                "A_strong_support_baseline",
+                "B_1m_momentum_positive",
+                "C_5m_momentum_positive",
+                "D_15m_quant_positive",
+                "E_1m_above_vwap",
+                "F_15m_macd_hist_positive",
+                "G_fast_bounce_confirmation",
+                "H_multi_tf_momentum_confirmation",
             )
         )
     }

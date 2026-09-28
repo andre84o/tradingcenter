@@ -1,5 +1,6 @@
 from app.services.backtest_analysis import (
     build_market_structure_entry_gate,
+    build_support_entry_confirmation_gate,
     summarize_market_structure_experiments,
 )
 
@@ -171,3 +172,111 @@ def test_market_structure_summary_reports_trade_quality() -> None:
     assert row["total_net_trade_pnl_usd"] == "-1.00000000"
     assert row["mean_net_pnl_per_trade_usd"] == "-0.16666667"
     assert row["entry_gate_rejections"] == 15
+
+
+
+def _confirmation_context(
+    *,
+    one_momentum: str = "0.20",
+    five_momentum: str = "0.15",
+    fifteen_score: str = "0.10",
+    one_close: str = "101",
+    one_vwap: str = "100",
+    fifteen_macd_hist: str = "0.5",
+) -> dict:
+    return {
+        "snapshots": {
+            1: {
+                "momentum_10_pct": one_momentum,
+                "close_price": one_close,
+                "vwap_20": one_vwap,
+            },
+            5: {
+                "momentum_10_pct": five_momentum,
+            },
+            15: {
+                "score": fifteen_score,
+                "macd_histogram": fifteen_macd_hist,
+            },
+        }
+    }
+
+
+def test_support_confirmation_gate_keeps_base_gate() -> None:
+    gate = build_support_entry_confirmation_gate(
+        mode="1m_momentum_positive",
+        base_gate=lambda context: False,
+    )
+
+    assert gate(_confirmation_context()) is False
+
+
+def test_support_confirmation_1m_momentum_requires_positive() -> None:
+    gate = build_support_entry_confirmation_gate(
+        mode="1m_momentum_positive",
+        base_gate=lambda context: True,
+    )
+
+    assert gate(_confirmation_context()) is True
+    assert gate(
+        _confirmation_context(one_momentum="-0.01")
+    ) is False
+
+
+def test_support_confirmation_above_vwap_requires_reclaim() -> None:
+    gate = build_support_entry_confirmation_gate(
+        mode="1m_above_vwap",
+        base_gate=lambda context: True,
+    )
+
+    assert gate(_confirmation_context()) is True
+    assert gate(
+        _confirmation_context(
+            one_close="99",
+            one_vwap="100",
+        )
+    ) is False
+
+
+def test_support_confirmation_15m_macd_requires_positive() -> None:
+    gate = build_support_entry_confirmation_gate(
+        mode="15m_macd_hist_positive",
+        base_gate=lambda context: True,
+    )
+
+    assert gate(_confirmation_context()) is True
+    assert gate(
+        _confirmation_context(
+            fifteen_macd_hist="-0.001",
+        )
+    ) is False
+
+
+def test_support_confirmation_fast_bounce_needs_both_signals() -> None:
+    gate = build_support_entry_confirmation_gate(
+        mode="fast_bounce_confirmation",
+        base_gate=lambda context: True,
+    )
+
+    assert gate(_confirmation_context()) is True
+    assert gate(
+        _confirmation_context(one_momentum="-0.01")
+    ) is False
+    assert gate(
+        _confirmation_context(
+            one_close="99",
+            one_vwap="100",
+        )
+    ) is False
+
+
+def test_support_confirmation_multi_tf_needs_1m_and_5m_momentum() -> None:
+    gate = build_support_entry_confirmation_gate(
+        mode="multi_tf_momentum_confirmation",
+        base_gate=lambda context: True,
+    )
+
+    assert gate(_confirmation_context()) is True
+    assert gate(
+        _confirmation_context(five_momentum="-0.01")
+    ) is False
