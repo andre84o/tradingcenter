@@ -209,6 +209,18 @@ CRYPTO_TERMS = (
     "blockchain",
 )
 
+SEC_MARKET_RELEVANCE_TERMS = (
+    *CRYPTO_TERMS,
+    "digital asset",
+    "exchange-traded",
+    "etf",
+    "market structure",
+    "broker-dealer",
+    "clearing agency",
+    "custody",
+    "trading markets",
+)
+
 RISK_WIDE_CATEGORIES = {"macro", "geopolitics", "regulation"}
 
 
@@ -658,21 +670,29 @@ class MarketEventFeedClient:
         *,
         symbols: list[str],
     ) -> list[dict[str, Any]]:
-        headers = {}
-        if self.settings.sec_user_agent:
-            headers["User-Agent"] = self.settings.sec_user_agent
+        if not self.settings.sec_user_agent:
+            raise MarketEventFeedError(
+                "SEC_USER_AGENT must identify the application and contact"
+            )
 
         xml_text = await self._get_text(
             "https://www.sec.gov/rss/news/press.xml",
-            headers=headers or None,
+            headers={"User-Agent": self.settings.sec_user_agent},
         )
         root = ET.fromstring(xml_text)
         events: list[dict[str, Any]] = []
         for item in root.findall(".//item")[:20]:
+            headline = item.findtext("title") or ""
+            summary = item.findtext("description") or ""
+            if not _contains_any(
+                f"{headline} {summary}",
+                SEC_MARKET_RELEVANCE_TERMS,
+            ):
+                continue
             event = self._build_event(
                 source="sec",
-                headline=item.findtext("title") or "",
-                summary=item.findtext("description") or "",
+                headline=headline,
+                summary=summary,
                 url=item.findtext("link"),
                 event_time=item.findtext("pubDate"),
                 symbols=symbols,
