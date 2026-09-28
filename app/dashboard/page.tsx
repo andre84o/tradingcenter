@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import { logout } from "@/app/actions";
 import { createClient } from "@/lib/supabase/server";
+import { DashboardViewShell } from "./dashboard-view-shell";
 import { ResearchLearningSection } from "./research-learning-section";
 
 const modules = [
@@ -204,12 +205,6 @@ export default async function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <a
-              href="#research-learning"
-              className="hidden rounded-xl border border-white/[0.08] bg-white/[0.035] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-cyan-300/20 hover:text-cyan-100 sm:inline-flex"
-            >
-              Research
-            </a>
             <span className="status-pill status-pill-paper">
               <span className="status-dot status-dot-amber" />
               Paper mode
@@ -222,6 +217,7 @@ export default async function DashboardPage() {
           </div>
         </header>
 
+        <DashboardViewShell research={<ResearchLearningSection />}>
         <section className="glass-panel glass-panel-strong hero-glass relative overflow-hidden p-6 sm:p-8 lg:p-10">
           <div className="glass-highlight" />
           <div className="hero-market-glow" aria-hidden="true" />
@@ -463,8 +459,6 @@ export default async function DashboardPage() {
           </section>
         )}
 
-        <ResearchLearningSection />
-
         <section className="mt-6">
           <div className="mb-4 flex items-end justify-between gap-4 px-1">
             <div>
@@ -574,6 +568,7 @@ export default async function DashboardPage() {
             </div>
           </div>
         </section>
+        </DashboardViewShell>
       </div>
     </main>
   );
