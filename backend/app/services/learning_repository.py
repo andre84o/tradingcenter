@@ -402,7 +402,7 @@ class PostgresLearningRepository:
                             exchange_fee_usd,
                             slippage_cost_usd,
                             mfe_pct, mae_pct,
-                            path_data_complete, outcome,
+                            path_data_available, outcome,
                             entry_market_regime,
                             entry_strategy_snapshot,
                             entry_genome, exit_reason,
@@ -425,8 +425,8 @@ class PostgresLearningRepository:
                                 excluded.net_return_pct,
                             mfe_pct = excluded.mfe_pct,
                             mae_pct = excluded.mae_pct,
-                            path_data_complete =
-                                excluded.path_data_complete,
+                            path_data_available =
+                                excluded.path_data_available,
                             outcome = excluded.outcome,
                             entry_market_regime =
                                 excluded.entry_market_regime,
@@ -489,7 +489,7 @@ class PostgresLearningRepository:
                             outcome["slippage_cost_usd"],
                             outcome["mfe_pct"],
                             outcome["mae_pct"],
-                            outcome["path_data_complete"],
+                            outcome["path_data_available"],
                             outcome["outcome"],
                             Jsonb(
                                 outcome.get(
