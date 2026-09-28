@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     macro_structure_timeframes: str = "240,1440"
 
     intelligence_poll_seconds: int = 900
+    python_chief_trader_enabled: bool = False
     market_event_feeds_enabled: bool = False
     news_research_enabled: bool = False
     news_cache_ttl_seconds: int = 3600
