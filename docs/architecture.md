@@ -540,7 +540,9 @@ bounce confirmation                  >=2 on 1m, >=1 on 5m, >=3 total
 
 The bounce checks are positive momentum and MACD histogram on 1m/5m plus a 1m close above VWAP. These values are hypotheses to validate, not claims of edge.
 
-The evaluator combines the absolute level sets, reclassifies each zone as support or resistance against the actual decision price, and recalculates distance there. It does not trust the old timeframe-relative side or `distance_pct`. This keeps the strategy compatible with the persistent absolute-zone cache once that dataset is verified. The current generic historical runner still derives point-in-time structure from historical candles; a direct `historical_market_structure` cache adapter remains a separate follow-up for broad 2019-2026 evaluation.
+The evaluator combines the absolute level sets, reclassifies each zone as support or resistance against the actual decision price, and recalculates distance there. It does not trust the old timeframe-relative side or `distance_pct`.
+
+Historical research now has a direct `historical_market_structure` cache adapter. It overlays persisted zones only when the cache row matches the prepared snapshot's exact source candle open time, expected algorithm version and history length. The adapter checks that the source candle was fully closed before the decision timestamp. In `prefer` mode a miss leaves the existing candle-computed point-in-time structure untouched; in `require` mode a miss aborts the run. This prevents a nearby older cache row from silently becoming future/stale evidence.
 
 The registry separates **scoring timeframes** from **required context timeframes**. Trend-pullback keeps 1m/5m/15m/60m as weighted diagnostic timeframes while 4h/1d are required strategy context. Historical backtests therefore prepare all six timeframes without silently adding 4h/1d to the legacy weighted Quant score.
 
