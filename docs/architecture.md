@@ -478,13 +478,13 @@ Immediate next work:
 7. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
 8. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
 
-The current out-of-sample entry validation remains deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule:
+The February/March 2026 ROOM_0.05pct validator is retained only for reproducibility:
 
 ~~~bash
 nice -n 10 python scripts/validate_room_005_q1_oos.py
 ~~~
 
-This validator intentionally loads only 1m/5m/15m/60m. The frozen baseline and ROOM_0.05pct entry gate do not consume 240m/1440m, and momentum-day has no macro trading weights. Q1 is a validation surface, not a continuation of Q2 parameter search.
+That run is complete. It must not be retuned or treated as validation of the intended entry-price-relative distance rule, because it exposed that the old market-structure distance fields were tied to timeframe snapshot closes. New structure research must consume absolute cached zones and rebase them against the actual decision price.
 
 Research guardrails:
 

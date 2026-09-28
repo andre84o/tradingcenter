@@ -737,7 +737,7 @@ The full run-up sweep is now implemented in:
 python scripts/run_runup_sweep.py
 ~~~
 
-It evaluates 24 run-up gates per window (4 lookbacks × 6 thresholds), each under frictionless and configured PAPER costs, for BTC/USD and ETH/USD across April/May/June. It writes the detailed result set to `/tmp/tradingcenter-runup-sweep.json` and makes zero AI provider calls. Exact calendar windows require full pre-window indicator warm-up; with the current Q2-only archive, April is reported as skipped until late-March candles are imported.
+It evaluates 24 run-up gates per window (4 lookbacks × 6 thresholds), each under frictionless and configured PAPER costs, for BTC/USD and ETH/USD across April/May/June. It writes the detailed result set to `/tmp/tradingcenter-runup-sweep.json` and makes zero AI provider calls. The historical store now contains the required pre-window warm-up data; the old Q2-only archive limitation no longer applies.
 
 One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro/Chief components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
 
