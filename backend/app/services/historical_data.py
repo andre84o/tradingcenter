@@ -2,7 +2,7 @@ import csv
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 import httpx
 
@@ -73,12 +73,79 @@ def parse_kraken_ohlcvt_row(
     }
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def iter_kraken_ohlcvt_rows(
+    rows: Iterable[list[str]],
+    *,
+    exchange: str,
+    symbol: str,
+    interval_minutes: int,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    source_name: str = "<rows>",
+) -> Iterator[dict[str, Any]]:
+    start_utc = _utc(start)
+    end_utc = _utc(end)
+    if (
+        start_utc is not None
+        and end_utc is not None
+        and end_utc <= start_utc
+    ):
+        raise HistoricalDataError(
+            "Historical filter end must be after start"
+        )
+
+    for line_number, row in enumerate(rows, start=1):
+        if not row:
+            continue
+        try:
+            candle = parse_kraken_ohlcvt_row(
+                row,
+                exchange=exchange,
+                symbol=symbol,
+                interval_minutes=interval_minutes,
+            )
+        except HistoricalDataError as exc:
+            raise HistoricalDataError(
+                f"{source_name}:{line_number}: {exc}"
+            ) from exc
+
+        open_time = datetime.fromisoformat(
+            str(candle["open_time"]).replace(
+                "Z",
+                "+00:00",
+            )
+        ).astimezone(timezone.utc)
+
+        if (
+            start_utc is not None
+            and open_time < start_utc
+        ):
+            continue
+        if (
+            end_utc is not None
+            and open_time >= end_utc
+        ):
+            continue
+
+        yield candle
+
+
 def iter_kraken_ohlcvt_file(
     path: str | Path,
     *,
     exchange: str,
     symbol: str,
     interval_minutes: int,
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> Iterator[dict[str, Any]]:
     with Path(path).open(
         "r",
@@ -86,20 +153,15 @@ def iter_kraken_ohlcvt_file(
         newline="",
     ) as handle:
         reader = csv.reader(handle)
-        for line_number, row in enumerate(reader, start=1):
-            if not row:
-                continue
-            try:
-                yield parse_kraken_ohlcvt_row(
-                    row,
-                    exchange=exchange,
-                    symbol=symbol,
-                    interval_minutes=interval_minutes,
-                )
-            except HistoricalDataError as exc:
-                raise HistoricalDataError(
-                    f"{path}:{line_number}: {exc}"
-                ) from exc
+        yield from iter_kraken_ohlcvt_rows(
+            reader,
+            exchange=exchange,
+            symbol=symbol,
+            interval_minutes=interval_minutes,
+            start=start,
+            end=end,
+            source_name=str(path),
+        )
 
 
 class SupabaseHistoricalDataRepository:

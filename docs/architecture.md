@@ -375,7 +375,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
 - persisted backtest results;
 - live dashboard repository;
-- automated backend test suite with 62 passing tests.
+- automated backend test suite with a current target of 67 passing tests.
 
 ## Roadmap
 
@@ -413,10 +413,11 @@ Immediate next work:
    - BTC/USD and ETH/USD;
    - April, May and June;
    - frictionless and configured PAPER costs.
-2. Import late-March history before accepting April as an exact calendar-month result. The current Q2 archive begins on April 1 and cannot provide the required pre-window indicator warm-up, so the sweep explicitly skips incomplete April windows.
-3. Compare the robustness summary across completed symbol/month windows rather than selecting the best single-month return.
-4. Reject variants that only work in one market/month.
-5. Do not modify the production genome until a rule survives independent windows.
+2. Import late-March history before accepting April as an exact calendar-month result. A dedicated Q1 warm-up importer now downloads Kraken's 2026 Q1 OHLCVT archive, filters 2026-03-15 through 2026-03-31 for BTC/USD and ETH/USD at 1m/5m/15m/60m, and idempotently upserts only that slice.
+3. Re-run the sweep so April contributes two additional independent symbol/month windows.
+4. Compare the robustness summary across all completed windows rather than selecting the best single-month return.
+5. Reject variants that only work in one market/month.
+6. Do not modify the production genome until a rule survives independent windows.
 
 FAITHFUL-mode interpretation warning:
 

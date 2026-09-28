@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification: **62 passing tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **67 passing tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -44,13 +44,12 @@ The rising-score, fresh-signal and 15-minute-confirmation gates rejected zero ca
 
 ### Next
 
-1. Run the implemented deterministic run-up parameter sweep without AI calls.
-2. Compare 30/60/90/120-minute lookbacks with 0.25/0.50/0.75/1.00/1.25/1.50% maximum run-up across BTC/USD and ETH/USD.
-3. Evaluate April, May and June as separate calendar windows under both frictionless and configured PAPER execution costs.
-4. Import enough late-March history to provide the exact April window with full indicator warm-up; the current Q2 archive starts on April 1, so the sweep intentionally skips an incomplete April rather than silently biasing it.
-5. Reject unstable rules before changing the production genome.
-6. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
-7. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+1. Import the late-March warm-up slice from Kraken Q1 2026 with `python scripts/import_kraken_q1_warmup.py`.
+2. Re-run the deterministic run-up parameter sweep so April joins May/June for both BTC/USD and ETH/USD.
+3. Compare 30/60/90/120-minute lookbacks with 0.25/0.50/0.75/1.00/1.25/1.50% maximum run-up under both frictionless and configured PAPER execution costs.
+4. Reject unstable rules before changing the production genome.
+5. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
+6. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
 
 ### Important cost-control status
 
@@ -303,6 +302,21 @@ python scripts/import_kraken_ohlcvt.py \
 
 Repeat for the configured 1m, 5m, 15m and 60m files for BTC/USD and ETH/USD. A backtest request can then set `history_days` (up to 30) to use the historical store instead of Kraken's short REST OHLC window.
 
+For the exact April 2026 research window, use the dedicated warm-up importer. It downloads Kraken's Q1 2026 OHLCVT archive if it is not already present, reads only XBT/USD and ETH/USD at 1m/5m/15m/60m, filters to 2026-03-15 through 2026-03-31, and upserts only that slice:
+
+~~~bash
+cd /opt/tradingcenter/app/backend
+source .venv/bin/activate
+set -a
+source /etc/tradingcenter/.env
+set +a
+
+python scripts/import_kraken_q1_warmup.py
+python scripts/run_runup_sweep.py
+~~~
+
+The import is idempotent and makes zero AI provider calls.
+
 ### Current historical research dataset
 
 Kraken Q2 2026 OHLCVT data has been imported into `public.historical_candles` for the two initial research markets:
@@ -483,7 +497,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after the deterministic run-up sweep: **65 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after the late-March warm-up importer: **67 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 
