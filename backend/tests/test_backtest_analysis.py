@@ -6,6 +6,7 @@ from app.services.backtest import (
     prepare_multitimeframe_backtest,
 )
 from app.services.backtest_analysis import (
+    analyze_entry_indicator_profiles,
     analyze_entry_quality,
     analyze_pre_entry_trajectory,
     analyze_signal_exit_delays,
@@ -13,6 +14,7 @@ from app.services.backtest_analysis import (
     run_entry_gate_experiments,
     run_execution_cost_scenarios,
     run_runup_parameter_sweep,
+    summarize_entry_indicator_samples,
     summarize_runup_sweep,
 )
 
@@ -413,3 +415,189 @@ def test_runup_sweep_summary_aggregates_windows() -> None:
     assert item["mean_return_pct"] == "0.50000000"
     assert item["worst_return_pct"] == "-1.00000000"
     assert item["total_trades"] == 10
+
+
+
+def _profile_snapshot(
+    *,
+    score: str,
+    rsi: str,
+    momentum: str,
+    close: str = "100",
+) -> dict:
+    return {
+        "score": score,
+        "rsi_14": rsi,
+        "macd": "1",
+        "macd_histogram": "0.5",
+        "atr_14": "2",
+        "vwap_20": "99",
+        "momentum_10_pct": momentum,
+        "volatility_20_pct": "0.8",
+        "support_20": "95",
+        "resistance_20": "105",
+        "close_price": close,
+    }
+
+
+def test_entry_indicator_profiles_match_trade_entry_time() -> None:
+    first = datetime(
+        2026,
+        1,
+        1,
+        1,
+        0,
+        tzinfo=timezone.utc,
+    )
+    second = first + timedelta(minutes=15)
+    prepared = type(
+        "Prepared",
+        (),
+        {
+            "evaluation_points": [
+                (
+                    {"close": "100"},
+                    first,
+                    {
+                        1: _profile_snapshot(
+                            score="0.4",
+                            rsi="65",
+                            momentum="1.2",
+                        )
+                    },
+                ),
+                (
+                    {"close": "100"},
+                    second,
+                    {
+                        1: _profile_snapshot(
+                            score="0.2",
+                            rsi="52",
+                            momentum="0.1",
+                        )
+                    },
+                ),
+            ]
+        },
+    )()
+    trades = [
+        {
+            "entry_time": first.isoformat(),
+            "net_pnl_usd": "2",
+        },
+        {
+            "entry_time": second.isoformat(),
+            "net_pnl_usd": "-1",
+        },
+    ]
+
+    result = analyze_entry_indicator_profiles(
+        prepared=prepared,
+        trade_audit=trades,
+    )
+
+    assert result["summary"]["trade_count"] == 2
+    assert result["summary"]["winner_count"] == 1
+    assert result["summary"]["loser_count"] == 1
+    assert (
+        result["summary"]["feature_summary"][
+            "1m.rsi_14"
+        ]["winner_mean"]
+        == "65.00000000"
+    )
+
+
+def test_entry_indicator_summary_ranks_standardized_gap() -> None:
+    samples = []
+    for outcome, rsi, momentum in (
+        ("winner", "70", "1.5"),
+        ("winner", "72", "1.6"),
+        ("loser", "50", "1.0"),
+        ("loser", "52", "1.1"),
+    ):
+        samples.append(
+            {
+                "outcome": outcome,
+                "timeframes": {
+                    "15": {
+                        "quant_score": "0.3",
+                        "rsi_14": rsi,
+                        "macd_pct": "0.1",
+                        "macd_histogram_atr": "0.2",
+                        "atr_pct": "1",
+                        "momentum_10_pct": momentum,
+                        "vwap_distance_pct": "0.5",
+                        "volatility_20_pct": "1",
+                        "support_distance_pct": "2",
+                        "resistance_distance_pct": "3",
+                        "range_position_pct": "40",
+                    }
+                },
+            }
+        )
+
+    summary = summarize_entry_indicator_samples(
+        samples
+    )
+
+    assert summary["winner_count"] == 2
+    assert summary["loser_count"] == 2
+    assert summary["top_separators"]
+    assert (
+        summary["feature_summary"][
+            "15m.rsi_14"
+        ]["mean_difference"]
+        == "20.00000000"
+    )
+
+
+def test_entry_indicator_summary_marks_effect_unavailable() -> None:
+    samples = [
+        {
+            "outcome": "winner",
+            "timeframes": {
+                "60": {
+                    "quant_score": "0.4",
+                    "rsi_14": "60",
+                    "macd_pct": "0.1",
+                    "macd_histogram_atr": "0.2",
+                    "atr_pct": "1",
+                    "momentum_10_pct": "0.5",
+                    "vwap_distance_pct": "0.2",
+                    "volatility_20_pct": "0.8",
+                    "support_distance_pct": "2",
+                    "resistance_distance_pct": "3",
+                    "range_position_pct": "40",
+                }
+            },
+        },
+        {
+            "outcome": "loser",
+            "timeframes": {
+                "60": {
+                    "quant_score": "0.2",
+                    "rsi_14": "50",
+                    "macd_pct": "0.0",
+                    "macd_histogram_atr": "0.1",
+                    "atr_pct": "1",
+                    "momentum_10_pct": "0.1",
+                    "vwap_distance_pct": "0.0",
+                    "volatility_20_pct": "0.8",
+                    "support_distance_pct": "2",
+                    "resistance_distance_pct": "3",
+                    "range_position_pct": "40",
+                }
+            },
+        },
+    ]
+
+    summary = summarize_entry_indicator_samples(
+        samples
+    )
+
+    assert (
+        summary["feature_summary"][
+            "60m.rsi_14"
+        ]["standardized_mean_difference"]
+        is None
+    )

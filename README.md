@@ -29,27 +29,26 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 
 ### Current research finding
 
-The latest manually verified 30-day BTC/USD `momentum-day` FAITHFUL run for June 2026 showed:
+The completed April/May/June BTC/USD + ETH/USD run-up sweep shows that the strictest run-up region reduces losses materially but does not yet create a profitable deterministic edge.
 
-| Scenario | Return | Trades | Wins | Losses | Max drawdown |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Frictionless execution | -3.50% | 27 | 7 | 20 | n/a in the comparison output |
-| Current PAPER cost model | -9.18% | 27 | 2 | 25 | 9.18% |
-| 80 bps fee stress | -13.96% | 27 | 1 | 26 | n/a in the comparison output |
-| 60m run-up guard, max 1% | -4.84% | 18 | 2 | 16 | 5.34% |
+| Variant | Windows | Positive | Mean return | Median return | Worst | Mean drawdown | Trades |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120m / 0.25% | 6 | 1 | -1.38% | -1.20% | -2.92% | 1.71% | 42 |
+| 90m / 0.25% | 6 | 1 | -1.61% | -1.18% | -3.83% | 1.91% | 47 |
+| 60m / 0.25% | 6 | 0 | -2.83% | -2.85% | -5.54% | 2.98% | 63 |
+| 30m / 0.25% | 6 | 0 | -3.48% | -2.90% | -7.97% | 3.85% | 91 |
 
-The run-up guard removed nine losing trades without removing either of the two net winners in that single window. This is **not** enough evidence to promote the rule into PAPER. The same hypothesis still needs validation across BTC/ETH and multiple independent April/May/June windows.
+The configured PAPER baseline averaged roughly -8.07% across the same six symbol/month windows. The 120m / 0.25% gate therefore reduces loss and drawdown substantially, but only one of six windows is positive. It remains a research hypothesis rather than a PAPER rule.
 
-The rising-score, fresh-signal and 15-minute-confirmation gates rejected zero candidate entries in that run, so they currently add no useful filtering.
+The next deterministic research block compares the 42 entries that survive the 120m / 0.25% gate. Winner and loser entries are profiled across 1m/5m/15m/60m Quant score, RSI, normalized MACD, ATR%, momentum, VWAP distance, volatility, and support/resistance position. The output ranks standardized winner/loser separation for exploration only; it does not automatically create a new trading rule.
 
 ### Next
 
-1. Import the late-March warm-up slice from Kraken Q1 2026 with `python scripts/import_kraken_q1_warmup.py`.
-2. Re-run the deterministic run-up parameter sweep so April joins May/June for both BTC/USD and ETH/USD.
-3. Compare 30/60/90/120-minute lookbacks with 0.25/0.50/0.75/1.00/1.25/1.50% maximum run-up under both frictionless and configured PAPER execution costs.
-4. Reject unstable rules before changing the production genome.
-5. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
-6. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+1. Run `python scripts/analyze_gated_entries.py` to profile the 120m / 0.25% gated PAPER entries across all six Q2 symbol/month windows.
+2. Compare winner and loser entry features without adding another production/PAPER gate yet.
+3. Use only stable, interpretable separators as candidates for a fresh independent validation experiment; do not tune a threshold on the same six windows and call it proof.
+4. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
+5. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
 
 ### Important cost-control status
 
@@ -317,6 +316,14 @@ python scripts/run_runup_sweep.py
 
 The import is idempotent and makes zero AI provider calls.
 
+After the six-window run-up sweep, profile the surviving entries with:
+
+~~~bash
+python scripts/analyze_gated_entries.py
+~~~
+
+The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
+
 ### Current historical research dataset
 
 Kraken Q2 2026 OHLCVT data has been imported into `public.historical_candles` for the two initial research markets:
@@ -497,7 +504,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after the late-March warm-up importer: **67 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after gated-entry indicator profiling: **70 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

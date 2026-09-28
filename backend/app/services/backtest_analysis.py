@@ -1,6 +1,7 @@
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from math import sqrt
 from statistics import median
 from typing import Any, Callable, Iterable
 
@@ -1006,3 +1007,334 @@ def summarize_runup_sweep(
             _d(item["mean_drawdown_pct"]),
         ),
     )
+
+
+ENTRY_PROFILE_METRICS = (
+    "quant_score",
+    "rsi_14",
+    "macd_pct",
+    "macd_histogram_atr",
+    "atr_pct",
+    "momentum_10_pct",
+    "vwap_distance_pct",
+    "volatility_20_pct",
+    "support_distance_pct",
+    "resistance_distance_pct",
+    "range_position_pct",
+)
+
+
+def _entry_snapshot_features(
+    snapshot: dict[str, Any],
+) -> dict[str, Decimal]:
+    close = _d(snapshot.get("close_price"))
+    atr = _d(snapshot.get("atr_14"))
+    vwap = _d(snapshot.get("vwap_20"))
+    support = _d(snapshot.get("support_20"))
+    resistance = _d(snapshot.get("resistance_20"))
+    macd = _d(snapshot.get("macd"))
+    macd_histogram = _d(
+        snapshot.get("macd_histogram")
+    )
+
+    macd_pct = (
+        macd / close * ONE_HUNDRED
+        if close > ZERO
+        else ZERO
+    )
+    macd_histogram_atr = (
+        macd_histogram / atr
+        if atr > ZERO
+        else ZERO
+    )
+    atr_pct = (
+        atr / close * ONE_HUNDRED
+        if close > ZERO
+        else ZERO
+    )
+    vwap_distance_pct = (
+        (close / vwap - Decimal("1"))
+        * ONE_HUNDRED
+        if vwap > ZERO
+        else ZERO
+    )
+    support_distance_pct = (
+        (close - support) / close
+        * ONE_HUNDRED
+        if close > ZERO
+        else ZERO
+    )
+    resistance_distance_pct = (
+        (resistance - close) / close
+        * ONE_HUNDRED
+        if close > ZERO
+        else ZERO
+    )
+    price_range = resistance - support
+    range_position_pct = (
+        (close - support)
+        / price_range
+        * ONE_HUNDRED
+        if price_range > ZERO
+        else Decimal("50")
+    )
+
+    return {
+        "quant_score": _d(snapshot.get("score")),
+        "rsi_14": _d(snapshot.get("rsi_14")),
+        "macd_pct": macd_pct,
+        "macd_histogram_atr": (
+            macd_histogram_atr
+        ),
+        "atr_pct": atr_pct,
+        "momentum_10_pct": _d(
+            snapshot.get("momentum_10_pct")
+        ),
+        "vwap_distance_pct": vwap_distance_pct,
+        "volatility_20_pct": _d(
+            snapshot.get("volatility_20_pct")
+        ),
+        "support_distance_pct": (
+            support_distance_pct
+        ),
+        "resistance_distance_pct": (
+            resistance_distance_pct
+        ),
+        "range_position_pct": range_position_pct,
+    }
+
+
+def collect_entry_indicator_samples(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    trade_audit: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    snapshots_by_time = {
+        now: snapshots
+        for _, now, snapshots in (
+            prepared.evaluation_points
+        )
+    }
+    samples: list[dict[str, Any]] = []
+
+    for trade in trade_audit:
+        entry_time = _time(trade["entry_time"])
+        snapshots = snapshots_by_time.get(entry_time)
+        if snapshots is None:
+            continue
+
+        net_pnl = _d(trade.get("net_pnl_usd"))
+        sample = {
+            "entry_time": entry_time.isoformat(),
+            "outcome": (
+                "winner"
+                if net_pnl > ZERO
+                else "loser"
+            ),
+            "net_pnl_usd": _number(net_pnl),
+            "timeframes": {},
+        }
+
+        for interval, snapshot in sorted(
+            snapshots.items()
+        ):
+            raw_features = _entry_snapshot_features(
+                snapshot
+            )
+            sample["timeframes"][str(interval)] = {
+                key: _number(value)
+                for key, value
+                in raw_features.items()
+            }
+
+        samples.append(sample)
+
+    return samples
+
+
+def _standardized_mean_difference(
+    winners: list[Decimal],
+    losers: list[Decimal],
+) -> Decimal | None:
+    if len(winners) < 2 or len(losers) < 2:
+        return None
+
+    winner_mean = float(_mean(winners))
+    loser_mean = float(_mean(losers))
+    winner_values = [float(value) for value in winners]
+    loser_values = [float(value) for value in losers]
+
+    winner_variance = sum(
+        (value - winner_mean) ** 2
+        for value in winner_values
+    ) / (len(winner_values) - 1)
+    loser_variance = sum(
+        (value - loser_mean) ** 2
+        for value in loser_values
+    ) / (len(loser_values) - 1)
+
+    pooled_numerator = (
+        (len(winners) - 1) * winner_variance
+        + (len(losers) - 1) * loser_variance
+    )
+    pooled_denominator = (
+        len(winners) + len(losers) - 2
+    )
+    if pooled_denominator <= 0:
+        return None
+
+    pooled_std = sqrt(
+        pooled_numerator / pooled_denominator
+    )
+    if pooled_std <= 0:
+        return None
+
+    return Decimal(
+        str(
+            (winner_mean - loser_mean)
+            / pooled_std
+        )
+    )
+
+
+def summarize_entry_indicator_samples(
+    samples: list[dict[str, Any]],
+) -> dict[str, Any]:
+    groups: dict[
+        str,
+        dict[str, list[Decimal]],
+    ] = {}
+
+    for sample in samples:
+        outcome = str(sample.get("outcome"))
+        if outcome not in ("winner", "loser"):
+            continue
+
+        for interval, features in (
+            sample.get("timeframes") or {}
+        ).items():
+            for metric in ENTRY_PROFILE_METRICS:
+                if metric not in features:
+                    continue
+                key = f"{interval}m.{metric}"
+                group = groups.setdefault(
+                    key,
+                    {
+                        "winner": [],
+                        "loser": [],
+                    },
+                )
+                group[outcome].append(
+                    _d(features[metric])
+                )
+
+    feature_summary: dict[str, Any] = {}
+    ranked: list[dict[str, Any]] = []
+
+    for key, group in sorted(groups.items()):
+        winners = group["winner"]
+        losers = group["loser"]
+        winner_mean = _mean(winners)
+        loser_mean = _mean(losers)
+        winner_median = _median(winners)
+        loser_median = _median(losers)
+        effect = _standardized_mean_difference(
+            winners,
+            losers,
+        )
+
+        feature_summary[key] = {
+            "winner_samples": len(winners),
+            "loser_samples": len(losers),
+            "winner_mean": _number(winner_mean),
+            "loser_mean": _number(loser_mean),
+            "winner_median": _number(
+                winner_median
+            ),
+            "loser_median": _number(
+                loser_median
+            ),
+            "mean_difference": _number(
+                winner_mean - loser_mean
+            ),
+            "standardized_mean_difference": (
+                _number(effect)
+                if effect is not None
+                else None
+            ),
+        }
+
+        if effect is not None:
+            ranked.append(
+                {
+                    "feature": key,
+                    "direction": (
+                        "winner_higher"
+                        if effect > ZERO
+                        else "winner_lower"
+                    ),
+                    "standardized_mean_difference": (
+                        _number(effect)
+                    ),
+                    "absolute_effect": abs(effect),
+                    "winner_mean": _number(
+                        winner_mean
+                    ),
+                    "loser_mean": _number(
+                        loser_mean
+                    ),
+                    "winner_samples": len(winners),
+                    "loser_samples": len(losers),
+                }
+            )
+
+    ranked.sort(
+        key=lambda item: item["absolute_effect"],
+        reverse=True,
+    )
+    top_separators = []
+    for item in ranked[:16]:
+        cleaned = dict(item)
+        cleaned.pop("absolute_effect", None)
+        top_separators.append(cleaned)
+
+    winners = sum(
+        1
+        for sample in samples
+        if sample.get("outcome") == "winner"
+    )
+    losers = sum(
+        1
+        for sample in samples
+        if sample.get("outcome") == "loser"
+    )
+
+    return {
+        "trade_count": len(samples),
+        "winner_count": winners,
+        "loser_count": losers,
+        "feature_summary": feature_summary,
+        "top_separators": top_separators,
+        "interpretation_note": (
+            "Exploratory winner/loser separation only. "
+            "Do not convert a separator into a trading "
+            "rule without an independent validation run."
+        ),
+    }
+
+
+def analyze_entry_indicator_profiles(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    trade_audit: list[dict[str, Any]],
+) -> dict[str, Any]:
+    samples = collect_entry_indicator_samples(
+        prepared=prepared,
+        trade_audit=trade_audit,
+    )
+    return {
+        "samples": samples,
+        "summary": summarize_entry_indicator_samples(
+            samples
+        ),
+    }

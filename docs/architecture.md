@@ -370,12 +370,13 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - entry-quality and pre-entry trajectory analysis;
 - isolated research-only entry gates;
 - deterministic 24-variant run-up parameter sweep across configurable symbols/months and two execution-cost models;
+- gated-entry winner/loser indicator profiling across Quant, RSI, normalized MACD, ATR, momentum, VWAP distance, volatility and support/resistance location;
 - score diagnostics;
 - separate historical research store;
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
 - persisted backtest results;
 - live dashboard repository;
-- automated backend test suite with a current target of 67 passing tests.
+- automated backend test suite with a current target of 70 passing tests.
 
 ## Roadmap
 
@@ -405,19 +406,24 @@ frictionless               -3.5000%   27 trades   7 wins / 20 losses
 
 The rising-score, fresh-signal-30m and 15m-confirmation gates rejected zero entries in that sample. The 60m run-up guard rejected 18 candidate entry evaluations and removed nine completed losing trades without removing either winner, so it is the only current entry hypothesis worth broader validation.
 
+Latest six-window sweep result:
+
+~~~text
+120m / 0.25%   mean -1.3783%   positive 1/6   mean DD 1.7121%   42 trades
+90m  / 0.25%   mean -1.6087%   positive 1/6   mean DD 1.9116%   47 trades
+60m  / 0.25%   mean -2.8318%   positive 0/6   mean DD 2.9795%   63 trades
+30m  / 0.25%   mean -3.4755%   positive 0/6   mean DD 3.8468%   91 trades
+~~~
+
+The 120m / 0.25% gate is the strongest current damage-control hypothesis, but it is not profitable across the validation matrix and must not be promoted to PAPER as-is.
+
 Immediate next work:
 
-1. Run the implemented deterministic sweep:
-   - lookbacks: 30 / 60 / 90 / 120 minutes;
-   - max run-up: 0.25 / 0.50 / 0.75 / 1.00 / 1.25 / 1.50 percent;
-   - BTC/USD and ETH/USD;
-   - April, May and June;
-   - frictionless and configured PAPER costs.
-2. Import late-March history before accepting April as an exact calendar-month result. A dedicated Q1 warm-up importer now downloads Kraken's 2026 Q1 OHLCVT archive, filters 2026-03-15 through 2026-03-31 for BTC/USD and ETH/USD at 1m/5m/15m/60m, and idempotently upserts only that slice.
-3. Re-run the sweep so April contributes two additional independent symbol/month windows.
-4. Compare the robustness summary across all completed windows rather than selecting the best single-month return.
-5. Reject variants that only work in one market/month.
-6. Do not modify the production genome until a rule survives independent windows.
+1. Profile the 42 surviving 120m / 0.25% entries across all six windows.
+2. Compare winners and losers on 1m/5m/15m/60m Quant score, RSI, normalized MACD, ATR%, momentum, VWAP distance, volatility, support/resistance distance and range position.
+3. Rank standardized feature separation as an exploratory diagnostic, not as proof of a threshold.
+4. Turn only stable, interpretable findings into a separate validation experiment.
+5. Do not modify the production genome until a rule survives independent windows.
 
 FAITHFUL-mode interpretation warning:
 
