@@ -352,7 +352,7 @@ history window = 120 candles
 
 The script is resume-safe, makes zero AI provider calls and does not alter PAPER. `distance_pct` is intentionally absent from persisted levels; distance is recalculated against the actual decision price.
 
-The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job finishes, the VPS pulls current `main`, and the backend suite passes locally:
+The isolated trend-pullback smoke backtest makes no AI provider calls. Run it after the required historical candle and market-structure cache coverage has been verified:
 
 ~~~bash
 python scripts/run_historical_backtest.py \
@@ -417,7 +417,7 @@ python scripts/run_walk_forward_benchmark.py \
   --structure-cache-mode require
 ~~~
 
-The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should start only after the current VPS market-structure job finishes and final cache coverage is verified.
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
