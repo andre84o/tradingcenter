@@ -6,17 +6,15 @@ from app.services.market_data.kraken import (
     KrakenMarketDataClient,
     MarketDataError,
 )
-from app.services.market_data.repository import (
-    MarketDataRepositoryError,
-    SupabaseMarketDataRepository,
-)
+from app.services.market_data.repository import MarketDataRepositoryError
+from app.services.repository_factory import create_market_data_repository
 
 
 async def ingest_symbol(
     *,
     symbol: str,
     client: KrakenMarketDataClient,
-    repository: SupabaseMarketDataRepository,
+    repository,
     candle_intervals: list[int],
     candle_write_limit: int,
     order_book_levels: int,
@@ -70,10 +68,7 @@ async def run_once() -> None:
         )
 
     client = KrakenMarketDataClient(settings.kraken_api_url)
-    repository = SupabaseMarketDataRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_market_data_repository(settings)
 
     results = await asyncio.gather(
         *[
