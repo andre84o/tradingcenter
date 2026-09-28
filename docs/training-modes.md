@@ -177,7 +177,7 @@ The Q1 ROOM experiment is complete and archived. The next stages are intentional
 
 1. Finish/verify the 2019-2026 historical market-structure cache on 15m/60m/4h/1d.
 2. The separate deterministic `trend-pullback-v1` lineage is now implemented in the strategy registry and hard-blocked from PAPER.
-3. Run `trend-pullback-v1` across multiple historical regimes with buy-and-hold/simple baselines and walk-forward validation.
+3. The provider-free walk-forward/benchmark framework is now implemented. After the historical cache is verified, run `trend-pullback-v1` across chronological test windows and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline.
 4. Evaluate DeepSeek/Kimi/Claude/OpenAI-synthesis in shadow mode: log analysis, future returns and real `ai_usage` cost.
 5. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
 6. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
