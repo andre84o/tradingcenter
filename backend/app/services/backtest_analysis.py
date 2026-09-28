@@ -12,6 +12,9 @@ from app.services.backtest import (
     run_multitimeframe_backtest,
     weighted_timeframe_score,
 )
+from app.services.market_regime import (
+    classify_point_in_time_regime,
+)
 
 ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
@@ -1609,6 +1612,214 @@ def support_entry_confirmation_gate_variants(
             build("multi_tf_momentum_confirmation"),
         ),
     ]
+
+REWARD_RISK_BUCKETS = (
+    "lt_0_5",
+    "0_5_to_1",
+    "1_to_1_5",
+    "1_5_to_2",
+    "2_to_3",
+    "gte_3",
+)
+
+
+def reward_risk_bucket(
+    value: Decimal,
+) -> str:
+    if value < Decimal("0.5"):
+        return "lt_0_5"
+    if value < Decimal("1"):
+        return "0_5_to_1"
+    if value < Decimal("1.5"):
+        return "1_to_1_5"
+    if value < Decimal("2"):
+        return "1_5_to_2"
+    if value < Decimal("3"):
+        return "2_to_3"
+    return "gte_3"
+
+
+def collect_entry_reward_risk_candidates(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    genome: dict[str, Any],
+    entry_gate: EntryGate,
+    risk_plan: EntryRiskPlan,
+    mode: BacktestMode = BacktestMode.FAITHFUL,
+) -> list[dict[str, Any]]:
+    entry_threshold = _d(
+        genome.get("entry_threshold"),
+        "0.35",
+    )
+    history: list[dict[str, Any]] = []
+    samples: list[dict[str, Any]] = []
+
+    for current, now, snapshots in (
+        prepared.evaluation_points
+    ):
+        quant_score = weighted_timeframe_score(
+            snapshots=snapshots,
+            genome=genome,
+        )
+        score = (
+            quant_score
+            if mode == BacktestMode.RESEARCH
+            else quant_only_strategy_score(
+                quant_score=quant_score,
+                genome=genome,
+            )
+        )
+        price = _d(current.get("close"))
+        timeframe_scores = {
+            str(interval): float(
+                snapshot.get("score") or 0
+            )
+            for interval, snapshot
+            in snapshots.items()
+        }
+        context = {
+            "now": now,
+            "price": price,
+            "strategy_score": score,
+            "quant_score": quant_score,
+            "timeframe_scores": timeframe_scores,
+            "snapshots": dict(snapshots),
+            "entry_threshold": entry_threshold,
+            "evaluation_interval_minutes": (
+                prepared.evaluation_interval_minutes
+            ),
+            "history": tuple(history[-8:]),
+        }
+        history.append(
+            {
+                "now": now,
+                "price": price,
+                "strategy_score": score,
+                "quant_score": quant_score,
+                "timeframe_scores": timeframe_scores,
+            }
+        )
+
+        if score < entry_threshold:
+            continue
+        if not bool(entry_gate(context)):
+            continue
+
+        result = risk_plan(context) or {}
+        raw_rr = result.get("reward_risk")
+        reward_risk = (
+            _optional_decimal(raw_rr)
+            if raw_rr is not None
+            else None
+        )
+        regime = classify_point_in_time_regime(
+            snapshots
+        )
+        samples.append(
+            {
+                "time": now.isoformat(),
+                "price": _number(price),
+                "strategy_score": _number(score),
+                "quant_score": _number(quant_score),
+                "approved": bool(
+                    result.get("approved")
+                ),
+                "reason": str(
+                    result.get("reason")
+                    or "unknown"
+                ),
+                "reward_risk": (
+                    _number(reward_risk)
+                    if reward_risk is not None
+                    else None
+                ),
+                "reward_risk_bucket": (
+                    reward_risk_bucket(reward_risk)
+                    if reward_risk is not None
+                    else "unavailable"
+                ),
+                "regime": regime.get(
+                    "regime",
+                    "unknown",
+                ),
+            }
+        )
+
+    return samples
+
+
+def summarize_entry_reward_risk_candidates(
+    samples: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    grouped: dict[
+        tuple[str, str],
+        list[dict[str, Any]],
+    ] = {}
+    for sample in samples:
+        key = (
+            str(sample.get("symbol") or "unknown"),
+            str(sample.get("regime") or "unknown"),
+        )
+        grouped.setdefault(key, []).append(sample)
+
+    outputs: list[dict[str, Any]] = []
+    for (symbol, regime), items in sorted(
+        grouped.items()
+    ):
+        buckets = {
+            name: 0
+            for name in (
+                *REWARD_RISK_BUCKETS,
+                "unavailable",
+            )
+        }
+        reasons: dict[str, int] = {}
+        rr_values: list[Decimal] = []
+
+        for item in items:
+            bucket = str(
+                item.get("reward_risk_bucket")
+                or "unavailable"
+            )
+            buckets[bucket] = (
+                buckets.get(bucket, 0) + 1
+            )
+            reason = str(
+                item.get("reason") or "unknown"
+            )
+            reasons[reason] = (
+                reasons.get(reason, 0) + 1
+            )
+            if item.get("reward_risk") is not None:
+                rr_values.append(
+                    _d(item["reward_risk"])
+                )
+
+        outputs.append(
+            {
+                "symbol": symbol,
+                "regime": regime,
+                "candidates": len(items),
+                "with_reward_risk": len(rr_values),
+                "mean_reward_risk": (
+                    _number(_mean(rr_values))
+                    if rr_values
+                    else None
+                ),
+                "median_reward_risk": (
+                    _number(_median(rr_values))
+                    if rr_values
+                    else None
+                ),
+                "buckets": buckets,
+                "reasons": dict(
+                    sorted(reasons.items())
+                ),
+            }
+        )
+
+    return outputs
+
 
 def summarize_market_structure_experiments(
     rows: list[dict[str, Any]],

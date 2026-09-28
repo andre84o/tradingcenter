@@ -27,6 +27,8 @@ from app.services.backtest_analysis import (
     build_price_runup_gate,
     build_structure_risk_plan,
     build_support_entry_confirmation_gate,
+    collect_entry_reward_risk_candidates,
+    summarize_entry_reward_risk_candidates,
     summarize_market_structure_experiments,
 )
 from app.services.backtest_repository import SupabaseBacktestRepository
@@ -120,6 +122,10 @@ async def main() -> None:
         "--atr-multiples",
         default="0.5,0.75,1.0,1.25",
     )
+    parser.add_argument(
+        "--fixed-target-rrs",
+        default="0.5,0.75,1.0,1.5",
+    )
     parser.add_argument("--target-buffer", type=Decimal, default=Decimal("0.10"))
     parser.add_argument("--min-rr", type=Decimal, default=Decimal("2"))
     parser.add_argument(
@@ -147,6 +153,13 @@ async def main() -> None:
         for value in _parse_csv(args.atr_multiples)
     )
 
+    fixed_target_rrs = tuple(
+        Decimal(value)
+        for value in _parse_csv(
+            args.fixed_target_rrs
+        )
+    )
+
     if args.lookback <= 0 or args.max_runup < 0 or args.min_rr < 0:
         raise SystemExit("lookback must be positive; max-runup/min-rr cannot be negative")
     if not Decimal("0") <= args.support_min <= Decimal("100"):
@@ -160,6 +173,13 @@ async def main() -> None:
     ):
         raise SystemExit(
             "--atr-multiples must contain non-negative values"
+        )
+
+    if not fixed_target_rrs or any(
+        value <= 0 for value in fixed_target_rrs
+    ):
+        raise SystemExit(
+            "--fixed-target-rrs must contain positive values"
         )
 
     settings = get_settings()
@@ -194,6 +214,7 @@ async def main() -> None:
         f"support_min={args.support_min} resistance_min={args.resistance_min} "
         f"stop_buffer={args.stop_buffer}% "
         f"atr_multiples={','.join(map(str, atr_multiples))} "
+        f"fixed_target_rrs={','.join(map(str, fixed_target_rrs))} "
         f"target_buffer={args.target_buffer}% "
         f"min_rr={args.min_rr}",
         flush=True,
@@ -202,6 +223,7 @@ async def main() -> None:
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     trade_diagnostics: list[dict[str, Any]] = []
+    reward_risk_candidates: list[dict[str, Any]] = []
     cache_report: list[dict[str, Any]] = []
 
     month_windows = {
@@ -409,41 +431,105 @@ async def main() -> None:
             target_buffer_pct=args.target_buffer,
             min_reward_risk=args.min_rr,
         )
-        atr_variants = []
-        for multiple in atr_multiples:
-            atr_plan = build_structure_risk_plan(
-                timeframes=risk_tfs,
-                min_support_strength=args.support_min,
-                min_resistance_strength=(
-                    args.resistance_min
-                ),
-                stop_buffer_atr_multiple=multiple,
-                target_buffer_pct=args.target_buffer,
-                min_reward_risk=args.min_rr,
+        fixed_target_variants = []
+        for fixed_rr in fixed_target_rrs:
+            label = str(fixed_rr).replace(
+                ".",
+                "_",
             )
+            fixed_target_variants.append(
+                (
+                    f"FIXED_{label}R_genome_stop",
+                    None,
+                    {
+                        **genome,
+                        "take_profit_rr": str(
+                            fixed_rr
+                        ),
+                    },
+                )
+            )
+
+        atr_no_rr_variants = []
+        atr_rr2_variants = []
+        for multiple in atr_multiples:
             label = str(multiple).replace(
                 ".",
                 "_",
             )
-            atr_variants.append(
+            atr_no_rr_plan = (
+                build_structure_risk_plan(
+                    timeframes=risk_tfs,
+                    min_support_strength=(
+                        args.support_min
+                    ),
+                    min_resistance_strength=(
+                        args.resistance_min
+                    ),
+                    stop_buffer_atr_multiple=(
+                        multiple
+                    ),
+                    target_buffer_pct=(
+                        args.target_buffer
+                    ),
+                    min_reward_risk=Decimal(
+                        "0"
+                    ),
+                )
+            )
+            atr_rr2_plan = (
+                build_structure_risk_plan(
+                    timeframes=risk_tfs,
+                    min_support_strength=(
+                        args.support_min
+                    ),
+                    min_resistance_strength=(
+                        args.resistance_min
+                    ),
+                    stop_buffer_atr_multiple=(
+                        multiple
+                    ),
+                    target_buffer_pct=(
+                        args.target_buffer
+                    ),
+                    min_reward_risk=args.min_rr,
+                )
+            )
+            atr_no_rr_variants.append(
+                (
+                    f"ATR_{label}x_no_rr",
+                    atr_no_rr_plan,
+                    genome,
+                )
+            )
+            atr_rr2_variants.append(
                 (
                     f"ATR_{label}x_rr"
                     f"{args.min_rr}",
-                    atr_plan,
+                    atr_rr2_plan,
+                    genome,
                 )
             )
 
         variants = (
-            ("A_fixed_genome_risk", None),
+            (
+                "A_fixed_genome_risk",
+                None,
+                genome,
+            ),
+            *fixed_target_variants,
             (
                 "B_structure_stop_target",
                 structure_plan,
+                genome,
             ),
             (
                 "C_structure_stop_target_rr2",
                 rr_plan,
+                genome,
             ),
-            *atr_variants,
+            *atr_no_rr_variants,
+            *atr_rr2_variants,
         )
 
         for month in months:
@@ -482,10 +568,30 @@ async def main() -> None:
                 flush=True,
             )
 
-            for variant, risk_plan in variants:
+            candidate_rows = (
+                collect_entry_reward_risk_candidates(
+                    prepared=prepared,
+                    genome=genome,
+                    entry_gate=entry_gate,
+                    risk_plan=structure_plan,
+                    mode=BacktestMode.FAITHFUL,
+                )
+            )
+            for candidate in candidate_rows:
+                candidate["symbol"] = symbol
+                candidate["month"] = month
+                reward_risk_candidates.append(
+                    candidate
+                )
+
+            for (
+                variant,
+                risk_plan,
+                variant_genome,
+            ) in variants:
                 result = run_multitimeframe_backtest(
                     candle_sets=candle_sets,
-                    genome=genome,
+                    genome=variant_genome,
                     symbol=symbol,
                     base_interval_minutes=(
                         base_interval
@@ -654,6 +760,31 @@ async def main() -> None:
                     flush=True,
                 )
 
+    reward_risk_distribution = (
+        summarize_entry_reward_risk_candidates(
+            reward_risk_candidates
+        )
+    )
+    print(
+        "\n=== ENTRY R/R DISTRIBUTION ===",
+        flush=True,
+    )
+    for item in reward_risk_distribution:
+        buckets = item["buckets"]
+        print(
+            f"{item['symbol']} regime={item['regime']} "
+            f"candidates={item['candidates']} "
+            f"mean_rr={item['mean_reward_risk']} "
+            f"<0.5={buckets['lt_0_5']} "
+            f"0.5-1={buckets['0_5_to_1']} "
+            f"1-1.5={buckets['1_to_1_5']} "
+            f"1.5-2={buckets['1_5_to_2']} "
+            f"2-3={buckets['2_to_3']} "
+            f">=3={buckets['gte_3']} "
+            f"unavailable={buckets['unavailable']}",
+            flush=True,
+        )
+
     summary = summarize_market_structure_experiments(rows)
     print("\n=== STRUCTURE RISK/REWARD SUMMARY ===", flush=True)
     for item in summary:
@@ -778,7 +909,17 @@ async def main() -> None:
         "atr_multiples": [
             str(value) for value in atr_multiples
         ],
+        "fixed_target_reward_risks": [
+            str(value)
+            for value in fixed_target_rrs
+        ],
         "quant_cache": cache_report,
+        "entry_reward_risk_candidates": (
+            reward_risk_candidates
+        ),
+        "entry_reward_risk_distribution": (
+            reward_risk_distribution
+        ),
         "variants": sorted(
             {item["variant"] for item in rows}
         ),

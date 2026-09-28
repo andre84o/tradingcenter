@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **118 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **120 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -466,7 +466,9 @@ The corrected research replay now evaluates protective exits on every available 
 
 Every closed trade now records MFE, MAE, MFE/MAE in R, time-to-excursion, 15/60/240-minute post-exit movement and a point-in-time regime label based only on closed 60m/240m Quant snapshots. Regime labels are audit metadata only and do not alter entry or PAPER behavior.
 
-The structure-risk runner still compares A/B/C and now adds a frozen ATR discovery set using 0.5x, 0.75x, 1.0x and 1.25x ATR below the selected support. The ATR comes from the same timeframe as the selected support. The target remains 0.10% below resistance and ATR variants retain the 2:1 minimum R/R filter. The script is deterministic, makes zero AI calls, writes /tmp/tradingcenter-structure-risk-reward.json, and does **not** change PAPER behavior.
+The structure-risk runner compares the fixed-genome baseline, structure stop/target, the frozen 2:1 structure gate, and two controlled follow-up families. Fixed-genome-stop targets are tested at exactly 0.5R, 0.75R, 1.0R and 1.5R because current MFE is often below 1R. ATR structure stops are tested at 0.5x, 0.75x, 1.0x and 1.25x ATR both without a minimum R/R gate and with the existing 2:1 gate. The ATR comes from the same timeframe as the selected support. The script is deterministic, makes zero AI calls, writes /tmp/tradingcenter-structure-risk-reward.json, and does **not** change PAPER behavior.
+
+The runner also records the structure-derived reward/risk available at every qualifying entry-signal evaluation point, independently of whether a trade is later opened. Results are bucketed as <0.5R, 0.5-1R, 1-1.5R, 1.5-2R, 2-3R and >=3R, grouped by symbol and point-in-time market regime. Missing support/resistance remains visible as unavailable rather than being silently discarded.
 
 To avoid repeating the expensive Quant stage, the structure-risk runner now loads the full requested period once per symbol, precomputes Quant once, and slices the prepared evaluation points into the requested monthly windows. The prepared Quant points are also cached on local disk under `/tmp/tradingcenter-quant-cache-<uid>/`, keyed by a SHA-256 fingerprint of the actual historical candles and relevant Quant settings. A later run with unchanged data prints `quant_cache=hit` and skips Quant precomputation. Use `--rebuild-cache` only when intentionally forcing a fresh precompute.
 
@@ -681,7 +683,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after reusable prepared-Quant caching, intrabar execution, MAE/MFE audit, ATR/regime research and prior Intelligence hardening: **118 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after R/R-distribution research, fixed-target/ATR experiments, prepared-Quant caching, intrabar execution and prior Intelligence hardening: **120 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

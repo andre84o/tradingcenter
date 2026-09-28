@@ -1,9 +1,17 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 
+from app.domain.models import BacktestMode
+from app.services.backtest import (
+    PreparedMultitimeframeBacktest,
+)
 from app.services.backtest_analysis import (
     build_market_structure_entry_gate,
     build_structure_risk_plan,
     build_support_entry_confirmation_gate,
+    collect_entry_reward_risk_candidates,
+    reward_risk_bucket,
+    summarize_entry_reward_risk_candidates,
     summarize_market_structure_experiments,
 )
 
@@ -383,3 +391,106 @@ def test_structure_risk_plan_requires_atr_when_atr_buffer_enabled() -> None:
         "approved": False,
         "reason": "missing_atr_for_structure_stop",
     }
+
+
+def test_reward_risk_bucket_boundaries() -> None:
+    assert reward_risk_bucket(Decimal("0.49")) == "lt_0_5"
+    assert reward_risk_bucket(Decimal("0.5")) == "0_5_to_1"
+    assert reward_risk_bucket(Decimal("1")) == "1_to_1_5"
+    assert reward_risk_bucket(Decimal("1.5")) == "1_5_to_2"
+    assert reward_risk_bucket(Decimal("2")) == "2_to_3"
+    assert reward_risk_bucket(Decimal("3")) == "gte_3"
+
+
+def test_collect_and_summarize_entry_reward_risk_candidates() -> None:
+    now = datetime(
+        2026,
+        1,
+        1,
+        12,
+        0,
+        tzinfo=timezone.utc,
+    )
+    current = {
+        "open_time": "2026-01-01T11:59:00+00:00",
+        "close": "100",
+    }
+    snapshots = {
+        15: {
+            "score": "1",
+            "bias": "bullish",
+            "close_price": "100",
+            "atr_14": "2",
+            "nearest_support": "98",
+            "nearest_support_strength": "80",
+            "nearest_resistance": "103",
+            "nearest_resistance_strength": "70",
+        },
+        60: {
+            "score": "1",
+            "bias": "bullish",
+            "close_price": "100",
+            "atr_14": "2",
+        },
+        240: {
+            "score": "0",
+            "bias": "bullish",
+            "close_price": "100",
+            "atr_14": "3",
+        },
+    }
+    prepared = PreparedMultitimeframeBacktest(
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        history_candles=120,
+        min_candles=40,
+        ordered_sets={1: [current]},
+        evaluation_points=[
+            (current, now, snapshots),
+        ],
+        quant_snapshot_computations=0,
+        vwap_estimated=False,
+        evaluation_start=None,
+        evaluation_end=None,
+    )
+    genome = {
+        "entry_threshold": "0.1",
+        "weights": {
+            "quant": "1",
+            "news": "0",
+            "macro": "0",
+            "chief": "0",
+        },
+        "timeframe_weights": {
+            "15": "1",
+            "60": "0",
+            "240": "0",
+        },
+    }
+    plan = build_structure_risk_plan(
+        timeframes=(15,),
+        min_reward_risk=Decimal("0"),
+    )
+
+    samples = collect_entry_reward_risk_candidates(
+        prepared=prepared,
+        genome=genome,
+        entry_gate=lambda context: True,
+        risk_plan=plan,
+        mode=BacktestMode.RESEARCH,
+    )
+    assert len(samples) == 1
+    assert samples[0]["reward_risk"] is not None
+    assert samples[0]["regime"] == "trending_up"
+
+    samples[0]["symbol"] = "BTC/USD"
+    summary = summarize_entry_reward_risk_candidates(
+        samples
+    )
+    assert len(summary) == 1
+    assert summary[0]["symbol"] == "BTC/USD"
+    assert summary[0]["candidates"] == 1
+    assert sum(
+        summary[0]["buckets"].values()
+    ) == 1

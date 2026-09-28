@@ -462,7 +462,7 @@ Immediate next work:
 3. Historical backtests now support an optional research-only structure risk plan: nearest strong support can define stop distance, nearest meaningful resistance can define target distance, and a frozen minimum reward/risk filter can reject weak candidates. The PAPER Risk Guard remains unchanged.
 4. Historical protective exits now scan every base 1m candle with high/low. Same-candle stop + target collisions use a conservative stop-first rule because OHLC does not reveal intraminute order.
 5. Trade auditing now records exact structure-risk metadata, MFE/MAE and R-normalized excursions, post-exit 15/60/240-minute movement, and a point-in-time regime label built only from already-closed Quant snapshots.
-6. ATR stop-buffer research is limited to a frozen discovery set of 0.5x/0.75x/1.0x/1.25x ATR below support. Any promising value must be frozen before out-of-sample validation.
+6. ATR stop-buffer research is limited to a frozen discovery set of 0.5x/0.75x/1.0x/1.25x ATR below support, now tested both with no minimum R/R gate and with the existing 2:1 gate. Fixed-genome-stop targets are separately frozen at 0.5R/0.75R/1R/1.5R. Candidate structure R/R is logged into fixed buckets by symbol and point-in-time regime before any out-of-sample validation.
 7. Use 4h/1d zones for major support/resistance, breakout/breakdown and retest context. Keep 1m/5m/15m for entry timing and 1h for local structure.
 8. Freeze any promising structure rule before validating it on separate windows; do not optimize thresholds on the validation period.
 
