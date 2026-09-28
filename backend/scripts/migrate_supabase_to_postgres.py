@@ -20,6 +20,8 @@ class TableSpec:
     order: tuple[str, ...]
     json_columns: frozenset[str] = frozenset()
     serial_id: bool = False
+    partition_columns: tuple[str, ...] = ()
+    partitions: tuple[tuple[Any, ...], ...] = ()
 
 
 TABLES = (
@@ -117,6 +119,16 @@ TABLES = (
         "historical_candles",
         ("exchange", "symbol", "interval_minutes", "open_time"),
         ("exchange", "symbol", "interval_minutes", "open_time"),
+        partition_columns=(
+            "exchange",
+            "symbol",
+            "interval_minutes",
+        ),
+        partitions=tuple(
+            ("kraken", symbol, interval)
+            for symbol in ("BTC/USD", "ETH/USD")
+            for interval in (1, 5, 15, 60, 240, 1440)
+        ),
     ),
     TableSpec(
         "historical_market_structure",
@@ -203,6 +215,67 @@ def _page_params(
     return params
 
 
+def _partition_page_params(
+    *,
+    spec: TableSpec,
+    partition: tuple[Any, ...],
+    select: str,
+    page_size: int,
+    cursor: dict[str, Any] | None,
+) -> dict[str, str]:
+    if len(partition) != len(spec.partition_columns):
+        raise ValueError("partition does not match partition_columns")
+
+    cursor_columns = tuple(
+        column
+        for column in spec.order
+        if column not in spec.partition_columns
+    )
+    if not cursor_columns:
+        raise ValueError("partitioned table needs cursor columns")
+
+    params = {
+        "select": select,
+        "order": ",".join(
+            f"{column}.asc" for column in cursor_columns
+        ),
+        "limit": str(page_size),
+    }
+    for column, value in zip(
+        spec.partition_columns,
+        partition,
+        strict=True,
+    ):
+        params[column] = f"eq.{_postgrest_literal(value)}"
+
+    if cursor is not None:
+        if len(cursor_columns) != 1:
+            params["or"] = _cursor_filter(
+                cursor_columns,
+                cursor,
+            )
+        else:
+            column = cursor_columns[0]
+            params[column] = (
+                f"gt.{_postgrest_literal(cursor[column])}"
+            )
+    return params
+
+
+def _partition_label(
+    spec: TableSpec,
+    partition: tuple[Any, ...],
+) -> str:
+    return ",".join(
+        f"{column}={value}"
+        for column, value in zip(
+            spec.partition_columns,
+            partition,
+            strict=True,
+        )
+    )
+
+
 async def _local_cursor(
     conn: AsyncConnection,
     spec: TableSpec,
@@ -225,6 +298,50 @@ async def _local_cursor(
 
     async with conn.cursor() as cur:
         await cur.execute(query)
+        row = await cur.fetchone()
+    return dict(row) if row is not None else None
+
+
+async def _local_partition_cursor(
+    conn: AsyncConnection,
+    spec: TableSpec,
+    partition: tuple[Any, ...],
+) -> dict[str, Any] | None:
+    cursor_columns = tuple(
+        column
+        for column in spec.order
+        if column not in spec.partition_columns
+    )
+    if not cursor_columns:
+        raise ValueError("partitioned table needs cursor columns")
+
+    select_columns = sql.SQL(", ").join(
+        sql.Identifier(column) for column in cursor_columns
+    )
+    where_clause = sql.SQL(" and ").join(
+        sql.SQL("{} = {}").format(
+            sql.Identifier(column),
+            sql.Placeholder(),
+        )
+        for column in spec.partition_columns
+    )
+    order_by = sql.SQL(", ").join(
+        sql.SQL("{} desc").format(sql.Identifier(column))
+        for column in cursor_columns
+    )
+    query = sql.SQL(
+        "select {columns} from public.{table} "
+        "where {where_clause} "
+        "order by {order_by} limit 1"
+    ).format(
+        columns=select_columns,
+        table=sql.Identifier(spec.name),
+        where_clause=where_clause,
+        order_by=order_by,
+    )
+
+    async with conn.cursor() as cur:
+        await cur.execute(query, partition)
         row = await cur.fetchone()
     return dict(row) if row is not None else None
 
@@ -266,6 +383,62 @@ async def _get_page(
     raise RuntimeError("Supabase page request exhausted retries")
 
 
+async def _scan_partitioned_source_count(
+    client: httpx.AsyncClient,
+    rest_url: str,
+    headers: dict[str, str],
+    spec: TableSpec,
+    page_size: int,
+) -> int:
+    total = 0
+    select_columns = tuple(
+        dict.fromkeys((*spec.order, *spec.conflict))
+    )
+    select = ",".join(select_columns)
+    cursor_columns = tuple(
+        column
+        for column in spec.order
+        if column not in spec.partition_columns
+    )
+
+    for partition in spec.partitions:
+        cursor: dict[str, Any] | None = None
+        partition_total = 0
+        while True:
+            rows = await _get_page(
+                client,
+                url=f"{rest_url}/{spec.name}",
+                headers=headers,
+                params=_partition_page_params(
+                    spec=spec,
+                    partition=partition,
+                    select=select,
+                    page_size=page_size,
+                    cursor=cursor,
+                ),
+            )
+            if not rows:
+                break
+
+            partition_total += len(rows)
+            total += len(rows)
+            cursor = {
+                column: rows[-1][column]
+                for column in cursor_columns
+            }
+            if len(rows) < page_size:
+                break
+
+        print(
+            f"[verify-scan] table={spec.name} "
+            f"partition=({_partition_label(spec, partition)}) "
+            f"counted={partition_total}",
+            flush=True,
+        )
+
+    return total
+
+
 async def _scan_source_count(
     client: httpx.AsyncClient,
     rest_url: str,
@@ -273,6 +446,15 @@ async def _scan_source_count(
     spec: TableSpec,
     page_size: int,
 ) -> int:
+    if spec.partitions:
+        return await _scan_partitioned_source_count(
+            client,
+            rest_url,
+            headers,
+            spec,
+            page_size,
+        )
+
     total = 0
     cursor: dict[str, Any] | None = None
     select_columns = tuple(
@@ -407,6 +589,98 @@ async def _sync_sequence(
         await cur.execute(query, (f"public.{table}",))
 
 
+async def _migrate_partitioned_table(
+    *,
+    client: httpx.AsyncClient,
+    conn: AsyncConnection,
+    rest_url: str,
+    headers: dict[str, str],
+    spec: TableSpec,
+    page_size: int,
+) -> tuple[int, int]:
+    copied = 0
+    initial_local_count = await _local_count(conn, spec.name)
+    cursor_columns = tuple(
+        column
+        for column in spec.order
+        if column not in spec.partition_columns
+    )
+
+    for partition in spec.partitions:
+        cursor = await _local_partition_cursor(
+            conn,
+            spec,
+            partition,
+        )
+        label = _partition_label(spec, partition)
+
+        if cursor is not None:
+            printable_cursor = ", ".join(
+                f"{column}={cursor[column]}"
+                for column in cursor_columns
+            )
+            print(
+                f"[resume] table={spec.name} "
+                f"partition=({label}) "
+                f"after=({printable_cursor})",
+                flush=True,
+            )
+        else:
+            print(
+                f"[partition] table={spec.name} "
+                f"partition=({label}) start=beginning",
+                flush=True,
+            )
+
+        partition_copied = 0
+        while True:
+            rows = await _get_page(
+                client,
+                url=f"{rest_url}/{spec.name}",
+                headers=headers,
+                params=_partition_page_params(
+                    spec=spec,
+                    partition=partition,
+                    select="*",
+                    page_size=page_size,
+                    cursor=cursor,
+                ),
+            )
+            if not rows:
+                break
+
+            await _upsert_page(conn, spec, rows)
+            await conn.commit()
+            copied += len(rows)
+            partition_copied += len(rows)
+            cursor = {
+                column: rows[-1][column]
+                for column in cursor_columns
+            }
+
+            print(
+                f"[migrate] table={spec.name} "
+                f"partition=({label}) "
+                f"partition_copied={partition_copied} "
+                f"copied_this_run={copied} "
+                f"local_estimate={initial_local_count + copied}",
+                flush=True,
+            )
+
+            if len(rows) < page_size:
+                break
+
+    local_count = await _local_count(conn, spec.name)
+    source_count = await _scan_source_count(
+        client,
+        rest_url,
+        headers,
+        spec,
+        page_size,
+    )
+    return source_count, local_count
+
+
 async def _migrate_table(
     *,
     client: httpx.AsyncClient,
@@ -416,6 +690,16 @@ async def _migrate_table(
     spec: TableSpec,
     page_size: int,
 ) -> tuple[int, int]:
+    if spec.partitions:
+        return await _migrate_partitioned_table(
+            client=client,
+            conn=conn,
+            rest_url=rest_url,
+            headers=headers,
+            spec=spec,
+            page_size=page_size,
+        )
+
     copied = 0
     initial_local_count = await _local_count(conn, spec.name)
     cursor = await _local_cursor(conn, spec)
