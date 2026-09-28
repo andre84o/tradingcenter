@@ -132,11 +132,11 @@ def test_partition_page_params_use_exact_market_and_time_cursor() -> None:
     assert "offset" not in params
     assert "or" not in params
     assert params["order"] == "open_time.asc"
-    assert params["exchange"] == 'eq."kraken"'
-    assert params["symbol"] == 'eq."BTC/USD"'
+    assert params["exchange"] == "eq.kraken"
+    assert params["symbol"] == "eq.BTC/USD"
     assert params["interval_minutes"] == "eq.15"
     assert params["open_time"] == (
-        'gt."2019-04-29T21:30:00+00:00"'
+        "gt.2019-04-29T21:30:00+00:00"
     )
 
 
@@ -174,7 +174,7 @@ def test_scan_source_count_uses_partitioned_keyset_pagination() -> None:
             symbol = params["symbol"]
             interval = params["interval_minutes"]
 
-            if symbol == 'eq."BTC/USD"' and interval == "eq.1":
+            if symbol == "eq.BTC/USD" and interval == "eq.1":
                 if "open_time" not in params:
                     return FakeResponse(
                         200,
