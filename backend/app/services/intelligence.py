@@ -1,11 +1,13 @@
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
 from app.services.intelligence_repository import SupabaseIntelligenceRepository
+from app.services.market_events import MarketEventFeedClient
 
 
 class IntelligenceError(RuntimeError):
@@ -53,10 +55,11 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return payload
 
 
-NEWS_SCHEMA_VERSION = "news-taxonomy-v1"
+NEWS_SCHEMA_VERSION = "news-taxonomy-v2"
 
 NEWS_CATEGORY_WEIGHTS = {
     "macro": 1.00,
+    "geopolitics": 0.95,
     "regulation": 0.90,
     "infrastructure": 0.85,
     "market_industry": 0.55,
@@ -210,6 +213,16 @@ def normalize_news_output(
         "event_risk_level": _event_risk_level(event_risk),
         "event_risk_method": "max_weighted_event_v1",
         "summary": str(payload.get("summary") or "").strip()[:1600],
+        "generated_at": (
+            str(payload.get("generated_at")).strip()[:80]
+            if payload.get("generated_at")
+            else None
+        ),
+        "source_status": (
+            payload.get("source_status")
+            if isinstance(payload.get("source_status"), dict)
+            else {}
+        ),
         "events": events,
     }
 
@@ -555,11 +568,15 @@ async def _get_news_context(
     run_id: UUID,
     providers: AIProviderClient,
     repository: SupabaseIntelligenceRepository,
+    event_feeds: MarketEventFeedClient | None = None,
 ) -> dict[str, Any]:
-    if not settings.news_research_enabled:
+    local_feeds_enabled = settings.market_event_feeds_enabled
+    ai_research_enabled = settings.news_research_enabled
+
+    if not local_feeds_enabled and not ai_research_enabled:
         print(
-            "[intelligence] news research disabled "
-            "NEWS_RESEARCH_ENABLED=false",
+            "[intelligence] news/event research disabled "
+            "MARKET_EVENT_FEEDS_ENABLED=false NEWS_RESEARCH_ENABLED=false",
             flush=True,
         )
         return neutral_news_context()
@@ -567,8 +584,18 @@ async def _get_news_context(
     cached_news = await repository.get_fresh_news_cache()
     if cached_news is not None:
         cached_output = cached_news.get("output")
+        cache_provider = str(cached_news.get("provider") or "")
+        cache_matches_mode = (
+            (local_feeds_enabled and cache_provider == "local_feeds")
+            or (
+                not local_feeds_enabled
+                and ai_research_enabled
+                and cache_provider != "local_feeds"
+            )
+        )
         if (
-            isinstance(cached_output, dict)
+            cache_matches_mode
+            and isinstance(cached_output, dict)
             and cached_output.get("schema_version") == NEWS_SCHEMA_VERSION
         ):
             news = normalize_news_output(
@@ -581,10 +608,53 @@ async def _get_news_context(
             )
             print(
                 "[intelligence] reused news cache "
-                f"cache_id={cached_news['id']}",
+                f"cache_id={cached_news['id']} provider={cache_provider}",
                 flush=True,
             )
             return news
+
+    if local_feeds_enabled:
+        feeds = event_feeds or MarketEventFeedClient(settings)
+        raw_news = await feeds.fetch_news_payload(symbols=symbols)
+        news = normalize_news_output(
+            raw_news,
+            symbols=symbols,
+        )
+        local_result = ProviderResult(
+            role="news",
+            provider="local_feeds",
+            model="market-event-feeds-v1",
+            text=json.dumps(raw_news, separators=(",", ":")),
+            input_tokens=0,
+            output_tokens=0,
+            cached_tokens=0,
+            search_queries=0,
+            source_urls=[
+                str(url)
+                for url in raw_news.get("source_urls") or []
+                if url
+            ],
+            estimated_cost_usd=Decimal("0"),
+            finish_reason="stop",
+        )
+        await repository.save_output(
+            run_id=run_id,
+            result=local_result,
+            parsed_output=news,
+        )
+        await repository.save_news_cache(
+            result=local_result,
+            parsed_output=news,
+            ttl_seconds=settings.news_cache_ttl_seconds,
+        )
+        print(
+            "[intelligence] local market-event feeds completed "
+            f"events={len(news['events'])} "
+            f"regime={news['market_regime']} "
+            f"event_risk={news['event_risk']}",
+            flush=True,
+        )
+        return news
 
     news_result, raw_news = await _call_and_store(
         role="news",
@@ -601,7 +671,7 @@ async def _get_news_context(
             "(risk_on|neutral|risk_off), summary, and events. Do not calculate "
             "the final event_risk; Python does that deterministically. Each event "
             "must include headline, category "
-            "(macro|regulation|infrastructure|market_industry|low_signal), "
+            "(macro|geopolitics|regulation|infrastructure|market_industry|low_signal), "
             "severity (low|medium|high|critical), impact "
             "(bullish|bearish|neutral), confidence 0..1, source_quality "
             "(low|medium|high|primary), event_time, symbols array, and surprise "
