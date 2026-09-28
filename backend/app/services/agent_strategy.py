@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.domain.models import TradeAction
+from app.services.market_regime import classify_point_in_time_regime
 from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     evaluate_registered_strategy,
@@ -236,10 +237,16 @@ def evaluate_agent_signal(
     symbol: str,
     intelligence_run: dict[str, Any],
 ) -> AgentSignal:
+    quant_context = intelligence_run.get("quant_context") or {}
+    symbol_snapshots = quant_context.get(symbol) or {}
+    deterministic_regime = classify_point_in_time_regime(
+        symbol_snapshots
+        if isinstance(symbol_snapshots, dict)
+        else {}
+    )
+
     definition = get_strategy_definition(genome)
     if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
-        quant_context = intelligence_run.get("quant_context") or {}
-        symbol_snapshots = quant_context.get(symbol) or {}
 
         if definition.research_only:
             return AgentSignal(
@@ -253,6 +260,9 @@ def evaluate_agent_signal(
                     "strategy_type": definition.strategy_type,
                     "research_only": True,
                     "paper_entry_allowed": False,
+                    "deterministic_market_regime": (
+                        deterministic_regime
+                    ),
                 },
             )
 
@@ -272,7 +282,12 @@ def evaluate_agent_signal(
             confidence=registered.confidence,
             score=registered.score,
             rationale=registered.rationale,
-            snapshot=registered.snapshot,
+            snapshot={
+                **registered.snapshot,
+                "deterministic_market_regime": (
+                    deterministic_regime
+                ),
+            },
         )
 
     outputs = {
@@ -402,6 +417,7 @@ def evaluate_agent_signal(
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,
         "timeframe_weights": genome.get("timeframe_weights") or {},
+        "deterministic_market_regime": deterministic_regime,
     }
 
     rationale = (
