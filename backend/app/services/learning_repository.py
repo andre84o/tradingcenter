@@ -68,7 +68,7 @@ class PostgresLearningRepository:
                            and o.horizon_minutes = %s
                          where d.created_at <= %s
                            and o.id is null
-                         order by d.created_at asc, d.id asc
+                         order by d.created_at desc, d.id desc
                          limit %s
                         """,
                         (
