@@ -10,6 +10,13 @@ from app.services.market_structure import (
     rebase_market_structure_levels,
 )
 
+DEFAULT_HISTORICAL_STRUCTURE_INTERVALS = (
+    15,
+    60,
+    240,
+    1440,
+)
+
 
 @dataclass(frozen=True)
 class HistoricalStructureCacheStats:
@@ -122,10 +129,7 @@ def apply_historical_structure_cache(
     rows_by_interval: dict[int, list[dict[str, Any]]],
     mode: str = "prefer",
     eligible_intervals: tuple[int, ...] = (
-        15,
-        60,
-        240,
-        1440,
+        DEFAULT_HISTORICAL_STRUCTURE_INTERVALS
     ),
     expected_version: str = MARKET_STRUCTURE_VERSION,
     expected_history_candles: int | None = None,
