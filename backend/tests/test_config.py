@@ -29,3 +29,4 @@ def test_news_research_is_disabled_by_default() -> None:
 
     assert settings.news_research_enabled is False
     assert settings.market_event_feeds_enabled is False
+    assert settings.python_chief_trader_enabled is False
