@@ -71,7 +71,7 @@ async def _exercise_learning_repository() -> None:
                     strategy_snapshot, created_at
                 )
                 values (
-                    %s, 'BTC/USD', 'buy', 0.8,
+                    %s, 'LEARNING/USD', 'buy', 0.8,
                     '{"price_usd":"100","source":"kraken"}'::jsonb,
                     0.8,
                     '{"agent_genome":{"lineage":"ci"}}'::jsonb,
@@ -91,7 +91,7 @@ async def _exercise_learning_repository() -> None:
                     strategy_snapshot, created_at
                 )
                 values (
-                    %s, 'BTC/USD', 'close', 1,
+                    %s, 'LEARNING/USD', 'close', 1,
                     '{"price_usd":"110","source":"kraken"}'::jsonb,
                     0,
                     '{}'::jsonb,
@@ -114,7 +114,7 @@ async def _exercise_learning_repository() -> None:
                     vwap, volume_base, trade_count
                 )
                 values (
-                    'kraken', 'BTC/USD', 1,
+                    'kraken', 'LEARNING/USD', 1,
                     %s, 100, 102, 99, 101,
                     100.5, 1, 1
                 )
@@ -135,7 +135,7 @@ async def _exercise_learning_repository() -> None:
                 )
                 values (
                     %s, %s, 'paper',
-                    'BTC/USD', 'buy', 1, 100,
+                    'LEARNING/USD', 'buy', 1, 100,
                     0.4, 0.05, 'paper', true,
                     100, %s, %s
                 )
@@ -164,7 +164,7 @@ async def _exercise_learning_repository() -> None:
                 )
                 values (
                     %s, %s, 'paper',
-                    'BTC/USD', 'sell', 1, 110,
+                    'LEARNING/USD', 'sell', 1, 110,
                     9.56,
                     0.44, 0.05, 'paper', true,
                     110, %s, %s, %s
@@ -196,7 +196,7 @@ async def _exercise_learning_repository() -> None:
             {
                 "decision_id": str(entry_decision_id),
                 "agent_id": str(agent_id),
-                "symbol": "BTC/USD",
+                "symbol": "LEARNING/USD",
                 "horizon_minutes": 15,
                 "decision_at": decision_at.isoformat(),
                 "reference_price_usd": "100",
@@ -226,7 +226,7 @@ async def _exercise_learning_repository() -> None:
             {
                 "closing_trade_id": str(sell_trade_id),
                 "agent_id": str(agent_id),
-                "symbol": "BTC/USD",
+                "symbol": "LEARNING/USD",
                 "entry_trade_ids": [str(buy_trade_id)],
                 "exit_trade_ids": [str(sell_trade_id)],
                 "entry_decision_ids": [
