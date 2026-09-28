@@ -22,31 +22,23 @@ from app.services.auth import (
     login_with_identifier,
 )
 from app.services.backtest import run_multitimeframe_backtest
-from app.services.backtest_repository import (
-    BacktestRepositoryError,
-    SupabaseBacktestRepository,
-)
-from app.services.colony_repository import (
-    ColonyRepositoryError,
-    SupabaseColonyRepository,
-)
-from app.services.dashboard_repository import (
-    DashboardRepositoryError,
-    SupabaseDashboardRepository,
-)
+from app.services.backtest_repository import BacktestRepositoryError
+from app.services.colony_repository import ColonyRepositoryError
+from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
-from app.services.intelligence_repository import (
-    IntelligenceRepositoryError,
-    SupabaseIntelligenceRepository,
-)
+from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
 from app.services.paper import PaperTradeError, execute_paper_order
-from app.services.quant_repository import (
-    QuantRepositoryError,
-    SupabaseQuantRepository,
+from app.services.repository_factory import (
+    create_backtest_repository,
+    create_colony_repository,
+    create_dashboard_repository,
+    create_intelligence_repository,
+    create_quant_repository,
 )
+from app.services.quant_repository import QuantRepositoryError
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -114,10 +106,7 @@ async def quant_latest(
     if interval_minutes not in settings.analysis_timeframe_list:
         raise HTTPException(status_code=400, detail="Unsupported timeframe")
 
-    repository = SupabaseQuantRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_quant_repository(settings)
 
     try:
         snapshot = await repository.get_latest_snapshot(
@@ -140,10 +129,7 @@ async def quant_latest(
 @protected_api.get("/intelligence/latest")
 async def intelligence_latest():
     settings = get_settings()
-    repository = SupabaseIntelligenceRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_intelligence_repository(settings)
 
     try:
         result = await repository.get_latest_completed_run()
@@ -165,10 +151,7 @@ async def intelligence_latest():
 @protected_api.get("/dashboard/overview")
 async def dashboard_overview():
     settings = get_settings()
-    repository = SupabaseDashboardRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_dashboard_repository(settings)
     try:
         return await repository.get_overview()
     except DashboardRepositoryError as exc:
@@ -191,10 +174,7 @@ async def backtest_run(payload: BacktestRequest):
     genome = None
 
     if agent_id is not None:
-        colony = SupabaseColonyRepository(
-            supabase_url=settings.supabase_url,
-            secret_key=settings.supabase_secret_key,
-        )
+        colony = create_colony_repository(settings)
         try:
             agent = await colony.get_agent(agent_id)
         except ColonyRepositoryError as exc:
@@ -259,10 +239,7 @@ async def backtest_run(payload: BacktestRequest):
             detail="Base timeframe is not weighted by this genome",
         )
 
-    repository = SupabaseBacktestRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_backtest_repository(settings)
     kraken = KrakenMarketDataClient(settings.kraken_api_url)
 
     async def load_candles(interval: int):
