@@ -540,7 +540,7 @@ bounce confirmation                  >=2 on 1m, >=1 on 5m, >=3 total
 
 The bounce checks are positive momentum and MACD histogram on 1m/5m plus a 1m close above VWAP. These values are hypotheses to validate, not claims of edge.
 
-The evaluator recalculates support/resistance distance from each absolute level price against the actual decision price. It does not trust a stored timeframe-relative `distance_pct`. This keeps the strategy compatible with the persistent absolute-zone cache once that dataset is verified.
+The evaluator recalculates support/resistance distance from each absolute level price against the actual decision price. It does not trust a stored timeframe-relative `distance_pct`. This keeps the strategy compatible with the persistent absolute-zone cache once that dataset is verified. The current generic historical runner still derives point-in-time structure from historical candles; a direct `historical_market_structure` cache adapter remains a separate follow-up for broad 2019-2026 evaluation.
 
 The registry separates **scoring timeframes** from **required context timeframes**. Trend-pullback keeps 1m/5m/15m/60m as weighted diagnostic timeframes while 4h/1d are required strategy context. Historical backtests therefore prepare all six timeframes without silently adding 4h/1d to the legacy weighted Quant score.
 
