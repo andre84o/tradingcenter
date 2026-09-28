@@ -41,13 +41,15 @@ The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure
 
 ### Next
 
-1. Keep the current PAPER strategy unchanged while the new 4h / 1d structure layer warms up and is observed.
-2. Run the Q1/Q2 macro-history importer on the VPS and verify the 240m/1440m BTC/USD + ETH/USD row coverage before using macro-structure rules in historical validation.
-3. Build a trade/decision audit view that explains each BUY/SELL with exact price, time, entry gates, support/resistance context, exit reason, fees/slippage and what price did after entry/exit.
-4. Use 4h / 1d structure to study major support/resistance zones, breakout/breakdown and retest behavior rather than tuning short indicators blindly.
-5. Freeze any promising macro-structure rule before validating it on separate historical windows.
-6. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
-7. Only after strategy, auditability and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+1. Add a deterministic **news taxonomy** for Gemini output: Macro, Regulation, Infrastructure, Market/Industry and Low Signal.
+2. Extend every relevant news event with `severity`, `confidence`, `source_quality`, `event_time` and `surprise`.
+3. Calculate a deterministic **event-risk score in Python**. AI may interpret the event, but only deterministic rules may alter trading permissions or risk limits.
+4. Research **structure-based stop-loss and take-profit placement** using validated support/resistance rather than arbitrary fixed percentages alone.
+5. Add a deterministic **risk/reward entry gate**, initially researching a minimum 2:1 reward-to-risk requirement before any PAPER change.
+6. Backtest the combined news-risk + market-structure + R/R logic across separate Q1/Q2 windows for BTC/USD and ETH/USD. Freeze hypotheses before out-of-sample validation.
+7. Build the trade/decision audit view with exact entry/exit, news/event context, 1m/5m/15m/60m/4h/1d structure, stop/target, fees/slippage, MFE/MAE and post-exit price behavior.
+8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
+9. Keep the current PAPER strategy unchanged until the new rules have deterministic, out-of-sample evidence.
 
 ### Important cost-control status
 
@@ -192,7 +194,7 @@ The first deterministic level engine:
 - preserves the old `support_20` and `resistance_20` fields for compatibility;
 - does **not** change the current Quant score or production entry threshold yet.
 
-Because the engine runs inside `compute_quant_snapshot`, the same closed-candle/no-lookahead logic is available to live/PAPER snapshots on 1m/5m/15m/60m plus the new 4h/1d macro snapshots. Historical research still uses only the timeframes actually imported into `historical_candles`; 240m/1440m must therefore be imported before historical macro-structure backtests are valid. The Intelligence layer receives the structured levels and is explicitly told to consider repeated touches, role reversals, distance, cross-timeframe agreement and the 4h/1d structural backdrop.
+Because the engine runs inside `compute_quant_snapshot`, the same closed-candle/no-lookahead logic is available to live/PAPER snapshots on 1m/5m/15m/60m plus the new 4h/1d macro snapshots. Historical 240m/1440m candles are now imported for BTC/USD and ETH/USD across Q1 + Q2 2026: 1,086 four-hour candles and 181 daily candles per symbol. This makes historical macro-structure research valid for those periods. The Intelligence layer receives the structured levels and is explicitly told to consider repeated touches, role reversals, distance, cross-timeframe agreement and the 4h/1d structural backdrop.
 
 This is market context, not a guarantee that price will respect a level. Structure-based entry/exit rules must be validated separately before they are allowed to change PAPER behavior.
 
@@ -238,6 +240,25 @@ The chain is sequential where context depends on earlier work. Gemini research a
 
 The worker defaults to one shared run every 15 minutes. Gemini news research is cached for one hour, so the expensive Google Search step is normally refreshed only once per hour while DeepSeek, Kimi, Claude and OpenAI continue to evaluate fresh quant state every 15 minutes.
 
+### Planned news taxonomy and deterministic event risk
+
+News is not treated as equally important. The next Intelligence block will classify events into five explicit categories before downstream models consume them:
+
+- **Macro:** Fed/FOMC decisions, CPI, PCE, NFP, unemployment and other major macro releases. Highest trend-level importance.
+- **Regulation:** material laws, enforcement, taxation, ETF/regulatory decisions and major policy changes affecting crypto markets.
+- **Infrastructure:** exchange hacks, blockchain outages, bridge exploits, stablecoin depegs and other failures that can create immediate market stress.
+- **Market/Industry:** institutional flows, large corporate/ETF developments and other relevant industry events with lower default severity.
+- **Low Signal:** forum opinions, influencer commentary, generic price predictions and other weak evidence. These should be ignored or heavily discounted.
+
+Each retained event should expose structured fields such as `category`, `severity`, `impact`, `confidence`, `source_quality`, `event_time`, `symbols` and `surprise`. Surprise matters because a fully expected central-bank decision is not equivalent to an unexpected one.
+
+Gemini remains responsible for discovery, grounding and classification. **Python will compute the final event-risk score deterministically.** AI output may explain why an event matters, but AI must not directly bypass Risk Guard rules, force an entry, or disable trading on its own.
+
+The intended lifecycle is:
+
+`Market Data -> Quant -> 4h/1d Structure -> News Taxonomy -> Deterministic Event Risk -> DeepSeek/Kimi/Claude/Chief -> Candidate Intent -> Deterministic Risk Guard -> PAPER`
+
+
 DeepSeek empty-content responses are treated as a recorded provider result rather than immediately aborting the entire Intelligence cycle. The shared Intelligence retry path records the first attempt's usage/cost and makes one bounded retry with a stricter compact-JSON instruction. Provider diagnostics log finish reason and token counts when DeepSeek returns empty content. The persisted Intelligence audit context still keeps the broader deterministic Quant snapshot, while DeepSeek now receives a dedicated smaller analysis context: IDs/timestamps and legacy duplicate fields are omitted, live order-book imbalance is sent once per symbol instead of repeated on every timeframe, 1m/5m keep nearest-level context only, and 15m/60m/4h/1d include at most the two strongest support/resistance zones per side. The Quant analyst output is also explicitly bounded to short timeframe notes and small signal/risk arrays. This reduces provider token pressure without changing deterministic indicators, agent genomes, Risk Guard rules or PAPER execution behavior. DeepSeek Quant keeps low reasoning enabled but now has a 4096-token output ceiling instead of 2400 so the provider has room to finish its JSON after reasoning; the ceiling is only a maximum and does not alter the downstream trading logic. If that first Quant attempt is truncated or invalid, the single bounded retry disables DeepSeek thinking with `reasoning_effort=none`, caps generation at 2048 tokens and asks only for compact JSON. The first attempt therefore keeps analytical reasoning, while the fallback prioritizes completing a usable structured response instead of repeating an expensive reasoning pass.
 
 ```env
@@ -281,6 +302,8 @@ Before a paper order is allowed, the deterministic Risk Guard checks:
 - maximum position size;
 - available paper cash;
 - stop-loss and take-profit levels.
+
+Planned research will extend this with **structure-aware stop/target placement** and an explicit **reward-to-risk gate**. The initial hypothesis is to reject entries whose meaningful resistance/support target does not offer at least 2:1 potential reward relative to the deterministic stop distance. This remains a research rule until it passes historical and out-of-sample validation; it does not change current PAPER behavior yet.
 
 Risk-reducing exits are never blocked by entry cooldown or drawdown rules. Open paper positions are also monitored every colony poll for stop-loss, take-profit and maximum-holding-time exits.
 
