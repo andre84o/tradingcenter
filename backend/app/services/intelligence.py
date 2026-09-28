@@ -8,6 +8,7 @@ from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
 from app.services.repository_factory import create_intelligence_repository
 from app.services.market_events import MarketEventFeedClient
+from app.services.market_regime import classify_point_in_time_regime
 
 
 class IntelligenceError(RuntimeError):
@@ -478,6 +479,9 @@ def compact_quant_analysis_context(
 
         compacted[symbol] = {
             "live_order_book_imbalance": live_order_book_imbalance,
+            "deterministic_market_regime": (
+                classify_point_in_time_regime(interval_map)
+            ),
             "timeframes": timeframes,
         }
 

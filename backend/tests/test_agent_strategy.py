@@ -98,6 +98,9 @@ def test_strategy_snapshot_contains_shared_components() -> None:
     assert legacy.snapshot["components"]["news"] == -1.0
     assert "chief" in legacy.snapshot["components"]
     assert legacy.snapshot["decision_engine"] == "legacy_ai_chief_v1"
+    legacy_regime = legacy.snapshot["deterministic_market_regime"]
+    assert legacy_regime["point_in_time_only"] is True
+    assert legacy_regime["decision_effect"] == "metadata_only"
 
     assert "chief" not in python_signal.snapshot["components"]
     assert python_signal.snapshot["decision_engine"] == "python_weighted_v2"
@@ -208,3 +211,72 @@ def test_python_chief_carries_event_risk_to_risk_guard_metadata() -> None:
     )
 
     assert signal.snapshot["event_risk"] == 0.82
+
+
+def test_regime_metadata_does_not_change_weighted_signal() -> None:
+    baseline_run = _run()
+    regime_run = _run()
+    regime_run["quant_context"] = {
+        "BTC/USD": {
+            "1": {
+                "score": 1.0,
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.4",
+            },
+            "5": {
+                "score": 1.0,
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.5",
+            },
+            "15": {
+                "score": 1.0,
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.6",
+            },
+            "60": {
+                "score": 1.0,
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.7",
+            },
+            "240": {
+                "score": 0.4,
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "2",
+                "volatility_20_pct": "0.8",
+            },
+            "1440": {
+                "score": 0.3,
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "3",
+                "volatility_20_pct": "1.0",
+            },
+        }
+    }
+
+    baseline = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=baseline_run,
+    )
+    enriched = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=regime_run,
+    )
+
+    assert enriched.snapshot[
+        "deterministic_market_regime"
+    ]["primary_regime"] == "trend_up"
+    assert enriched.action == baseline.action
+    assert enriched.score == baseline.score
+    assert enriched.snapshot["components"]["quant"] == 1.0

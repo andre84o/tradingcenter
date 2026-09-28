@@ -15,6 +15,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Selectable TradingCenter data backend: Supabase REST remains the safe default, while local PostgreSQL 17 on the VPS can be enabled with `DATABASE_BACKEND=postgres` after a verified migration. Supabase Auth remains separate during this phase.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
+- Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
@@ -233,6 +234,23 @@ python scripts/run_historical_backtest.py \
 The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
 
 Historical and walk-forward runners can now consume `public.historical_market_structure` directly. Cached rows are matched **exactly** to each prepared Quant snapshot's `source_candle_open_time`, validated against the expected market-structure version/history length, then rebased to the actual decision price. `--structure-cache-mode prefer` uses cache hits and falls back to the already point-in-time candle-computed structure on misses; `require` fails on any eligible cache miss; `off` disables the overlay. This adapter does not alter Quant scores and never uses a prior stale cache row as a substitute for the exact source candle.
+
+### Point-in-time market regime metadata
+
+`backend/app/services/market_regime.py` classifies each decision context from already-closed Quant snapshots. It keeps the existing directional `regime` field for historical diagnostics and adds a six-state `primary_regime` for learning/research:
+
+~~~text
+trend_up
+trend_down
+range
+volatile
+low_volatility
+transition
+~~~
+
+Direction uses local consensus across 60m/15m/5m/1m and macro consensus across 4h/1d. Volatility is a separate axis: 5m/15m/60m volatility is square-root-of-time normalized and compared with the 4h/1d baseline, yielding `compressed`, `normal`, `expanded` or `unknown`. These thresholds are descriptive metadata, not calibrated trading thresholds.
+
+The classifier is attached to PAPER strategy snapshots, historical trade-entry audit records and the compact DeepSeek Quant context. This creates stable labels for later champion/challenger and post-trade learning without silently changing current strategy behavior. Walk-forward window-level regime summaries remain retrospective reporting metadata and are a separate concept.
 
 ### Walk-forward and deterministic benchmarks
 
