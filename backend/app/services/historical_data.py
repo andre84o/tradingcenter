@@ -244,6 +244,81 @@ class SupabaseHistoricalDataRepository:
                 f"{response.status_code} {response.text[:400]}"
             )
 
+    async def get_market_structure_between(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        start: datetime,
+        end: datetime,
+        market_structure_version: str,
+        history_candles: int,
+    ) -> list[dict[str, Any]]:
+        start_utc = _utc(start)
+        end_utc = _utc(end)
+        if (
+            start_utc is None
+            or end_utc is None
+            or end_utc <= start_utc
+        ):
+            raise ValueError(
+                "Historical structure range end must be after start"
+            )
+
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        page_size = 1000
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                response = await client.get(
+                    f"{self.rest_url}/historical_market_structure",
+                    headers=self.headers,
+                    params={
+                        "select": (
+                            "exchange,symbol,interval_minutes,"
+                            "source_candle_open_time,"
+                            "reference_close_price,atr_14,"
+                            "market_structure_version,"
+                            "history_candles,input_candle_count,"
+                            "levels,level_count,source"
+                        ),
+                        "exchange": f"eq.{exchange.lower()}",
+                        "symbol": f"eq.{symbol.upper()}",
+                        "interval_minutes": f"eq.{interval_minutes}",
+                        "market_structure_version": (
+                            f"eq.{market_structure_version}"
+                        ),
+                        "history_candles": f"eq.{history_candles}",
+                        "and": (
+                            "(source_candle_open_time.gte."
+                            f"{start_utc.isoformat()},"
+                            "source_candle_open_time.lt."
+                            f"{end_utc.isoformat()})"
+                        ),
+                        "order": "source_candle_open_time.asc",
+                        "limit": str(page_size),
+                        "offset": str(offset),
+                    },
+                )
+
+                if response.status_code != 200:
+                    raise HistoricalDataRepositoryError(
+                        "Supabase historical market-structure "
+                        "range read failed: "
+                        f"{response.status_code} "
+                        f"{response.text[:400]}"
+                    )
+
+                page = response.json() or []
+                rows.extend(page)
+                if len(page) < page_size:
+                    break
+                offset += len(page)
+
+        return rows
+
     async def get_latest_market_structure_time(
         self,
         *,
