@@ -209,7 +209,7 @@ macro-swing
 
 Each genome controls:
 
-- component weights for Quant / News / Macro;
+- component weights for Quant / News / Macro, plus the legacy OpenAI-chief weight retained as a neutral normalization reserve in Python-chief mode;
 - timeframe weights;
 - entry and exit thresholds;
 - minimum confidence;
@@ -292,8 +292,9 @@ Historical candles are aligned by close time. A higher-timeframe candle is never
 Unavailable historical components remain neutral:
 
 ~~~text
-News  = 0
-Macro = 0
+News                 = 0
+Macro                = 0
+Legacy chief/reserve = 0
 ~~~
 
 This mode answers:
@@ -504,7 +505,7 @@ momentum-day can cross its current entry threshold from Quant alone.
 balanced-day, news-reactive-day, conservative-day and macro-swing cannot.
 ~~~
 
-This follows from the current component weights and thresholds. In FAITHFUL mode News/Macro/Chief stay neutral rather than renormalizing Quant. Therefore a zero-trade FAITHFUL run for those four lineages is expected by construction and is not a meaningful verdict on their full PAPER strategy.
+This follows from the current component weights and thresholds. In FAITHFUL mode News/Macro and the legacy chief/reserve slot stay neutral rather than renormalizing Quant. Therefore a zero-trade FAITHFUL run for those four lineages is expected by construction and is not a meaningful verdict on their full PAPER strategy.
 
 After the entry hypothesis has been validated, run the broader comparison matrix with this caveat explicitly reflected in reporting.
 
@@ -570,7 +571,7 @@ Measure:
 - cost per profitable trade;
 - lifecycle/reproduction behavior.
 
-PAPER behavior must be compared with deterministic backtest expectations, but differences caused by live News/Macro/Chief inputs must remain visible rather than being hidden.
+PAPER behavior must be compared with deterministic backtest expectations, but differences caused by live News/Macro and, in legacy mode, OpenAI-chief inputs must remain visible rather than being hidden.
 
 ### Phase 4: production hardening
 
