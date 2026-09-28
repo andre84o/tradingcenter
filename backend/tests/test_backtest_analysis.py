@@ -6,6 +6,7 @@ from app.services.backtest import (
     prepare_multitimeframe_backtest,
 )
 from app.services.backtest_analysis import (
+    analyze_candidate_first_hits,
     analyze_entry_indicator_profiles,
     analyze_entry_quality,
     analyze_pre_entry_trajectory,
@@ -15,6 +16,7 @@ from app.services.backtest_analysis import (
     run_entry_gate_experiments,
     run_execution_cost_scenarios,
     run_runup_parameter_sweep,
+    summarize_candidate_first_hits,
     summarize_entry_indicator_samples,
     summarize_runup_sweep,
 )
@@ -667,3 +669,142 @@ def test_directional_hypotheses_mark_small_groups() -> None:
         "insufficient_samples"
     )
     assert result["rows"][0]["replicated"] is None
+
+
+def test_candidate_first_hit_profit_before_full_stop() -> None:
+    start = datetime(
+        2026,
+        1,
+        1,
+        tzinfo=timezone.utc,
+    )
+    candles = [
+        {
+            "open_time": (
+                start + timedelta(minutes=minute)
+            ).isoformat(),
+            "open": "100",
+            "high": high,
+            "low": low,
+            "close": "100",
+        }
+        for minute, high, low in (
+            (0, "101.2", "99.8"),
+            (1, "101.4", "99.5"),
+            (2, "101.1", "97.9"),
+        )
+    ]
+    samples = analyze_candidate_first_hits(
+        candidates=[
+            {
+                "time": start.isoformat(),
+                "price": "100",
+                "symbol": "BTC/USD",
+                "regime": "mixed",
+            }
+        ],
+        base_candles=candles,
+        base_interval_minutes=1,
+        initial_risk_pct=Decimal("0.02"),
+        max_hold_minutes=10,
+    )
+
+    assert len(samples) == 1
+    row = samples[0]
+    assert (
+        row["profit_before_full_stop"]["0.5R"]
+        == "profit_first"
+    )
+    assert (
+        row["profit_before_full_stop"]["1R"]
+        == "stop_first"
+    )
+    assert row["profit_hit_minutes"]["0.5R"] == 1
+    assert row["adverse_hit_minutes"]["1R"] == 3
+
+
+def test_candidate_first_hit_same_candle_is_conservative() -> None:
+    start = datetime(
+        2026,
+        1,
+        1,
+        tzinfo=timezone.utc,
+    )
+    candles = [
+        {
+            "open_time": start.isoformat(),
+            "open": "100",
+            "high": "102.1",
+            "low": "97.9",
+            "close": "100",
+        }
+    ]
+    samples = analyze_candidate_first_hits(
+        candidates=[
+            {
+                "time": start.isoformat(),
+                "price": "100",
+                "symbol": "BTC/USD",
+                "regime": "ranging",
+            }
+        ],
+        base_candles=candles,
+        base_interval_minutes=1,
+        initial_risk_pct=Decimal("0.02"),
+        max_hold_minutes=10,
+    )
+
+    row = samples[0]
+    assert (
+        row["profit_before_full_stop"]["1R"]
+        == "stop_first_same_candle"
+    )
+    assert (
+        row["adverse_before_full_profit"]["1R"]
+        == "adverse_first_same_candle"
+    )
+
+
+def test_candidate_first_hit_summary_groups_symbol_and_regime() -> None:
+    samples = [
+        {
+            "symbol": "BTC/USD",
+            "regime": "mixed",
+            "horizon_truncated": False,
+            "profit_hit_minutes": {
+                "0.25R": 1,
+                "0.5R": 2,
+                "0.75R": None,
+                "1R": None,
+            },
+            "adverse_hit_minutes": {
+                "0.25R": 3,
+                "0.5R": None,
+                "1R": 4,
+            },
+            "profit_before_full_stop": {
+                "0.25R": "profit_first",
+                "0.5R": "profit_first",
+                "0.75R": "stop_first",
+                "1R": "stop_first",
+            },
+            "adverse_before_full_profit": {
+                "0.25R": "adverse_first",
+                "0.5R": "adverse_first",
+                "1R": "adverse_first",
+            },
+        }
+    ]
+
+    summary = summarize_candidate_first_hits(
+        samples
+    )
+
+    assert len(summary) == 1
+    assert summary[0]["candidates"] == 1
+    assert (
+        summary[0][
+            "profit_before_full_stop"
+        ]["0.5R"]["profit_first_rate_pct"]
+        == "100.00000000"
+    )

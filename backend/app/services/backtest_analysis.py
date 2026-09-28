@@ -1613,6 +1613,371 @@ def support_entry_confirmation_gate_variants(
         ),
     ]
 
+FIRST_HIT_PROFIT_R = (
+    Decimal("0.25"),
+    Decimal("0.5"),
+    Decimal("0.75"),
+    Decimal("1"),
+)
+FIRST_HIT_ADVERSE_R = (
+    Decimal("0.25"),
+    Decimal("0.5"),
+    Decimal("1"),
+)
+
+
+def _r_label(value: Decimal) -> str:
+    normalized = format(
+        value.normalize(),
+        "f",
+    )
+    return f"{normalized}R"
+
+
+def analyze_candidate_first_hits(
+    *,
+    candidates: list[dict[str, Any]],
+    base_candles: list[dict[str, Any]],
+    base_interval_minutes: int,
+    initial_risk_pct: Decimal,
+    max_hold_minutes: int,
+    evaluation_end: datetime | None = None,
+    profit_levels: tuple[Decimal, ...] = (
+        FIRST_HIT_PROFIT_R
+    ),
+    adverse_levels: tuple[Decimal, ...] = (
+        FIRST_HIT_ADVERSE_R
+    ),
+) -> list[dict[str, Any]]:
+    if base_interval_minutes <= 0:
+        raise ValueError(
+            "base_interval_minutes must be positive"
+        )
+    if initial_risk_pct <= ZERO:
+        raise ValueError(
+            "initial_risk_pct must be positive"
+        )
+    if max_hold_minutes <= 0:
+        raise ValueError(
+            "max_hold_minutes must be positive"
+        )
+    if (
+        not profit_levels
+        or not adverse_levels
+        or any(level <= ZERO for level in profit_levels)
+        or any(level <= ZERO for level in adverse_levels)
+    ):
+        raise ValueError(
+            "First-hit R levels must be positive"
+        )
+
+    ordered = sorted(
+        base_candles,
+        key=lambda item: _time(item["open_time"]),
+    )
+    close_times = [
+        _time(item["open_time"])
+        + timedelta(minutes=base_interval_minutes)
+        for item in ordered
+    ]
+    end_limit = (
+        _time(evaluation_end)
+        if evaluation_end is not None
+        else None
+    )
+    outputs: list[dict[str, Any]] = []
+
+    for candidate in candidates:
+        entry_time = _time(candidate["time"])
+        entry_price = _d(candidate["price"])
+        if entry_price <= ZERO:
+            continue
+
+        one_r = entry_price * initial_risk_pct
+        horizon_end = entry_time + timedelta(
+            minutes=max_hold_minutes
+        )
+        if (
+            end_limit is not None
+            and horizon_end > end_limit
+        ):
+            horizon_end = end_limit
+
+        start = bisect_right(
+            close_times,
+            entry_time,
+        )
+        end = bisect_right(
+            close_times,
+            horizon_end,
+        )
+        profit_hits: dict[
+            Decimal,
+            datetime | None,
+        ] = {
+            level: None
+            for level in profit_levels
+        }
+        adverse_hits: dict[
+            Decimal,
+            datetime | None,
+        ] = {
+            level: None
+            for level in adverse_levels
+        }
+
+        for candle_index in range(start, end):
+            candle = ordered[candle_index]
+            candle_time = close_times[candle_index]
+            high = _d(candle.get("high"))
+            low = _d(candle.get("low"))
+
+            for level in profit_levels:
+                if profit_hits[level] is not None:
+                    continue
+                threshold = (
+                    entry_price + one_r * level
+                )
+                if high >= threshold:
+                    profit_hits[level] = candle_time
+
+            for level in adverse_levels:
+                if adverse_hits[level] is not None:
+                    continue
+                threshold = (
+                    entry_price - one_r * level
+                )
+                if low <= threshold:
+                    adverse_hits[level] = candle_time
+
+        full_stop_time = adverse_hits.get(
+            Decimal("1")
+        )
+        full_profit_time = profit_hits.get(
+            Decimal("1")
+        )
+
+        profit_races: dict[str, str] = {}
+        for level in profit_levels:
+            label = _r_label(level)
+            profit_time = profit_hits[level]
+            if profit_time is None:
+                outcome = (
+                    "stop_first"
+                    if full_stop_time is not None
+                    else "neither"
+                )
+            elif full_stop_time is None:
+                outcome = "profit_first"
+            elif profit_time < full_stop_time:
+                outcome = "profit_first"
+            elif profit_time == full_stop_time:
+                outcome = (
+                    "stop_first_same_candle"
+                )
+            else:
+                outcome = "stop_first"
+            profit_races[label] = outcome
+
+        adverse_races: dict[str, str] = {}
+        for level in adverse_levels:
+            label = _r_label(level)
+            adverse_time = adverse_hits[level]
+            if adverse_time is None:
+                outcome = (
+                    "profit_first"
+                    if full_profit_time is not None
+                    else "neither"
+                )
+            elif full_profit_time is None:
+                outcome = "adverse_first"
+            elif adverse_time < full_profit_time:
+                outcome = "adverse_first"
+            elif adverse_time == full_profit_time:
+                outcome = (
+                    "adverse_first_same_candle"
+                )
+            else:
+                outcome = "profit_first"
+            adverse_races[label] = outcome
+
+        outputs.append(
+            {
+                **candidate,
+                "one_r_usd": _number(one_r),
+                "max_hold_minutes": max_hold_minutes,
+                "analysis_end": (
+                    horizon_end.isoformat()
+                ),
+                "horizon_truncated": (
+                    horizon_end
+                    < entry_time
+                    + timedelta(
+                        minutes=max_hold_minutes
+                    )
+                ),
+                "profit_hit_minutes": {
+                    _r_label(level): (
+                        int(
+                            (
+                                hit_time
+                                - entry_time
+                            ).total_seconds()
+                            // 60
+                        )
+                        if hit_time is not None
+                        else None
+                    )
+                    for level, hit_time
+                    in profit_hits.items()
+                },
+                "adverse_hit_minutes": {
+                    _r_label(level): (
+                        int(
+                            (
+                                hit_time
+                                - entry_time
+                            ).total_seconds()
+                            // 60
+                        )
+                        if hit_time is not None
+                        else None
+                    )
+                    for level, hit_time
+                    in adverse_hits.items()
+                },
+                "profit_before_full_stop": (
+                    profit_races
+                ),
+                "adverse_before_full_profit": (
+                    adverse_races
+                ),
+                "same_candle_policy": (
+                    "adverse_first_conservative"
+                ),
+            }
+        )
+
+    return outputs
+
+
+def summarize_candidate_first_hits(
+    samples: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    grouped: dict[
+        tuple[str, str],
+        list[dict[str, Any]],
+    ] = {}
+    for sample in samples:
+        key = (
+            str(sample.get("symbol") or "unknown"),
+            str(sample.get("regime") or "unknown"),
+        )
+        grouped.setdefault(key, []).append(sample)
+
+    outputs: list[dict[str, Any]] = []
+    for (symbol, regime), items in sorted(
+        grouped.items()
+    ):
+        profit_summary: dict[str, Any] = {}
+        for level in FIRST_HIT_PROFIT_R:
+            label = _r_label(level)
+            counts = {
+                "profit_first": 0,
+                "stop_first": 0,
+                "stop_first_same_candle": 0,
+                "neither": 0,
+            }
+            touched = 0
+            for item in items:
+                if (
+                    (
+                        item.get("profit_hit_minutes")
+                        or {}
+                    ).get(label)
+                    is not None
+                ):
+                    touched += 1
+                outcome = (
+                    item.get(
+                        "profit_before_full_stop"
+                    )
+                    or {}
+                ).get(label, "neither")
+                counts[outcome] = (
+                    counts.get(outcome, 0) + 1
+                )
+            profit_summary[label] = {
+                **counts,
+                "profit_touched": touched,
+                "profit_first_rate_pct": _number(
+                    Decimal(
+                        counts["profit_first"]
+                    )
+                    / Decimal(len(items))
+                    * ONE_HUNDRED
+                    if items
+                    else ZERO
+                ),
+            }
+
+        adverse_summary: dict[str, Any] = {}
+        for level in FIRST_HIT_ADVERSE_R:
+            label = _r_label(level)
+            counts = {
+                "adverse_first": 0,
+                "profit_first": 0,
+                "adverse_first_same_candle": 0,
+                "neither": 0,
+            }
+            touched = 0
+            for item in items:
+                if (
+                    (
+                        item.get("adverse_hit_minutes")
+                        or {}
+                    ).get(label)
+                    is not None
+                ):
+                    touched += 1
+                outcome = (
+                    item.get(
+                        "adverse_before_full_profit"
+                    )
+                    or {}
+                ).get(label, "neither")
+                counts[outcome] = (
+                    counts.get(outcome, 0) + 1
+                )
+            adverse_summary[label] = {
+                **counts,
+                "adverse_touched": touched,
+            }
+
+        outputs.append(
+            {
+                "symbol": symbol,
+                "regime": regime,
+                "candidates": len(items),
+                "truncated_horizons": sum(
+                    1
+                    for item in items
+                    if item.get(
+                        "horizon_truncated"
+                    )
+                ),
+                "profit_before_full_stop": (
+                    profit_summary
+                ),
+                "adverse_before_full_profit": (
+                    adverse_summary
+                ),
+            }
+        )
+
+    return outputs
+
+
 REWARD_RISK_BUCKETS = (
     "lt_0_5",
     "0_5_to_1",

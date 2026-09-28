@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **120 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **123 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -470,6 +470,14 @@ The structure-risk runner compares the fixed-genome baseline, structure stop/tar
 
 The runner also records the structure-derived reward/risk available at every qualifying entry-signal evaluation point, independently of whether a trade is later opened. Results are bucketed as <0.5R, 0.5-1R, 1-1.5R, 1.5-2R, 2-3R and >=3R, grouped by symbol and point-in-time market regime. Missing support/resistance remains visible as unavailable rather than being silently discarded.
 
+The dedicated entry-failure diagnostic reuses the same prepared Quant cache and does only one baseline strategy replay per symbol/month:
+
+~~~bash
+python scripts/analyze_entry_failure_modes.py
+~~~
+
+It measures, for every qualifying entry candidate, whether +0.25R/+0.5R/+0.75R/+1R is reached before the full -1R stop reference, with adverse-first handling when both sides are touched inside the same 1m candle. It also reports structure-plan failure reasons and aggregates the existing scale-aware winner/loser entry features across 1m/5m/15m/60m/4h/1d. Here `1R` is defined diagnostically as `entry_price * genome.stop_loss_pct`; this does not change PAPER execution.
+
 To avoid repeating the expensive Quant stage, the structure-risk runner now loads the full requested period once per symbol, precomputes Quant once, and slices the prepared evaluation points into the requested monthly windows. The prepared Quant points are also cached on local disk under `/tmp/tradingcenter-quant-cache-<uid>/`, keyed by a SHA-256 fingerprint of the actual historical candles and relevant Quant settings. A later run with unchanged data prints `quant_cache=hit` and skips Quant precomputation. Use `--rebuild-cache` only when intentionally forcing a fresh precompute.
 
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
@@ -683,7 +691,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after R/R-distribution research, fixed-target/ATR experiments, prepared-Quant caching, intrabar execution and prior Intelligence hardening: **120 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after entry first-hit diagnostics, R/R-distribution research, prepared-Quant caching, intrabar execution and prior Intelligence hardening: **123 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 
