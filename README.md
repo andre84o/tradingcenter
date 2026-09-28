@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **96 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **100 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -41,9 +41,9 @@ The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure
 
 ### Next
 
-1. Add a deterministic **news taxonomy** for Gemini output: Macro, Regulation, Infrastructure, Market/Industry and Low Signal.
-2. Extend every relevant news event with `severity`, `confidence`, `source_quality`, `event_time` and `surprise`.
-3. Calculate a deterministic **event-risk score in Python**. AI may interpret the event, but only deterministic rules may alter trading permissions or risk limits.
+1. **Done:** deterministic news taxonomy plus normalized `severity`, `confidence`, `source_quality`, `event_time` and `surprise` fields.
+2. **Done:** deterministic Python `event_risk` calculation, currently informational only and not connected to Risk Guard.
+3. Keep Gemini news discovery disabled until the taxonomy/event-risk scaffolding has been observed safely in the live Intelligence pipeline.
 4. Research **structure-based stop-loss and take-profit placement** using validated support/resistance rather than arbitrary fixed percentages alone.
 5. Add a deterministic **risk/reward entry gate**, initially researching a minimum 2:1 reward-to-risk requirement before any PAPER change.
 6. Backtest the combined news-risk + market-structure + R/R logic across separate Q1/Q2 windows for BTC/USD and ETH/USD. Freeze hypotheses before out-of-sample validation.
@@ -240,9 +240,9 @@ The chain is sequential where context depends on earlier work. Gemini research a
 
 The worker defaults to one shared run every 15 minutes. Gemini news research is cached for one hour, so the expensive Google Search step is normally refreshed only once per hour while DeepSeek, Kimi, Claude and OpenAI continue to evaluate fresh quant state every 15 minutes.
 
-### Planned news taxonomy and deterministic event risk
+### News taxonomy and deterministic event risk
 
-News is not treated as equally important. The next Intelligence block will classify events into five explicit categories before downstream models consume them:
+News is not treated as equally important. The Intelligence layer now defines five explicit categories before downstream models consume news:
 
 - **Macro:** Fed/FOMC decisions, CPI, PCE, NFP, unemployment and other major macro releases. Highest trend-level importance.
 - **Regulation:** material laws, enforcement, taxation, ETF/regulatory decisions and major policy changes affecting crypto markets.
@@ -250,9 +250,9 @@ News is not treated as equally important. The next Intelligence block will class
 - **Market/Industry:** institutional flows, large corporate/ETF developments and other relevant industry events with lower default severity.
 - **Low Signal:** forum opinions, influencer commentary, generic price predictions and other weak evidence. These should be ignored or heavily discounted.
 
-Each retained event should expose structured fields such as `category`, `severity`, `impact`, `confidence`, `source_quality`, `event_time`, `symbols` and `surprise`. Surprise matters because a fully expected central-bank decision is not equivalent to an unexpected one.
+Each retained event is normalized to structured fields including `category`, `severity`, `impact`, `confidence`, `source_quality`, `event_time`, `symbols` and `surprise`. Surprise matters because a fully expected central-bank decision is not equivalent to an unexpected one.
 
-Gemini remains responsible for discovery, grounding and classification. **Python will compute the final event-risk score deterministically.** AI output may explain why an event matters, but AI must not directly bypass Risk Guard rules, force an entry, or disable trading on its own.
+Python now computes the final event-risk score deterministically using category, severity, source quality, confidence and surprise. The current method is `max_weighted_event_v1`, which uses the highest weighted event as the aggregate event risk. This score is informational only for now and is **not wired into Risk Guard or PAPER permissions yet**. Gemini will later be responsible for discovery, grounding and classification, but Gemini news research is currently hard-disabled by default with `NEWS_RESEARCH_ENABLED=false`. When disabled, Intelligence does not read the news cache and does not make a Gemini news call; downstream models receive an explicit neutral news context instead.
 
 The intended lifecycle is:
 
@@ -263,6 +263,7 @@ DeepSeek empty-content responses are treated as a recorded provider result rathe
 
 ```env
 INTELLIGENCE_POLL_SECONDS=900
+NEWS_RESEARCH_ENABLED=false
 NEWS_CACHE_TTL_SECONDS=3600
 ```
 
@@ -639,7 +640,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after compact Quant AI context, DeepSeek retry hardening and macro-history import support: **96 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after news-taxonomy scaffolding, compact Quant AI context, DeepSeek retry hardening and macro-history import support: **100 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

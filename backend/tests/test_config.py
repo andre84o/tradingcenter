@@ -22,3 +22,9 @@ def test_default_analysis_timeframes_separate_macro_structure() -> None:
 def test_macro_structure_timeframes_must_be_supported() -> None:
     with pytest.raises(ValidationError):
         Settings(macro_structure_timeframes="240,999")
+
+
+def test_news_research_is_disabled_by_default() -> None:
+    settings = Settings()
+
+    assert settings.news_research_enabled is False

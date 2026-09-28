@@ -53,6 +53,167 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return payload
 
 
+NEWS_SCHEMA_VERSION = "news-taxonomy-v1"
+
+NEWS_CATEGORY_WEIGHTS = {
+    "macro": 1.00,
+    "regulation": 0.90,
+    "infrastructure": 0.85,
+    "market_industry": 0.55,
+    "low_signal": 0.10,
+}
+NEWS_SEVERITY_WEIGHTS = {
+    "low": 0.25,
+    "medium": 0.50,
+    "high": 0.75,
+    "critical": 1.00,
+}
+NEWS_SOURCE_QUALITY_WEIGHTS = {
+    "low": 0.35,
+    "medium": 0.65,
+    "high": 0.90,
+    "primary": 1.00,
+}
+
+
+def _unit_float(value: Any, *, default: float = 0.0) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(0.0, min(1.0, parsed))
+
+
+def neutral_news_context() -> dict[str, Any]:
+    return {
+        "schema_version": NEWS_SCHEMA_VERSION,
+        "research_enabled": False,
+        "market_regime": "neutral",
+        "event_risk": 0.0,
+        "event_risk_level": "none",
+        "event_risk_method": "max_weighted_event_v1",
+        "summary": "News research disabled by configuration.",
+        "events": [],
+    }
+
+
+def _event_risk_level(score: float) -> str:
+    if score <= 0:
+        return "none"
+    if score < 0.25:
+        return "low"
+    if score < 0.50:
+        return "medium"
+    if score < 0.75:
+        return "high"
+    return "critical"
+
+
+def normalize_news_output(
+    payload: dict[str, Any],
+    *,
+    symbols: list[str],
+) -> dict[str, Any]:
+    normalized_symbols = {symbol.upper() for symbol in symbols}
+    regime = str(payload.get("market_regime") or "neutral").strip().lower()
+    if regime not in {"risk_on", "neutral", "risk_off"}:
+        regime = "neutral"
+
+    category_aliases = {
+        "market": "market_industry",
+        "industry": "market_industry",
+        "market/industry": "market_industry",
+        "low signal": "low_signal",
+        "low-signal": "low_signal",
+    }
+
+    events: list[dict[str, Any]] = []
+    scores: list[float] = []
+    raw_events = payload.get("events")
+    if isinstance(raw_events, list):
+        for raw in raw_events[:20]:
+            if not isinstance(raw, dict):
+                continue
+
+            category = str(
+                raw.get("category") or "low_signal"
+            ).strip().lower()
+            category = category_aliases.get(category, category)
+            if category not in NEWS_CATEGORY_WEIGHTS:
+                category = "low_signal"
+
+            severity = str(
+                raw.get("severity") or "low"
+            ).strip().lower()
+            if severity not in NEWS_SEVERITY_WEIGHTS:
+                severity = "low"
+
+            source_quality = str(
+                raw.get("source_quality") or "low"
+            ).strip().lower()
+            if source_quality not in NEWS_SOURCE_QUALITY_WEIGHTS:
+                source_quality = "low"
+
+            impact = str(
+                raw.get("impact") or "neutral"
+            ).strip().lower()
+            if impact not in {"bullish", "bearish", "neutral"}:
+                impact = "neutral"
+
+            confidence = _unit_float(raw.get("confidence"))
+            surprise = _unit_float(raw.get("surprise"))
+
+            event_symbols = []
+            if isinstance(raw.get("symbols"), list):
+                event_symbols = [
+                    str(symbol).strip().upper()
+                    for symbol in raw["symbols"]
+                    if str(symbol).strip().upper() in normalized_symbols
+                ]
+
+            event_score = (
+                NEWS_CATEGORY_WEIGHTS[category]
+                * NEWS_SEVERITY_WEIGHTS[severity]
+                * NEWS_SOURCE_QUALITY_WEIGHTS[source_quality]
+                * confidence
+                * (0.50 + 0.50 * surprise)
+            )
+            event_score = round(max(0.0, min(1.0, event_score)), 4)
+            scores.append(event_score)
+
+            events.append(
+                {
+                    "headline": str(raw.get("headline") or "").strip()[:400],
+                    "category": category,
+                    "severity": severity,
+                    "impact": impact,
+                    "confidence": confidence,
+                    "source_quality": source_quality,
+                    "event_time": (
+                        str(raw.get("event_time")).strip()[:80]
+                        if raw.get("event_time")
+                        else None
+                    ),
+                    "symbols": list(dict.fromkeys(event_symbols)),
+                    "surprise": surprise,
+                    "event_risk": event_score,
+                }
+            )
+
+    event_risk = round(max(scores, default=0.0), 4)
+
+    return {
+        "schema_version": NEWS_SCHEMA_VERSION,
+        "research_enabled": True,
+        "market_regime": regime,
+        "event_risk": event_risk,
+        "event_risk_level": _event_risk_level(event_risk),
+        "event_risk_method": "max_weighted_event_v1",
+        "summary": str(payload.get("summary") or "").strip()[:1600],
+        "events": events,
+    }
+
+
 def validate_final_decisions(
     payload: dict[str, Any],
     *,
@@ -386,6 +547,80 @@ async def _call_and_store(
     )
 
 
+async def _get_news_context(
+    *,
+    settings: Settings,
+    symbols: list[str],
+    now: str,
+    run_id: UUID,
+    providers: AIProviderClient,
+    repository: SupabaseIntelligenceRepository,
+) -> dict[str, Any]:
+    if not settings.news_research_enabled:
+        print(
+            "[intelligence] news research disabled "
+            "NEWS_RESEARCH_ENABLED=false",
+            flush=True,
+        )
+        return neutral_news_context()
+
+    cached_news = await repository.get_fresh_news_cache()
+    if cached_news is not None:
+        cached_output = cached_news.get("output")
+        if (
+            isinstance(cached_output, dict)
+            and cached_output.get("schema_version") == NEWS_SCHEMA_VERSION
+        ):
+            news = normalize_news_output(
+                cached_output,
+                symbols=symbols,
+            )
+            await repository.save_cached_news_output(
+                run_id=run_id,
+                cache=cached_news,
+            )
+            print(
+                "[intelligence] reused news cache "
+                f"cache_id={cached_news['id']}",
+                flush=True,
+            )
+            return news
+
+    news_result, raw_news = await _call_and_store(
+        role="news",
+        run_id=run_id,
+        providers=providers,
+        repository=repository,
+        prompt=(
+            f"Current UTC time: {now}\n"
+            f"Symbols: {json.dumps(symbols)}\n\n"
+            "Use Google Search to find only fresh, market-moving information "
+            "relevant to BTC and ETH. Prefer primary or high-quality financial "
+            "sources and ignore generic price commentary or low-signal social "
+            "chatter. Return JSON with market_regime "
+            "(risk_on|neutral|risk_off), summary, and events. Do not calculate "
+            "the final event_risk; Python does that deterministically. Each event "
+            "must include headline, category "
+            "(macro|regulation|infrastructure|market_industry|low_signal), "
+            "severity (low|medium|high|critical), impact "
+            "(bullish|bearish|neutral), confidence 0..1, source_quality "
+            "(low|medium|high|primary), event_time, symbols array, and surprise "
+            "0..1. Surprise means how unexpected the event or released value is "
+            "relative to prior expectations."
+        ),
+    )
+    news = normalize_news_output(
+        raw_news,
+        symbols=symbols,
+    )
+    await repository.save_news_cache(
+        result=news_result,
+        parsed_output=news,
+        ttl_seconds=settings.news_cache_ttl_seconds,
+    )
+    return news
+
+
 async def run_intelligence_cycle(
     *,
     settings: Settings,
@@ -447,41 +682,14 @@ async def run_intelligence_cycle(
     now = datetime.now(timezone.utc).isoformat()
 
     try:
-        cached_news = await repo.get_fresh_news_cache()
-        if cached_news is not None:
-            news = cached_news["output"]
-            await repo.save_cached_news_output(
-                run_id=run_id,
-                cache=cached_news,
-            )
-            print(
-                "[intelligence] reused news cache "
-                f"cache_id={cached_news['id']}",
-                flush=True,
-            )
-        else:
-            news_result, news = await _call_and_store(
-                role="news",
-                run_id=run_id,
-                providers=ai,
-                repository=repo,
-                prompt=(
-                    f"Current UTC time: {now}\n"
-                    f"Symbols: {json.dumps(symbols)}\n\n"
-                    "Use Google Search to find only fresh, market-moving information "
-                    "relevant to BTC and ETH. Prefer primary or high-quality financial "
-                    "sources. Ignore generic price commentary and low-signal social "
-                    "chatter. Return JSON with market_regime "
-                    "(risk_on|neutral|risk_off), event_risk from 0 to 1, summary, and "
-                    "events. Each event requires headline, impact "
-                    "(bullish|bearish|neutral), symbols array, and confidence 0 to 1."
-                ),
-            )
-            await repo.save_news_cache(
-                result=news_result,
-                parsed_output=news,
-                ttl_seconds=settings.news_cache_ttl_seconds,
-            )
+        news = await _get_news_context(
+            settings=settings,
+            symbols=symbols,
+            now=now,
+            run_id=run_id,
+            providers=ai,
+            repository=repo,
+        )
 
         quant_result, quant_analysis = await _call_and_store(
             role="quant",
@@ -528,7 +736,7 @@ async def run_intelligence_cycle(
             repository=repo,
             prompt=(
                 f"Current UTC time: {now}\n"
-                "Fresh research from Gemini:\n"
+                "News context (Gemini research may be disabled):\n"
                 f"{json.dumps(news, separators=(',', ':'))}\n"
                 "Deterministic quant interpretation:\n"
                 f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"

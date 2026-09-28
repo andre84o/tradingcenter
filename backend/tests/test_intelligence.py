@@ -11,8 +11,11 @@ from app.config import Settings
 from app.services.intelligence import (
     IntelligenceError,
     _call_and_store,
+    _get_news_context,
     compact_quant_analysis_context,
     compact_quant_context,
+    neutral_news_context,
+    normalize_news_output,
     parse_json_object,
     validate_final_decisions,
 )
@@ -84,6 +87,79 @@ def test_validate_final_decisions_normalizes_valid_payload() -> None:
 
     assert result["advisory_only"] is True
     assert result["decisions"][0]["action"] == "buy"
+
+
+def test_neutral_news_context_has_zero_event_risk() -> None:
+    news = neutral_news_context()
+
+    assert news["research_enabled"] is False
+    assert news["event_risk"] == 0.0
+    assert news["event_risk_level"] == "none"
+    assert news["events"] == []
+
+
+def test_news_taxonomy_scores_critical_macro_above_low_signal() -> None:
+    news = normalize_news_output(
+        {
+            "market_regime": "risk_off",
+            "summary": "Two events.",
+            "events": [
+                {
+                    "headline": "Unexpected central-bank decision",
+                    "category": "macro",
+                    "severity": "critical",
+                    "impact": "bearish",
+                    "confidence": 1,
+                    "source_quality": "primary",
+                    "event_time": "2026-09-28T08:00:00Z",
+                    "symbols": ["BTC/USD", "ETH/USD"],
+                    "surprise": 1,
+                },
+                {
+                    "headline": "Influencer opinion",
+                    "category": "low_signal",
+                    "severity": "high",
+                    "impact": "bullish",
+                    "confidence": 1,
+                    "source_quality": "low",
+                    "event_time": "2026-09-28T08:05:00Z",
+                    "symbols": ["BTC/USD"],
+                    "surprise": 1,
+                },
+            ],
+        },
+        symbols=["BTC/USD", "ETH/USD"],
+    )
+
+    assert news["research_enabled"] is True
+    assert news["event_risk"] == 1.0
+    assert news["event_risk_level"] == "critical"
+    assert news["events"][0]["event_risk"] == 1.0
+    assert news["events"][1]["event_risk"] < 0.1
+
+
+def test_disabled_news_loader_never_touches_cache_or_provider() -> None:
+    class FakeRepository:
+        async def get_fresh_news_cache(self):
+            raise AssertionError("news cache must not be read while disabled")
+
+    class FakeProviders:
+        async def call(self, **kwargs):
+            raise AssertionError("Gemini/provider must not be called while disabled")
+
+    news = asyncio.run(
+        _get_news_context(
+            settings=Settings(news_research_enabled=False),
+            symbols=["BTC/USD", "ETH/USD"],
+            now="2026-09-28T08:00:00+00:00",
+            run_id=uuid4(),
+            providers=FakeProviders(),
+            repository=FakeRepository(),
+        )
+    )
+
+    assert news["research_enabled"] is False
+    assert news["event_risk"] == 0.0
 
 
 def test_gemini_cost_uses_current_introductory_rates() -> None:
