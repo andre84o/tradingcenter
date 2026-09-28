@@ -1,0 +1,2042 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection, sql
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.ai.providers import ProviderResult
+from app.domain.models import PaperFill, TradeAction
+from app.services.backtest_repository import BacktestRepositoryError
+from app.services.colony_repository import ColonyRepositoryError
+from app.services.dashboard_repository import DashboardRepositoryError
+from app.services.historical_data import HistoricalDataRepositoryError, _utc
+from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.market_data.repository import MarketDataRepositoryError
+from app.services.quant_repository import QuantRepositoryError
+from app.services.risk import RiskApproval
+
+
+def _json(value: Any) -> Jsonb:
+    return Jsonb(value)
+
+
+def _rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [dict(row) for row in rows]
+
+
+class _PostgresBase:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError("DATABASE_URL is required for postgres backend")
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def _fetchall(
+        self,
+        query: str,
+        params: tuple[Any, ...] = (),
+    ) -> list[dict[str, Any]]:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(query, params)
+                return _rows(await cur.fetchall())
+
+    async def _fetchone(
+        self,
+        query: str,
+        params: tuple[Any, ...] = (),
+    ) -> dict[str, Any] | None:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(query, params)
+                row = await cur.fetchone()
+                return dict(row) if row is not None else None
+
+    async def _execute(
+        self,
+        query: str,
+        params: tuple[Any, ...] = (),
+    ) -> None:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(query, params)
+
+
+class PostgresMarketDataRepository(_PostgresBase):
+    async def upsert_candles(
+        self,
+        candles: list[dict[str, Any]],
+    ) -> None:
+        if not candles:
+            return
+        query = """
+            insert into public.market_candles (
+                exchange, symbol, interval_minutes, open_time,
+                open, high, low, close, vwap, volume_base,
+                trade_count, updated_at
+            )
+            values (
+                %(exchange)s, %(symbol)s, %(interval_minutes)s,
+                %(open_time)s, %(open)s, %(high)s, %(low)s,
+                %(close)s, %(vwap)s, %(volume_base)s,
+                %(trade_count)s, coalesce(%(updated_at)s, now())
+            )
+            on conflict (
+                exchange, symbol, interval_minutes, open_time
+            ) do update set
+                open = excluded.open,
+                high = excluded.high,
+                low = excluded.low,
+                close = excluded.close,
+                vwap = excluded.vwap,
+                volume_base = excluded.volume_base,
+                trade_count = excluded.trade_count,
+                updated_at = excluded.updated_at
+        """
+        prepared = [
+            {**row, "updated_at": row.get("updated_at")}
+            for row in candles
+        ]
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(query, prepared)
+        except Exception as exc:
+            raise MarketDataRepositoryError(
+                f"Postgres candle upsert failed: {exc}"
+            ) from exc
+
+    async def save_market_data(
+        self,
+        *,
+        ticker: dict[str, Any],
+        candles: list[dict[str, Any]],
+        order_book: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.market_snapshots (
+                            exchange, symbol, observed_at, last_price,
+                            bid_price, ask_price, volume_24h_base,
+                            vwap_24h, low_24h, high_24h, open_24h
+                        )
+                        values (
+                            %(exchange)s, %(symbol)s,
+                            coalesce(%(observed_at)s, now()),
+                            %(last_price)s, %(bid_price)s, %(ask_price)s,
+                            %(volume_24h_base)s, %(vwap_24h)s,
+                            %(low_24h)s, %(high_24h)s, %(open_24h)s
+                        )
+                        """,
+                        {**ticker, "observed_at": ticker.get("observed_at")},
+                    )
+                    if candles:
+                        candle_query = """
+                            insert into public.market_candles (
+                                exchange, symbol, interval_minutes,
+                                open_time, open, high, low, close, vwap,
+                                volume_base, trade_count, updated_at
+                            )
+                            values (
+                                %(exchange)s, %(symbol)s,
+                                %(interval_minutes)s, %(open_time)s,
+                                %(open)s, %(high)s, %(low)s, %(close)s,
+                                %(vwap)s, %(volume_base)s, %(trade_count)s,
+                                coalesce(%(updated_at)s, now())
+                            )
+                            on conflict (
+                                exchange, symbol, interval_minutes, open_time
+                            ) do update set
+                                open = excluded.open,
+                                high = excluded.high,
+                                low = excluded.low,
+                                close = excluded.close,
+                                vwap = excluded.vwap,
+                                volume_base = excluded.volume_base,
+                                trade_count = excluded.trade_count,
+                                updated_at = excluded.updated_at
+                        """
+                        await cur.executemany(
+                            candle_query,
+                            [
+                                {
+                                    **row,
+                                    "updated_at": row.get("updated_at"),
+                                }
+                                for row in candles
+                            ],
+                        )
+                    await cur.execute(
+                        """
+                        insert into public.market_order_book_snapshots (
+                            exchange, symbol, observed_at, best_bid,
+                            best_ask, spread_usd, bid_depth_usd,
+                            ask_depth_usd, imbalance, levels, bids, asks
+                        )
+                        values (
+                            %(exchange)s, %(symbol)s,
+                            coalesce(%(observed_at)s, now()),
+                            %(best_bid)s, %(best_ask)s, %(spread_usd)s,
+                            %(bid_depth_usd)s, %(ask_depth_usd)s,
+                            %(imbalance)s, %(levels)s, %(bids)s, %(asks)s
+                        )
+                        """,
+                        {
+                            **order_book,
+                            "observed_at": order_book.get("observed_at"),
+                            "bids": _json(order_book.get("bids") or []),
+                            "asks": _json(order_book.get("asks") or []),
+                        },
+                    )
+        except Exception as exc:
+            raise MarketDataRepositoryError(
+                f"Postgres market-data write failed: {exc}"
+            ) from exc
+
+
+class PostgresQuantRepository(_PostgresBase):
+    async def get_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        try:
+            rows = await self._fetchall(
+                """
+                select open_time, open, high, low, close, vwap,
+                       volume_base, trade_count
+                  from public.market_candles
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                 order by open_time desc
+                 limit %s
+                """,
+                (exchange, symbol, interval_minutes, limit),
+            )
+            return list(reversed(rows))
+        except Exception as exc:
+            raise QuantRepositoryError(
+                f"Postgres candle read failed: {exc}"
+            ) from exc
+
+    async def get_latest_order_book(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+    ) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select observed_at, imbalance, best_bid, best_ask
+                  from public.market_order_book_snapshots
+                 where exchange = %s and symbol = %s
+                 order by observed_at desc
+                 limit 1
+                """,
+                (exchange, symbol),
+            )
+        except Exception as exc:
+            raise QuantRepositoryError(
+                f"Postgres order-book read failed: {exc}"
+            ) from exc
+
+    async def save_snapshot(self, snapshot: dict[str, Any]) -> None:
+        columns = [
+            "exchange", "symbol", "interval_minutes", "calculated_at",
+            "source_candle_open_time", "input_candle_count", "close_price",
+            "rsi_14", "macd", "macd_signal", "macd_histogram", "atr_14",
+            "vwap_20", "momentum_10_pct", "volatility_20_pct",
+            "support_20", "resistance_20", "order_book_imbalance",
+            "score", "bias", "market_structure_version", "support_levels",
+            "resistance_levels", "nearest_support",
+            "nearest_support_strength", "nearest_support_distance_pct",
+            "nearest_resistance", "nearest_resistance_strength",
+            "nearest_resistance_distance_pct",
+        ]
+        values = dict(snapshot)
+        values.setdefault("calculated_at", datetime.now(timezone.utc))
+        values.setdefault("market_structure_version", "pivot-cluster-v1")
+        values.setdefault("support_levels", [])
+        values.setdefault("resistance_levels", [])
+        values["support_levels"] = _json(values["support_levels"])
+        values["resistance_levels"] = _json(values["resistance_levels"])
+        placeholders = ", ".join(f"%({name})s" for name in columns)
+        updates = ", ".join(
+            f"{name}=excluded.{name}"
+            for name in columns
+            if name not in {
+                "exchange",
+                "symbol",
+                "interval_minutes",
+                "source_candle_open_time",
+            }
+        )
+        query = f"""
+            insert into public.quant_snapshots ({", ".join(columns)})
+            values ({placeholders})
+            on conflict (
+                exchange, symbol, interval_minutes, source_candle_open_time
+            ) do update set {updates}
+        """
+        try:
+            await self._execute(query, values)
+        except Exception as exc:
+            raise QuantRepositoryError(
+                f"Postgres quant snapshot upsert failed: {exc}"
+            ) from exc
+
+    async def get_latest_snapshot(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+    ) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select *
+                  from public.quant_snapshots
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                 order by calculated_at desc
+                 limit 1
+                """,
+                (exchange, symbol, interval_minutes),
+            )
+        except Exception as exc:
+            raise QuantRepositoryError(
+                f"Postgres quant snapshot read failed: {exc}"
+            ) from exc
+
+
+class PostgresBacktestRepository(_PostgresBase):
+    @staticmethod
+    def _add_estimated_vwap(
+        rows: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        for row in rows:
+            high = Decimal(str(row["high"]))
+            low = Decimal(str(row["low"]))
+            close = Decimal(str(row["close"]))
+            row["vwap"] = str(
+                (high + low + close) / Decimal("3")
+            )
+            row["_vwap_estimated"] = True
+        return rows
+
+    async def get_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        try:
+            rows = await self._fetchall(
+                """
+                select open_time, open, high, low, close, vwap,
+                       volume_base, trade_count
+                  from public.market_candles
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                 order by open_time desc
+                 limit %s
+                """,
+                (exchange, symbol, interval_minutes, limit),
+            )
+            return list(reversed(rows))
+        except Exception as exc:
+            raise BacktestRepositoryError(
+                f"Postgres candle read failed: {exc}"
+            ) from exc
+
+    async def get_historical_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        try:
+            rows = await self._fetchall(
+                """
+                select open_time, open, high, low, close,
+                       volume_base, trade_count, source
+                  from public.historical_candles
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                 order by open_time desc
+                 limit %s
+                """,
+                (exchange, symbol, interval_minutes, limit),
+            )
+            return self._add_estimated_vwap(list(reversed(rows)))
+        except Exception as exc:
+            raise BacktestRepositoryError(
+                f"Postgres historical candle read failed: {exc}"
+            ) from exc
+
+    async def get_historical_candles_between(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        if end <= start:
+            raise ValueError("Historical range end must be after start")
+        try:
+            rows = await self._fetchall(
+                """
+                select open_time, open, high, low, close,
+                       volume_base, trade_count, source
+                  from public.historical_candles
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                   and open_time >= %s
+                   and open_time < %s
+                 order by open_time asc
+                """,
+                (exchange, symbol, interval_minutes, start, end),
+            )
+            return self._add_estimated_vwap(rows)
+        except Exception as exc:
+            raise BacktestRepositoryError(
+                f"Postgres historical range read failed: {exc}"
+            ) from exc
+
+    async def save_run(
+        self,
+        *,
+        agent_id: UUID | None,
+        lineage: str,
+        result: dict[str, Any],
+    ) -> UUID:
+        try:
+            row = await self._fetchone(
+                """
+                insert into public.backtest_runs (
+                    agent_id, lineage, symbol, interval_minutes,
+                    signal_source, candle_count, initial_capital_usd,
+                    ending_net_equity_usd, return_pct, max_drawdown_pct,
+                    trade_count, wins, losses, exchange_fee_usd,
+                    slippage_cost_usd, ai_cost_usd, result
+                )
+                values (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                returning id
+                """,
+                (
+                    agent_id,
+                    lineage,
+                    result["symbol"],
+                    result["interval_minutes"],
+                    result["signal_source"],
+                    result["candle_count"],
+                    result["initial_capital_usd"],
+                    result["ending_net_equity_usd"],
+                    result["return_pct"],
+                    result["max_drawdown_pct"],
+                    result["trade_count"],
+                    result["wins"],
+                    result["losses"],
+                    result["exchange_fee_usd"],
+                    result["slippage_cost_usd"],
+                    result["ai_cost_usd"],
+                    _json(result),
+                ),
+            )
+            if row is None:
+                raise BacktestRepositoryError(
+                    "Postgres did not return backtest id"
+                )
+            return UUID(str(row["id"]))
+        except BacktestRepositoryError:
+            raise
+        except Exception as exc:
+            raise BacktestRepositoryError(
+                f"Postgres backtest insert failed: {exc}"
+            ) from exc
+
+
+class PostgresHistoricalDataRepository(_PostgresBase):
+    async def upsert_candles(
+        self,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        if not rows:
+            return
+        query = """
+            insert into public.historical_candles (
+                exchange, symbol, interval_minutes, open_time,
+                open, high, low, close, volume_base, trade_count,
+                source, imported_at
+            )
+            values (
+                %(exchange)s, %(symbol)s, %(interval_minutes)s,
+                %(open_time)s, %(open)s, %(high)s, %(low)s,
+                %(close)s, %(volume_base)s, %(trade_count)s,
+                %(source)s, coalesce(%(imported_at)s, now())
+            )
+            on conflict (
+                exchange, symbol, interval_minutes, open_time
+            ) do update set
+                open = excluded.open,
+                high = excluded.high,
+                low = excluded.low,
+                close = excluded.close,
+                volume_base = excluded.volume_base,
+                trade_count = excluded.trade_count,
+                source = excluded.source,
+                imported_at = excluded.imported_at
+        """
+        prepared = [
+            {**row, "imported_at": row.get("imported_at")}
+            for row in rows
+        ]
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(query, prepared)
+        except Exception as exc:
+            raise HistoricalDataRepositoryError(
+                f"Postgres historical candle upsert failed: {exc}"
+            ) from exc
+
+    async def upsert_market_structure(
+        self,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        if not rows:
+            return
+        query = """
+            insert into public.historical_market_structure (
+                exchange, symbol, interval_minutes,
+                source_candle_open_time, reference_close_price,
+                atr_14, market_structure_version, history_candles,
+                input_candle_count, levels, level_count, source,
+                generated_at
+            )
+            values (
+                %(exchange)s, %(symbol)s, %(interval_minutes)s,
+                %(source_candle_open_time)s, %(reference_close_price)s,
+                %(atr_14)s, %(market_structure_version)s,
+                %(history_candles)s, %(input_candle_count)s,
+                %(levels)s, %(level_count)s, %(source)s,
+                coalesce(%(generated_at)s, now())
+            )
+            on conflict (
+                exchange, symbol, interval_minutes,
+                source_candle_open_time, market_structure_version,
+                history_candles
+            ) do update set
+                reference_close_price = excluded.reference_close_price,
+                atr_14 = excluded.atr_14,
+                input_candle_count = excluded.input_candle_count,
+                levels = excluded.levels,
+                level_count = excluded.level_count,
+                source = excluded.source,
+                generated_at = excluded.generated_at
+        """
+        prepared = []
+        for row in rows:
+            item = dict(row)
+            item["levels"] = _json(item.get("levels") or [])
+            item["generated_at"] = item.get("generated_at")
+            prepared.append(item)
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(query, prepared)
+        except Exception as exc:
+            raise HistoricalDataRepositoryError(
+                f"Postgres historical structure upsert failed: {exc}"
+            ) from exc
+
+    async def get_market_structure_between(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        start: datetime,
+        end: datetime,
+        market_structure_version: str,
+        history_candles: int,
+    ) -> list[dict[str, Any]]:
+        start_utc = _utc(start)
+        end_utc = _utc(end)
+        if (
+            start_utc is None
+            or end_utc is None
+            or end_utc <= start_utc
+        ):
+            raise ValueError(
+                "Historical structure range end must be after start"
+            )
+        try:
+            return await self._fetchall(
+                """
+                select exchange, symbol, interval_minutes,
+                       source_candle_open_time, reference_close_price,
+                       atr_14, market_structure_version, history_candles,
+                       input_candle_count, levels, level_count, source
+                  from public.historical_market_structure
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                   and market_structure_version = %s
+                   and history_candles = %s
+                   and source_candle_open_time >= %s
+                   and source_candle_open_time < %s
+                 order by source_candle_open_time asc
+                """,
+                (
+                    exchange.lower(),
+                    symbol.upper(),
+                    interval_minutes,
+                    market_structure_version,
+                    history_candles,
+                    start_utc,
+                    end_utc,
+                ),
+            )
+        except Exception as exc:
+            raise HistoricalDataRepositoryError(
+                f"Postgres historical structure read failed: {exc}"
+            ) from exc
+
+    async def get_latest_market_structure_time(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        market_structure_version: str,
+        history_candles: int,
+    ) -> datetime | None:
+        try:
+            row = await self._fetchone(
+                """
+                select source_candle_open_time
+                  from public.historical_market_structure
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                   and market_structure_version = %s
+                   and history_candles = %s
+                 order by source_candle_open_time desc
+                 limit 1
+                """,
+                (
+                    exchange.lower(),
+                    symbol.upper(),
+                    interval_minutes,
+                    market_structure_version,
+                    history_candles,
+                ),
+            )
+            if row is None:
+                return None
+            value = row["source_candle_open_time"]
+            if value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+        except Exception as exc:
+            raise HistoricalDataRepositoryError(
+                f"Postgres historical structure resume read failed: {exc}"
+            ) from exc
+
+
+class PostgresIntelligenceRepository(_PostgresBase):
+    async def get_fresh_news_cache(self) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select *
+                  from public.news_intelligence_cache
+                 where expires_at > now()
+                 order by created_at desc
+                 limit 1
+                """
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres news cache read failed: {exc}"
+            ) from exc
+
+    async def save_news_cache(
+        self,
+        *,
+        result: ProviderResult,
+        parsed_output: dict[str, Any],
+        ttl_seconds: int,
+    ) -> UUID:
+        expires_at = (
+            datetime.now(timezone.utc)
+            + timedelta(seconds=ttl_seconds)
+        )
+        try:
+            row = await self._fetchone(
+                """
+                insert into public.news_intelligence_cache (
+                    provider, model, output, raw_text, source_urls,
+                    input_tokens, output_tokens, cached_tokens,
+                    search_queries, estimated_cost_usd, expires_at
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id
+                """,
+                (
+                    result.provider,
+                    result.model,
+                    _json(parsed_output),
+                    result.text,
+                    _json(result.source_urls),
+                    result.input_tokens,
+                    result.output_tokens,
+                    result.cached_tokens,
+                    result.search_queries,
+                    result.estimated_cost_usd,
+                    expires_at,
+                ),
+            )
+            if row is None:
+                raise IntelligenceRepositoryError(
+                    "Postgres did not return news cache id"
+                )
+            return UUID(str(row["id"]))
+        except IntelligenceRepositoryError:
+            raise
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres news cache insert failed: {exc}"
+            ) from exc
+
+    async def save_cached_news_output(
+        self,
+        *,
+        run_id: UUID,
+        cache: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.intelligence_outputs (
+                    run_id, role, provider, model, output, raw_text,
+                    source_urls, input_tokens, output_tokens,
+                    cached_tokens, search_queries, estimated_cost_usd,
+                    reused_cache, news_cache_id
+                )
+                values (
+                    %s, 'news', %s, %s, %s, %s, %s,
+                    0, 0, 0, 0, 0, true, %s
+                )
+                """,
+                (
+                    run_id,
+                    str(cache["provider"]),
+                    str(cache["model"]),
+                    _json(cache["output"]),
+                    str(cache["raw_text"]),
+                    _json(cache.get("source_urls") or []),
+                    cache["id"],
+                ),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres cached news output insert failed: {exc}"
+            ) from exc
+
+    async def get_latest_quant_snapshots(
+        self,
+        *,
+        exchange: str,
+        symbols: list[str],
+        interval_minutes: list[int],
+    ) -> dict[str, dict[str, dict[str, Any]]]:
+        snapshots: dict[str, dict[str, dict[str, Any]]] = {}
+        try:
+            for symbol in symbols:
+                symbol_snapshots: dict[str, dict[str, Any]] = {}
+                for interval in interval_minutes:
+                    row = await self._fetchone(
+                        """
+                        select *
+                          from public.quant_snapshots
+                         where exchange = %s
+                           and symbol = %s
+                           and interval_minutes = %s
+                         order by calculated_at desc
+                         limit 1
+                        """,
+                        (exchange, symbol, interval),
+                    )
+                    if row is not None:
+                        symbol_snapshots[str(interval)] = row
+                if symbol_snapshots:
+                    snapshots[symbol] = symbol_snapshots
+            return snapshots
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres quant context read failed: {exc}"
+            ) from exc
+
+    async def create_run(
+        self,
+        *,
+        exchange: str,
+        symbols: list[str],
+        quant_snapshot_ids: list[int],
+        quant_context: dict[str, Any],
+    ) -> UUID:
+        try:
+            row = await self._fetchone(
+                """
+                insert into public.intelligence_runs (
+                    exchange, symbols, quant_snapshot_ids,
+                    quant_context, status
+                )
+                values (%s, %s, %s, %s, 'running')
+                returning id
+                """,
+                (
+                    exchange,
+                    symbols,
+                    quant_snapshot_ids,
+                    _json(quant_context),
+                ),
+            )
+            if row is None:
+                raise IntelligenceRepositoryError(
+                    "Postgres did not return intelligence run id"
+                )
+            return UUID(str(row["id"]))
+        except IntelligenceRepositoryError:
+            raise
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres intelligence run insert failed: {exc}"
+            ) from exc
+
+    async def record_usage(
+        self,
+        *,
+        run_id: UUID,
+        result: ProviderResult,
+        purpose: str,
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.ai_usage (
+                    intelligence_run_id, provider, model,
+                    input_tokens, output_tokens, cached_tokens,
+                    cost_usd, purpose
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    run_id,
+                    result.provider,
+                    result.model,
+                    result.input_tokens,
+                    result.output_tokens,
+                    result.cached_tokens,
+                    result.estimated_cost_usd,
+                    purpose,
+                ),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres AI usage insert failed: {exc}"
+            ) from exc
+
+    async def save_output(
+        self,
+        *,
+        run_id: UUID,
+        result: ProviderResult,
+        parsed_output: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.intelligence_outputs (
+                    run_id, role, provider, model, output, raw_text,
+                    source_urls, input_tokens, output_tokens,
+                    cached_tokens, search_queries, estimated_cost_usd
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    run_id,
+                    result.role,
+                    result.provider,
+                    result.model,
+                    _json(parsed_output),
+                    result.text,
+                    _json(result.source_urls),
+                    result.input_tokens,
+                    result.output_tokens,
+                    result.cached_tokens,
+                    result.search_queries,
+                    result.estimated_cost_usd,
+                ),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres intelligence output insert failed: {exc}"
+            ) from exc
+
+    async def get_run_cost(self, *, run_id: UUID) -> Decimal:
+        try:
+            row = await self._fetchone(
+                """
+                select coalesce(sum(cost_usd), 0) as total
+                  from public.ai_usage
+                 where intelligence_run_id = %s
+                """,
+                (run_id,),
+            )
+            return Decimal(str(row["total"] if row else 0)).quantize(
+                Decimal("0.00000001")
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres run cost read failed: {exc}"
+            ) from exc
+
+    async def complete_run(
+        self,
+        *,
+        run_id: UUID,
+        final_decisions: dict[str, Any],
+    ) -> Decimal:
+        total_cost = await self.get_run_cost(run_id=run_id)
+        try:
+            await self._execute(
+                """
+                update public.intelligence_runs
+                   set status = 'completed',
+                       final_decisions = %s,
+                       total_ai_cost_usd = %s,
+                       completed_at = now(),
+                       error = null
+                 where id = %s
+                """,
+                (_json(final_decisions), total_cost, run_id),
+            )
+            return total_cost
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres intelligence run completion failed: {exc}"
+            ) from exc
+
+    async def fail_run(self, *, run_id: UUID, error: str) -> None:
+        total_cost = await self.get_run_cost(run_id=run_id)
+        try:
+            await self._execute(
+                """
+                update public.intelligence_runs
+                   set status = 'failed',
+                       error = %s,
+                       total_ai_cost_usd = %s,
+                       completed_at = now()
+                 where id = %s
+                """,
+                (error[:2000], total_cost, run_id),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres intelligence run failure update failed: {exc}"
+            ) from exc
+
+    async def get_latest_completed_run(self) -> dict[str, Any] | None:
+        try:
+            run = await self._fetchone(
+                """
+                select *
+                  from public.intelligence_runs
+                 where status = 'completed'
+                 order by completed_at desc
+                 limit 1
+                """
+            )
+            if run is None:
+                return None
+            outputs = await self._fetchall(
+                """
+                select role, provider, model, output, source_urls,
+                       input_tokens, output_tokens, cached_tokens,
+                       search_queries, estimated_cost_usd, reused_cache,
+                       news_cache_id, created_at
+                  from public.intelligence_outputs
+                 where run_id = %s
+                 order by created_at asc
+                """,
+                (run["id"],),
+            )
+            return {**run, "outputs": outputs}
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres latest intelligence read failed: {exc}"
+            ) from exc
+
+
+class PostgresColonyRepository(_PostgresBase):
+    async def ensure_seed_agents(
+        self,
+        *,
+        seed_genomes: list[dict[str, Any]],
+        birth_capital_usd: Decimal,
+        day_max_hold_minutes: int,
+        swing_max_hold_minutes: int,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    for genome in seed_genomes:
+                        lineage = str(genome["lineage"])
+                        await cur.execute(
+                            """
+                            select id
+                              from public.agents
+                             where lineage = %s and generation = 0
+                             limit 1
+                            """,
+                            (lineage,),
+                        )
+                        existing = await cur.fetchone()
+                        style = str(
+                            genome.get("trading_style") or "day"
+                        )
+                        max_hold = (
+                            swing_max_hold_minutes
+                            if style == "swing"
+                            else day_max_hold_minutes
+                        )
+                        if existing:
+                            agent_id = existing["id"]
+                            await cur.execute(
+                                """
+                                update public.agents
+                                   set genome = %s,
+                                       trading_style = %s,
+                                       max_holding_minutes = %s,
+                                       updated_at = now()
+                                 where id = %s
+                                """,
+                                (
+                                    _json(genome),
+                                    style,
+                                    max_hold,
+                                    agent_id,
+                                ),
+                            )
+                            await cur.execute(
+                                """
+                                insert into public.paper_accounts (
+                                    agent_id, cash_balance_usd
+                                )
+                                values (%s, %s)
+                                on conflict (agent_id) do nothing
+                                """,
+                                (agent_id, birth_capital_usd),
+                            )
+                            continue
+
+                        await cur.execute(
+                            """
+                            insert into public.agents (
+                                lineage, model_provider, model_name,
+                                birth_capital_usd, gross_equity_usd,
+                                net_equity_usd, peak_net_equity_usd,
+                                status, genome, execution_mode,
+                                trading_style, max_holding_minutes
+                            )
+                            values (
+                                %s, 'shared-ai', 'intelligence-v1',
+                                %s, %s, %s, %s, 'active', %s,
+                                'paper', %s, %s
+                            )
+                            returning id
+                            """,
+                            (
+                                lineage,
+                                birth_capital_usd,
+                                birth_capital_usd,
+                                birth_capital_usd,
+                                birth_capital_usd,
+                                _json(genome),
+                                style,
+                                max_hold,
+                            ),
+                        )
+                        created = await cur.fetchone()
+                        await cur.execute(
+                            """
+                            insert into public.paper_accounts (
+                                agent_id, cash_balance_usd
+                            )
+                            values (%s, %s)
+                            """,
+                            (created["id"], birth_capital_usd),
+                        )
+            return await self.get_active_agents()
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres seed-agent initialization failed: {exc}"
+            ) from exc
+
+    async def get_active_agents(self) -> list[dict[str, Any]]:
+        try:
+            return await self._fetchall(
+                """
+                select *
+                  from public.agents
+                 where status = 'active'
+                   and execution_mode = 'paper'
+                 order by born_at asc
+                """
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres active-agent read failed: {exc}"
+            ) from exc
+
+    async def get_agent(self, agent_id: UUID | str) -> dict[str, Any]:
+        try:
+            row = await self._fetchone(
+                "select * from public.agents where id = %s limit 1",
+                (agent_id,),
+            )
+            if row is None:
+                raise ColonyRepositoryError(
+                    f"Agent not found: {agent_id}"
+                )
+            return row
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres agent read failed: {exc}"
+            ) from exc
+
+    async def mark_agent_dead(
+        self,
+        *,
+        agent_id: UUID | str,
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                update public.agents
+                   set status = 'dead',
+                       died_at = now(),
+                       updated_at = now()
+                 where id = %s
+                """,
+                (agent_id,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres agent death update failed: {exc}"
+            ) from exc
+
+    async def clone_agent(
+        self,
+        *,
+        parent_id: UUID | str,
+        child_genome: dict[str, Any],
+    ) -> UUID | None:
+        try:
+            row = await self._fetchone(
+                """
+                select public.clone_paper_agent(%s, %s) as child_id
+                """,
+                (parent_id, _json(child_genome)),
+            )
+            value = row["child_id"] if row else None
+            return UUID(str(value)) if value is not None else None
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres clone_paper_agent failed: {exc}"
+            ) from exc
+
+    async def get_account(self, agent_id: UUID | str) -> dict[str, Any]:
+        try:
+            row = await self._fetchone(
+                """
+                select *
+                  from public.paper_accounts
+                 where agent_id = %s
+                 limit 1
+                """,
+                (agent_id,),
+            )
+            if row is None:
+                raise ColonyRepositoryError(
+                    f"Paper account missing for agent {agent_id}"
+                )
+            return row
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres paper account read failed: {exc}"
+            ) from exc
+
+    async def get_position(
+        self,
+        *,
+        agent_id: UUID | str,
+        symbol: str,
+    ) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select *
+                  from public.paper_positions
+                 where agent_id = %s and symbol = %s
+                 limit 1
+                """,
+                (agent_id, symbol),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres position read failed: {exc}"
+            ) from exc
+
+    async def get_open_positions(
+        self,
+        agent_id: UUID | str,
+    ) -> list[dict[str, Any]]:
+        try:
+            return await self._fetchall(
+                """
+                select *
+                  from public.paper_positions
+                 where agent_id = %s and quantity > 0
+                """,
+                (agent_id,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres open-position read failed: {exc}"
+            ) from exc
+
+    async def get_latest_market_price(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+    ) -> Decimal:
+        try:
+            row = await self._fetchone(
+                """
+                select last_price
+                  from public.market_snapshots
+                 where exchange = %s and symbol = %s
+                 order by observed_at desc
+                 limit 1
+                """,
+                (exchange, symbol),
+            )
+            if row is None:
+                raise ColonyRepositoryError(
+                    f"No market price for {exchange} {symbol}"
+                )
+            return Decimal(str(row["last_price"]))
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres market-price read failed: {exc}"
+            ) from exc
+
+    async def get_last_trade_at(
+        self,
+        agent_id: UUID | str,
+    ) -> datetime | None:
+        try:
+            row = await self._fetchone(
+                """
+                select created_at
+                  from public.trades
+                 where agent_id = %s
+                 order by created_at desc
+                 limit 1
+                """,
+                (agent_id,),
+            )
+            return row["created_at"] if row else None
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres last-trade read failed: {exc}"
+            ) from exc
+
+    async def claim_cycle(
+        self,
+        *,
+        agent_id: UUID | str,
+        intelligence_run_id: UUID | str,
+        allocated_ai_cost_usd: Decimal,
+    ) -> bool:
+        try:
+            row = await self._fetchone(
+                """
+                insert into public.agent_cycles (
+                    agent_id, intelligence_run_id, status,
+                    allocated_ai_cost_usd
+                )
+                values (%s, %s, 'processing', %s)
+                on conflict (agent_id, intelligence_run_id)
+                do nothing
+                returning id
+                """,
+                (
+                    agent_id,
+                    intelligence_run_id,
+                    allocated_ai_cost_usd,
+                ),
+            )
+            return row is not None
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres cycle claim failed: {exc}"
+            ) from exc
+
+    async def complete_cycle(
+        self,
+        *,
+        agent_id: UUID | str,
+        intelligence_run_id: UUID | str,
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                update public.agent_cycles
+                   set status = 'completed',
+                       completed_at = now(),
+                       error = null
+                 where agent_id = %s
+                   and intelligence_run_id = %s
+                """,
+                (agent_id, intelligence_run_id),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres cycle completion failed: {exc}"
+            ) from exc
+
+    async def fail_cycle(
+        self,
+        *,
+        agent_id: UUID | str,
+        intelligence_run_id: UUID | str,
+        error: str,
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                update public.agent_cycles
+                   set status = 'failed',
+                       completed_at = now(),
+                       error = %s
+                 where agent_id = %s
+                   and intelligence_run_id = %s
+                """,
+                (
+                    error[:1500],
+                    agent_id,
+                    intelligence_run_id,
+                ),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres cycle failure update failed: {exc}"
+            ) from exc
+
+    async def allocate_ai_cost(
+        self,
+        *,
+        agent_id: UUID | str,
+        amount_usd: Decimal,
+        intelligence_run_id: UUID | str,
+    ) -> None:
+        if amount_usd <= 0:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.paper_accounts
+                           set cumulative_ai_cost_usd =
+                                   cumulative_ai_cost_usd + %s,
+                               updated_at = now()
+                         where agent_id = %s
+                        """,
+                        (amount_usd, agent_id),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.agent_ledger (
+                            agent_id, category, amount_usd,
+                            reference_id, metadata
+                        )
+                        values (%s, 'ai_cost', %s, %s, %s)
+                        """,
+                        (
+                            agent_id,
+                            -amount_usd,
+                            str(intelligence_run_id),
+                            _json({
+                                "allocation": "equal_share",
+                                "shared_intelligence": True,
+                            }),
+                        ),
+                    )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres AI-cost allocation failed: {exc}"
+            ) from exc
+
+    async def save_decision(
+        self,
+        *,
+        agent_id: UUID | str,
+        symbol: str,
+        action: TradeAction,
+        confidence: Decimal,
+        rationale: str,
+        strategy_score: Decimal,
+        strategy_snapshot: dict[str, Any],
+        intelligence_run_id: UUID | str | None,
+        market_snapshot: dict[str, Any],
+    ) -> UUID:
+        try:
+            row = await self._fetchone(
+                """
+                insert into public.agent_decisions (
+                    agent_id, symbol, action, confidence,
+                    rationale_summary, market_snapshot,
+                    intelligence_run_id, strategy_score,
+                    strategy_snapshot
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id
+                """,
+                (
+                    agent_id,
+                    symbol,
+                    action.value,
+                    confidence,
+                    rationale[:2000],
+                    _json(market_snapshot),
+                    intelligence_run_id,
+                    strategy_score,
+                    _json(strategy_snapshot),
+                ),
+            )
+            if row is None:
+                raise ColonyRepositoryError(
+                    "Postgres did not return decision id"
+                )
+            return UUID(str(row["id"]))
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres decision insert failed: {exc}"
+            ) from exc
+
+    async def save_risk_evaluation(
+        self,
+        *,
+        decision_id: UUID,
+        agent_id: UUID | str,
+        symbol: str,
+        approval: RiskApproval,
+        snapshot: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.risk_evaluations (
+                    decision_id, agent_id, symbol, requested_action,
+                    approved_action, approved, reason, confidence,
+                    drawdown_pct, requested_notional_usd,
+                    approved_notional_usd, stop_loss_price_usd,
+                    take_profit_price_usd, snapshot
+                )
+                values (
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    decision_id,
+                    agent_id,
+                    symbol,
+                    approval.requested_action.value,
+                    (
+                        approval.approved_action.value
+                        if approval.approved_action
+                        else None
+                    ),
+                    approval.approved,
+                    approval.reason,
+                    approval.confidence,
+                    approval.drawdown_pct,
+                    approval.approved_notional_usd,
+                    approval.approved_notional_usd,
+                    approval.stop_loss_price_usd,
+                    approval.take_profit_price_usd,
+                    _json(snapshot),
+                ),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres risk evaluation insert failed: {exc}"
+            ) from exc
+
+    async def apply_fill(
+        self,
+        *,
+        decision_id: UUID,
+        agent: dict[str, Any],
+        fill: PaperFill,
+        approval: RiskApproval,
+    ) -> None:
+        agent_id = str(agent["id"])
+        now = datetime.now(timezone.utc)
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.paper_accounts
+                         where agent_id = %s
+                         for update
+                        """,
+                        (agent_id,),
+                    )
+                    account = await cur.fetchone()
+                    if account is None:
+                        raise ColonyRepositoryError(
+                            f"Paper account missing for agent {agent_id}"
+                        )
+
+                    realized = (
+                        Decimal(str(account["realized_pnl_usd"]))
+                        + fill.realized_pnl_usd
+                    )
+                    cumulative_fee = (
+                        Decimal(str(
+                            account["cumulative_exchange_fee_usd"]
+                        ))
+                        + fill.exchange_fee_usd
+                    )
+                    cumulative_slippage = (
+                        Decimal(str(
+                            account["cumulative_slippage_cost_usd"]
+                        ))
+                        + fill.slippage_cost_usd
+                    )
+                    await cur.execute(
+                        """
+                        update public.paper_accounts
+                           set cash_balance_usd = %s,
+                               realized_pnl_usd = %s,
+                               cumulative_exchange_fee_usd = %s,
+                               cumulative_slippage_cost_usd = %s,
+                               updated_at = %s
+                         where agent_id = %s
+                        """,
+                        (
+                            fill.cash_balance_after_usd,
+                            realized,
+                            cumulative_fee,
+                            cumulative_slippage,
+                            now,
+                            agent_id,
+                        ),
+                    )
+
+                    await cur.execute(
+                        """
+                        select *
+                          from public.paper_positions
+                         where agent_id = %s and symbol = %s
+                        """,
+                        (agent_id, fill.symbol),
+                    )
+                    existing = await cur.fetchone()
+
+                    if fill.position_quantity_after > 0:
+                        opened_at = (
+                            existing["opened_at"]
+                            if existing
+                            else now
+                        )
+                        max_exit_at = (
+                            existing["max_exit_at"]
+                            if existing
+                            else now
+                            + timedelta(
+                                minutes=int(
+                                    agent["max_holding_minutes"]
+                                )
+                            )
+                        )
+                        stop_loss = (
+                            approval.stop_loss_price_usd
+                            if approval.stop_loss_price_usd
+                            else (
+                                existing["stop_loss_price_usd"]
+                                if existing
+                                else None
+                            )
+                        )
+                        take_profit = (
+                            approval.take_profit_price_usd
+                            if approval.take_profit_price_usd
+                            else (
+                                existing["take_profit_price_usd"]
+                                if existing
+                                else None
+                            )
+                        )
+                        await cur.execute(
+                            """
+                            insert into public.paper_positions (
+                                agent_id, symbol, quantity,
+                                average_entry_price_usd, opened_at,
+                                max_exit_at, stop_loss_price_usd,
+                                take_profit_price_usd, updated_at
+                            )
+                            values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            on conflict (agent_id, symbol)
+                            do update set
+                                quantity = excluded.quantity,
+                                average_entry_price_usd =
+                                    excluded.average_entry_price_usd,
+                                stop_loss_price_usd =
+                                    excluded.stop_loss_price_usd,
+                                take_profit_price_usd =
+                                    excluded.take_profit_price_usd,
+                                updated_at = excluded.updated_at
+                            """,
+                            (
+                                agent_id,
+                                fill.symbol,
+                                fill.position_quantity_after,
+                                fill.average_entry_price_after_usd,
+                                opened_at,
+                                max_exit_at,
+                                stop_loss,
+                                take_profit,
+                                now,
+                            ),
+                        )
+                    elif existing:
+                        await cur.execute(
+                            """
+                            delete from public.paper_positions
+                             where agent_id = %s and symbol = %s
+                            """,
+                            (agent_id, fill.symbol),
+                        )
+
+                    side = (
+                        "buy"
+                        if fill.action == TradeAction.BUY
+                        else "sell"
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.trades (
+                            agent_id, decision_id, exchange, symbol,
+                            side, quantity, average_price,
+                            realized_pnl_usd, exchange_fee_usd,
+                            slippage_cost_usd, execution_mode,
+                            simulated, gross_notional_usd,
+                            opened_at, closed_at
+                        )
+                        values (
+                            %s, %s, 'paper', %s, %s, %s, %s,
+                            %s, %s, %s, 'paper', true, %s, %s, %s
+                        )
+                        """,
+                        (
+                            agent_id,
+                            decision_id,
+                            fill.symbol,
+                            side,
+                            fill.quantity,
+                            fill.fill_price_usd,
+                            fill.realized_pnl_usd,
+                            fill.exchange_fee_usd,
+                            fill.slippage_cost_usd,
+                            fill.gross_notional_usd,
+                            now,
+                            now if side == "sell" else None,
+                        ),
+                    )
+
+                    ledger_rows: list[tuple[Any, ...]] = []
+                    if fill.exchange_fee_usd > 0:
+                        ledger_rows.append((
+                            agent_id,
+                            "exchange_fee",
+                            -fill.exchange_fee_usd,
+                            str(decision_id),
+                        ))
+                    if fill.slippage_cost_usd > 0:
+                        ledger_rows.append((
+                            agent_id,
+                            "slippage_cost",
+                            -fill.slippage_cost_usd,
+                            str(decision_id),
+                        ))
+                    if fill.realized_pnl_usd != 0:
+                        ledger_rows.append((
+                            agent_id,
+                            "trading_pnl",
+                            (
+                                fill.realized_pnl_usd
+                                + fill.exchange_fee_usd
+                            ),
+                            str(decision_id),
+                        ))
+                    if ledger_rows:
+                        await cur.executemany(
+                            """
+                            insert into public.agent_ledger (
+                                agent_id, category, amount_usd,
+                                reference_id
+                            )
+                            values (%s, %s, %s, %s)
+                            """,
+                            ledger_rows,
+                        )
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres paper fill transaction failed: {exc}"
+            ) from exc
+
+    async def refresh_agent_equity(
+        self,
+        *,
+        agent: dict[str, Any],
+        exchange: str,
+    ) -> None:
+        agent_id = str(agent["id"])
+        try:
+            account = await self.get_account(agent_id)
+            positions = await self.get_open_positions(agent_id)
+            position_value = Decimal("0")
+            for position in positions:
+                price = await self.get_latest_market_price(
+                    exchange=exchange,
+                    symbol=str(position["symbol"]),
+                )
+                position_value += (
+                    Decimal(str(position["quantity"])) * price
+                )
+
+            gross_equity = (
+                Decimal(str(account["cash_balance_usd"]))
+                + position_value
+            )
+            external_costs = (
+                Decimal(str(account["cumulative_ai_cost_usd"]))
+                + Decimal(str(
+                    account["cumulative_funding_fee_usd"]
+                ))
+                + Decimal(str(
+                    account["cumulative_data_cost_usd"]
+                ))
+            )
+            net_equity = max(
+                Decimal("0"),
+                gross_equity - external_costs,
+            )
+            peak = max(
+                Decimal(str(agent["peak_net_equity_usd"])),
+                net_equity,
+            )
+            await self._execute(
+                """
+                update public.agents
+                   set gross_equity_usd = %s,
+                       net_equity_usd = %s,
+                       peak_net_equity_usd = %s,
+                       updated_at = now()
+                 where id = %s
+                """,
+                (gross_equity, net_equity, peak, agent_id),
+            )
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres agent equity update failed: {exc}"
+            ) from exc
+
+
+class PostgresDashboardRepository(_PostgresBase):
+    async def get_overview(self) -> dict[str, Any]:
+        try:
+            agents = await self._fetchall(
+                """
+                select id, parent_id, generation, lineage,
+                       birth_capital_usd, gross_equity_usd,
+                       net_equity_usd, peak_net_equity_usd,
+                       status, trading_style, reproduction_count,
+                       born_at, died_at
+                  from public.agents
+                 order by generation asc, born_at asc
+                """
+            )
+            accounts = await self._fetchall(
+                """
+                select agent_id, cash_balance_usd, realized_pnl_usd,
+                       cumulative_ai_cost_usd,
+                       cumulative_exchange_fee_usd,
+                       cumulative_slippage_cost_usd, updated_at
+                  from public.paper_accounts
+                """
+            )
+            positions = await self._fetchall(
+                """
+                select agent_id, symbol, quantity,
+                       average_entry_price_usd, stop_loss_price_usd,
+                       take_profit_price_usd, opened_at, max_exit_at,
+                       updated_at
+                  from public.paper_positions
+                 where quantity > 0
+                 order by updated_at desc
+                """
+            )
+            decisions = await self._fetchall(
+                """
+                select id, agent_id, symbol, action, confidence,
+                       strategy_score, rationale_summary, created_at
+                  from public.agent_decisions
+                 order by created_at desc
+                 limit 20
+                """
+            )
+            trades = await self._fetchall(
+                """
+                select id, agent_id, symbol, side, quantity,
+                       average_price, realized_pnl_usd,
+                       exchange_fee_usd, slippage_cost_usd, created_at
+                  from public.trades
+                 order by created_at desc
+                 limit 20
+                """
+            )
+            intelligence = await self._fetchall(
+                """
+                select id, status, total_ai_cost_usd,
+                       final_decisions, started_at, completed_at, error
+                  from public.intelligence_runs
+                 order by started_at desc
+                 limit 1
+                """
+            )
+            quant_rows = await self._fetchall(
+                """
+                select symbol, interval_minutes, close_price,
+                       rsi_14, score, bias, calculated_at
+                  from public.quant_snapshots
+                 order by calculated_at desc
+                 limit 100
+                """
+            )
+            backtests = await self._fetchall(
+                """
+                select id, lineage, symbol, interval_minutes,
+                       signal_source, ending_net_equity_usd,
+                       return_pct, max_drawdown_pct, trade_count,
+                       wins, losses, created_at
+                  from public.backtest_runs
+                 order by created_at desc
+                 limit 5
+                """
+            )
+
+            account_map = {
+                str(row["agent_id"]): row
+                for row in accounts
+            }
+            agent_name = {
+                str(row["id"]): (
+                    f"{row['lineage']} · G{row['generation']}"
+                )
+                for row in agents
+            }
+            enriched_agents = []
+            for agent in agents:
+                account = account_map.get(str(agent["id"])) or {}
+                enriched_agents.append({
+                    **agent,
+                    "cash_balance_usd": account.get(
+                        "cash_balance_usd", "0"
+                    ),
+                    "realized_pnl_usd": account.get(
+                        "realized_pnl_usd", "0"
+                    ),
+                    "cumulative_ai_cost_usd": account.get(
+                        "cumulative_ai_cost_usd", "0"
+                    ),
+                })
+
+            latest_quant: list[dict[str, Any]] = []
+            seen: set[tuple[str, int]] = set()
+            for row in quant_rows:
+                key = (
+                    str(row["symbol"]),
+                    int(row["interval_minutes"]),
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                latest_quant.append(row)
+
+            total_net = sum(
+                (
+                    Decimal(str(
+                        row.get("net_equity_usd") or "0"
+                    ))
+                    for row in agents
+                    if str(row.get("status")) != "dead"
+                ),
+                Decimal("0"),
+            )
+            total_ai = sum(
+                (
+                    Decimal(str(
+                        row.get("cumulative_ai_cost_usd") or "0"
+                    ))
+                    for row in accounts
+                ),
+                Decimal("0"),
+            )
+
+            return {
+                "summary": {
+                    "active_agents": sum(
+                        1
+                        for row in agents
+                        if str(row.get("status")) == "active"
+                    ),
+                    "dead_agents": sum(
+                        1
+                        for row in agents
+                        if str(row.get("status")) == "dead"
+                    ),
+                    "generations": (
+                        max(
+                            (
+                                int(row["generation"])
+                                for row in agents
+                            ),
+                            default=0,
+                        )
+                        + 1
+                    ),
+                    "total_net_equity_usd": str(
+                        total_net.quantize(
+                            Decimal("0.00000001")
+                        )
+                    ),
+                    "total_ai_cost_usd": str(
+                        total_ai.quantize(
+                            Decimal("0.00000001")
+                        )
+                    ),
+                    "open_positions": len(positions),
+                    "reproductions": sum(
+                        int(row.get("reproduction_count") or 0)
+                        for row in agents
+                    ),
+                },
+                "agents": enriched_agents,
+                "positions": positions,
+                "recent_decisions": [
+                    {
+                        **row,
+                        "agent_name": agent_name.get(
+                            str(row["agent_id"]),
+                            "Unknown agent",
+                        ),
+                    }
+                    for row in decisions
+                ],
+                "recent_trades": [
+                    {
+                        **row,
+                        "agent_name": agent_name.get(
+                            str(row["agent_id"]),
+                            "Unknown agent",
+                        ),
+                    }
+                    for row in trades
+                ],
+                "latest_intelligence": (
+                    intelligence[0] if intelligence else None
+                ),
+                "latest_quant": latest_quant,
+                "recent_backtests": backtests,
+            }
+        except Exception as exc:
+            raise DashboardRepositoryError(
+                f"Postgres dashboard read failed: {exc}"
+            ) from exc
