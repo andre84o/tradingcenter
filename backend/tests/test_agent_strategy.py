@@ -176,3 +176,35 @@ def test_critic_block_is_risk_metadata_not_trade_direction() -> None:
     assert signal.action == TradeAction.BUY
     assert signal.snapshot["critic_risk_level"] == "high"
     assert signal.snapshot["critic_block_entry"] is True
+
+
+def test_python_chief_preserves_neutral_legacy_score_scale() -> None:
+    legacy = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=_run(),
+    )
+    python_signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=_run(python_chief=True),
+    )
+
+    assert legacy.score == python_signal.score
+    assert legacy.action == python_signal.action
+    assert python_signal.snapshot["weights"]["neutral_reserve"] == 0.9
+
+
+def test_python_chief_carries_event_risk_to_risk_guard_metadata() -> None:
+    run = _run(python_chief=True)
+    for output in run["outputs"]:
+        if output["role"] == "news":
+            output["output"]["event_risk"] = 0.82
+
+    signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.snapshot["event_risk"] == 0.82
