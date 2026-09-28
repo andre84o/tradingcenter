@@ -27,30 +27,24 @@ TradingCenter is intentionally split into three concerns:
                  |            |            |
                  +------------+------------+
                               |
-                              v
-                       Python Decision Engine
-                agent genome + deterministic score
-                              |
-                              v
-                         BUY / SELL / HOLD
-                              |
-                              v
-                         Python Risk Guard
-                 event risk + critic risk flags
-                              |
-                 +------------+------------+
-                 |                         |
-                 v                         v
-             PAPER fill              LIVE adapter
-             simulator               (future Kraken)
-                 |
-                 v
-          Positions / trades / outcomes
-                 |
-                 +--------------------+
-                                      v
-                                   OpenAI
-                         synthesis / explanation only
+                +-------------+-------------+
+                |                           |
+                v                           v
+       Python Decision Engine         OpenAI sidecar
+ agent genome + deterministic score   synthesis/explanation
+                |                     no decision authority
+                v
+         BUY / SELL / HOLD
+                |
+                v
+         Python Risk Guard
+   event risk + critic risk flags
+                |
+       +--------+--------+
+       |                 |
+       v                 v
+   PAPER fill       LIVE adapter
+   simulator        (future Kraken)
 ~~~
 
 ## Application layers
@@ -193,7 +187,7 @@ The Intelligence cadence defaults to 15 minutes.
 
 Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control.
 
-In Python-chief mode, AI output is advisory. Kimi provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude may only reduce risk through structured flags. OpenAI is not part of the trade score. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
+In Python-chief mode, AI output is advisory. Kimi provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude may only reduce risk through structured flags. OpenAI is not part of the trade score and its synthesis call is fail-soft. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
 
 ## Agent strategy
 
