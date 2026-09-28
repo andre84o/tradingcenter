@@ -255,7 +255,9 @@ async def _exercise_repositories() -> None:
         symbols=["BTC/USD"],
         interval_minutes=[1],
     )
-    assert snapshots["BTC/USD"]["1"]["close_price"] == "100"
+    assert Decimal(
+        snapshots["BTC/USD"]["1"]["close_price"]
+    ) == Decimal("100")
     assert isinstance(
         snapshots["BTC/USD"]["1"]["calculated_at"],
         str,
