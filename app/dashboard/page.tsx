@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import { logout } from "@/app/actions";
 import { createClient } from "@/lib/supabase/server";
+import { ResearchLearningSection } from "./research-learning-section";
 
 const modules = [
   {
@@ -448,6 +449,8 @@ export default async function DashboardPage() {
             </div>
           </section>
         )}
+
+        <ResearchLearningSection />
 
         <section className="mt-6">
           <div className="mb-4 flex items-end justify-between gap-4 px-1">
