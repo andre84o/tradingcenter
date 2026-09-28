@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.config import get_settings
+from app.services.repository_factory import create_historical_data_repository
+from app.services.repository_factory import create_backtest_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.backtest import (
@@ -103,14 +105,8 @@ async def main() -> None:
             f"{args.lineage} is research-only; use --modes research"
         )
 
-    repository = SupabaseBacktestRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
-    structure_repository = SupabaseHistoricalDataRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_backtest_repository(settings)
+    structure_repository = create_historical_data_repository(settings)
 
     candle_sets = {}
     required_timeframes = required_timeframes_for_genome(
