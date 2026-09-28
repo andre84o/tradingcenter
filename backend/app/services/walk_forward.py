@@ -788,6 +788,91 @@ def _aggregate_rows(
     }
 
 
+def _summarize_structure_cache(
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    rows = [
+        item.get("historical_structure_cache")
+        for item in results
+        if isinstance(
+            item.get("historical_structure_cache"),
+            dict,
+        )
+    ]
+    if not rows:
+        return {
+            "windows_with_cache_overlay": 0,
+            "eligible_snapshots": 0,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "fallback_snapshots": 0,
+            "invalid_rows": 0,
+            "hit_rate_pct": None,
+            "by_interval": {},
+        }
+
+    eligible = sum(
+        int(row.get("eligible_snapshots") or 0)
+        for row in rows
+    )
+    hits = sum(
+        int(row.get("cache_hits") or 0)
+        for row in rows
+    )
+    by_interval: dict[str, dict[str, int]] = {}
+
+    for row in rows:
+        for interval, values in (
+            row.get("by_interval") or {}
+        ).items():
+            target = by_interval.setdefault(
+                str(interval),
+                {
+                    "eligible": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "fallbacks": 0,
+                },
+            )
+            if not isinstance(values, dict):
+                continue
+            for key in target:
+                target[key] += int(
+                    values.get(key) or 0
+                )
+
+    return {
+        "windows_with_cache_overlay": len(rows),
+        "modes": sorted(
+            {
+                str(row.get("mode"))
+                for row in rows
+                if row.get("mode")
+            }
+        ),
+        "eligible_snapshots": eligible,
+        "cache_hits": hits,
+        "cache_misses": sum(
+            int(row.get("cache_misses") or 0)
+            for row in rows
+        ),
+        "fallback_snapshots": sum(
+            int(row.get("fallback_snapshots") or 0)
+            for row in rows
+        ),
+        "invalid_rows": sum(
+            int(row.get("invalid_rows") or 0)
+            for row in rows
+        ),
+        "hit_rate_pct": (
+            round(hits / eligible * 100, 4)
+            if eligible
+            else 100.0
+        ),
+        "by_interval": by_interval,
+    }
+
+
 def summarize_walk_forward(
     results: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -800,6 +885,9 @@ def summarize_walk_forward(
             "sma_trend": _aggregate_rows([]),
             "paired_deltas": {},
             "regime_breakdown": {},
+            "historical_structure_cache": (
+                _summarize_structure_cache([])
+            ),
         }
 
     vol_values = sorted(
@@ -963,6 +1051,11 @@ def summarize_walk_forward(
             ),
         },
         "regime_breakdown": regime_breakdown,
+        "historical_structure_cache": (
+            _summarize_structure_cache(
+                labeled_windows
+            )
+        ),
         "windows": labeled_windows,
         "methodology": {
             "window_order": "strictly_chronological",
