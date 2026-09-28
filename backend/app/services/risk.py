@@ -19,6 +19,9 @@ class RiskContext:
     market_price_usd: Decimal
     last_trade_at: datetime | None
     genome: dict[str, Any]
+    event_risk: Decimal = ZERO
+    critic_risk_level: str = "low"
+    critic_block_entry: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,18 @@ def evaluate_risk(
             stop_loss_price_usd=None,
             take_profit_price_usd=None,
         )
+
+    if context.critic_block_entry:
+        return reject("critic_entry_block")
+
+    max_event_risk = _decimal(
+        context.genome,
+        "max_event_risk",
+        "0.75",
+    )
+    event_risk = max(ZERO, min(ONE, context.event_risk))
+    if event_risk >= max_event_risk:
+        return reject("event_risk_guard")
 
     min_confidence = _decimal(
         context.genome,
