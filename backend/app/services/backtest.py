@@ -10,6 +10,12 @@ from app.services.paper import execute_paper_order
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.quant import compute_quant_snapshot
 from app.services.risk import RiskContext, evaluate_risk
+from app.services.strategy_registry import (
+    WEIGHTED_SIGNAL_V1,
+    evaluate_registered_strategy,
+    get_strategy_definition,
+    required_timeframes_for_genome,
+)
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -836,29 +842,56 @@ def run_multitimeframe_backtest(
             "Base timeframe must exist in the supplied candle sets"
         )
 
-    required_timeframes = sorted(
+    available_timeframes = sorted(
         int(interval)
         for interval, candles in candle_sets.items()
         if candles
     )
-    if len(required_timeframes) != len(candle_sets):
+    if len(available_timeframes) != len(candle_sets):
         raise ValueError("Every timeframe must contain candle data")
+
+    definition = get_strategy_definition(genome)
+    if definition.research_only and mode != BacktestMode.RESEARCH:
+        raise ValueError(
+            f"{definition.strategy_type} is research-only; use mode=research"
+        )
 
     weights = _timeframe_weights(
         genome=genome,
-        timeframes=required_timeframes,
+        timeframes=available_timeframes,
     )
     weighted_timeframes = [
         interval
-        for interval in required_timeframes
+        for interval in available_timeframes
         if weights[interval] > ZERO
     ]
     if not weighted_timeframes:
         raise ValueError("Genome has no usable timeframe weights")
 
+    strategy_timeframes = required_timeframes_for_genome(
+        genome
+    )
+    missing_strategy_timeframes = [
+        interval
+        for interval in strategy_timeframes
+        if interval not in available_timeframes
+    ]
+    if missing_strategy_timeframes:
+        raise ValueError(
+            "Strategy is missing required timeframe data: "
+            + ", ".join(
+                f"{interval}m"
+                for interval in missing_strategy_timeframes
+            )
+        )
+
+    context_timeframes = sorted(
+        set(weighted_timeframes)
+        | set(strategy_timeframes)
+    )
     selected_candle_sets = {
         interval: candle_sets[interval]
-        for interval in weighted_timeframes
+        for interval in context_timeframes
     }
 
     if prepared is None:
@@ -901,11 +934,11 @@ def run_multitimeframe_backtest(
             raise ValueError(
                 "Prepared backtest minimum candle count does not match"
             )
-        if not set(weighted_timeframes).issubset(
+        if not set(context_timeframes).issubset(
             prepared.ordered_sets
         ):
             raise ValueError(
-                "Prepared backtest is missing a weighted timeframe"
+                "Prepared backtest is missing a strategy timeframe"
             )
 
     ordered_sets = prepared.ordered_sets
@@ -989,19 +1022,39 @@ def run_multitimeframe_backtest(
             snapshots=snapshots,
             genome=genome,
         )
-        score = (
-            quant_score
-            if mode == BacktestMode.RESEARCH
-            else quant_only_strategy_score(
-                quant_score=quant_score,
-                genome=genome,
-            )
+        price = _d(current["close"])
+        registered_signal = evaluate_registered_strategy(
+            genome=genome,
+            snapshots=prepared_snapshots,
+            current_price=price,
         )
+        if registered_signal is None:
+            score = (
+                quant_score
+                if mode == BacktestMode.RESEARCH
+                else quant_only_strategy_score(
+                    quant_score=quant_score,
+                    genome=genome,
+                )
+            )
+            entry_candidate = score >= entry_threshold
+            exit_candidate = score <= -exit_threshold
+            signal_confidence = abs(score)
+        else:
+            score = registered_signal.score
+            entry_candidate = (
+                registered_signal.action == TradeAction.BUY
+            )
+            exit_candidate = (
+                registered_signal.action == TradeAction.SELL
+            )
+            signal_confidence = registered_signal.confidence
+
         quant_scores.append(quant_score)
         strategy_scores.append(score)
-        if score >= entry_threshold:
+        if entry_candidate:
             entry_signal_count += 1
-        if score <= -exit_threshold:
+        if exit_candidate:
             exit_signal_count += 1
         latest_timeframe_scores = {
             str(interval): float(snapshot["score"])
@@ -1028,7 +1081,6 @@ def run_multitimeframe_backtest(
         last_evaluated_at = now
         total_ai_cost += assumed_ai_cost_per_15m_usd
 
-        price = _d(current["close"])
         gate_context = {
             "now": now,
             "price": price,
@@ -1046,6 +1098,11 @@ def run_multitimeframe_backtest(
             ),
             "history": tuple(
                 evaluation_history[-8:]
+            ),
+            "registered_strategy": (
+                registered_signal.snapshot
+                if registered_signal is not None
+                else None
             ),
         }
         evaluation_history.append(
@@ -1139,7 +1196,7 @@ def run_multitimeframe_backtest(
         if forced_reason is not None:
             requested_action = TradeAction.CLOSE
             confidence = ONE
-        elif quantity <= ZERO and score >= entry_threshold:
+        elif quantity <= ZERO and entry_candidate:
             entry_allowed = (
                 entry_gate is None
                 or bool(entry_gate(gate_context))
@@ -1172,13 +1229,13 @@ def run_multitimeframe_backtest(
                         )
                     else:
                         requested_action = TradeAction.BUY
-                        confidence = abs(score)
+                        confidence = signal_confidence
                 else:
                     requested_action = TradeAction.BUY
-                    confidence = abs(score)
-        elif quantity > ZERO and score <= -exit_threshold:
+                    confidence = signal_confidence
+        elif quantity > ZERO and exit_candidate:
             requested_action = TradeAction.SELL
-            confidence = abs(score)
+            confidence = signal_confidence
         else:
             requested_action = TradeAction.HOLD
             confidence = ONE - min(ONE, abs(score))
@@ -1326,6 +1383,11 @@ def run_multitimeframe_backtest(
                             prepared_snapshots
                         )
                     ),
+                    "entry_strategy_snapshot": (
+                        registered_signal.snapshot
+                        if registered_signal is not None
+                        else None
+                    ),
                 }
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
@@ -1453,9 +1515,14 @@ def run_multitimeframe_backtest(
     exit_gap = max(ZERO, exit_threshold + strategy_min)
     vwap_estimated = prepared.vwap_estimated
     signal_source = (
-        "historical_multitimeframe_quant_research"
-        if mode == BacktestMode.RESEARCH
-        else "historical_multitimeframe_quant_faithful"
+        f"historical_registered_{definition.strategy_type}"
+        if definition.strategy_type
+        != WEIGHTED_SIGNAL_V1.strategy_type
+        else (
+            "historical_multitimeframe_quant_research"
+            if mode == BacktestMode.RESEARCH
+            else "historical_multitimeframe_quant_faithful"
+        )
     )
     total_holding_minutes = sum(
         int(item["holding_minutes"])
@@ -1483,6 +1550,8 @@ def run_multitimeframe_backtest(
 
     return {
         "signal_source": signal_source,
+        "strategy_type": definition.strategy_type,
+        "strategy_research_only": definition.research_only,
         "backtest_mode": mode.value,
         "symbol": symbol,
         "evaluation_interval_minutes": evaluation_interval_minutes,
@@ -1491,6 +1560,7 @@ def run_multitimeframe_backtest(
         ),
         "interval_minutes": base_interval_minutes,
         "timeframes": weighted_timeframes,
+        "context_timeframes": context_timeframes,
         "timeframe_weights": {
             str(interval): float(weights[interval])
             for interval in weighted_timeframes
@@ -1530,6 +1600,10 @@ def run_multitimeframe_backtest(
         "candle_counts": {
             str(interval): len(ordered_sets[interval])
             for interval in weighted_timeframes
+        },
+        "context_candle_counts": {
+            str(interval): len(ordered_sets[interval])
+            for interval in context_timeframes
         },
         "evaluated_steps": evaluated_steps,
         "entry_gate_enabled": entry_gate is not None,
