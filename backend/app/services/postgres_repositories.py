@@ -26,6 +26,23 @@ def _json(value: Any) -> Jsonb:
     return Jsonb(value)
 
 
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _json_safe(item)
+            for key, item in value.items()
+        }
+    return value
+
+
 def _rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
@@ -812,7 +829,7 @@ class PostgresIntelligenceRepository(_PostgresBase):
                         (exchange, symbol, interval),
                     )
                     if row is not None:
-                        symbol_snapshots[str(interval)] = row
+                        symbol_snapshots[str(interval)] = _json_safe(row)
                 if symbol_snapshots:
                     snapshots[symbol] = symbol_snapshots
             return snapshots
