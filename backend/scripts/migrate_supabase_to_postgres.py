@@ -149,6 +149,86 @@ def _adapt(row: dict[str, Any], spec: TableSpec) -> dict[str, Any]:
     return adapted
 
 
+def _postgrest_literal(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+
+    text_value = str(value)
+    escaped = text_value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _cursor_filter(
+    order: tuple[str, ...],
+    cursor: dict[str, Any],
+) -> str:
+    clauses: list[str] = []
+    for index, column in enumerate(order):
+        terms = [
+            (
+                f"{prefix}.eq."
+                f"{_postgrest_literal(cursor[prefix])}"
+            )
+            for prefix in order[:index]
+        ]
+        terms.append(
+            f"{column}.gt.{_postgrest_literal(cursor[column])}"
+        )
+        if len(terms) == 1:
+            clauses.append(terms[0])
+        else:
+            clauses.append(f"and({','.join(terms)})")
+
+    return f"({','.join(clauses)})"
+
+
+def _page_params(
+    *,
+    spec: TableSpec,
+    select: str,
+    page_size: int,
+    cursor: dict[str, Any] | None,
+) -> dict[str, str]:
+    params = {
+        "select": select,
+        "order": ",".join(
+            f"{column}.asc" for column in spec.order
+        ),
+        "limit": str(page_size),
+    }
+    if cursor is not None:
+        params["or"] = _cursor_filter(spec.order, cursor)
+    return params
+
+
+async def _local_cursor(
+    conn: AsyncConnection,
+    spec: TableSpec,
+) -> dict[str, Any] | None:
+    columns = sql.SQL(", ").join(
+        sql.Identifier(column) for column in spec.order
+    )
+    order_by = sql.SQL(", ").join(
+        sql.SQL("{} desc").format(sql.Identifier(column))
+        for column in spec.order
+    )
+    query = sql.SQL(
+        "select {columns} from public.{table} "
+        "order by {order_by} limit 1"
+    ).format(
+        columns=columns,
+        table=sql.Identifier(spec.name),
+        order_by=order_by,
+    )
+
+    async with conn.cursor() as cur:
+        await cur.execute(query)
+        row = await cur.fetchone()
+    return dict(row) if row is not None else None
+
+
 async def _get_page(
     client: httpx.AsyncClient,
     *,
@@ -193,30 +273,30 @@ async def _scan_source_count(
     spec: TableSpec,
     page_size: int,
 ) -> int:
-    offset = 0
     total = 0
-    order = ",".join(
-        f"{column}.asc" for column in spec.order
+    cursor: dict[str, Any] | None = None
+    select_columns = tuple(
+        dict.fromkeys((*spec.order, *spec.conflict))
     )
-    select = ",".join(spec.conflict)
+    select = ",".join(select_columns)
 
     while True:
         rows = await _get_page(
             client,
             url=f"{rest_url}/{spec.name}",
             headers=headers,
-            params={
-                "select": select,
-                "order": order,
-                "limit": str(page_size),
-                "offset": str(offset),
-            },
+            params=_page_params(
+                spec=spec,
+                select=select,
+                page_size=page_size,
+                cursor=cursor,
+            ),
         )
         if not rows:
             break
 
         total += len(rows)
-        offset += len(rows)
+        cursor = rows[-1]
         if len(rows) < page_size:
             break
 
@@ -336,21 +416,33 @@ async def _migrate_table(
     spec: TableSpec,
     page_size: int,
 ) -> tuple[int, int]:
-    offset = 0
     copied = 0
-    order = ",".join(f"{column}.asc" for column in spec.order)
+    initial_local_count = await _local_count(conn, spec.name)
+    cursor = await _local_cursor(conn, spec)
+
+    if cursor is not None:
+        printable_cursor = ", ".join(
+            f"{column}={cursor[column]}"
+            for column in spec.order
+        )
+        print(
+            f"[resume] table={spec.name} "
+            f"local_rows={initial_local_count} "
+            f"after=({printable_cursor})",
+            flush=True,
+        )
 
     while True:
         rows = await _get_page(
             client,
             url=f"{rest_url}/{spec.name}",
             headers=headers,
-            params={
-                "select": "*",
-                "order": order,
-                "limit": str(page_size),
-                "offset": str(offset),
-            },
+            params=_page_params(
+                spec=spec,
+                select="*",
+                page_size=page_size,
+                cursor=cursor,
+            ),
         )
         if not rows:
             break
@@ -358,11 +450,12 @@ async def _migrate_table(
         await _upsert_page(conn, spec, rows)
         await conn.commit()
         copied += len(rows)
-        offset += len(rows)
+        cursor = rows[-1]
 
         print(
             f"[migrate] table={spec.name} "
-            f"copied={copied}",
+            f"copied_this_run={copied} "
+            f"local_estimate={initial_local_count + copied}",
             flush=True,
         )
 
@@ -374,7 +467,14 @@ async def _migrate_table(
         await conn.commit()
 
     local_count = await _local_count(conn, spec.name)
-    return copied, local_count
+    source_count = await _scan_source_count(
+        client,
+        rest_url,
+        headers,
+        spec,
+        page_size,
+    )
+    return source_count, local_count
 
 
 async def main() -> None:
