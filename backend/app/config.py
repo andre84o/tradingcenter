@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_secret_key: str = ""
+    database_backend: str = "supabase"
+    database_url: str = ""
 
     openai_api_key: str = ""
     anthropic_api_key: str = ""
@@ -106,6 +108,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_settings(self) -> "Settings":
+        backend = self.database_backend.strip().lower()
+        if backend not in {"supabase", "postgres"}:
+            raise ValueError(
+                "DATABASE_BACKEND must be supabase or postgres"
+            )
+        self.database_backend = backend
+        if backend == "postgres" and not self.database_url.strip():
+            raise ValueError(
+                "DATABASE_URL is required when DATABASE_BACKEND=postgres"
+            )
+
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
             raise ValueError("Maximum holding time must be greater than zero")
 
