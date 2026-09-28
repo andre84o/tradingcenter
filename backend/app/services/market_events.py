@@ -768,6 +768,7 @@ class MarketEventFeedClient:
             event["severity"] = "low"
             event["impact"] = "neutral"
             event["surprise"] = 0.0
+            event["is_observation"] = True
             events.append(event)
         return events
 
@@ -838,6 +839,7 @@ class MarketEventFeedClient:
             event["severity"] = "low"
             event["impact"] = "neutral"
             event["surprise"] = 0.0
+            event["is_observation"] = True
             events.append(event)
         return events
 
