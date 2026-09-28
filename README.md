@@ -44,11 +44,12 @@ The next deterministic research block compares the 42 entries that survive the 1
 
 ### Next
 
-1. Run `python scripts/analyze_gated_entries.py` to profile the 120m / 0.25% gated PAPER entries across all six Q2 symbol/month windows.
-2. Compare winner and loser entry features without adding another production/PAPER gate yet.
-3. Use only stable, interpretable separators as candidates for a fresh independent validation experiment; do not tune a threshold on the same six windows and call it proof.
-4. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
-5. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
+1. Import the full Kraken Q1 2026 BTC/USD + ETH/USD archive range into the historical store. The already-downloaded archive can be reused.
+2. Use January as indicator warm-up and score February/March as independent out-of-sample windows for both markets.
+3. Run the same 120m / 0.25% gate and compare the Q1 winner/loser feature directions with the Q2 exploratory profile using `--validate-q2-hypotheses`.
+4. Do not tune thresholds on Q1 before reading the directional replication result; Q1 is the independent check.
+5. Add hard AI spend limits before relying on continuous PAPER Intelligence for long unattended periods.
+6. Only after strategy and cost controls are trusted, expand PAPER validation and later implement LIVE execution.
 
 ### Important cost-control status
 
@@ -324,6 +325,21 @@ python scripts/analyze_gated_entries.py
 
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
+For independent out-of-sample validation, import all of Q1 from the already-downloaded Kraken archive, then score February and March. January is deliberately used as warm-up because an exact January test would require late-December 2025 candles:
+
+~~~bash
+python scripts/import_kraken_q1_warmup.py \
+  --start 2026-01-01T00:00:00Z \
+  --end 2026-04-01T00:00:00Z
+
+python scripts/analyze_gated_entries.py \
+  --months 2026-02,2026-03 \
+  --validate-q2-hypotheses \
+  --output /tmp/tradingcenter-q1-oos-entry-validation.json
+~~~
+
+The directional check compares the Q1 winner/loser means with the Q2-discovered directions only. It does not tune new thresholds, and correlated indicators are not treated as independent statistical tests.
+
 ### Current historical research dataset
 
 Kraken Q2 2026 OHLCVT data has been imported into `public.historical_candles` for the two initial research markets:
@@ -504,7 +520,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after gated-entry indicator profiling: **70 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after out-of-sample directional validation: **72 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

@@ -371,12 +371,13 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - isolated research-only entry gates;
 - deterministic 24-variant run-up parameter sweep across configurable symbols/months and two execution-cost models;
 - gated-entry winner/loser indicator profiling across Quant, RSI, normalized MACD, ATR, momentum, VWAP distance, volatility and support/resistance location;
+- out-of-sample directional hypothesis validation that compares Q1 winner/loser feature direction with the Q2 exploratory profile without threshold fitting;
 - score diagnostics;
 - separate historical research store;
 - Kraken Q2 2026 BTC/USD + ETH/USD research history;
 - persisted backtest results;
 - live dashboard repository;
-- automated backend test suite with a current target of 70 passing tests.
+- automated backend test suite with a current target of 72 passing tests.
 
 ## Roadmap
 
@@ -417,12 +418,28 @@ Latest six-window sweep result:
 
 The 120m / 0.25% gate is the strongest current damage-control hypothesis, but it is not profitable across the validation matrix and must not be promoted to PAPER as-is.
 
+Q2 gated-entry profile:
+
+~~~text
+42 trades total
+5 winners
+37 losers
+
+Strongest exploratory separators included:
+- lower 5m and 15m range position for winners;
+- more remaining distance to resistance on 5m/15m;
+- stronger immediate 1m RSI/Quant state;
+- less overheated 60m RSI/MACD/momentum.
+~~~
+
+These findings are discovery-only because they were measured on the same Q2 windows used to inspect the gate.
+
 Immediate next work:
 
-1. Profile the 42 surviving 120m / 0.25% entries across all six windows.
-2. Compare winners and losers on 1m/5m/15m/60m Quant score, RSI, normalized MACD, ATR%, momentum, VWAP distance, volatility, support/resistance distance and range position.
-3. Rank standardized feature separation as an exploratory diagnostic, not as proof of a threshold.
-4. Turn only stable, interpretable findings into a separate validation experiment.
+1. Import the full Q1 2026 archive range for BTC/USD and ETH/USD at 1m/5m/15m/60m.
+2. Use January only as warm-up, then score February and March as four independent symbol/month windows.
+3. Re-run the unchanged 120m / 0.25% gate and compare only the direction of the pre-declared Q2 feature hypotheses.
+4. Treat low winner counts as insufficient evidence rather than forcing a threshold.
 5. Do not modify the production genome until a rule survives independent windows.
 
 FAITHFUL-mode interpretation warning:

@@ -162,8 +162,8 @@ async def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Download Kraken Q1 2026 OHLCVT data and "
-            "import only the late-March warm-up candles "
-            "needed for exact April research."
+            "import a selected UTC range. Defaults to the "
+            "late-March warm-up used for April research."
         )
     )
     parser.add_argument(
@@ -239,7 +239,7 @@ async def main() -> None:
                 flush=True,
             )
             print(
-                f"warmup_window={start.isoformat()} "
+                f"import_window={start.isoformat()} "
                 f"-> {end.isoformat()}",
                 flush=True,
             )
@@ -286,7 +286,7 @@ async def main() -> None:
         flush=True,
     )
     print(
-        "next: python scripts/run_runup_sweep.py",
+        "import complete",
         flush=True,
     )
 

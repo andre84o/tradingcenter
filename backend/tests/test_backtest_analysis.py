@@ -11,6 +11,7 @@ from app.services.backtest_analysis import (
     analyze_pre_entry_trajectory,
     analyze_signal_exit_delays,
     build_price_runup_gate,
+    evaluate_directional_hypotheses,
     run_entry_gate_experiments,
     run_execution_cost_scenarios,
     run_runup_parameter_sweep,
@@ -601,3 +602,68 @@ def test_entry_indicator_summary_marks_effect_unavailable() -> None:
         ]["standardized_mean_difference"]
         is None
     )
+
+
+
+def test_directional_hypotheses_report_replication() -> None:
+    summary = {
+        "feature_summary": {
+            "5m.range_position_pct": {
+                "winner_samples": 4,
+                "loser_samples": 8,
+                "winner_mean": "70",
+                "loser_mean": "90",
+                "mean_difference": "-20",
+                "standardized_mean_difference": "-1.1",
+            },
+            "1m.rsi_14": {
+                "winner_samples": 4,
+                "loser_samples": 8,
+                "winner_mean": "75",
+                "loser_mean": "70",
+                "mean_difference": "5",
+                "standardized_mean_difference": "0.5",
+            },
+        }
+    }
+
+    result = evaluate_directional_hypotheses(
+        summary=summary,
+        hypotheses={
+            "5m.range_position_pct": "winner_lower",
+            "1m.rsi_14": "winner_higher",
+        },
+    )
+
+    assert result["evaluated_count"] == 2
+    assert result["replicated_count"] == 2
+    assert result["replication_rate_pct"] == "100.00000000"
+
+
+def test_directional_hypotheses_mark_small_groups() -> None:
+    summary = {
+        "feature_summary": {
+            "60m.rsi_14": {
+                "winner_samples": 1,
+                "loser_samples": 10,
+                "winner_mean": "50",
+                "loser_mean": "60",
+                "mean_difference": "-10",
+                "standardized_mean_difference": None,
+            }
+        }
+    }
+
+    result = evaluate_directional_hypotheses(
+        summary=summary,
+        hypotheses={
+            "60m.rsi_14": "winner_lower",
+        },
+    )
+
+    assert result["evaluated_count"] == 0
+    assert result["replicated_count"] == 0
+    assert result["rows"][0]["status"] == (
+        "insufficient_samples"
+    )
+    assert result["rows"][0]["replicated"] is None

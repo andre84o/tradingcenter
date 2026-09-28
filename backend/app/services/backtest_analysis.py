@@ -1338,3 +1338,145 @@ def analyze_entry_indicator_profiles(
             samples
         ),
     }
+
+
+
+def evaluate_directional_hypotheses(
+    *,
+    summary: dict[str, Any],
+    hypotheses: dict[str, str],
+    min_group_samples: int = 2,
+) -> dict[str, Any]:
+    if min_group_samples < 1:
+        raise ValueError(
+            "min_group_samples must be at least 1"
+        )
+
+    feature_summary = (
+        summary.get("feature_summary") or {}
+    )
+    rows: list[dict[str, Any]] = []
+    evaluated = 0
+    replicated = 0
+
+    for feature, expected_direction in hypotheses.items():
+        if expected_direction not in (
+            "winner_higher",
+            "winner_lower",
+        ):
+            raise ValueError(
+                "Expected direction must be "
+                "winner_higher or winner_lower"
+            )
+
+        stats = feature_summary.get(feature)
+        if not stats:
+            rows.append(
+                {
+                    "feature": feature,
+                    "expected_direction": (
+                        expected_direction
+                    ),
+                    "status": "missing_feature",
+                    "replicated": None,
+                }
+            )
+            continue
+
+        winner_samples = int(
+            stats.get("winner_samples") or 0
+        )
+        loser_samples = int(
+            stats.get("loser_samples") or 0
+        )
+        difference = _d(
+            stats.get("mean_difference")
+        )
+
+        if (
+            winner_samples < min_group_samples
+            or loser_samples < min_group_samples
+        ):
+            rows.append(
+                {
+                    "feature": feature,
+                    "expected_direction": (
+                        expected_direction
+                    ),
+                    "winner_samples": winner_samples,
+                    "loser_samples": loser_samples,
+                    "mean_difference": _number(
+                        difference
+                    ),
+                    "status": (
+                        "insufficient_samples"
+                    ),
+                    "replicated": None,
+                }
+            )
+            continue
+
+        if difference > ZERO:
+            observed_direction = "winner_higher"
+        elif difference < ZERO:
+            observed_direction = "winner_lower"
+        else:
+            observed_direction = "flat"
+
+        is_replicated = (
+            observed_direction == expected_direction
+        )
+        evaluated += 1
+        replicated += int(is_replicated)
+
+        rows.append(
+            {
+                "feature": feature,
+                "expected_direction": (
+                    expected_direction
+                ),
+                "observed_direction": (
+                    observed_direction
+                ),
+                "winner_samples": winner_samples,
+                "loser_samples": loser_samples,
+                "winner_mean": stats.get(
+                    "winner_mean"
+                ),
+                "loser_mean": stats.get(
+                    "loser_mean"
+                ),
+                "mean_difference": _number(
+                    difference
+                ),
+                "standardized_mean_difference": (
+                    stats.get(
+                        "standardized_mean_difference"
+                    )
+                ),
+                "status": "evaluated",
+                "replicated": is_replicated,
+            }
+        )
+
+    return {
+        "hypothesis_count": len(hypotheses),
+        "evaluated_count": evaluated,
+        "replicated_count": replicated,
+        "replication_rate_pct": _number(
+            (
+                Decimal(replicated)
+                / Decimal(evaluated)
+                * ONE_HUNDRED
+            )
+            if evaluated
+            else ZERO
+        ),
+        "rows": rows,
+        "interpretation_note": (
+            "Directional replication is an exploratory "
+            "out-of-sample diagnostic. Correlated features "
+            "must not be treated as independent statistical "
+            "tests or converted directly into trading rules."
+        ),
+    }

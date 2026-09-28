@@ -17,6 +17,7 @@ from app.services.backtest import (
 from app.services.backtest_analysis import (
     analyze_entry_indicator_profiles,
     build_price_runup_gate,
+    evaluate_directional_hypotheses,
     summarize_entry_indicator_samples,
 )
 from app.services.backtest_repository import (
@@ -27,6 +28,21 @@ DEFAULT_MONTHS = ("2026-04", "2026-05", "2026-06")
 DEFAULT_SYMBOLS = ("BTC/USD", "ETH/USD")
 DEFAULT_LOOKBACK_MINUTES = 120
 DEFAULT_MAX_RUNUP_PCT = Decimal("0.25")
+
+Q2_DIRECTION_HYPOTHESES = {
+    "5m.range_position_pct": "winner_lower",
+    "15m.resistance_distance_pct": "winner_higher",
+    "15m.range_position_pct": "winner_lower",
+    "1m.rsi_14": "winner_higher",
+    "5m.resistance_distance_pct": "winner_higher",
+    "60m.macd_pct": "winner_lower",
+    "1m.vwap_distance_pct": "winner_higher",
+    "1m.resistance_distance_pct": "winner_higher",
+    "60m.rsi_14": "winner_lower",
+    "1m.quant_score": "winner_higher",
+    "1m.momentum_10_pct": "winner_higher",
+    "60m.momentum_10_pct": "winner_lower",
+}
 
 
 def _parse_csv(value: str) -> list[str]:
@@ -181,6 +197,14 @@ async def main() -> None:
         default=(
             "/tmp/"
             "tradingcenter-gated-entry-analysis.json"
+        ),
+    )
+    parser.add_argument(
+        "--validate-q2-hypotheses",
+        action="store_true",
+        help=(
+            "Compare observed winner/loser directions "
+            "with the exploratory Q2 direction profile."
         ),
     )
     args = parser.parse_args()
@@ -396,6 +420,37 @@ async def main() -> None:
             flush=True,
         )
 
+    directional_validation = None
+    if args.validate_q2_hypotheses:
+        directional_validation = (
+            evaluate_directional_hypotheses(
+                summary=aggregate,
+                hypotheses=Q2_DIRECTION_HYPOTHESES,
+            )
+        )
+        print(
+            "\n=== Q2 DIRECTIONAL HYPOTHESIS CHECK ===",
+            flush=True,
+        )
+        print(
+            "evaluated="
+            f"{directional_validation['evaluated_count']} "
+            "replicated="
+            f"{directional_validation['replicated_count']} "
+            "replication_rate="
+            f"{directional_validation['replication_rate_pct']}%",
+            flush=True,
+        )
+        for item in directional_validation["rows"]:
+            print(
+                f"{item['feature']}: "
+                f"expected={item['expected_direction']} "
+                f"observed={item.get('observed_direction')} "
+                f"status={item['status']} "
+                f"replicated={item.get('replicated')}",
+                flush=True,
+            )
+
     payload = {
         "lineage": args.lineage,
         "mode": "faithful",
@@ -414,6 +469,7 @@ async def main() -> None:
         "months": months,
         "windows": windows,
         "aggregate": aggregate,
+        "directional_validation": directional_validation,
         "samples": all_samples,
         "skipped": skipped,
         "ai_provider_calls": 0,
