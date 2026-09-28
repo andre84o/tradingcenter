@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 
 import { logout } from "@/app/actions";
 import { createClient } from "@/lib/supabase/server";
+import { DashboardViewShell } from "./dashboard-view-shell";
+import { ResearchLearningSection } from "./research-learning-section";
 
 const modules = [
   {
@@ -35,6 +37,12 @@ const modules = [
     code: "RG",
   },
   {
+    name: "Research Learning",
+    description: "Video-to-hypothesis learning with deterministic validation",
+    status: "Building",
+    code: "RL",
+  },
+  {
     name: "Live Execution",
     description: "Real-capital order execution",
     status: "Locked",
@@ -46,6 +54,7 @@ type ModuleStatus = (typeof modules)[number]["status"];
 
 const statusStyles: Record<ModuleStatus, string> = {
   Ready: "border-emerald-300/20 bg-emerald-400/10 text-emerald-200",
+  Building: "border-cyan-300/20 bg-cyan-400/10 text-cyan-100",
   Locked: "border-violet-300/20 bg-violet-400/10 text-violet-200",
 };
 
@@ -208,6 +217,11 @@ export default async function DashboardPage() {
           </div>
         </header>
 
+        <DashboardViewShell
+          research={
+            <ResearchLearningSection apiUrl={apiUrl ?? ""} />
+          }
+        >
         <section className="glass-panel glass-panel-strong hero-glass relative overflow-hidden p-6 sm:p-8 lg:p-10">
           <div className="glass-highlight" />
           <div className="hero-market-glow" aria-hidden="true" />
@@ -457,7 +471,7 @@ export default async function DashboardPage() {
                 Core modules
               </h2>
             </div>
-            <p className="hidden text-xs text-slate-300 sm:block">6 modules</p>
+            <p className="hidden text-xs text-slate-300 sm:block">{modules.length} modules</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {modules.map((module, index) => (
@@ -558,6 +572,7 @@ export default async function DashboardPage() {
             </div>
           </div>
         </section>
+        </DashboardViewShell>
       </div>
     </main>
   );

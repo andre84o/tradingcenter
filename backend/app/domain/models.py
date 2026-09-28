@@ -149,3 +149,7 @@ class BacktestRequest(BaseModel):
         default=Decimal("0.008"),
         ge=0,
     )
+
+
+class ResearchUrlRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)

@@ -156,6 +156,57 @@ def test_historical_candles_have_expected_partitions() -> None:
     assert ("kraken", "ETH/USD", 1440) in spec.partitions
 
 
+def test_historical_market_structure_uses_simple_partition_cursor() -> None:
+    spec = next(
+        item for item in TABLES
+        if item.name == "historical_market_structure"
+    )
+
+    assert spec.partition_columns == (
+        "exchange",
+        "symbol",
+        "interval_minutes",
+        "market_structure_version",
+        "history_candles",
+    )
+    assert len(spec.partitions) == 12
+    assert (
+        "kraken",
+        "BTC/USD",
+        15,
+        "pivot-cluster-v1",
+        120,
+    ) in spec.partitions
+
+    params = _partition_page_params(
+        spec=spec,
+        partition=(
+            "kraken",
+            "BTC/USD",
+            15,
+            "pivot-cluster-v1",
+            120,
+        ),
+        select="*",
+        page_size=1000,
+        cursor={
+            "source_candle_open_time": "2022-07-28T13:45:00+00:00",
+        },
+    )
+
+    assert "offset" not in params
+    assert "or" not in params
+    assert params["order"] == "source_candle_open_time.asc"
+    assert params["exchange"] == "eq.kraken"
+    assert params["symbol"] == "eq.BTC/USD"
+    assert params["interval_minutes"] == "eq.15"
+    assert params["market_structure_version"] == "eq.pivot-cluster-v1"
+    assert params["history_candles"] == "eq.120"
+    assert params["source_candle_open_time"] == (
+        "gt.2022-07-28T13:45:00+00:00"
+    )
+
+
 def test_scan_source_count_uses_partitioned_keyset_pagination() -> None:
     spec = next(
         item for item in TABLES
