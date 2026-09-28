@@ -218,7 +218,7 @@ export default async function DashboardPage() {
                 <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">
                   Autonomous paper colony
                 </span>
-                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-400">
+                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">
                   {summary.generations} generations
                 </span>
               </div>
