@@ -187,8 +187,18 @@ RESEARCH_LEARNING_ENABLED=false
 RESEARCH_DATA_DIR=/opt/tradingcenter/data/research
 RESEARCH_MAX_UPLOAD_BYTES=8589934592
 RESEARCH_WORKER_POLL_SECONDS=10
-RESEARCH_WORKER_LEASE_MINUTES=180
+RESEARCH_WORKER_LEASE_MINUTES=360
 RESEARCH_FAILED_RETENTION_HOURS=24
+RESEARCH_TRANSCRIPTION_MODEL=whisper-1
+RESEARCH_AUDIO_CHUNK_SECONDS=900
+RESEARCH_TRANSCRIPTION_TIMEOUT_SECONDS=900
+RESEARCH_MEDIA_TIMEOUT_SECONDS=21600
+RESEARCH_SCENE_THRESHOLD=0.35
+RESEARCH_PERIODIC_FRAME_SECONDS=10
+RESEARCH_MAX_SCENE_FRAMES=500
+RESEARCH_MAX_PERIODIC_FRAMES=1200
+RESEARCH_MAX_TRIGGER_FRAMES=200
+RESEARCH_FRAME_WIDTH=1280
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 ~~~
 
@@ -198,11 +208,16 @@ Local PostgreSQL migration `003_research_learning.sql` adds:
 research_sources
 research_jobs
 research_segments
+research_frames
 strategy_candidates
 ai_usage.research_job_id
 ~~~
 
-The dashboard accepts a direct video upload or a public HTTPS YouTube URL. Uploads stream to VPS disk instead of being buffered into memory. YouTube jobs are downloaded by `app.workers.research` using yt-dlp. The current worker stops at `ready_for_analysis`; transcription, scene detection, visual analysis and rule extraction are deliberately separate next stages rather than fake-completed work.
+The dashboard accepts a direct video upload or a public HTTPS YouTube URL. Uploads stream to VPS disk instead of being buffered into memory. YouTube jobs are downloaded by `app.workers.research` using yt-dlp.
+
+The worker now continues through timestamped transcription and keyframe preparation. FFmpeg extracts mono 16 kHz audio in bounded chunks, OpenAI transcription returns timestamped speech segments, and those segments are persisted in `research_segments`. Scene-change frames, periodic frames and transcript-triggered trading frames are then extracted into `research_frames`. The job stops at `stage=analyze_visuals`; vision analysis and rule extraction remain the next implementation layer.
+
+Timestamp transcription currently uses configurable `whisper-1` because the file-transcription API still exposes segment timestamps through its verbose timestamp format. This dependency is isolated behind the Research media adapter so it can be replaced before the announced February 26, 2027 model shutdown without changing the database or worker state machine.
 
 Temporary storage lives under `RESEARCH_DATA_DIR` with separate upload/download/audio/frame/tmp directories. The default retention policy deletes raw source material after a future processing job reaches `completed`. Failed jobs keep their source for the configured retry window before cleanup. `keep_24h` and `keep_source` are schema-supported retention modes.
 

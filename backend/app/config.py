@@ -72,8 +72,18 @@ class Settings(BaseSettings):
     research_data_dir: str = "/opt/tradingcenter/data/research"
     research_max_upload_bytes: int = 8589934592
     research_worker_poll_seconds: int = 10
-    research_worker_lease_minutes: int = 180
+    research_worker_lease_minutes: int = 360
     research_failed_retention_hours: int = 24
+    research_transcription_model: str = "whisper-1"
+    research_audio_chunk_seconds: int = 900
+    research_transcription_timeout_seconds: int = 900
+    research_media_timeout_seconds: int = 21600
+    research_scene_threshold: float = 0.35
+    research_periodic_frame_seconds: int = 10
+    research_max_scene_frames: int = 500
+    research_max_periodic_frames: int = 1200
+    research_max_trigger_frames: int = 200
+    research_frame_width: int = 1280
     cors_allowed_origins: str = "http://localhost:3000"
 
     paper_fee_bps: Decimal = Decimal("40")
@@ -277,6 +287,42 @@ class Settings(BaseSettings):
         if self.research_failed_retention_hours < 1:
             raise ValueError(
                 "RESEARCH_FAILED_RETENTION_HOURS must be at least 1"
+            )
+        if self.research_transcription_model != "whisper-1":
+            raise ValueError(
+                "RESEARCH_TRANSCRIPTION_MODEL currently must be whisper-1"
+            )
+        if not 60 <= self.research_audio_chunk_seconds <= 1800:
+            raise ValueError(
+                "RESEARCH_AUDIO_CHUNK_SECONDS must be between 60 and 1800"
+            )
+        if self.research_transcription_timeout_seconds < 60:
+            raise ValueError(
+                "RESEARCH_TRANSCRIPTION_TIMEOUT_SECONDS must be at least 60"
+            )
+        if self.research_media_timeout_seconds < 600:
+            raise ValueError(
+                "RESEARCH_MEDIA_TIMEOUT_SECONDS must be at least 600"
+            )
+        if not 0 < self.research_scene_threshold < 1:
+            raise ValueError(
+                "RESEARCH_SCENE_THRESHOLD must be between 0 and 1"
+            )
+        if self.research_periodic_frame_seconds < 2:
+            raise ValueError(
+                "RESEARCH_PERIODIC_FRAME_SECONDS must be at least 2"
+            )
+        if min(
+            self.research_max_scene_frames,
+            self.research_max_periodic_frames,
+            self.research_max_trigger_frames,
+        ) <= 0:
+            raise ValueError(
+                "Research frame limits must be positive"
+            )
+        if not 320 <= self.research_frame_width <= 1920:
+            raise ValueError(
+                "RESEARCH_FRAME_WIDTH must be between 320 and 1920"
             )
 
         if self.agent_birth_capital_usd <= 0:
