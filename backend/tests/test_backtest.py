@@ -10,6 +10,7 @@ from app.services.backtest import (
     quant_only_strategy_score,
     run_backtest,
     run_multitimeframe_backtest,
+    slice_prepared_multitimeframe_backtest,
     weighted_timeframe_score,
 )
 
@@ -705,3 +706,72 @@ def test_trade_path_and_post_exit_metrics_use_base_candle_extremes() -> None:
     assert post["1"]["available"] is True
     assert post["2"]["available"] is True
     assert Decimal(post["2"]["close_return_pct"]) > 0
+
+
+def test_prepared_backtest_slice_reuses_existing_points() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    start = end - timedelta(days=2)
+    candles = {
+        1: _candles(
+            4000,
+            interval_minutes=1,
+            end=end,
+        ),
+    }
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candles,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        evaluation_start=start,
+        evaluation_end=end,
+        min_candles=40,
+    )
+    month_like_start = end - timedelta(days=1)
+    sliced = slice_prepared_multitimeframe_backtest(
+        prepared=prepared,
+        evaluation_start=month_like_start,
+        evaluation_end=end,
+    )
+
+    assert sliced.ordered_sets is prepared.ordered_sets
+    assert sliced.quant_snapshot_computations == 0
+    assert len(sliced.evaluation_points) == 96
+    assert all(
+        now > month_like_start and now <= end
+        for _, now, _ in sliced.evaluation_points
+    )
+
+
+def test_prepared_backtest_slice_rejects_empty_window() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candles = {
+        1: _candles(
+            300,
+            interval_minutes=1,
+            end=end,
+        ),
+    }
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candles,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        min_candles=40,
+    )
+
+    future = end + timedelta(days=1)
+    try:
+        slice_prepared_multitimeframe_backtest(
+            prepared=prepared,
+            evaluation_start=future,
+            evaluation_end=(
+                future + timedelta(days=1)
+            ),
+        )
+    except ValueError as exc:
+        assert "no evaluation points" in str(exc)
+    else:
+        raise AssertionError(
+            "Expected empty prepared slice to fail"
+        )

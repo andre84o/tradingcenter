@@ -756,6 +756,53 @@ def prepare_multitimeframe_backtest(
     )
 
 
+def slice_prepared_multitimeframe_backtest(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    evaluation_start: datetime,
+    evaluation_end: datetime,
+) -> PreparedMultitimeframeBacktest:
+    window_start = _utc_time(evaluation_start)
+    window_end = _utc_time(evaluation_end)
+    if (
+        window_start is None
+        or window_end is None
+        or window_end <= window_start
+    ):
+        raise ValueError(
+            "Prepared slice requires a valid evaluation window"
+        )
+
+    points = [
+        point
+        for point in prepared.evaluation_points
+        if point[1] > window_start
+        and point[1] <= window_end
+    ]
+    if not points:
+        raise ValueError(
+            "Prepared slice contains no evaluation points"
+        )
+
+    return PreparedMultitimeframeBacktest(
+        symbol=prepared.symbol,
+        base_interval_minutes=(
+            prepared.base_interval_minutes
+        ),
+        evaluation_interval_minutes=(
+            prepared.evaluation_interval_minutes
+        ),
+        history_candles=prepared.history_candles,
+        min_candles=prepared.min_candles,
+        ordered_sets=prepared.ordered_sets,
+        evaluation_points=points,
+        quant_snapshot_computations=0,
+        vwap_estimated=prepared.vwap_estimated,
+        evaluation_start=window_start,
+        evaluation_end=window_end,
+    )
+
+
 def run_multitimeframe_backtest(
     *,
     candle_sets: dict[int, list[dict[str, Any]]],

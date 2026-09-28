@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,7 +11,17 @@ from typing import Any
 from app.config import get_settings
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
-from app.services.backtest import prepare_multitimeframe_backtest, run_multitimeframe_backtest
+from app.services.backtest import (
+    prepare_multitimeframe_backtest,
+    run_multitimeframe_backtest,
+    slice_prepared_multitimeframe_backtest,
+)
+from app.services.backtest_cache import (
+    load_prepared_backtest_cache,
+    prepared_backtest_fingerprint,
+    prepared_cache_path,
+    save_prepared_backtest_cache,
+)
 from app.services.backtest_analysis import (
     build_market_structure_entry_gate,
     build_price_runup_gate,
@@ -115,6 +126,21 @@ async def main() -> None:
         "--output",
         default="/tmp/tradingcenter-structure-risk-reward.json",
     )
+    parser.add_argument(
+        "--cache-dir",
+        default=(
+            f"/tmp/tradingcenter-quant-cache-"
+            f"{os.getuid()}"
+        ),
+    )
+    parser.add_argument(
+        "--rebuild-cache",
+        action="store_true",
+        help=(
+            "Ignore an existing prepared Quant cache "
+            "and rebuild it."
+        ),
+    )
     args = parser.parse_args()
     atr_multiples = tuple(
         Decimal(value)
@@ -176,105 +202,284 @@ async def main() -> None:
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     trade_diagnostics: list[dict[str, Any]] = []
+    cache_report: list[dict[str, Any]] = []
+
+    month_windows = {
+        month: _month_window(month)
+        for month in months
+    }
+    period_start = min(
+        start for start, _ in month_windows.values()
+    )
+    period_end = max(
+        end for _, end in month_windows.values()
+    )
+    cache_dir = Path(args.cache_dir)
 
     for symbol in symbols:
-        for month in months:
-            start, end = _month_window(month)
-            print(f"\n=== {symbol} {month} ===", flush=True)
-            candle_sets = await _load_window(
-                repository=repository,
-                exchange=exchange,
-                symbol=symbol,
-                timeframes=timeframes,
-                history_candles=settings.quant_history_candles,
-                evaluation_start=start,
-                evaluation_end=end,
+        print(
+            f"\n=== {symbol} PREPARE "
+            f"{period_start.date()} -> "
+            f"{period_end.date()} ===",
+            flush=True,
+        )
+        candle_sets = await _load_window(
+            repository=repository,
+            exchange=exchange,
+            symbol=symbol,
+            timeframes=timeframes,
+            history_candles=(
+                settings.quant_history_candles
+            ),
+            evaluation_start=period_start,
+            evaluation_end=period_end,
+        )
+        ready, warmup_counts = _warmup_complete(
+            candle_sets=candle_sets,
+            evaluation_start=period_start,
+            required=settings.quant_min_candles,
+        )
+        if not ready:
+            for month in months:
+                skipped.append(
+                    {
+                        "symbol": symbol,
+                        "month": month,
+                        "warmup_counts": (
+                            warmup_counts
+                        ),
+                    }
+                )
+            print(
+                "SKIP symbol insufficient warm-up "
+                f"counts={warmup_counts}",
+                flush=True,
             )
-            ready, warmup_counts = _warmup_complete(
-                candle_sets=candle_sets,
-                evaluation_start=start,
-                required=settings.quant_min_candles,
-            )
-            if not ready:
-                skipped.append({"symbol": symbol, "month": month, "warmup_counts": warmup_counts})
-                print(f"SKIP insufficient warm-up counts={warmup_counts}", flush=True)
-                continue
+            continue
 
-            def progress(update: dict[str, Any]) -> None:
+        fingerprint = prepared_backtest_fingerprint(
+            symbol=symbol,
+            candle_sets=candle_sets,
+            base_interval_minutes=base_interval,
+            evaluation_interval_minutes=(
+                evaluation_interval
+            ),
+            history_candles=(
+                settings.quant_history_candles
+            ),
+            min_candles=settings.quant_min_candles,
+            evaluation_start=period_start,
+            evaluation_end=period_end,
+        )
+        cache_path = prepared_cache_path(
+            cache_dir=cache_dir,
+            symbol=symbol,
+            fingerprint=fingerprint,
+        )
+
+        prepared_full = None
+        cache_status = "miss"
+        if not args.rebuild_cache:
+            prepared_full = (
+                load_prepared_backtest_cache(
+                    path=cache_path,
+                    fingerprint=fingerprint,
+                    ordered_sets=candle_sets,
+                )
+            )
+            if prepared_full is not None:
+                cache_status = "hit"
                 print(
-                    f"{update['phase']} {update['completed']}/{update['total']} "
+                    "quant_cache=hit "
+                    f"path={cache_path} "
+                    f"points="
+                    f"{len(prepared_full.evaluation_points)}",
+                    flush=True,
+                )
+
+        if prepared_full is None:
+            if args.rebuild_cache:
+                cache_status = "rebuilt"
+            print(
+                "quant_cache="
+                f"{'rebuild' if args.rebuild_cache else 'miss'} "
+                "precomputing full requested period once",
+                flush=True,
+            )
+
+            def progress(
+                update: dict[str, Any],
+            ) -> None:
+                print(
+                    f"{update['phase']} "
+                    f"{update['completed']}/"
+                    f"{update['total']} "
                     f"({update['percent']}%)",
                     flush=True,
                 )
 
-            prepared = prepare_multitimeframe_backtest(
-                candle_sets=candle_sets,
-                symbol=symbol,
-                base_interval_minutes=base_interval,
-                evaluation_interval_minutes=evaluation_interval,
-                history_candles=settings.quant_history_candles,
-                min_candles=settings.quant_min_candles,
-                evaluation_start=start,
-                evaluation_end=end,
-                progress_callback=progress,
-                progress_every=250,
+            prepared_full = (
+                prepare_multitimeframe_backtest(
+                    candle_sets=candle_sets,
+                    symbol=symbol,
+                    base_interval_minutes=(
+                        base_interval
+                    ),
+                    evaluation_interval_minutes=(
+                        evaluation_interval
+                    ),
+                    history_candles=(
+                        settings.quant_history_candles
+                    ),
+                    min_candles=(
+                        settings.quant_min_candles
+                    ),
+                    evaluation_start=period_start,
+                    evaluation_end=period_end,
+                    progress_callback=progress,
+                    progress_every=500,
+                )
             )
-            runup_gate = build_price_runup_gate(
-                base_candles=candle_sets[base_interval],
-                base_interval_minutes=base_interval,
-                lookback_minutes=args.lookback,
-                max_runup_pct=args.max_runup,
+            save_prepared_backtest_cache(
+                path=cache_path,
+                fingerprint=fingerprint,
+                prepared=prepared_full,
             )
-            support_gate = build_market_structure_entry_gate(
-                mode="strong_support_near",
-                base_gate=runup_gate,
-                timeframes=entry_tfs,
-                min_strength=args.support_min,
-                max_support_distance_pct=args.support_max_distance,
+            print(
+                "quant_cache=saved "
+                f"path={cache_path} "
+                f"points="
+                f"{len(prepared_full.evaluation_points)}",
+                flush=True,
             )
-            entry_gate = build_support_entry_confirmation_gate(
-                mode="15m_macd_hist_positive",
-                base_gate=support_gate,
-            )
-            structure_plan = build_structure_risk_plan(
+
+        cache_report.append(
+            {
+                "symbol": symbol,
+                "status": cache_status,
+                "path": str(cache_path),
+                "fingerprint": fingerprint,
+                "evaluation_points": len(
+                    prepared_full.evaluation_points
+                ),
+                "quant_snapshot_computations": (
+                    prepared_full.quant_snapshot_computations
+                ),
+            }
+        )
+
+        runup_gate = build_price_runup_gate(
+            base_candles=candle_sets[
+                base_interval
+            ],
+            base_interval_minutes=base_interval,
+            lookback_minutes=args.lookback,
+            max_runup_pct=args.max_runup,
+        )
+        support_gate = build_market_structure_entry_gate(
+            mode="strong_support_near",
+            base_gate=runup_gate,
+            timeframes=entry_tfs,
+            min_strength=args.support_min,
+            max_support_distance_pct=(
+                args.support_max_distance
+            ),
+        )
+        entry_gate = build_support_entry_confirmation_gate(
+            mode="15m_macd_hist_positive",
+            base_gate=support_gate,
+        )
+        structure_plan = build_structure_risk_plan(
+            timeframes=risk_tfs,
+            min_support_strength=args.support_min,
+            min_resistance_strength=(
+                args.resistance_min
+            ),
+            stop_buffer_pct=args.stop_buffer,
+            target_buffer_pct=args.target_buffer,
+            min_reward_risk=Decimal("0"),
+        )
+        rr_plan = build_structure_risk_plan(
+            timeframes=risk_tfs,
+            min_support_strength=args.support_min,
+            min_resistance_strength=(
+                args.resistance_min
+            ),
+            stop_buffer_pct=args.stop_buffer,
+            target_buffer_pct=args.target_buffer,
+            min_reward_risk=args.min_rr,
+        )
+        atr_variants = []
+        for multiple in atr_multiples:
+            atr_plan = build_structure_risk_plan(
                 timeframes=risk_tfs,
                 min_support_strength=args.support_min,
-                min_resistance_strength=args.resistance_min,
-                stop_buffer_pct=args.stop_buffer,
-                target_buffer_pct=args.target_buffer,
-                min_reward_risk=Decimal("0"),
-            )
-            rr_plan = build_structure_risk_plan(
-                timeframes=risk_tfs,
-                min_support_strength=args.support_min,
-                min_resistance_strength=args.resistance_min,
-                stop_buffer_pct=args.stop_buffer,
+                min_resistance_strength=(
+                    args.resistance_min
+                ),
+                stop_buffer_atr_multiple=multiple,
                 target_buffer_pct=args.target_buffer,
                 min_reward_risk=args.min_rr,
             )
-            atr_variants = []
-            for multiple in atr_multiples:
-                atr_plan = build_structure_risk_plan(
-                    timeframes=risk_tfs,
-                    min_support_strength=args.support_min,
-                    min_resistance_strength=args.resistance_min,
-                    stop_buffer_atr_multiple=multiple,
-                    target_buffer_pct=args.target_buffer,
-                    min_reward_risk=args.min_rr,
+            label = str(multiple).replace(
+                ".",
+                "_",
+            )
+            atr_variants.append(
+                (
+                    f"ATR_{label}x_rr"
+                    f"{args.min_rr}",
+                    atr_plan,
                 )
-                label = str(multiple).replace(".", "_")
-                atr_variants.append(
-                    (
-                        f"ATR_{label}x_rr{args.min_rr}",
-                        atr_plan,
+            )
+
+        variants = (
+            ("A_fixed_genome_risk", None),
+            (
+                "B_structure_stop_target",
+                structure_plan,
+            ),
+            (
+                "C_structure_stop_target_rr2",
+                rr_plan,
+            ),
+            *atr_variants,
+        )
+
+        for month in months:
+            start, end = month_windows[month]
+            print(
+                f"\n=== {symbol} {month} ===",
+                flush=True,
+            )
+            try:
+                prepared = (
+                    slice_prepared_multitimeframe_backtest(
+                        prepared=prepared_full,
+                        evaluation_start=start,
+                        evaluation_end=end,
                     )
                 )
+            except ValueError:
+                skipped.append(
+                    {
+                        "symbol": symbol,
+                        "month": month,
+                        "reason": (
+                            "no_cached_evaluation_points"
+                        ),
+                    }
+                )
+                print(
+                    "SKIP no prepared evaluation points",
+                    flush=True,
+                )
+                continue
 
-            variants = (
-                ("A_fixed_genome_risk", None),
-                ("B_structure_stop_target", structure_plan),
-                ("C_structure_stop_target_rr2", rr_plan),
-                *atr_variants,
+            print(
+                "quant_precompute=reused "
+                f"points={len(prepared.evaluation_points)}",
+                flush=True,
             )
 
             for variant, risk_plan in variants:
@@ -282,74 +487,143 @@ async def main() -> None:
                     candle_sets=candle_sets,
                     genome=genome,
                     symbol=symbol,
-                    base_interval_minutes=base_interval,
-                    initial_capital_usd=Decimal("100"),
+                    base_interval_minutes=(
+                        base_interval
+                    ),
+                    initial_capital_usd=Decimal(
+                        "100"
+                    ),
                     fee_bps=settings.paper_fee_bps,
-                    slippage_bps=settings.paper_slippage_bps,
-                    assumed_ai_cost_per_15m_usd=Decimal("0"),
-                    evaluation_interval_minutes=evaluation_interval,
+                    slippage_bps=(
+                        settings.paper_slippage_bps
+                    ),
+                    assumed_ai_cost_per_15m_usd=(
+                        Decimal("0")
+                    ),
+                    evaluation_interval_minutes=(
+                        evaluation_interval
+                    ),
                     mode=BacktestMode.FAITHFUL,
-                    history_candles=settings.quant_history_candles,
-                    min_candles=settings.quant_min_candles,
+                    history_candles=(
+                        settings.quant_history_candles
+                    ),
+                    min_candles=(
+                        settings.quant_min_candles
+                    ),
                     prepared=prepared,
                     entry_gate=entry_gate,
                     entry_risk_plan=risk_plan,
                 )
                 rr_values = [
-                    Decimal(str(trade["entry_risk_plan"]["reward_risk"]))
-                    for trade in result["trade_audit"]
+                    Decimal(
+                        str(
+                            trade[
+                                "entry_risk_plan"
+                            ]["reward_risk"]
+                        )
+                    )
+                    for trade
+                    in result["trade_audit"]
                     if trade.get("entry_risk_plan")
-                    and trade["entry_risk_plan"].get("reward_risk") is not None
+                    and trade[
+                        "entry_risk_plan"
+                    ].get("reward_risk")
+                    is not None
                 ]
                 mean_rr = (
-                    sum(rr_values, Decimal("0")) / Decimal(len(rr_values))
-                    if rr_values else None
+                    sum(
+                        rr_values,
+                        Decimal("0"),
+                    )
+                    / Decimal(len(rr_values))
+                    if rr_values
+                    else None
                 )
                 row = {
                     "symbol": symbol,
                     "month": month,
                     "variant": variant,
-                    "return_pct": result["return_pct"],
-                    "max_drawdown_pct": result["max_drawdown_pct"],
-                    "trade_count": result["trade_count"],
+                    "return_pct": result[
+                        "return_pct"
+                    ],
+                    "max_drawdown_pct": result[
+                        "max_drawdown_pct"
+                    ],
+                    "trade_count": result[
+                        "trade_count"
+                    ],
                     "wins": result["wins"],
                     "losses": result["losses"],
-                    "entry_gate_rejections": result["entry_gate_rejections"],
-                    "entry_risk_plan_rejections": result["entry_risk_plan_rejections"],
-                    "net_trade_pnl_usd": result["net_trade_pnl_usd"],
-                    "mean_entry_reward_risk": str(mean_rr) if mean_rr is not None else None,
-                    "exit_reason_counts": result["exit_reason_counts"],
+                    "entry_gate_rejections": (
+                        result[
+                            "entry_gate_rejections"
+                        ]
+                    ),
+                    "entry_risk_plan_rejections": (
+                        result[
+                            "entry_risk_plan_rejections"
+                        ]
+                    ),
+                    "net_trade_pnl_usd": result[
+                        "net_trade_pnl_usd"
+                    ],
+                    "mean_entry_reward_risk": (
+                        str(mean_rr)
+                        if mean_rr is not None
+                        else None
+                    ),
+                    "exit_reason_counts": result[
+                        "exit_reason_counts"
+                    ],
                 }
                 rows.append(row)
 
                 for trade in result["trade_audit"]:
-                    path = trade.get("path_metrics") or {}
+                    path = (
+                        trade.get("path_metrics")
+                        or {}
+                    )
                     regime = (
-                        trade.get("entry_market_regime")
+                        trade.get(
+                            "entry_market_regime"
+                        )
                         or {}
                     )
                     post_60 = (
-                        trade.get("post_exit") or {}
+                        trade.get("post_exit")
+                        or {}
                     ).get("60") or {}
                     trade_diagnostics.append(
                         {
                             "variant": variant,
                             "symbol": symbol,
                             "month": month,
-                            "net_pnl_usd": trade.get(
-                                "net_pnl_usd"
+                            "net_pnl_usd": (
+                                trade.get(
+                                    "net_pnl_usd"
+                                )
                             ),
-                            "exit_reason": trade.get(
-                                "exit_reason"
+                            "exit_reason": (
+                                trade.get(
+                                    "exit_reason"
+                                )
                             ),
                             "regime": regime.get(
                                 "regime",
                                 "unknown",
                             ),
-                            "mfe_r": path.get("mfe_r"),
-                            "mae_r": path.get("mae_r"),
-                            "mfe_pct": path.get("mfe_pct"),
-                            "mae_pct": path.get("mae_pct"),
+                            "mfe_r": path.get(
+                                "mfe_r"
+                            ),
+                            "mae_r": path.get(
+                                "mae_r"
+                            ),
+                            "mfe_pct": path.get(
+                                "mfe_pct"
+                            ),
+                            "mae_pct": path.get(
+                                "mae_pct"
+                            ),
                             "post_exit_60m_close_return_pct": (
                                 post_60.get(
                                     "close_return_pct"
@@ -363,10 +637,20 @@ async def main() -> None:
                     )
 
                 print(
-                    f"{variant}: return={row['return_pct']}% dd={row['max_drawdown_pct']}% "
-                    f"trades={row['trade_count']} W/L={row['wins']}/{row['losses']} "
-                    f"risk_rejections={row['entry_risk_plan_rejections']} "
-                    f"mean_rr={row['mean_entry_reward_risk']}",
+                    f"{variant}: "
+                    f"return="
+                    f"{row['return_pct']}% "
+                    f"dd="
+                    f"{row['max_drawdown_pct']}% "
+                    f"trades="
+                    f"{row['trade_count']} "
+                    f"W/L="
+                    f"{row['wins']}/"
+                    f"{row['losses']} "
+                    f"risk_rejections="
+                    f"{row['entry_risk_plan_rejections']} "
+                    f"mean_rr="
+                    f"{row['mean_entry_reward_risk']}",
                     flush=True,
                 )
 
@@ -494,6 +778,7 @@ async def main() -> None:
         "atr_multiples": [
             str(value) for value in atr_multiples
         ],
+        "quant_cache": cache_report,
         "variants": sorted(
             {item["variant"] for item in rows}
         ),

@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **113 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **118 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -468,6 +468,8 @@ Every closed trade now records MFE, MAE, MFE/MAE in R, time-to-excursion, 15/60/
 
 The structure-risk runner still compares A/B/C and now adds a frozen ATR discovery set using 0.5x, 0.75x, 1.0x and 1.25x ATR below the selected support. The ATR comes from the same timeframe as the selected support. The target remains 0.10% below resistance and ATR variants retain the 2:1 minimum R/R filter. The script is deterministic, makes zero AI calls, writes /tmp/tradingcenter-structure-risk-reward.json, and does **not** change PAPER behavior.
 
+To avoid repeating the expensive Quant stage, the structure-risk runner now loads the full requested period once per symbol, precomputes Quant once, and slices the prepared evaluation points into the requested monthly windows. The prepared Quant points are also cached on local disk under `/tmp/tradingcenter-quant-cache-<uid>/`, keyed by a SHA-256 fingerprint of the actual historical candles and relevant Quant settings. A later run with unchanged data prints `quant_cache=hit` and skips Quant precomputation. Use `--rebuild-cache` only when intentionally forcing a fresh precompute.
+
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
 For independent out-of-sample validation, import all of Q1 from the already-downloaded Kraken archive, then score February and March. January is deliberately used as warm-up because an exact January test would require late-December 2025 candles:
@@ -679,7 +681,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after intrabar backtest execution, MAE/MFE audit, ATR risk research, point-in-time regime classification and prior Intelligence hardening: **113 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after reusable prepared-Quant caching, intrabar execution, MAE/MFE audit, ATR/regime research and prior Intelligence hardening: **118 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

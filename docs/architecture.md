@@ -482,7 +482,7 @@ No genome thresholds should be changed solely because one short backtest looks b
 ### Phase 2: backtest quality and research tooling
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
-- extend the prepared Quant cache across full multi-lineage experiment batches;
+- prepared Quant data is now reusable across monthly windows and persisted to a fingerprinted local disk cache for structure-risk research; extend the same cache pattern to broader multi-lineage experiment batches;
 - expand historical periods beyond Q2 2026;
 - add regime segmentation such as trend / range / high-volatility periods;
 - add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
