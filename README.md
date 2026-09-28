@@ -178,6 +178,32 @@ Latest quant state is exposed through the protected endpoint:
 GET /v1/quant/latest?symbol=BTC/USD&interval_minutes=15
 ```
 
+## Planned strategy and signal expansion
+
+This is a later research phase, not part of the current Q1/Q2 validation block. The goal is to let different agents use genuinely different deterministic trading signals and strategy families instead of only weighting the same Quant inputs differently.
+
+Planned signal families:
+
+- **Candlestick patterns:** bullish/bearish engulfing, hammer, shooting star, doji, morning/evening star, inside bar and pin-bar style rejection.
+- **Fibonacci context:** 23.6%, 38.2%, 50%, 61.8% and 78.6% retracement zones plus extensions. Fibonacci levels must be anchored to deterministic swing-high/swing-low or pivot logic, never drawn subjectively after the fact.
+- **Market structure:** higher highs/lows, lower highs/lows, breakouts, retests, support/resistance reactions and trend/pullback state.
+- **Trend signals:** EMA relationships/crosses, price-vs-EMA state and trend-strength measurements.
+- **Volume signals:** relative-volume spikes, volume-confirmed breakouts and volume confirmation/rejection.
+- **Divergence:** deterministic price-vs-RSI or similar momentum divergence where the definition can be reproduced exactly in backtests.
+
+Signals should be stored as measurable values where possible, for example distance to a Fibonacci level, distance to resistance, candle-body/wick ratios, relative volume and breakout strength, instead of reducing everything to a vague boolean.
+
+Planned agent strategy families include:
+
+- momentum;
+- mean reversion;
+- breakout;
+- trend pullback;
+- support/resistance reaction;
+- volatility breakout.
+
+A future strategy registry should allow each genome to define its own `strategy_type`, signal weights, timeframe weights, entry rules, exit rules and risk rules. Evolution may later mutate those bounded parameters or combine compatible filters, but new strategy logic must first be deterministic, backtestable and validated out-of-sample before reaching PAPER.
+
 ## Shared AI intelligence
 
 The shared intelligence worker runs once for the entire BTC/ETH market context instead of making every future colony agent pay to rediscover the same information.
