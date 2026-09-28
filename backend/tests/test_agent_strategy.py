@@ -35,13 +35,26 @@ def _run():
                 "role": "macro",
                 "output": {"macro_regime": "neutral"},
             },
+            {
+                "role": "critic",
+                "output": {
+                    "risk_level": "low",
+                    "per_symbol": {
+                        "BTC/USD": {
+                            "risk_level": "low",
+                            "block_entry": False,
+                            "warning": "",
+                        }
+                    },
+                },
+            },
         ],
         "final_decisions": {
             "decisions": [
                 {
                     "symbol": "BTC/USD",
-                    "action": "hold",
-                    "confidence": 0.8,
+                    "action": "buy",
+                    "confidence": 1.0,
                 }
             ]
         },
@@ -59,7 +72,7 @@ def test_seed_genomes_can_reach_different_conclusions() -> None:
     }
 
     assert by_lineage["momentum-day"].action == TradeAction.BUY
-    assert by_lineage["news-reactive-day"].action == TradeAction.HOLD
+    assert by_lineage["news-reactive-day"].action == TradeAction.SELL
     assert (
         by_lineage["conservative-day"].action
         == TradeAction.HOLD
@@ -75,7 +88,10 @@ def test_strategy_snapshot_contains_shared_components() -> None:
 
     assert signal.snapshot["components"]["quant"] == 1.0
     assert signal.snapshot["components"]["news"] == -1.0
-    assert "chief" in signal.snapshot["components"]
+    assert "chief" not in signal.snapshot["components"]
+    assert signal.snapshot["decision_engine"] == "python_weighted_v2"
+    assert signal.snapshot["llm_synthesis_used_for_decision"] is False
+    assert signal.snapshot["critic_risk_level"] == "low"
 
 
 
@@ -99,3 +115,53 @@ def test_unweighted_macro_structure_does_not_change_quant_score() -> None:
     )
 
     assert signal.snapshot["components"]["quant"] == 1.0
+
+
+def test_openai_final_decision_is_ignored_by_python_strategy() -> None:
+    bullish_run = _run()
+    bullish_run["final_decisions"]["decisions"][0] = {
+        "symbol": "BTC/USD",
+        "action": "buy",
+        "confidence": 1.0,
+    }
+    bearish_run = _run()
+    bearish_run["final_decisions"]["decisions"][0] = {
+        "symbol": "BTC/USD",
+        "action": "sell",
+        "confidence": 1.0,
+    }
+
+    bullish = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=bullish_run,
+    )
+    bearish = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=bearish_run,
+    )
+
+    assert bullish.action == bearish.action
+    assert bullish.score == bearish.score
+
+
+def test_critic_block_is_risk_metadata_not_trade_direction() -> None:
+    run = _run()
+    for output in run["outputs"]:
+        if output["role"] == "critic":
+            output["output"]["per_symbol"]["BTC/USD"] = {
+                "risk_level": "high",
+                "block_entry": True,
+                "warning": "Evidence conflict is too high.",
+            }
+
+    signal = evaluate_agent_signal(
+        genome=SEED_AGENT_GENOMES[0],
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.BUY
+    assert signal.snapshot["critic_risk_level"] == "high"
+    assert signal.snapshot["critic_block_entry"] is True
