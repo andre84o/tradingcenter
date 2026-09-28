@@ -246,7 +246,7 @@ export function ResearchLearningSection({
           <h2 className="mt-1 text-2xl font-semibold tracking-tight text-white">
             Teach the colony from video
           </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
             Upload trading education or queue a YouTube source. The raw material
             stays isolated from PAPER until deterministic validation approves the
             extracted strategy.
@@ -267,7 +267,7 @@ export function ResearchLearningSection({
                 "flex-1 rounded-xl px-4 py-2.5 text-sm font-medium transition " +
                 (mode === "upload"
                   ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
-                  : "text-slate-400 hover:text-slate-200")
+                  : "text-slate-300 hover:text-slate-200")
               }
             >
               Upload video
@@ -279,7 +279,7 @@ export function ResearchLearningSection({
                 "flex-1 rounded-xl px-4 py-2.5 text-sm font-medium transition " +
                 (mode === "url"
                   ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
-                  : "text-slate-400 hover:text-slate-200")
+                  : "text-slate-300 hover:text-slate-200")
               }
             >
               YouTube URL
@@ -311,7 +311,7 @@ export function ResearchLearningSection({
                 <p className="mt-4 text-sm font-medium text-white">
                   {selectedFile?.name || "Choose a trading video"}
                 </p>
-                <p className="mt-1 text-xs leading-5 text-slate-400">
+                <p className="mt-1 text-xs leading-5 text-slate-300">
                   MP4, MOV, WebM, MKV or M4V. The source is temporary.
                 </p>
               </label>
@@ -331,7 +331,7 @@ export function ResearchLearningSection({
                   placeholder="https://www.youtube.com/watch?v=..."
                   className="mt-3 w-full rounded-xl border border-white/[0.09] bg-black/20 px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
                 />
-                <p className="mt-3 text-xs leading-5 text-slate-400">
+                <p className="mt-3 text-xs leading-5 text-slate-300">
                   This first ingestion version accepts public HTTPS YouTube links.
                   It does not bypass login, DRM or access controls.
                 </p>
@@ -382,7 +382,7 @@ export function ResearchLearningSection({
                       ? "Source ready"
                       : "Add a source"}
                 </p>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-300">
                   Uploads are stored directly on the TradingCenter VPS.
                 </p>
               </div>
@@ -404,7 +404,7 @@ export function ResearchLearningSection({
 
           {jobs.length > 0 && (
             <div className="mt-5">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
                 Recent sources
               </p>
               <div className="space-y-2">
@@ -419,7 +419,7 @@ export function ResearchLearningSection({
                       <p className="truncate text-sm font-medium text-white">
                         {jobLabel(job)}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-400">
+                      <p className="mt-0.5 text-xs text-slate-300">
                         {job.source_type} · {job.status}
                       </p>
                     </div>
@@ -441,7 +441,7 @@ export function ResearchLearningSection({
                 From source to validated knowledge
               </h3>
               {activeJob && (
-                <p className="mt-2 text-xs text-slate-400">
+                <p className="mt-2 text-xs text-slate-300">
                   {jobLabel(activeJob)} · {activeJob.status}
                 </p>
               )}
@@ -470,7 +470,7 @@ export function ResearchLearningSection({
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white">{step}</p>
-                    <p className="mt-0.5 text-xs text-slate-400">
+                    <p className="mt-0.5 text-xs text-slate-300">
                       {index < 4
                         ? "Multimodal source processing"
                         : index < 6

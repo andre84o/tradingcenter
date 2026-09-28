@@ -2,61 +2,90 @@
 
 import { type ReactNode, useState } from "react";
 
-type DashboardView = "overview" | "research";
+type DashboardView = "overview" | "research" | "agents";
 
 export function DashboardViewShell({
   children,
   research,
+  agents,
+  headerLeft,
+  headerRight,
 }: {
   children: ReactNode;
   research: ReactNode;
+  agents: ReactNode;
+  headerLeft: ReactNode;
+  headerRight: ReactNode;
 }) {
   const [activeView, setActiveView] = useState<DashboardView>("overview");
 
   return (
     <>
-      <nav
-        className="glass-panel mb-6 flex flex-wrap items-center gap-2 p-2"
-        aria-label="Dashboard sections"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveView("overview")}
-          aria-pressed={activeView === "overview"}
-          className={
-            "rounded-xl px-4 py-2.5 text-sm font-medium transition " +
-            (activeView === "overview"
-              ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-              : "text-slate-400 hover:bg-white/[0.035] hover:text-slate-200")
-          }
-        >
-          Overview
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveView("research")}
-          aria-pressed={activeView === "research"}
-          className={
-            "rounded-xl px-4 py-2.5 text-sm font-medium transition " +
-            (activeView === "research"
-              ? "bg-cyan-300/[0.10] text-cyan-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-              : "text-slate-400 hover:bg-white/[0.035] hover:text-slate-200")
-          }
-        >
-          Research Learning
-        </button>
-
-        <div className="ml-auto hidden items-center gap-2 px-2 text-[11px] uppercase tracking-[0.12em] text-slate-500 sm:flex">
-          <span className="status-dot bg-cyan-300" />
-          Same dashboard session
+      <header className="glass-panel mb-6 flex items-center gap-3 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {headerLeft}
         </div>
-      </nav>
 
-      {activeView === "overview" ? (
+        <nav
+          className="flex items-center gap-0.5 rounded-xl border border-white/[0.07] bg-black/20 p-0.5"
+          aria-label="Dashboard sections"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveView("overview")}
+            aria-pressed={activeView === "overview"}
+            className={
+              "rounded-lg px-3.5 py-1.5 text-xs font-medium transition " +
+              (activeView === "overview"
+                ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                : "text-slate-200 hover:bg-white/[0.05] hover:text-white")
+            }
+          >
+            Overview
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView("research")}
+            aria-pressed={activeView === "research"}
+            className={
+              "rounded-lg px-3.5 py-1.5 text-xs font-medium transition " +
+              (activeView === "research"
+                ? "bg-cyan-300/[0.10] text-cyan-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                : "text-slate-200 hover:bg-white/[0.05] hover:text-white")
+            }
+          >
+            Research Learning
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView("agents")}
+            aria-pressed={activeView === "agents"}
+            className={
+              "rounded-lg px-3.5 py-1.5 text-xs font-medium transition " +
+              (activeView === "agents"
+                ? "bg-violet-300/[0.10] text-violet-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                : "text-slate-200 hover:bg-white/[0.05] hover:text-white")
+            }
+          >
+            Agents
+          </button>
+        </nav>
+
+        <div className="flex flex-1 justify-end items-center gap-2">
+          {headerRight}
+        </div>
+      </header>
+
+      {activeView === "overview" && (
         <div data-dashboard-view="overview">{children}</div>
-      ) : (
+      )}
+      {activeView === "research" && (
         <div data-dashboard-view="research">{research}</div>
+      )}
+      {activeView === "agents" && (
+        <div data-dashboard-view="agents">{agents}</div>
       )}
     </>
   );

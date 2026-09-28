@@ -4,6 +4,7 @@ import { logout } from "@/app/actions";
 import { createClient } from "@/lib/supabase/server";
 import { DashboardViewShell } from "./dashboard-view-shell";
 import { ResearchLearningSection } from "./research-learning-section";
+import { AgentsSection } from "./agents-section";
 
 const modules = [
   {
@@ -186,40 +187,33 @@ export default async function DashboardPage() {
       <div className="ambient-orb ambient-orb-violet ambient-orb-dashboard-violet" />
 
       <div className="relative z-10 mx-auto max-w-7xl px-5 py-6 sm:px-8 sm:py-8">
-        <header className="glass-panel mb-6 flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="brand-mark brand-mark-small shrink-0" aria-hidden="true">
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
-                <path d="M3 14.5 7.2 10l3.1 3 5.2-7 5.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M18 6h3v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold tracking-tight text-white">
-                TradingCenter
-              </p>
-              <p className="hidden text-[11px] text-slate-300 sm:block">
-                Autonomous Trading Colony
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <span className="status-pill status-pill-paper">
-              <span className="status-dot status-dot-amber" />
-              Paper mode
-            </span>
-            <form action={logout}>
-              <button type="submit" className="secondary-button">
-                Sign out
-              </button>
-            </form>
-          </div>
-        </header>
-
         <DashboardViewShell
-          research={
-            <ResearchLearningSection apiUrl={apiUrl ?? ""} />
+          research={<ResearchLearningSection apiUrl={apiUrl ?? ""} />}
+          agents={<AgentsSection />}
+          headerLeft={
+            <>
+              <div className="brand-mark brand-mark-small shrink-0" aria-hidden="true">
+                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
+                  <path d="M3 14.5 7.2 10l3.1 3 5.2-7 5.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M18 6h3v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold tracking-tight text-white">TradingCenter</p>
+                <p className="hidden text-[11px] text-slate-300 sm:block">Autonomous Trading Colony</p>
+              </div>
+            </>
+          }
+          headerRight={
+            <>
+              <span className="status-pill status-pill-paper">
+                <span className="status-dot status-dot-amber" />
+                Paper mode
+              </span>
+              <form action={logout}>
+                <button type="submit" className="secondary-button">Sign out</button>
+              </form>
+            </>
           }
         >
         <section className="glass-panel glass-panel-strong hero-glass relative overflow-hidden p-6 sm:p-8 lg:p-10">
