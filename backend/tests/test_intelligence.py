@@ -98,6 +98,14 @@ def test_gemini_cost_uses_current_introductory_rates() -> None:
     assert cost == Decimal("0.01512500")
 
 
+def test_quant_model_keeps_reasoning_with_expanded_output_budget() -> None:
+    spec = get_model_spec("quant")
+
+    assert spec.provider == "deepseek"
+    assert spec.reasoning_effort == "low"
+    assert spec.max_output_tokens == 4096
+
+
 def test_deepseek_offpeak_cost() -> None:
     cost = estimate_cost_usd(
         spec=get_model_spec("quant"),
