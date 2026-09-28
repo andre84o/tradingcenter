@@ -6,7 +6,7 @@ from uuid import UUID
 
 from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
-from app.services.intelligence_repository import SupabaseIntelligenceRepository
+from app.services.repository_factory import create_intelligence_repository
 from app.services.market_events import MarketEventFeedClient
 
 
@@ -506,7 +506,7 @@ async def _call_and_store(
     prompt: str,
     run_id: UUID,
     providers: AIProviderClient,
-    repository: SupabaseIntelligenceRepository,
+    repository: Any,
 ) -> tuple[ProviderResult, dict[str, Any]]:
     last_error: IntelligenceError | None = None
     current_prompt = prompt
@@ -580,7 +580,7 @@ async def _get_news_context(
     now: str,
     run_id: UUID,
     providers: AIProviderClient,
-    repository: SupabaseIntelligenceRepository,
+    repository: Any,
     event_feeds: MarketEventFeedClient | None = None,
 ) -> dict[str, Any]:
     local_feeds_enabled = settings.market_event_feeds_enabled
@@ -707,13 +707,10 @@ async def _get_news_context(
 async def run_intelligence_cycle(
     *,
     settings: Settings,
-    repository: SupabaseIntelligenceRepository | None = None,
+    repository: Any | None = None,
     providers: AIProviderClient | None = None,
 ) -> dict[str, Any]:
-    repo = repository or SupabaseIntelligenceRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repo = repository or create_intelligence_repository(settings)
     ai = providers or AIProviderClient(settings)
 
     exchange = settings.market_data_provider.lower()
