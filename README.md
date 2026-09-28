@@ -14,7 +14,8 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
-- Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour Gemini news cache.
+- Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
+- Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
 - Shared AI cost allocation across active agents.
@@ -149,6 +150,30 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 - Do not tune `ROOM_0.05pct` on Q1 after viewing its result.
 - Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
 - Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+
+### Market-event/news deployment status
+
+The deterministic external-news layer is implemented in the repository and merged to `main`.
+
+Current source set:
+
+- **Alpha Vantage**: broad financial-market news and sentiment.
+- **GDELT**: geopolitical events, war, sanctions and other world-risk events.
+- **Federal Reserve**: primary-source monetary-policy announcements.
+- **SEC**: filtered U.S. regulatory/enforcement announcements.
+- **BLS**: CPI, unemployment and nonfarm-payroll observations.
+- **BEA**: GDP and PCE-price-index observations.
+
+Current deployment state:
+
+- `BEA_API_KEY`, `BLS_API_KEY` and `ALPHA_VANTAGE_API_KEY` have been prepared in the VPS environment.
+- `SEC_USER_AGENT` still needs to be configured before SEC ingestion is enabled.
+- `MARKET_EVENT_FEEDS_ENABLED=false` remains the default.
+- `NEWS_RESEARCH_ENABLED=false` remains the default, so Gemini Google Search is still disabled.
+- The repository change has **not** been pulled or activated on the VPS yet, and no running VPS process has been restarted for this feature.
+- Activation should wait until the current historical market-structure job is finished, then run backend verification before enabling the feed flag.
+
+The local-feed path uses the existing one-hour news cache. Source failures are isolated so one unavailable provider does not abort the whole Intelligence cycle. BLS/BEA releases are currently stored as macro observations with `event_risk=0` until release-time expectations/forecast-surprise data is implemented; no surprise value is fabricated.
 
 ### Current research commands
 
