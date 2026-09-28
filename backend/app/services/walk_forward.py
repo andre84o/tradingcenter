@@ -293,6 +293,7 @@ def sma_trend_benchmark(
     trade_count = 0
     wins = 0
     losses = 0
+    first_entry_time: datetime | None = None
     equity_curve = [initial_capital_usd]
     previous_closes: list[Decimal] = []
     last_window_close: Decimal | None = None
@@ -329,6 +330,9 @@ def sma_trend_benchmark(
                 entry_equity = cash
                 cash = ZERO
                 trade_count += 1
+                first_entry_time = (
+                    first_entry_time or open_time
+                )
             elif not desired_long and quantity > ZERO:
                 fill = open_price * (ONE - slippage_rate)
                 cash = quantity * fill * (ONE - fee_rate)
@@ -386,6 +390,11 @@ def sma_trend_benchmark(
             _max_drawdown_pct(equity_curve)
         ),
         "trade_count": trade_count,
+        "first_entry_time": (
+            first_entry_time.isoformat()
+            if first_entry_time is not None
+            else None
+        ),
         "wins": wins,
         "losses": losses,
         "fee_bps": _pct(fee_bps),
