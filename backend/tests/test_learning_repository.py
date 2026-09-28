@@ -250,7 +250,7 @@ async def _exercise_learning_repository() -> None:
                 "slippage_cost_usd": "0.10",
                 "mfe_pct": "10",
                 "mae_pct": "1",
-                "path_data_complete": True,
+                "path_data_available": True,
                 "outcome": "win",
                 "entry_market_regime": {},
                 "entry_strategy_snapshot": {},
