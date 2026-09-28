@@ -10,6 +10,15 @@ from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.backtest_repository import (
     SupabaseBacktestRepository,
 )
+from app.services.historical_data import (
+    SupabaseHistoricalDataRepository,
+)
+from app.services.historical_structure_cache import (
+    DEFAULT_HISTORICAL_STRUCTURE_INTERVALS,
+)
+from app.services.market_structure import (
+    MARKET_STRUCTURE_VERSION,
+)
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -78,6 +87,16 @@ async def main() -> None:
         default=20,
     )
     parser.add_argument(
+        "--structure-cache-mode",
+        choices=["off", "prefer", "require"],
+        default="prefer",
+        help=(
+            "Use persisted historical market structure when available. "
+            "'prefer' falls back to candle-computed structure; "
+            "'require' fails on any eligible cache miss."
+        ),
+    )
+    parser.add_argument(
         "--max-windows",
         type=int,
         default=0,
@@ -123,6 +142,10 @@ async def main() -> None:
         supabase_url=settings.supabase_url,
         secret_key=settings.supabase_secret_key,
     )
+    structure_repository = SupabaseHistoricalDataRepository(
+        supabase_url=settings.supabase_url,
+        secret_key=settings.supabase_secret_key,
+    )
 
     strategy_timeframes = set(
         required_timeframes_for_genome(genome)
@@ -147,7 +170,8 @@ async def main() -> None:
         f"train_days={args.train_days} "
         f"test_days={args.test_days} "
         f"purge_minutes={args.purge_minutes} "
-        f"embargo_days={args.embargo_days}",
+        f"embargo_days={args.embargo_days} "
+        f"structure_cache_mode={args.structure_cache_mode}",
         flush=True,
     )
 
@@ -161,6 +185,7 @@ async def main() -> None:
         )
 
         candle_sets: dict[int, list[dict]] = {}
+        load_starts: dict[int, datetime] = {}
         for interval in fetch_timeframes:
             warmup_bars = max(
                 settings.quant_history_candles,
@@ -176,6 +201,7 @@ async def main() -> None:
                     minutes=interval * (warmup_bars + 2)
                 )
             )
+            load_starts[interval] = load_start
             rows = await repository.get_historical_candles_between(
                 exchange=settings.market_data_provider.lower(),
                 symbol=symbol,
@@ -193,6 +219,38 @@ async def main() -> None:
                 f"  loaded {interval}m={len(rows)}",
                 flush=True,
             )
+
+        historical_structure_rows: dict[
+            int, list[dict]
+        ] = {}
+        if args.structure_cache_mode != "off":
+            cache_intervals = sorted(
+                strategy_timeframes
+                & set(
+                    DEFAULT_HISTORICAL_STRUCTURE_INTERVALS
+                )
+            )
+            for interval in cache_intervals:
+                rows = await structure_repository.get_market_structure_between(
+                    exchange=settings.market_data_provider.lower(),
+                    symbol=symbol,
+                    interval_minutes=interval,
+                    start=load_starts[interval],
+                    end=window.test_end,
+                    market_structure_version=(
+                        MARKET_STRUCTURE_VERSION
+                    ),
+                    history_candles=(
+                        settings.quant_history_candles
+                    ),
+                )
+                historical_structure_rows[
+                    interval
+                ] = rows
+                print(
+                    f"  structure_cache {interval}m={len(rows)}",
+                    flush=True,
+                )
 
         result = evaluate_walk_forward_window(
             window=window,
@@ -212,6 +270,12 @@ async def main() -> None:
             ),
             benchmark_sma_lookback=(
                 args.benchmark_sma_lookback
+            ),
+            historical_structure_rows=(
+                historical_structure_rows
+            ),
+            historical_structure_cache_mode=(
+                args.structure_cache_mode
             ),
         )
         results.append(result)
@@ -244,6 +308,9 @@ async def main() -> None:
         ),
         "benchmark_sma_lookback": (
             args.benchmark_sma_lookback
+        ),
+        "structure_cache_mode": (
+            args.structure_cache_mode
         ),
         "summary": summarize_walk_forward(results),
     }
