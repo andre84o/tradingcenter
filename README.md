@@ -215,7 +215,7 @@ history window = 120 candles
 
 The script is resume-safe, makes zero AI provider calls and does not alter PAPER. `distance_pct` is intentionally absent from persisted levels; distance is recalculated against the actual decision price.
 
-After the historical market-structure cache has finished and been verified, the first isolated trend-pullback smoke backtest can be run without any AI provider calls:
+The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job is left undisturbed and the branch is later deployed/tested:
 
 ~~~bash
 python scripts/run_historical_backtest.py \
@@ -226,6 +226,8 @@ python scripts/run_historical_backtest.py \
 ~~~
 
 The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Support/resistance distance is recalculated from absolute level prices against the actual decision price, never trusted from a stale stored `distance_pct`. The strategy remains hard-blocked from PAPER.
+
+The current historical runner still recomputes point-in-time Quant and market structure from historical candles. It does **not yet read `public.historical_market_structure` directly**. The persistent cache is still being completed so the next research step can verify it and then add a cache-backed adapter for broad 2019-2026 runs without changing the strategy semantics.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
