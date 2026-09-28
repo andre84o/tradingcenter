@@ -405,11 +405,22 @@ Priority order:
 
 The goal is deliberately **not** to maximize source count. Four primary ingestion families are enough for the first version; CoinGecko is optional. Python should first perform source allow-listing, timestamp normalization, deduplication, category mapping and low-signal rejection. Only then may selected events be passed to AI.
 
-Planned flow:
+Market-event ingestion is now implemented behind `MARKET_EVENT_FEEDS_ENABLED=false` by default. The first deterministic source set is:
 
-`Free/public feeds -> Python ingestion -> dedupe -> taxonomy -> severity/source quality/surprise -> deterministic event_risk -> selected events -> AI interpretation -> Risk Guard`
+- **Alpha Vantage** for broad market/news sentiment, using `ALPHA_VANTAGE_API_KEY`.
+- **GDELT** for geopolitical/world-event discovery; no API key is required.
+- **Federal Reserve monetary-policy RSS** for primary-source U.S. central-bank announcements; no API key is required.
+- **SEC press-release RSS** for U.S. regulatory/enforcement announcements; no API key is required. `SEC_USER_AGENT` should identify TradingCenter and provide a contact address for SEC fair-access compliance.
+- **BLS Public Data API v2** for CPI, unemployment and nonfarm-payroll macro observations, using `BLS_API_KEY`.
+- **BEA NIPA API** for GDP and PCE-price-index macro observations, using `BEA_API_KEY`.
 
-Gemini Search must stay off until explicitly re-enabled in configuration. If Gemini is used later for news, the preferred pattern is **local push instead of AI pull**: Python supplies a small pre-filtered event set to the model rather than allowing the model to perform open-ended web search.
+The implemented flow is:
+
+`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> selected events -> Kimi/Claude/Chief interpretation -> Risk Guard later`
+
+The taxonomy now includes `geopolitics` in addition to macro, regulation, infrastructure, market/industry and low-signal events. Every source failure is isolated so one unavailable feed does not abort the Intelligence cycle. External event data is cached through the existing news cache, so the default one-hour TTL also protects the Alpha Vantage free quota. BLS/BEA values are treated as low-severity macro observations until release-time expectations/forecast surprise data is added; the system does not invent a surprise value.
+
+When `MARKET_EVENT_FEEDS_ENABLED=true`, local feeds take precedence over Gemini news discovery. `NEWS_RESEARCH_ENABLED` remains false by default, so Gemini Google Search stays off unless it is explicitly re-enabled later. This keeps the preferred **local push instead of AI pull** architecture.
 
 
 DeepSeek empty-content responses are treated as a recorded provider result rather than immediately aborting the entire Intelligence cycle. The shared Intelligence retry path records the first attempt's usage/cost and makes one bounded retry with a stricter compact-JSON instruction. Provider diagnostics log finish reason and token counts when DeepSeek returns empty content. The persisted Intelligence audit context still keeps the broader deterministic Quant snapshot, while DeepSeek now receives a dedicated smaller analysis context: IDs/timestamps and legacy duplicate fields are omitted, live order-book imbalance is sent once per symbol instead of repeated on every timeframe, 1m/5m keep nearest-level context only, and 15m/60m/4h/1d include at most the two strongest support/resistance zones per side. The Quant analyst output is also explicitly bounded to short timeframe notes and small signal/risk arrays. This reduces provider token pressure without changing deterministic indicators, agent genomes, Risk Guard rules or PAPER execution behavior. DeepSeek Quant keeps low reasoning enabled but now has a 4096-token output ceiling instead of 2400 so the provider has room to finish its JSON after reasoning; the ceiling is only a maximum and does not alter the downstream trading logic. If that first Quant attempt is truncated or invalid, the single bounded retry disables DeepSeek thinking with `reasoning_effort=none`, caps generation at 2048 tokens and asks only for compact JSON. The first attempt therefore keeps analytical reasoning, while the fallback prioritizes completing a usable structured response instead of repeating an expensive reasoning pass.
