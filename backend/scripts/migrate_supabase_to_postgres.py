@@ -149,24 +149,85 @@ def _adapt(row: dict[str, Any], spec: TableSpec) -> dict[str, Any]:
     return adapted
 
 
-async def _source_count(
+async def _get_page(
+    client: httpx.AsyncClient,
+    *,
+    url: str,
+    headers: dict[str, str],
+    params: dict[str, str],
+    attempts: int = 5,
+) -> list[dict[str, Any]]:
+    delay = 1.0
+    for attempt in range(1, attempts + 1):
+        response = await client.get(
+            url,
+            headers=headers,
+            params=params,
+        )
+        if response.status_code < 400:
+            return response.json() or []
+
+        retryable = (
+            response.status_code == 429
+            or response.status_code >= 500
+        )
+        if not retryable or attempt == attempts:
+            response.raise_for_status()
+
+        print(
+            f"[retry] status={response.status_code} "
+            f"attempt={attempt}/{attempts} "
+            f"delay_seconds={delay:g}",
+            flush=True,
+        )
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 15.0)
+
+    raise RuntimeError("Supabase page request exhausted retries")
+
+
+async def _scan_source_count(
     client: httpx.AsyncClient,
     rest_url: str,
     headers: dict[str, str],
-    table: str,
+    spec: TableSpec,
+    page_size: int,
 ) -> int:
-    response = await client.get(
-        f"{rest_url}/{table}",
-        headers={**headers, "Prefer": "count=exact"},
-        params={"select": "*", "limit": "1"},
+    offset = 0
+    total = 0
+    order = ",".join(
+        f"{column}.asc" for column in spec.order
     )
-    response.raise_for_status()
-    content_range = response.headers.get("content-range", "")
-    if "/" not in content_range:
-        raise RuntimeError(
-            f"Supabase did not return an exact count for {table}"
+    select = ",".join(spec.conflict)
+
+    while True:
+        rows = await _get_page(
+            client,
+            url=f"{rest_url}/{spec.name}",
+            headers=headers,
+            params={
+                "select": select,
+                "order": order,
+                "limit": str(page_size),
+                "offset": str(offset),
+            },
         )
-    return int(content_range.rsplit("/", 1)[1])
+        if not rows:
+            break
+
+        total += len(rows)
+        offset += len(rows)
+        if len(rows) < page_size:
+            break
+
+        if total % (page_size * 100) == 0:
+            print(
+                f"[verify-scan] table={spec.name} "
+                f"counted={total}",
+                flush=True,
+            )
+
+    return total
 
 
 async def _local_count(
@@ -275,19 +336,14 @@ async def _migrate_table(
     spec: TableSpec,
     page_size: int,
 ) -> tuple[int, int]:
-    source_count = await _source_count(
-        client,
-        rest_url,
-        headers,
-        spec.name,
-    )
     offset = 0
     copied = 0
     order = ",".join(f"{column}.asc" for column in spec.order)
 
-    while offset < source_count:
-        response = await client.get(
-            f"{rest_url}/{spec.name}",
+    while True:
+        rows = await _get_page(
+            client,
+            url=f"{rest_url}/{spec.name}",
             headers=headers,
             params={
                 "select": "*",
@@ -296,8 +352,6 @@ async def _migrate_table(
                 "offset": str(offset),
             },
         )
-        response.raise_for_status()
-        rows = response.json() or []
         if not rows:
             break
 
@@ -308,16 +362,19 @@ async def _migrate_table(
 
         print(
             f"[migrate] table={spec.name} "
-            f"copied={copied}/{source_count}",
+            f"copied={copied}",
             flush=True,
         )
+
+        if len(rows) < page_size:
+            break
 
     if spec.serial_id:
         await _sync_sequence(conn, spec.name)
         await conn.commit()
 
     local_count = await _local_count(conn, spec.name)
-    return source_count, local_count
+    return copied, local_count
 
 
 async def main() -> None:
@@ -397,11 +454,12 @@ async def main() -> None:
         async with httpx.AsyncClient(timeout=60.0) as client:
             for spec in selected:
                 if args.verify_only:
-                    source_count = await _source_count(
+                    source_count = await _scan_source_count(
                         client,
                         rest_url,
                         headers,
-                        spec.name,
+                        spec,
+                        args.page_size,
                     )
                     local_count = await _local_count(
                         conn,
