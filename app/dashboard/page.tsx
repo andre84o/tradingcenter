@@ -36,6 +36,12 @@ const modules = [
     code: "RG",
   },
   {
+    name: "Research Learning",
+    description: "Video-to-hypothesis learning with deterministic validation",
+    status: "Building",
+    code: "RL",
+  },
+  {
     name: "Live Execution",
     description: "Real-capital order execution",
     status: "Locked",
@@ -47,6 +53,7 @@ type ModuleStatus = (typeof modules)[number]["status"];
 
 const statusStyles: Record<ModuleStatus, string> = {
   Ready: "border-emerald-300/20 bg-emerald-400/10 text-emerald-200",
+  Building: "border-cyan-300/20 bg-cyan-400/10 text-cyan-100",
   Locked: "border-violet-300/20 bg-violet-400/10 text-violet-200",
 };
 
@@ -197,6 +204,12 @@ export default async function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <a
+              href="#research-learning"
+              className="hidden rounded-xl border border-white/[0.08] bg-white/[0.035] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-cyan-300/20 hover:text-cyan-100 sm:inline-flex"
+            >
+              Research
+            </a>
             <span className="status-pill status-pill-paper">
               <span className="status-dot status-dot-amber" />
               Paper mode
@@ -460,7 +473,7 @@ export default async function DashboardPage() {
                 Core modules
               </h2>
             </div>
-            <p className="hidden text-xs text-slate-300 sm:block">6 modules</p>
+            <p className="hidden text-xs text-slate-300 sm:block">{modules.length} modules</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {modules.map((module, index) => (
