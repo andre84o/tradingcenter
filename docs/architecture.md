@@ -505,29 +505,46 @@ After the entry hypothesis has been validated, run the broader comparison matrix
 
 No genome thresholds should be changed solely because one short backtest looks bad.
 
-### Planned strategy family: trend-pullback
+### Research strategy family: trend-pullback
 
-This is a new lineage, not a renamed momentum-day genome.
+`trend-pullback-v1` is implemented as a separate registered strategy, not a renamed or mutated `momentum-day` genome. It is marked `research_only=true`, so the PAPER colony returns HOLD if a research-only genome is ever supplied accidentally.
 
-Proposed deterministic hierarchy:
+Deterministic hierarchy:
 
 ~~~text
 4h / 1d
-  higher-timeframe trend permission
+  both must grant higher-timeframe trend permission
         ↓
 15m / 60m
-  pullback into strong support
+  at least one strong support close to decision price
         ↓
 5m / 15m
-  sufficient room to resistance
+  both must have sufficient room to nearest resistance
         ↓
 1m / 5m
-  bounce / reversal confirmation
+  bounce confirmation on both short timeframes
         ↓
 candidate BUY
 ~~~
 
-Because the initial execution scope is long spot only, the family should be allowed to stay fully out of the market when higher-timeframe structure is bearish. The first version must remain simple enough to backtest deterministically before derivatives data, LLM vetoes or ML meta-labeling are added.
+The v1 registry configuration starts with intentionally round, untuned research parameters:
+
+~~~text
+higher-timeframe minimum score       +0.05
+higher-timeframe exit invalidation   both <= -0.10
+strong support minimum strength      70 / 100
+maximum support distance             1.00%
+minimum 5m + 15m resistance room     1.00%
+bounce confirmation                  >=2 on 1m, >=1 on 5m, >=3 total
+~~~
+
+The bounce checks are positive momentum and MACD histogram on 1m/5m plus a 1m close above VWAP. These values are hypotheses to validate, not claims of edge.
+
+The evaluator combines the absolute level sets, reclassifies each zone as support or resistance against the actual decision price, and recalculates distance there. It does not trust the old timeframe-relative side or `distance_pct`. This keeps the strategy compatible with the persistent absolute-zone cache once that dataset is verified. The current generic historical runner still derives point-in-time structure from historical candles; a direct `historical_market_structure` cache adapter remains a separate follow-up for broad 2019-2026 evaluation.
+
+The registry separates **scoring timeframes** from **required context timeframes**. Trend-pullback keeps 1m/5m/15m/60m as weighted diagnostic timeframes while 4h/1d are required strategy context. Historical backtests therefore prepare all six timeframes without silently adding 4h/1d to the legacy weighted Quant score.
+
+Because the first execution scope is long spot only, v1 emits BUY only after every entry gate passes, HOLD otherwise, and a SELL/close signal only when both 4h and 1d are materially bearish. Fixed deterministic Risk Guard, stop loss, take profit and maximum holding time remain downstream. No AI output is required for this research strategy.
 
 ### Phase 2: backtest quality and research tooling
 

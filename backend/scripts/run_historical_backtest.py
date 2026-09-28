@@ -11,6 +11,11 @@ from app.services.backtest import (
     run_multitimeframe_backtest,
 )
 from app.services.backtest_repository import SupabaseBacktestRepository
+from app.services.strategy_registry import (
+    get_research_strategy_genome,
+    get_strategy_definition,
+    required_timeframes_for_genome,
+)
 
 
 def print_progress(event: dict) -> None:
@@ -63,7 +68,20 @@ async def main() -> None:
         None,
     )
     if genome is None:
+        genome = get_research_strategy_genome(
+            args.lineage
+        )
+    if genome is None:
         raise SystemExit(f"Unknown lineage: {args.lineage}")
+
+    definition = get_strategy_definition(genome)
+    if definition.research_only and any(
+        mode != "research"
+        for mode in args.modes
+    ):
+        raise SystemExit(
+            f"{args.lineage} is research-only; use --modes research"
+        )
 
     repository = SupabaseBacktestRepository(
         supabase_url=settings.supabase_url,
@@ -71,7 +89,10 @@ async def main() -> None:
     )
 
     candle_sets = {}
-    for interval in settings.quant_timeframe_list:
+    required_timeframes = required_timeframes_for_genome(
+        genome
+    )
+    for interval in required_timeframes:
         limit = (
             (args.days * 24 * 60 // interval)
             + settings.quant_history_candles
@@ -87,6 +108,11 @@ async def main() -> None:
         print(
             f"loaded {symbol} {interval}m candles={len(candles)}",
             flush=True,
+        )
+
+    if 1 not in candle_sets:
+        raise SystemExit(
+            f"{args.lineage} requires a 1m base timeframe"
         )
 
     base_rows = candle_sets[1]
@@ -107,7 +133,8 @@ async def main() -> None:
 
     print(
         "AI provider calls=0 "
-        "(deterministic historical replay only)",
+        "(deterministic historical replay only) "
+        f"strategy_type={definition.strategy_type}",
         flush=True,
     )
     print(

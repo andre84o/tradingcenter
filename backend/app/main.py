@@ -47,6 +47,12 @@ from app.services.quant_repository import (
     QuantRepositoryError,
     SupabaseQuantRepository,
 )
+from app.services.strategy_registry import (
+    get_research_strategy_genome,
+    get_strategy_definition,
+    required_timeframes_for_genome,
+    scoring_timeframes_for_genome,
+)
 
 app = FastAPI(
     title="TradingCenter API",
@@ -203,6 +209,10 @@ async def backtest_run(payload: BacktestRequest):
             if str(candidate["lineage"]) == lineage:
                 genome = candidate
                 break
+        if genome is None:
+            genome = get_research_strategy_genome(
+                lineage
+            )
 
     if genome is None:
         raise HTTPException(
@@ -210,24 +220,40 @@ async def backtest_run(payload: BacktestRequest):
             detail="Unknown lineage",
         )
 
-    configured_weights = genome.get("timeframe_weights") or {}
-    timeframes = sorted(
-        int(interval)
-        for interval, weight in configured_weights.items()
-        if float(weight) > 0
+    definition = get_strategy_definition(genome)
+    if (
+        definition.research_only
+        and payload.mode != BacktestMode.RESEARCH
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{lineage} is research-only; use mode=research"
+            ),
+        )
+
+    scoring_timeframes = scoring_timeframes_for_genome(
+        genome
     )
+    timeframes = required_timeframes_for_genome(
+        genome
+    )
+    if not scoring_timeframes:
+        scoring_timeframes = tuple(
+            settings.quant_timeframe_list
+        )
     if not timeframes:
-        timeframes = settings.quant_timeframe_list
+        timeframes = scoring_timeframes
 
     if any(
-        interval not in settings.quant_timeframe_list
+        interval not in settings.analysis_timeframe_list
         for interval in timeframes
     ):
         raise HTTPException(
             status_code=400,
             detail="Genome contains unsupported timeframe",
         )
-    if payload.interval_minutes not in timeframes:
+    if payload.interval_minutes not in scoring_timeframes:
         raise HTTPException(
             status_code=400,
             detail="Base timeframe is not weighted by this genome",

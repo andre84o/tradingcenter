@@ -116,7 +116,7 @@ This order is intentionally fixed so research does not drift into parameter hunt
 
 1. **Q1 ROOM_0.05pct validation is complete and archived.** It reduced the measured loss/drawdown on the tiny Q1 sample but produced zero winners, and the run exposed the stale timeframe-close distance problem. Do not retune or promote that rule.
 2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
-3. **Create a separate `trend-pullback` strategy family.** Do not mutate `momentum-day` until it becomes unrecognizable. The first deterministic version should use 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance where required, and 1m/5m bounce/reversal confirmation.
+3. **Validate the new research-only `trend-pullback-v1` strategy family.** The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
 4. **Use the expanded history for benchmarks and walk-forward validation.** Test materially different bull/bear/range/volatility regimes, compare with buy-and-hold/simple deterministic baselines, and avoid treating correlated periods/symbols as independent evidence.
 5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/OpenAI-synthesis outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
@@ -214,6 +214,20 @@ history window = 120 candles
 ~~~
 
 The script is resume-safe, makes zero AI provider calls and does not alter PAPER. `distance_pct` is intentionally absent from persisted levels; distance is recalculated against the actual decision price.
+
+The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job is left undisturbed and the branch is later deployed/tested:
+
+~~~bash
+python scripts/run_historical_backtest.py \
+  --symbol BTC/USD \
+  --lineage trend-pullback-v1 \
+  --days 30 \
+  --modes research
+~~~
+
+The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
+
+The current historical runner still recomputes point-in-time Quant and market structure from historical candles. It does **not yet read `public.historical_market_structure` directly**. The persistent cache is still being completed so the next research step can verify it and then add a cache-backed adapter for broad 2019-2026 runs without changing the strategy semantics.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
@@ -395,7 +409,7 @@ Planned agent strategy families include:
 - support/resistance reaction;
 - volatility breakout.
 
-A future strategy registry should allow each genome to define its own `strategy_type`, signal weights, timeframe weights, entry rules, exit rules and risk rules. Evolution may later mutate those bounded parameters or combine compatible filters, but new strategy logic must first be deterministic, backtestable and validated out-of-sample before reaching PAPER.
+A strategy registry is now implemented in `backend/app/services/strategy_registry.py`. Genomes can identify a `strategy_type`, and each registered strategy declares its required timeframes plus whether it is research-only. The existing PAPER lineages continue to fall back to `weighted_signal_v1`; `trend_pullback_v1` is the first separate registered research strategy. Evolution may later mutate bounded parameters or combine compatible filters, but new strategy logic must still be deterministic, backtestable and validated out-of-sample before reaching PAPER.
 
 ## Shared AI intelligence
 
