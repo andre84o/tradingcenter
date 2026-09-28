@@ -96,6 +96,8 @@ def neutral_news_context() -> dict[str, Any]:
         "event_risk_level": "none",
         "event_risk_method": "max_weighted_event_v1",
         "summary": "News research disabled by configuration.",
+        "generated_at": None,
+        "source_status": {},
         "events": [],
     }
 
@@ -187,6 +189,13 @@ def normalize_news_output(
             events.append(
                 {
                     "headline": str(raw.get("headline") or "").strip()[:400],
+                    "summary": str(raw.get("summary") or "").strip()[:1200],
+                    "source": str(raw.get("source") or "").strip()[:80],
+                    "url": (
+                        str(raw.get("url")).strip()[:1200]
+                        if raw.get("url")
+                        else None
+                    ),
                     "category": category,
                     "severity": severity,
                     "impact": impact,
