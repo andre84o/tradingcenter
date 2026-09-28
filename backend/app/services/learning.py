@@ -583,7 +583,7 @@ def build_trade_learning_outcome(
         "net_return_pct": _metric(net_return),
         "mfe_pct": _metric(mfe),
         "mae_pct": _metric(mae),
-        "path_data_complete": bool(eligible_path),
+        "path_data_available": bool(eligible_path),
         "outcome": outcome,
         "entry_market_regime": market_regime or {},
         "entry_strategy_snapshot": strategy_snapshot,
