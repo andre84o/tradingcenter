@@ -11,14 +11,19 @@ async def run_once() -> None:
 
     decision_engine = result["final_decisions"].get(
         "decision_engine",
-        "python_agent_strategy_v2",
+        "legacy_ai_chief_v1",
+    )
+    openai_role = (
+        "synthesis_only"
+        if decision_engine == "python_agent_strategy_v2"
+        else "legacy_chief"
     )
 
     print(
         "[intelligence] completed "
         f"run_id={result['run_id']} "
         f"decision_engine={decision_engine} "
-        "openai_role=synthesis_only "
+        f"openai_role={openai_role} "
         f"estimated_ai_cost_usd={result['estimated_ai_cost_usd']}",
         flush=True,
     )
