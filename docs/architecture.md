@@ -80,9 +80,9 @@ Responsibilities:
 - backtest engine;
 - future live exchange adapter and reconciliation.
 
-### Supabase
+### Data persistence and Supabase Auth
 
-Supabase is the shared state and persistence layer.
+Supabase Auth remains the identity/session layer. TradingCenter application data uses a selectable persistence backend: Supabase REST is the rollout-safe default, while a dedicated PostgreSQL 17 database on the VPS is supported for local storage. The two concerns are deliberately separated so moving application data does not simultaneously replace authentication.
 
 Important tables include:
 

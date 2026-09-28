@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.config import get_settings
+from app.services.repository_factory import create_backtest_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.backtest import (
@@ -70,10 +71,7 @@ async def main() -> None:
     if genome is None:
         raise SystemExit(f"Unknown lineage: {args.lineage}")
 
-    repository = SupabaseBacktestRepository(
-        supabase_url=settings.supabase_url,
-        secret_key=settings.supabase_secret_key,
-    )
+    repository = create_backtest_repository(settings)
 
     candle_sets = {}
     for interval in settings.quant_timeframe_list:

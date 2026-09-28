@@ -12,6 +12,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
+- Selectable TradingCenter data backend: Supabase REST remains the safe default, while local PostgreSQL 17 on the VPS can be enabled with `DATABASE_BACKEND=postgres` after a verified migration. Supabase Auth remains separate during this phase.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
@@ -314,6 +315,21 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 TRADING_API_URL=https://api.tradingcenter.intenzze.com
 ```
 
+## TradingCenter data backend
+
+Application data and authentication are intentionally separable. Supabase Auth continues to protect the web/API login flow, while TradingCenter application data can use either Supabase REST or the VPS-local PostgreSQL 17 database.
+
+~~~env
+DATABASE_BACKEND=supabase
+DATABASE_URL=
+~~~
+
+`DATABASE_BACKEND=supabase` remains the default so a repository pull cannot silently switch storage. For local PostgreSQL, set `DATABASE_BACKEND=postgres` only after the local schema and migrated data have been verified. `DATABASE_URL` is VPS-only and must point to the dedicated `tradingcenter` database on localhost.
+
+The local schema lives at `backend/postgres/migrations/001_initial.sql`. It is derived from the TradingCenter application schema but intentionally omits Supabase RLS/runtime-role assumptions. The migration tool `backend/scripts/migrate_supabase_to_postgres.py` copies public TradingCenter tables through the existing Supabase REST API, upserts into local PostgreSQL, validates per-table row counts, refuses to target a database not named `tradingcenter`, and supports `--verify-only` plus table subsets for staged cutover.
+
+Supabase data must not be deleted as part of the initial cutover. Keep it as the rollback source until the PostgreSQL-backed workers/API have been verified in production. This migration does not replace Supabase Auth.
+
 ## Market data
 
 Market Data v1 uses Kraken Spot public REST endpoints as the first provider. No Kraken account or Kraken API key is required for these public market-data requests.
@@ -358,7 +374,7 @@ deploy/systemd/tradingcenter-market-data.service
 
 ## Quant engine
 
-Quant Engine reads shared market data from Supabase and calculates deterministic indicators before any AI model sees the market state. Trading calculations use 1m, 5m, 15m and 60m. Separate 4h and 1d snapshots provide higher-timeframe market-structure context.
+Quant Engine reads shared market data from the configured TradingCenter data backend and calculates deterministic indicators before any AI model sees the market state. Trading calculations use 1m, 5m, 15m and 60m. Separate 4h and 1d snapshots provide higher-timeframe market-structure context.
 
 Indicators:
 
@@ -379,7 +395,7 @@ Quant snapshots are stored in:
 public.quant_snapshots
 ```
 
-The worker requires at least 40 closed candles. On first start, when stored history is insufficient, it bootstraps recent Kraken candles once and then returns to consuming the shared Supabase history.
+The worker requires at least 40 closed candles. On first start, when stored history is insufficient, it bootstraps recent Kraken candles once and then returns to consuming the configured shared data store.
 
 Configuration:
 
@@ -975,7 +991,8 @@ backend/app/services/      Trading and colony services
 backend/app/workers/       Long-running VPS workers
 backend/tests/             Python tests
 deploy/systemd/            VPS service templates
-supabase/migrations/       Database schema
+supabase/migrations/       Supabase schema history
+backend/postgres/           Local PostgreSQL schema
 docs/                      Architecture
 ```
 
