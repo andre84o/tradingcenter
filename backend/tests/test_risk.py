@@ -88,3 +88,56 @@ def test_exit_is_not_blocked_by_drawdown_or_cooldown() -> None:
     assert result.approved is True
     assert result.approved_action == TradeAction.CLOSE
     assert result.approved_notional_usd == Decimal("25.00")
+
+
+def test_critic_block_can_only_block_new_entry() -> None:
+    blocked = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            critic_risk_level="high",
+            critic_block_entry=True,
+        ),
+    )
+
+    assert blocked.approved is False
+    assert blocked.reason == "critic_entry_block"
+
+    exit_result = evaluate_risk(
+        action=TradeAction.SELL,
+        confidence=Decimal("0.10"),
+        context=_context(
+            position_quantity=Decimal("0.25"),
+            critic_risk_level="high",
+            critic_block_entry=True,
+        ),
+    )
+
+    assert exit_result.approved is True
+    assert exit_result.approved_action == TradeAction.CLOSE
+
+
+def test_event_risk_guard_blocks_new_entry() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            event_risk=Decimal("0.80"),
+        ),
+    )
+
+    assert result.approved is False
+    assert result.reason == "event_risk_guard"
+
+
+def test_event_risk_below_threshold_keeps_normal_sizing() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            event_risk=Decimal("0.50"),
+        ),
+    )
+
+    assert result.approved is True
+    assert result.reason == "approved_entry"
