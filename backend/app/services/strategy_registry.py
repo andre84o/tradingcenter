@@ -88,7 +88,6 @@ TREND_PULLBACK_RESEARCH_GENOME: dict[str, Any] = {
         "min_support_confirmations": 1,
         "room_timeframes": [5, 15],
         "min_room_to_resistance_pct": 1.0,
-        "bounce_timeframes": [1, 5],
         "min_1m_confirmations": 2,
         "min_5m_confirmations": 1,
         "min_total_bounce_confirmations": 3,
@@ -346,7 +345,7 @@ def _trend_pullback_signal(
         return StrategySignal(
             action=TradeAction.HOLD,
             confidence=ZERO,
-            score=max(ZERO, htf_average),
+            score=ZERO,
             rationale=(
                 "trend_pullback waiting for higher-timeframe trend permission"
             ),
@@ -431,7 +430,7 @@ def _trend_pullback_signal(
         return StrategySignal(
             action=TradeAction.HOLD,
             confidence=ZERO,
-            score=max(ZERO, htf_average),
+            score=ZERO,
             rationale=(
                 "trend_pullback waiting for pullback into strong support"
             ),
@@ -483,7 +482,7 @@ def _trend_pullback_signal(
         return StrategySignal(
             action=TradeAction.HOLD,
             confidence=ZERO,
-            score=max(ZERO, htf_average),
+            score=ZERO,
             rationale=(
                 "trend_pullback waiting for sufficient room to resistance"
             ),
@@ -547,7 +546,7 @@ def _trend_pullback_signal(
         return StrategySignal(
             action=TradeAction.HOLD,
             confidence=ZERO,
-            score=max(ZERO, htf_average),
+            score=ZERO,
             rationale=(
                 "trend_pullback waiting for 1m/5m bounce confirmation"
             ),
