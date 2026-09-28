@@ -851,14 +851,18 @@ Each agent starts with a defined birth capital.
 
 ## AI roles
 
-- **Gemini**: optional interpretation/classification of pre-filtered news events; Google Search grounding is currently disabled.
-- **DeepSeek**: quantitative interpretation over deterministic market metrics.
-- **Kimi**: macroeconomic and cross-asset interpretation. It remains advisory and can be replaced later if shadow evaluation shows weak predictive value.
-- **Anthropic Claude**: independent critic. It returns structured risk warnings and may set `block_entry=true`; it cannot create a trade.
-- **OpenAI**: synthesis/explanation only. It summarizes agreement, disagreement, evidence quality and uncertainty and is explicitly excluded from BUY/SELL/HOLD scoring.
-- **Python**: the actual Chief Trader. It calculates indicators/event risk, combines each agent genome's Quant/News/Macro components into deterministic BUY/SELL/HOLD, performs position sizing/accounting, and applies Risk Guard before execution.
+The Python-chief architecture is implemented behind `PYTHON_CHIEF_TRADER_ENABLED`. It defaults to `false` so pulling the repository cannot silently change current PAPER behavior. It should be enabled only after the current VPS research job is finished and the backend verification suite has been run.
 
-Current decision path:
+When Python-chief mode is enabled:
+
+- **Gemini**: optional interpretation/classification of pre-filtered news events; Google Search grounding remains separately controlled and is currently disabled.
+- **DeepSeek**: quantitative interpretation over deterministic market metrics. The deterministic Quant score remains the primary numeric input; DeepSeek output is retained for analysis/shadow evaluation.
+- **Kimi**: macroeconomic and cross-asset interpretation. It remains replaceable if later shadow evaluation shows weak predictive value.
+- **Anthropic Claude**: independent critic. It returns structured risk warnings and may set `block_entry=true`; it can only reduce risk and cannot create a trade.
+- **OpenAI**: synthesis/explanation only. It summarizes agreement, disagreement, evidence quality and uncertainty and is excluded from BUY/SELL/HOLD scoring.
+- **Python**: the actual Chief Trader. It combines each agent genome's deterministic Quant/News/Macro inputs into BUY/SELL/HOLD, preserves the legacy score scale with a neutral reserve for the removed OpenAI chief component, and passes every requested action through deterministic Risk Guard.
+
+Enabled decision path:
 
 ~~~text
 market data + event/news feeds
@@ -878,6 +882,7 @@ DeepSeek        Kimi   Claude
           |
           v
  Python Risk Guard
+ event risk + critic block
           |
           v
         PAPER
@@ -886,7 +891,7 @@ OpenAI receives the shared analysis for synthesis/explanation only.
 Its output cannot change the Python decision.
 ~~~
 
-For backward compatibility, OpenAI synthesis is still persisted with the legacy `chief_trader` database role until that storage constraint is migrated. This is a storage label only; it is no longer a trading authority.
+With `PYTHON_CHIEF_TRADER_ENABLED=false`, the existing legacy OpenAI chief-decision path remains active for compatibility. For database compatibility, synthesis output is still persisted with the legacy `chief_trader` role until that storage constraint is migrated.
 
 ## Structure
 
