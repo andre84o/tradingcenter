@@ -431,6 +431,9 @@ def _build_trade_audit_record(
         "entry_market_regime": entry.get(
             "entry_market_regime"
         ),
+        "entry_strategy_snapshot": entry.get(
+            "entry_strategy_snapshot"
+        ),
         "stop_loss_price_usd": (
             _money(
                 _d(entry.get("stop_loss_price_usd"))
