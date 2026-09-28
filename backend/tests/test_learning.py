@@ -316,7 +316,7 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
     )
 
     assert outcome["outcome"] == "win"
-    assert outcome["path_data_complete"] is True
+    assert outcome["path_data_available"] is True
     assert outcome["entry_market_regime"][
         "primary_regime"
     ] == "trend_up"
