@@ -225,21 +225,35 @@ class AIProviderClient:
 
         choices = payload.get("choices") or []
         choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-        text = str(choice.get("message", {}).get("content") or "").strip()
-
-        if not text:
-            raise ProviderCallError("DeepSeek returned no model text")
-
+        message = choice.get("message") or {}
+        text = str(message.get("content") or "").strip()
         usage = payload.get("usage") or {}
         details = usage.get("prompt_tokens_details") or {}
+        input_tokens = int(usage.get("prompt_tokens") or 0)
+        output_tokens = int(usage.get("completion_tokens") or 0)
+        cached_tokens = int(details.get("cached_tokens") or 0)
+        finish_reason = str(choice.get("finish_reason") or "") or None
+
+        if not text:
+            reasoning_text = str(
+                message.get("reasoning_content") or ""
+            ).strip()
+            print(
+                "[ai] DeepSeek returned empty content "
+                f"finish_reason={finish_reason or 'unknown'} "
+                f"input_tokens={input_tokens} "
+                f"output_tokens={output_tokens} "
+                f"reasoning_chars={len(reasoning_text)}",
+                flush=True,
+            )
 
         return self._result(
             spec=spec,
             text=text,
-            input_tokens=int(usage.get("prompt_tokens") or 0),
-            output_tokens=int(usage.get("completion_tokens") or 0),
-            cached_tokens=int(details.get("cached_tokens") or 0),
-            finish_reason=str(choice.get("finish_reason") or "") or None,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            finish_reason=finish_reason,
         )
 
     async def _call_kimi(

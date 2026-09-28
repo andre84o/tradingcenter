@@ -117,6 +117,37 @@ def validate_final_decisions(
     }
 
 
+MARKET_STRUCTURE_AI_LEVEL_LIMIT = 3
+MARKET_STRUCTURE_AI_LEVEL_FIELDS = (
+    "price",
+    "strength",
+    "strength_label",
+    "touches",
+    "role_reversal",
+    "avg_reaction_atr",
+    "distance_pct",
+)
+
+
+def _compact_market_structure_levels(
+    value: Any,
+) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+
+    compacted: list[dict[str, Any]] = []
+    for item in value[:MARKET_STRUCTURE_AI_LEVEL_LIMIT]:
+        if not isinstance(item, dict):
+            continue
+        compacted.append(
+            {
+                field: item.get(field)
+                for field in MARKET_STRUCTURE_AI_LEVEL_FIELDS
+            }
+        )
+    return compacted
+
+
 def compact_quant_context(
     snapshots: dict[str, dict[str, dict[str, Any]]],
 ) -> dict[str, dict[str, dict[str, Any]]]:
@@ -137,8 +168,6 @@ def compact_quant_context(
         "support_20",
         "resistance_20",
         "market_structure_version",
-        "support_levels",
-        "resistance_levels",
         "nearest_support",
         "nearest_support_strength",
         "nearest_support_distance_pct",
@@ -153,8 +182,16 @@ def compact_quant_context(
     return {
         symbol: {
             interval: {
-                field: snapshot.get(field)
-                for field in fields
+                **{
+                    field: snapshot.get(field)
+                    for field in fields
+                },
+                "support_levels": _compact_market_structure_levels(
+                    snapshot.get("support_levels")
+                ),
+                "resistance_levels": _compact_market_structure_levels(
+                    snapshot.get("resistance_levels")
+                ),
             }
             for interval, snapshot in interval_map.items()
         }

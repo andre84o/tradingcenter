@@ -163,6 +163,106 @@ def test_call_and_store_retries_malformed_json_and_records_both_calls() -> None:
     assert repository.outputs == [{"ok": True}]
 
 
+def test_deepseek_empty_content_preserves_usage_for_bounded_retry(
+    monkeypatch,
+) -> None:
+    async def fake_post_json(*, url, headers, json_body, timeout_seconds=90.0):
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "reasoning_content": "Internal reasoning.",
+                    },
+                    "finish_reason": "length",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 900,
+                "completion_tokens": 2400,
+                "prompt_tokens_details": {
+                    "cached_tokens": 100,
+                },
+            },
+        }
+
+    monkeypatch.setattr(
+        "app.ai.providers._post_json",
+        fake_post_json,
+    )
+
+    client = AIProviderClient(
+        Settings(deepseek_api_key="test-key")
+    )
+    result = asyncio.run(
+        client._call_deepseek(
+            get_model_spec("quant"),
+            "Return JSON only.",
+            "Analyze quant context.",
+        )
+    )
+
+    assert result.text == ""
+    assert result.input_tokens == 900
+    assert result.output_tokens == 2400
+    assert result.cached_tokens == 100
+    assert result.finish_reason == "length"
+
+
+def test_call_and_store_retries_empty_provider_output_and_records_usage() -> None:
+    class FakeProviders:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def call(self, *, role: str, system: str, prompt: str):
+            self.calls += 1
+            return ProviderResult(
+                role=role,
+                provider="deepseek",
+                model="deepseek-flash",
+                text="" if self.calls == 1 else '{"ok":true}',
+                input_tokens=100,
+                output_tokens=20,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="stop",
+            )
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.usages: list[str] = []
+            self.outputs: list[dict] = []
+
+        async def record_usage(self, *, run_id, result, purpose):
+            self.usages.append(purpose)
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            self.outputs.append(parsed_output)
+
+    providers = FakeProviders()
+    repository = FakeRepository()
+
+    _, parsed = asyncio.run(
+        _call_and_store(
+            role="quant",
+            prompt="Return JSON.",
+            run_id=uuid4(),
+            providers=providers,
+            repository=repository,
+        )
+    )
+
+    assert parsed == {"ok": True}
+    assert providers.calls == 2
+    assert repository.usages == [
+        "shared_intelligence:quant",
+        "shared_intelligence:quant:json_retry",
+    ]
+    assert repository.outputs == [{"ok": True}]
+
+
 def test_anthropic_critic_disables_thinking_and_preserves_empty_usage(
     monkeypatch,
 ) -> None:
@@ -221,7 +321,15 @@ def test_compact_quant_context_keeps_market_structure() -> None:
                         "price": 95,
                         "strength": 80,
                         "strength_label": "strong",
-                    }
+                        "touches": 4,
+                        "role_reversal": True,
+                        "avg_reaction_atr": 1.5,
+                        "distance_pct": 5,
+                        "avg_volume_ratio": 2.0,
+                    },
+                    {"price": 94, "strength": 70},
+                    {"price": 93, "strength": 60},
+                    {"price": 92, "strength": 50},
                 ],
                 "resistance_levels": [
                     {
@@ -246,6 +354,7 @@ def test_compact_quant_context_keeps_market_structure() -> None:
     assert compact["BTC/USD"]["15"][
         "nearest_support_strength"
     ] == 80
-    assert compact["BTC/USD"]["15"][
-        "support_levels"
-    ][0]["strength_label"] == "strong"
+    levels = compact["BTC/USD"]["15"]["support_levels"]
+    assert levels[0]["strength_label"] == "strong"
+    assert len(levels) == 3
+    assert "avg_volume_ratio" not in levels[0]

@@ -239,6 +239,8 @@ The chain is sequential where context depends on earlier work. Gemini research a
 
 The worker defaults to one shared run every 15 minutes. Gemini news research is cached for one hour, so the expensive Google Search step is normally refreshed only once per hour while DeepSeek, Kimi, Claude and OpenAI continue to evaluate fresh quant state every 15 minutes.
 
+DeepSeek empty-content responses are treated as a recorded provider result rather than immediately aborting the entire Intelligence cycle. The shared Intelligence retry path records the first attempt's usage/cost and makes one bounded retry with a stricter compact-JSON instruction. Provider diagnostics log finish reason and token counts when DeepSeek returns empty content. To keep the Quant prompt bounded after the market-structure upgrade, only the three strongest support and resistance zones per timeframe are sent to AI, while the full deterministic level set remains stored in Quant snapshots.
+
 ```env
 INTELLIGENCE_POLL_SECONDS=900
 NEWS_CACHE_TTL_SECONDS=3600
@@ -565,7 +567,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after deterministic market-structure support/resistance: **76 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after DeepSeek empty-response hardening: **78 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 
