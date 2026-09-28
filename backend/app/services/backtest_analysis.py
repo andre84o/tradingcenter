@@ -2401,6 +2401,68 @@ def summarize_entry_reward_risk_candidates(
     return outputs
 
 
+FROZEN_ROOM_OOS_DISTANCE_PCT = Decimal("0.05")
+
+
+def summarize_frozen_room_oos(
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    by_variant = summarize_market_structure_experiments(
+        rows
+    )
+    indexed = {
+        str(row["variant"]): row
+        for row in by_variant
+    }
+    baseline = indexed.get("BASELINE")
+    frozen = indexed.get("ROOM_0_05pct")
+
+    comparison = None
+    if baseline is not None and frozen is not None:
+        comparison = {
+            "mean_return_delta_pct": _number(
+                _d(frozen["mean_return_pct"])
+                - _d(baseline["mean_return_pct"])
+            ),
+            "mean_drawdown_delta_pct": _number(
+                _d(frozen["mean_drawdown_pct"])
+                - _d(baseline["mean_drawdown_pct"])
+            ),
+            "trade_count_delta": (
+                int(frozen["total_trades"])
+                - int(baseline["total_trades"])
+            ),
+            "win_rate_delta_pct": _number(
+                _d(frozen["win_rate_pct"])
+                - _d(baseline["win_rate_pct"])
+            ),
+            "positive_window_delta": (
+                int(frozen["positive_windows"])
+                - int(baseline["positive_windows"])
+            ),
+        }
+
+    return {
+        "frozen_rule": {
+            "name": "ROOM_0_05pct",
+            "closest_local_resistance_timeframes": [
+                5,
+                15,
+            ],
+            "minimum_distance_pct": _number(
+                FROZEN_ROOM_OOS_DISTANCE_PCT
+            ),
+        },
+        "variants": by_variant,
+        "comparison": comparison,
+        "interpretation_note": (
+            "This helper summarizes a frozen out-of-sample "
+            "comparison only. It must not be used to tune "
+            "the 0.05% threshold on the validation windows."
+        ),
+    }
+
+
 def summarize_market_structure_experiments(
     rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:

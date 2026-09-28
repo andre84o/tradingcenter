@@ -17,6 +17,15 @@ from app.services.historical_data import (
 
 
 ARCHIVE_SPECS = {
+    "2025Q4": {
+        "url": (
+            "https://assets.kraken.com/marketing/institutions/"
+            "Kraken_OHLCVT_2025Q4.zip"
+        ),
+        "filename": "Kraken_OHLCVT_2025Q4.zip",
+        "start": "2025-10-01T00:00:00Z",
+        "end": "2026-01-01T00:00:00Z",
+    },
     "2026Q1": {
         "url": (
             "https://assets.kraken.com/marketing/institutions/"

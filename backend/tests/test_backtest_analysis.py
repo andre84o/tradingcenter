@@ -21,6 +21,7 @@ from app.services.backtest_analysis import (
     summarize_candidate_first_hits,
     trade_audit_entry_candidates,
     summarize_entry_indicator_samples,
+    summarize_frozen_room_oos,
     summarize_runup_sweep,
 )
 
@@ -934,3 +935,43 @@ def test_candidate_first_hit_uses_per_entry_r_override() -> None:
         ]["0.5R"]
         == "profit_first"
     )
+
+
+def test_frozen_room_oos_summary_reports_paired_deltas() -> None:
+    rows = [
+        {
+            "variant": "BASELINE",
+            "return_pct": "-1",
+            "max_drawdown_pct": "2",
+            "trade_count": 10,
+            "wins": 2,
+            "losses": 8,
+            "net_trade_pnl_usd": "-1",
+            "entry_gate_rejections": 0,
+        },
+        {
+            "variant": "ROOM_0_05pct",
+            "return_pct": "-0.4",
+            "max_drawdown_pct": "1",
+            "trade_count": 6,
+            "wins": 2,
+            "losses": 4,
+            "net_trade_pnl_usd": "-0.4",
+            "entry_gate_rejections": 4,
+        },
+    ]
+
+    result = summarize_frozen_room_oos(rows)
+
+    assert result["frozen_rule"][
+        "minimum_distance_pct"
+    ] == "0.05000000"
+    assert result["comparison"][
+        "mean_return_delta_pct"
+    ] == "0.60000000"
+    assert result["comparison"][
+        "mean_drawdown_delta_pct"
+    ] == "-1.00000000"
+    assert result["comparison"][
+        "trade_count_delta"
+    ] == -4

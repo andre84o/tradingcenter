@@ -396,7 +396,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - persisted backtest results;
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
-- automated backend test suite with a current target of **127 passing tests**.
+- automated backend test suite with a current target of **128 passing tests**.
 
 ### Latest entry-research status
 
@@ -473,6 +473,15 @@ Immediate next work:
 6. Continue using 4h/1d zones as macro structure context; historical 240m/1440m data is already available across Q1 + Q2 2026.
 7. Keep Gemini Google Search discovery disabled until the local news-ingestion/event-risk path is ready for controlled observation.
 8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
+
+The current out-of-sample entry validation is deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule. Before running it, import 2025Q4 240m/1440m candles as warm-up only:
+
+~~~bash
+python scripts/import_kraken_macro_history.py --quarters 2025Q4
+nice -n 10 python scripts/validate_room_005_q1_oos.py
+~~~
+
+The validation script exposes no threshold/month tuning flags. Q1 is a validation surface, not a continuation of Q2 parameter search.
 FAITHFUL-mode interpretation warning:
 
 ~~~text

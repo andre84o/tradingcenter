@@ -31,7 +31,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **127 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **128 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -98,9 +98,9 @@ The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure sna
 
 ### Next
 
-1. Run the updated entry-failure diagnostic with the existing prepared Quant cache and compare **actual-entry first-hit** behavior against all signal candidates.
-2. Measure the frozen Q2 ROOM_0.05pct, ROOM_0.10pct, ROOM_0.15pct and ROOM_BOUNCE discovery variants. Do not tune more thresholds on the same Q2 sample.
-3. If one entry rule shows materially better trade quality without collapsing the sample to near-zero, freeze that exact rule before a separate validation run.
+1. **Frozen for validation:** ROOM_0.05pct is the only Q2 room variant carried forward because it improved loss/drawdown while retaining seven trades. ROOM_0.10pct and ROOM_BOUNCE are not promoted because they left only two and one trade respectively.
+2. Import 2025Q4 4h/1d history as warm-up only, then run the locked February + March 2026 Q1 out-of-sample comparison with `validate_room_005_q1_oos.py`.
+3. Do not change the 0.05% threshold, months, baseline entry rule or cost model based on Q1 results. Q1 is validation, not another tuning surface.
 4. Keep ATR/target exit research frozen unless entry quality improves enough to justify reopening exit design.
 5. Keep Gemini Google Search/news discovery disabled. News taxonomy and deterministic event-risk remain scaffolding only and are not connected to PAPER permissioning.
 6. Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
@@ -119,6 +119,19 @@ source /etc/tradingcenter/.env
 set +a
 
 nice -n 10 python scripts/analyze_entry_failure_modes.py
+~~~
+
+Frozen Q1 out-of-sample validation is intentionally locked to February + March 2026 and ROOM_0.05pct:
+
+~~~bash
+python scripts/import_kraken_macro_history.py --quarters 2025Q4
+nice -n 10 python scripts/validate_room_005_q1_oos.py
+~~~
+
+The 2025Q4 import is warm-up only. The validation script does not expose threshold/month tuning flags and writes:
+
+~~~text
+/tmp/tradingcenter-room-005-q1-oos.json
 ~~~
 
 Expected cache behavior on unchanged Q2 candles/config:
