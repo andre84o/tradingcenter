@@ -23,7 +23,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.0,
         "max_drawdown_pct": 0.18,
         "cooldown_minutes": 20,
-        "max_event_risk": 0.75,
     },
     {
         "lineage": "balanced-day",
@@ -39,7 +38,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.1,
         "max_drawdown_pct": 0.16,
         "cooldown_minutes": 30,
-        "max_event_risk": 0.75,
     },
     {
         "lineage": "news-reactive-day",
@@ -55,7 +53,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 1.8,
         "max_drawdown_pct": 0.15,
         "cooldown_minutes": 30,
-        "max_event_risk": 0.75,
     },
     {
         "lineage": "conservative-day",
@@ -71,7 +68,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.4,
         "max_drawdown_pct": 0.10,
         "cooldown_minutes": 45,
-        "max_event_risk": 0.65,
     },
     {
         "lineage": "macro-swing",
@@ -87,7 +83,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "take_profit_rr": 2.2,
         "max_drawdown_pct": 0.18,
         "cooldown_minutes": 90,
-        "max_event_risk": 0.75,
     },
 ]
 
