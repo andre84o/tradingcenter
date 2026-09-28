@@ -15,6 +15,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
+- Python is the trading decision authority: OpenAI is synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
@@ -794,7 +795,7 @@ python scripts/run_runup_sweep.py
 
 It evaluates 24 run-up gates per window (4 lookbacks × 6 thresholds), each under frictionless and configured PAPER costs, for BTC/USD and ETH/USD across April/May/June. It writes the detailed result set to `/tmp/tradingcenter-runup-sweep.json` and makes zero AI provider calls. The historical store now contains the required pre-window warm-up data; the old Q2-only archive limitation no longer applies.
 
-One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro/Chief components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
+One FAITHFUL-mode caveat matters when interpreting the planned five-lineage matrix: unavailable News/Macro components stay neutral and the Quant component keeps its live weight. With the current seed genomes, only `momentum-day` can theoretically cross its entry threshold from Quant alone. Zero-trade FAITHFUL results for the other seed lineages are therefore expected by construction and must not be misread as proof that those full AI-assisted strategies are bad.
 
 Backtest results are persisted in:
 
@@ -850,12 +851,42 @@ Each agent starts with a defined birth capital.
 
 ## AI roles
 
-- **Gemini**: optional future interpretation/classification of pre-filtered news events; Google Search grounding is currently disabled.
-- **DeepSeek**: quantitative reasoning over deterministic market metrics.
-- **Kimi**: macroeconomic and long-context analysis.
-- **Anthropic Claude**: independent critic, risk review and post-trade review.
-- **OpenAI**: chief-trader orchestration / final decision lineage.
-- **Python**: exact PnL, indicators, risk, position sizing and accounting.
+- **Gemini**: optional interpretation/classification of pre-filtered news events; Google Search grounding is currently disabled.
+- **DeepSeek**: quantitative interpretation over deterministic market metrics.
+- **Kimi**: macroeconomic and cross-asset interpretation. It remains advisory and can be replaced later if shadow evaluation shows weak predictive value.
+- **Anthropic Claude**: independent critic. It returns structured risk warnings and may set `block_entry=true`; it cannot create a trade.
+- **OpenAI**: synthesis/explanation only. It summarizes agreement, disagreement, evidence quality and uncertainty and is explicitly excluded from BUY/SELL/HOLD scoring.
+- **Python**: the actual Chief Trader. It calculates indicators/event risk, combines each agent genome's Quant/News/Macro components into deterministic BUY/SELL/HOLD, performs position sizing/accounting, and applies Risk Guard before execution.
+
+Current decision path:
+
+~~~text
+market data + event/news feeds
+          |
+          v
+ deterministic Python features
+          |
+   +------+------+------+
+   |             |      |
+DeepSeek        Kimi   Claude
+ Quant          Macro  Critic
+   +-------------+------+
+          |
+          v
+ Python Decision Engine
+   BUY / SELL / HOLD
+          |
+          v
+ Python Risk Guard
+          |
+          v
+        PAPER
+
+OpenAI receives the shared analysis for synthesis/explanation only.
+Its output cannot change the Python decision.
+~~~
+
+For backward compatibility, OpenAI synthesis is still persisted with the legacy `chief_trader` database role until that storage constraint is migrated. This is a storage label only; it is no longer a trading authority.
 
 ## Structure
 
