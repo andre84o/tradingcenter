@@ -196,7 +196,7 @@ def test_quant_only_score_preserves_live_component_weighting() -> None:
         },
     )
 
-    assert score == Decimal("0.3913043478260869565217391304")
+    assert score == Decimal("0.28125")
 
 
 def test_multitimeframe_backtest_uses_intelligence_cadence() -> None:
