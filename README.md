@@ -409,7 +409,7 @@ Central model configuration lives in `backend/app/ai/catalog.py`:
 - **Claude Sonnet 5**: independent critic and risk review.
 - **GPT-5.6 Terra**: legacy chief-trader synthesis while `PYTHON_CHIEF_TRADER_ENABLED=false`; synthesis/explanation only when Python-chief mode is enabled.
 
-The chain is sequential where context depends on earlier work. Gemini or local event ingestion supplies news context, deterministic Quant is interpreted by DeepSeek, Kimi assesses macro context, and Claude reviews the combined evidence. In Python-chief mode, Python produces the trade action and OpenAI only explains the shared evidence afterward.
+The chain is sequential where context depends on earlier work. Gemini or local event ingestion supplies news context, deterministic Quant is interpreted by DeepSeek, Kimi assesses macro context, and Claude reviews the combined evidence. In Python-chief mode, Python produces the trade action while OpenAI separately summarizes the shared evidence without feeding back into the decision.
 
 The worker defaults to one shared run every 15 minutes. Gemini Google Search discovery is currently hard-disabled with `NEWS_RESEARCH_ENABLED=false`; when disabled, the worker skips both the Gemini news call and the cached-news path. DeepSeek, Kimi, Claude and OpenAI can continue to evaluate the shared deterministic context.
 
@@ -429,7 +429,7 @@ Python computes the final event-risk score deterministically using category, sev
 
 The enabled Python-chief lifecycle is:
 
-`Market Data -> Quant / Event Risk -> DeepSeek + Kimi + Claude -> Python Decision Engine -> Python Risk Guard -> PAPER -> OpenAI Synthesis/Explanation`
+`Market Data -> Quant / Event Risk -> DeepSeek + Kimi + Claude -> Python Decision Engine -> Python Risk Guard -> PAPER`, with OpenAI synthesis running as a non-authoritative sidecar over the shared analysis.
 
 ### Planned free news/data ingestion sources
 
@@ -456,7 +456,7 @@ Market-event ingestion is now implemented behind `MARKET_EVENT_FEEDS_ENABLED=fal
 
 The implemented flow is:
 
-`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> Kimi/Claude analysis -> Python Decision Engine -> Python Risk Guard -> OpenAI explanation`
+`public/API feeds -> Python ingestion -> fail-soft source status -> dedupe -> deterministic taxonomy -> severity/source quality/direction -> deterministic event_risk -> Kimi/Claude analysis -> Python Decision Engine -> Python Risk Guard`, with OpenAI explanation kept outside the decision path.
 
 The taxonomy now includes `geopolitics` in addition to macro, regulation, infrastructure, market/industry and low-signal events. Every source failure is isolated so one unavailable feed does not abort the Intelligence cycle. External event data is cached through the existing news cache, so the default one-hour TTL also protects the Alpha Vantage free quota. BLS/BEA values are treated as macro observations with `event_risk=0` until release-time timestamps and expectation/forecast surprise data are added; the system does not invent a surprise value.
 
@@ -876,7 +876,7 @@ When Python-chief mode is enabled:
 - **DeepSeek**: quantitative interpretation over deterministic market metrics. The deterministic Quant score remains the primary numeric input; DeepSeek output is retained for analysis/shadow evaluation.
 - **Kimi**: macroeconomic and cross-asset interpretation. It remains replaceable if later shadow evaluation shows weak predictive value.
 - **Anthropic Claude**: independent critic. It returns structured risk warnings and may set `block_entry=true`; it can only reduce risk and cannot create a trade.
-- **OpenAI**: synthesis/explanation only. It summarizes agreement, disagreement, evidence quality and uncertainty and is excluded from BUY/SELL/HOLD scoring.
+- **OpenAI**: optional synthesis/explanation only. It summarizes agreement, disagreement, evidence quality and uncertainty, is excluded from BUY/SELL/HOLD scoring, and a failed synthesis call does not fail the Python-chief Intelligence run.
 - **Python**: the actual Chief Trader. It combines each agent genome's deterministic Quant/News/Macro inputs into BUY/SELL/HOLD, preserves the legacy score scale with a neutral reserve for the removed OpenAI chief component, and passes every requested action through deterministic Risk Guard.
 
 Enabled decision path:
