@@ -12,6 +12,9 @@ from app.services.backtest import (
     prepare_multitimeframe_backtest,
     run_multitimeframe_backtest,
 )
+from app.services.historical_structure_cache import (
+    apply_historical_structure_cache,
+)
 from app.services.strategy_registry import (
     required_timeframes_for_genome,
 )
@@ -507,6 +510,10 @@ def evaluate_walk_forward_window(
     benchmark_interval_minutes: int = 240,
     benchmark_sma_lookback: int = 20,
     prepared: PreparedMultitimeframeBacktest | None = None,
+    historical_structure_rows: (
+        dict[int, list[dict[str, Any]]] | None
+    ) = None,
+    historical_structure_cache_mode: str = "off",
 ) -> dict[str, Any]:
     strategy_timeframes = required_timeframes_for_genome(
         genome
@@ -537,6 +544,18 @@ def evaluate_walk_forward_window(
             evaluation_start=window.test_start,
             evaluation_end=window.test_end,
         )
+
+    structure_cache_stats = None
+    if historical_structure_cache_mode != "off":
+        prepared, cache_stats = apply_historical_structure_cache(
+            prepared=prepared,
+            rows_by_interval=(
+                historical_structure_rows or {}
+            ),
+            mode=historical_structure_cache_mode,
+            expected_history_candles=history_candles,
+        )
+        structure_cache_stats = cache_stats.as_dict()
 
     strategy = run_multitimeframe_backtest(
         candle_sets=strategy_sets,
@@ -604,6 +623,7 @@ def evaluate_walk_forward_window(
             "sma_trend": sma,
         },
         "regime": regime,
+        "historical_structure_cache": structure_cache_stats,
         "lookahead_controls": {
             "purge_minutes": int(
                 (
