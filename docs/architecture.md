@@ -551,8 +551,8 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
 - prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
 - use the imported 2019-2026 BTC/USD + ETH/USD history to evaluate materially different bull, bear, range and volatility regimes;
-- add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
-- add walk-forward validation and explicit purging/embargo rules before any ML stage;
+- walk-forward evaluation now has chronological rolling partitions, explicit purge/embargo gaps, fee/slippage-aware buy-and-hold and a lookahead-free SMA-trend baseline;
+- keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
 - keep correlated symbols/regimes from being counted as independent evidence;
 - add richer aggregate trade-audit comparison views and experiment persistence;
 - persist forward-return labels for signal/LLM shadow evaluation;
@@ -561,6 +561,42 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 - later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;
 - separate trading-equity performance from operating-cost-adjusted economic performance in reports;
 - keep PAPER, FAITHFUL and RESEARCH metrics clearly separated.
+
+### Walk-forward evaluation contract
+
+The deterministic walk-forward layer is intentionally separated from strategy logic.
+
+~~~text
+rolling training partition
+        |
+      purge
+        |
+        v
+frozen out-of-sample test
+        |
+   strategy result
+   buy-and-hold
+   SMA trend baseline
+        |
+      embargo
+        |
+        v
+next chronological partition
+~~~
+
+The current v1 does not fit or mutate strategy parameters on the training partition. That partition is reserved for future candidate selection. This means current results are fixed-strategy rolling out-of-sample measurements, not an optimized walk-forward training claim.
+
+Benchmark rules are fixed before results are inspected:
+
+- buy-and-hold enters at the first test bar open and liquidates at the last closed test bar;
+- round-trip fee and slippage assumptions are applied;
+- the SMA baseline is long/flat;
+- its decision for a bar is based only on closes from earlier bars;
+- any transition executes at the current bar open;
+- regime labels are retrospective reporting metadata and never become strategy inputs;
+- high-volatility labels require at least four test windows and use the top quartile of observed test-window volatility.
+
+The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
 
 ### Phase 3: PAPER validation
 
