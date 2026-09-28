@@ -1,0 +1,584 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+
+
+ZERO = Decimal("0")
+ONE = Decimal("1")
+ONE_HUNDRED = Decimal("100")
+QUANTITY_EPSILON = Decimal("0.000000000001")
+FORWARD_BARRIERS_PCT = (
+    Decimal("0.5"),
+    Decimal("1.0"),
+    Decimal("2.0"),
+)
+
+
+def _d(value: Any, default: str = "0") -> Decimal:
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return Decimal(default)
+
+
+def _time(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _metric(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _candle_close_time(
+    candle: dict[str, Any],
+    interval_minutes: int,
+) -> datetime:
+    return _time(candle["open_time"]) + timedelta(
+        minutes=interval_minutes
+    )
+
+
+def _barrier_outcomes(
+    *,
+    candles: list[dict[str, Any]],
+    reference_price: Decimal,
+) -> dict[str, Any]:
+    outcomes: dict[str, Any] = {}
+    for barrier_pct in FORWARD_BARRIERS_PCT:
+        ratio = barrier_pct / ONE_HUNDRED
+        up_price = reference_price * (ONE + ratio)
+        down_price = reference_price * (ONE - ratio)
+        result: dict[str, Any] = {
+            "first_hit": "none",
+            "hit_time": None,
+        }
+
+        for candle in candles:
+            high = _d(candle.get("high"))
+            low = _d(candle.get("low"))
+            hit_up = high >= up_price
+            hit_down = low <= down_price
+
+            if not hit_up and not hit_down:
+                continue
+
+            if hit_up and hit_down:
+                first_hit = "ambiguous_same_candle"
+            elif hit_up:
+                first_hit = "up"
+            else:
+                first_hit = "down"
+
+            result = {
+                "first_hit": first_hit,
+                "hit_time": _candle_close_time(
+                    candle,
+                    1,
+                ).isoformat(),
+            }
+            break
+
+        outcomes[str(barrier_pct)] = result
+
+    return outcomes
+
+
+def compute_forward_outcome(
+    *,
+    decision: dict[str, Any],
+    candles: list[dict[str, Any]],
+    horizon_minutes: int,
+    candle_interval_minutes: int = 1,
+) -> dict[str, Any] | None:
+    """Label one decision using only market data after the decision timestamp."""
+
+    if horizon_minutes <= 0:
+        raise ValueError("horizon_minutes must be positive")
+    if candle_interval_minutes <= 0:
+        raise ValueError(
+            "candle_interval_minutes must be positive"
+        )
+
+    decision_at = _time(decision["created_at"])
+    horizon_at = decision_at + timedelta(
+        minutes=horizon_minutes
+    )
+    market_snapshot = decision.get("market_snapshot") or {}
+    reference_price = _d(
+        market_snapshot.get("price_usd")
+    )
+    if reference_price <= ZERO:
+        return None
+
+    eligible = [
+        candle
+        for candle in sorted(
+            candles,
+            key=lambda row: _time(row["open_time"]),
+        )
+        if (
+            _candle_close_time(
+                candle,
+                candle_interval_minutes,
+            )
+            > decision_at
+            and _candle_close_time(
+                candle,
+                candle_interval_minutes,
+            )
+            <= horizon_at
+        )
+    ]
+    if not eligible:
+        return None
+
+    last = eligible[-1]
+    close_time = _candle_close_time(
+        last,
+        candle_interval_minutes,
+    )
+    maximum_gap = timedelta(
+        minutes=candle_interval_minutes * 2
+    )
+    if horizon_at - close_time > maximum_gap:
+        return None
+
+    close_price = _d(last.get("close"))
+    if close_price <= ZERO:
+        return None
+
+    high = max(
+        _d(candle.get("high"))
+        for candle in eligible
+    )
+    low = min(
+        _d(candle.get("low"))
+        for candle in eligible
+    )
+    forward_return = (
+        (close_price / reference_price) - ONE
+    ) * ONE_HUNDRED
+    mfe = max(
+        ZERO,
+        ((high / reference_price) - ONE)
+        * ONE_HUNDRED,
+    )
+    mae = max(
+        ZERO,
+        (ONE - (low / reference_price))
+        * ONE_HUNDRED,
+    )
+
+    action = str(
+        decision.get("action") or "hold"
+    ).strip().lower()
+    aligned: Decimal | None
+    if action == "buy":
+        aligned = forward_return
+    elif action in {"sell", "close"}:
+        aligned = -forward_return
+    else:
+        aligned = None
+
+    if forward_return > ZERO:
+        future_direction = "up"
+    elif forward_return < ZERO:
+        future_direction = "down"
+    else:
+        future_direction = "flat"
+
+    strategy_snapshot = (
+        decision.get("strategy_snapshot") or {}
+    )
+    market_regime = (
+        strategy_snapshot.get(
+            "deterministic_market_regime"
+        )
+        if isinstance(strategy_snapshot, dict)
+        else None
+    )
+
+    return {
+        "decision_id": str(decision["id"]),
+        "agent_id": str(decision["agent_id"]),
+        "symbol": str(decision["symbol"]),
+        "horizon_minutes": horizon_minutes,
+        "decision_at": decision_at.isoformat(),
+        "reference_price_usd": _metric(
+            reference_price
+        ),
+        "horizon_at": horizon_at.isoformat(),
+        "horizon_close_time": (
+            close_time.isoformat()
+        ),
+        "horizon_close_price_usd": _metric(
+            close_price
+        ),
+        "forward_return_pct": _metric(
+            forward_return
+        ),
+        "action_aligned_return_pct": (
+            _metric(aligned)
+            if aligned is not None
+            else None
+        ),
+        "action_alignment_semantics": (
+            "buy_positive_sell_avoided_loss_hold_unscored"
+        ),
+        "mfe_pct": _metric(mfe),
+        "mae_pct": _metric(mae),
+        "future_direction": future_direction,
+        "barrier_outcomes": _barrier_outcomes(
+            candles=eligible,
+            reference_price=reference_price,
+        ),
+        "market_regime": market_regime or {},
+        "strategy_snapshot": strategy_snapshot,
+    }
+
+
+def reconstruct_closed_trade_episodes(
+    trades: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Reconstruct long-only position episodes from immutable fill rows."""
+
+    grouped: dict[
+        tuple[str, str],
+        list[dict[str, Any]],
+    ] = defaultdict(list)
+    for trade in trades:
+        grouped[
+            (
+                str(trade["agent_id"]),
+                str(trade["symbol"]),
+            )
+        ].append(trade)
+
+    episodes: list[dict[str, Any]] = []
+    for (agent_id, symbol), rows in grouped.items():
+        ordered = sorted(
+            rows,
+            key=lambda row: (
+                _time(row["created_at"]),
+                str(row["id"]),
+            ),
+        )
+        open_quantity = ZERO
+        episode_rows: list[dict[str, Any]] = []
+
+        for row in ordered:
+            side = str(row.get("side") or "").lower()
+            quantity = _d(row.get("quantity"))
+            if quantity <= ZERO:
+                continue
+
+            if side == "buy":
+                if open_quantity <= QUANTITY_EPSILON:
+                    episode_rows = []
+                    open_quantity = ZERO
+                episode_rows.append(row)
+                open_quantity += quantity
+                continue
+
+            if side != "sell" or open_quantity <= QUANTITY_EPSILON:
+                continue
+
+            episode_rows.append(row)
+            open_quantity -= quantity
+            if open_quantity > QUANTITY_EPSILON:
+                continue
+
+            buys = [
+                item
+                for item in episode_rows
+                if str(item.get("side")).lower() == "buy"
+            ]
+            sells = [
+                item
+                for item in episode_rows
+                if str(item.get("side")).lower() == "sell"
+            ]
+            if not buys or not sells:
+                episode_rows = []
+                open_quantity = ZERO
+                continue
+
+            total_buy_quantity = sum(
+                (_d(item["quantity"]) for item in buys),
+                ZERO,
+            )
+            total_sell_quantity = sum(
+                (_d(item["quantity"]) for item in sells),
+                ZERO,
+            )
+            entry_notional = sum(
+                (
+                    _d(item["quantity"])
+                    * _d(item["average_price"])
+                    for item in buys
+                ),
+                ZERO,
+            )
+            exit_notional = sum(
+                (
+                    _d(item["quantity"])
+                    * _d(item["average_price"])
+                    for item in sells
+                ),
+                ZERO,
+            )
+            entry_fees = sum(
+                (
+                    _d(item.get("exchange_fee_usd"))
+                    for item in buys
+                ),
+                ZERO,
+            )
+            exit_fees = sum(
+                (
+                    _d(item.get("exchange_fee_usd"))
+                    for item in sells
+                ),
+                ZERO,
+            )
+            slippage = sum(
+                (
+                    _d(item.get("slippage_cost_usd"))
+                    for item in episode_rows
+                ),
+                ZERO,
+            )
+            entry_cash_out = (
+                entry_notional + entry_fees
+            )
+            exit_cash_in = exit_notional - exit_fees
+            net_trade_pnl = (
+                exit_cash_in - entry_cash_out
+            )
+
+            opened_at = _time(
+                buys[0].get("opened_at")
+                or buys[0]["created_at"]
+            )
+            closed_at = _time(
+                sells[-1].get("closed_at")
+                or sells[-1]["created_at"]
+            )
+
+            episodes.append(
+                {
+                    "agent_id": agent_id,
+                    "symbol": symbol,
+                    "closing_trade_id": str(
+                        sells[-1]["id"]
+                    ),
+                    "entry_trade_ids": [
+                        str(item["id"])
+                        for item in buys
+                    ],
+                    "exit_trade_ids": [
+                        str(item["id"])
+                        for item in sells
+                    ],
+                    "entry_decision_ids": [
+                        str(item["decision_id"])
+                        for item in buys
+                        if item.get("decision_id")
+                    ],
+                    "exit_decision_ids": [
+                        str(item["decision_id"])
+                        for item in sells
+                        if item.get("decision_id")
+                    ],
+                    "opened_at": opened_at.isoformat(),
+                    "closed_at": closed_at.isoformat(),
+                    "holding_minutes": max(
+                        0,
+                        int(
+                            (
+                                closed_at - opened_at
+                            ).total_seconds()
+                            // 60
+                        ),
+                    ),
+                    "quantity_bought": _metric(
+                        total_buy_quantity
+                    ),
+                    "quantity_sold": _metric(
+                        total_sell_quantity
+                    ),
+                    "average_entry_price_usd": (
+                        _metric(
+                            entry_notional
+                            / total_buy_quantity
+                        )
+                        if total_buy_quantity > ZERO
+                        else "0.00000000"
+                    ),
+                    "average_exit_price_usd": (
+                        _metric(
+                            exit_notional
+                            / total_sell_quantity
+                        )
+                        if total_sell_quantity > ZERO
+                        else "0.00000000"
+                    ),
+                    "entry_cash_out_usd": _metric(
+                        entry_cash_out
+                    ),
+                    "exit_cash_in_usd": _metric(
+                        exit_cash_in
+                    ),
+                    "net_trade_pnl_usd": _metric(
+                        net_trade_pnl
+                    ),
+                    "exchange_fee_usd": _metric(
+                        entry_fees + exit_fees
+                    ),
+                    "slippage_cost_usd": _metric(
+                        slippage
+                    ),
+                }
+            )
+            episode_rows = []
+            open_quantity = ZERO
+
+    return episodes
+
+
+def build_trade_learning_outcome(
+    *,
+    episode: dict[str, Any],
+    decisions: list[dict[str, Any]],
+    path_candles: list[dict[str, Any]],
+    entry_ai_cost_usd: Decimal = ZERO,
+) -> dict[str, Any]:
+    decision_map = {
+        str(item["id"]): item
+        for item in decisions
+    }
+    entry_decisions = [
+        decision_map[decision_id]
+        for decision_id in (
+            episode.get("entry_decision_ids") or []
+        )
+        if decision_id in decision_map
+    ]
+    exit_decisions = [
+        decision_map[decision_id]
+        for decision_id in (
+            episode.get("exit_decision_ids") or []
+        )
+        if decision_id in decision_map
+    ]
+
+    entry_decision = (
+        entry_decisions[0]
+        if entry_decisions
+        else {}
+    )
+    exit_decision = (
+        exit_decisions[-1]
+        if exit_decisions
+        else {}
+    )
+    strategy_snapshot = (
+        entry_decision.get("strategy_snapshot")
+        or {}
+    )
+    market_regime = (
+        strategy_snapshot.get(
+            "deterministic_market_regime"
+        )
+        if isinstance(strategy_snapshot, dict)
+        else None
+    )
+    agent_genome = (
+        strategy_snapshot.get("agent_genome")
+        if isinstance(strategy_snapshot, dict)
+        else None
+    )
+
+    entry_price = _d(
+        episode.get("average_entry_price_usd")
+    )
+    mfe = ZERO
+    mae = ZERO
+    if entry_price > ZERO and path_candles:
+        high = max(
+            _d(candle.get("high"))
+            for candle in path_candles
+        )
+        low = min(
+            _d(candle.get("low"))
+            for candle in path_candles
+        )
+        mfe = max(
+            ZERO,
+            ((high / entry_price) - ONE)
+            * ONE_HUNDRED,
+        )
+        mae = max(
+            ZERO,
+            (ONE - (low / entry_price))
+            * ONE_HUNDRED,
+        )
+
+    entry_cash = _d(
+        episode.get("entry_cash_out_usd")
+    )
+    net_pnl = _d(
+        episode.get("net_trade_pnl_usd")
+    )
+    net_return = (
+        (net_pnl / entry_cash) * ONE_HUNDRED
+        if entry_cash > ZERO
+        else ZERO
+    )
+
+    if net_pnl > ZERO:
+        outcome = "win"
+    elif net_pnl < ZERO:
+        outcome = "loss"
+    else:
+        outcome = "flat"
+
+    exit_reason = str(
+        exit_decision.get("risk_reason")
+        or exit_decision.get("rationale_summary")
+        or "unknown"
+    )[:400]
+
+    return {
+        **episode,
+        "net_return_pct": _metric(net_return),
+        "mfe_pct": _metric(mfe),
+        "mae_pct": _metric(mae),
+        "outcome": outcome,
+        "entry_market_regime": market_regime or {},
+        "entry_strategy_snapshot": strategy_snapshot,
+        "entry_genome": (
+            agent_genome
+            if isinstance(agent_genome, dict)
+            else {}
+        ),
+        "exit_reason": exit_reason,
+        "entry_ai_cost_usd": _metric(
+            entry_ai_cost_usd
+        ),
+        "ai_cost_scope": "entry_cycles_only",
+        "economic_pnl_after_entry_ai_cost_usd": (
+            _metric(net_pnl - entry_ai_cost_usd)
+        ),
+    }
