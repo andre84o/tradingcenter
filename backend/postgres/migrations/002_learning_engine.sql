@@ -25,6 +25,8 @@ create table public.decision_forward_outcomes (
     check (mae_pct >= 0),
   future_direction text not null
     check (future_direction in ('up', 'down', 'flat')),
+  candle_samples integer not null default 0
+    check (candle_samples >= 0),
   barrier_outcomes jsonb not null default '{}'::jsonb,
   market_regime jsonb not null default '{}'::jsonb,
   strategy_snapshot jsonb not null default '{}'::jsonb,
@@ -79,6 +81,7 @@ create table public.trade_learning_outcomes (
     check (mfe_pct >= 0),
   mae_pct numeric(20, 10) not null
     check (mae_pct >= 0),
+  path_data_complete boolean not null default false,
   outcome text not null
     check (outcome in ('win', 'loss', 'flat')),
   entry_market_regime jsonb not null default '{}'::jsonb,
