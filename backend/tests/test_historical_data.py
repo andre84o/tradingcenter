@@ -1,9 +1,11 @@
-from datetime import datetime, timezone
+import asyncio
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from app.services.historical_data import (
     HistoricalDataError,
+    SupabaseHistoricalDataRepository,
     iter_kraken_ohlcvt_rows,
     parse_kraken_ohlcvt_row,
 )
@@ -233,3 +235,147 @@ def test_historical_structure_precompute_defaults() -> None:
         "btc/usd,ETH/USD,BTC/USD"
     ) == ["BTC/USD", "ETH/USD"]
 
+
+
+
+def test_market_structure_range_reader_filters_version_and_paginates(
+    monkeypatch,
+) -> None:
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+        def __init__(self, rows):
+            self._rows = rows
+
+        def json(self):
+            return self._rows
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(
+            self,
+            exc_type,
+            exc,
+            traceback,
+        ):
+            return False
+
+        async def get(
+            self,
+            url,
+            *,
+            headers,
+            params,
+        ):
+            calls.append(
+                {
+                    "url": url,
+                    "headers": headers,
+                    "params": dict(params),
+                }
+            )
+            if params["offset"] == "0":
+                return FakeResponse(
+                    [
+                        {
+                            "source_candle_open_time": (
+                                "2026-01-01T00:00:00+00:00"
+                            )
+                        }
+                    ]
+                    * 1000
+                )
+            return FakeResponse(
+                [
+                    {
+                        "source_candle_open_time": (
+                            "2026-01-02T00:00:00+00:00"
+                        )
+                    }
+                ]
+            )
+
+    monkeypatch.setattr(
+        "app.services.historical_data.httpx.AsyncClient",
+        FakeClient,
+    )
+
+    repository = SupabaseHistoricalDataRepository(
+        supabase_url="https://example.supabase.co",
+        secret_key="secret",
+    )
+    start = datetime(
+        2026,
+        1,
+        1,
+        tzinfo=timezone.utc,
+    )
+    end = start + timedelta(days=2)
+
+    rows = asyncio.run(
+        repository.get_market_structure_between(
+            exchange="Kraken",
+            symbol="btc/usd",
+            interval_minutes=15,
+            start=start,
+            end=end,
+            market_structure_version=(
+                "pivot-cluster-v1"
+            ),
+            history_candles=120,
+        )
+    )
+
+    assert len(rows) == 1001
+    assert len(calls) == 2
+    first = calls[0]["params"]
+    assert first["exchange"] == "eq.kraken"
+    assert first["symbol"] == "eq.BTC/USD"
+    assert first["interval_minutes"] == "eq.15"
+    assert first["market_structure_version"] == (
+        "eq.pivot-cluster-v1"
+    )
+    assert first["history_candles"] == "eq.120"
+    assert first["offset"] == "0"
+    assert calls[1]["params"]["offset"] == "1000"
+    assert "source_candle_open_time.gte." in first["and"]
+    assert "source_candle_open_time.lt." in first["and"]
+
+
+def test_market_structure_range_reader_rejects_empty_window() -> None:
+    repository = SupabaseHistoricalDataRepository(
+        supabase_url="https://example.supabase.co",
+        secret_key="secret",
+    )
+    point = datetime(
+        2026,
+        1,
+        1,
+        tzinfo=timezone.utc,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="range end must be after start",
+    ):
+        asyncio.run(
+            repository.get_market_structure_between(
+                exchange="kraken",
+                symbol="BTC/USD",
+                interval_minutes=15,
+                start=point,
+                end=point,
+                market_structure_version=(
+                    "pivot-cluster-v1"
+                ),
+                history_candles=120,
+            )
+        )
