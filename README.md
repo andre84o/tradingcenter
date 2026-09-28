@@ -258,6 +258,26 @@ The intended lifecycle is:
 
 `Market Data -> Quant -> 4h/1d Structure -> News Taxonomy -> Deterministic Event Risk -> DeepSeek/Kimi/Claude/Chief -> Candidate Intent -> Deterministic Risk Guard -> PAPER`
 
+### Planned free news/data ingestion sources
+
+Gemini Google Search remains **disabled**. The planned production direction is to let Python ingest a small set of fixed free/public sources, deduplicate and classify the raw events locally, and only send the highest-signal events into the AI chain when AI interpretation is useful.
+
+Priority order:
+
+1. **Primary macro data:** official central-bank/statistical sources for Fed/FOMC decisions, CPI, PCE, NFP, unemployment and similar releases. Python should calculate structured surprise from actual vs forecast/consensus when those fields are available.
+2. **GDELT:** broad geopolitical and world-news monitoring for conflict, policy shocks and global risk-off events.
+3. **cryptocurrency.cv:** crypto-specific headlines for exchange hacks, blockchain outages, stablecoin problems and other Infrastructure/Market events.
+4. **SEC / EDGAR feeds:** primary-source U.S. regulatory filings, ETF/regulatory milestones and enforcement-related developments.
+5. **CoinGecko Demo, optional later:** supplemental market/stablecoin information only where Kraken or the other feeds do not already provide the needed signal.
+
+The goal is deliberately **not** to maximize source count. Four primary ingestion families are enough for the first version; CoinGecko is optional. Python should first perform source allow-listing, timestamp normalization, deduplication, category mapping and low-signal rejection. Only then may selected events be passed to AI.
+
+Planned flow:
+
+`Free/public feeds -> Python ingestion -> dedupe -> taxonomy -> severity/source quality/surprise -> deterministic event_risk -> selected events -> AI interpretation -> Risk Guard`
+
+Gemini Search must stay off until explicitly re-enabled in configuration. If Gemini is used later for news, the preferred pattern is **local push instead of AI pull**: Python supplies a small pre-filtered event set to the model rather than allowing the model to perform open-ended web search.
+
 
 DeepSeek empty-content responses are treated as a recorded provider result rather than immediately aborting the entire Intelligence cycle. The shared Intelligence retry path records the first attempt's usage/cost and makes one bounded retry with a stricter compact-JSON instruction. Provider diagnostics log finish reason and token counts when DeepSeek returns empty content. The persisted Intelligence audit context still keeps the broader deterministic Quant snapshot, while DeepSeek now receives a dedicated smaller analysis context: IDs/timestamps and legacy duplicate fields are omitted, live order-book imbalance is sent once per symbol instead of repeated on every timeframe, 1m/5m keep nearest-level context only, and 15m/60m/4h/1d include at most the two strongest support/resistance zones per side. The Quant analyst output is also explicitly bounded to short timeframe notes and small signal/risk arrays. This reduces provider token pressure without changing deterministic indicators, agent genomes, Risk Guard rules or PAPER execution behavior. DeepSeek Quant keeps low reasoning enabled but now has a 4096-token output ceiling instead of 2400 so the provider has room to finish its JSON after reasoning; the ceiling is only a maximum and does not alter the downstream trading logic. If that first Quant attempt is truncated or invalid, the single bounded retry disables DeepSeek thinking with `reasoning_effort=none`, caps generation at 2048 tokens and asks only for compact JSON. The first attempt therefore keeps analytical reasoning, while the fallback prioritizes completing a usable structured response instead of repeating an expensive reasoning pass.
 
@@ -599,7 +619,7 @@ Each agent starts with a defined birth capital.
 
 ## AI roles
 
-- **Gemini**: news discovery, source verification and event classification.
+- **Gemini**: optional future interpretation/classification of pre-filtered news events; Google Search grounding is currently disabled.
 - **DeepSeek**: quantitative reasoning over deterministic market metrics.
 - **Kimi**: macroeconomic and long-context analysis.
 - **Anthropic Claude**: independent critic, risk review and post-trade review.
