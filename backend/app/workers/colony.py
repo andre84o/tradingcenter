@@ -460,7 +460,10 @@ async def run_once() -> None:
                     confidence=signal.confidence,
                     rationale=signal.rationale,
                     strategy_score=signal.score,
-                    strategy_snapshot=signal.snapshot,
+                    strategy_snapshot={
+                        **signal.snapshot,
+                        "agent_genome": agent.get("genome") or {},
+                    },
                     intelligence_run_id=run_id,
                     market_snapshot={
                         "price_usd": str(price),
