@@ -105,6 +105,10 @@ async def main() -> None:
     parser.add_argument("--resistance-min", type=Decimal, default=Decimal("45"))
     parser.add_argument("--support-max-distance", type=Decimal, default=Decimal("1"))
     parser.add_argument("--stop-buffer", type=Decimal, default=Decimal("0.25"))
+    parser.add_argument(
+        "--atr-multiples",
+        default="0.5,0.75,1.0,1.25",
+    )
     parser.add_argument("--target-buffer", type=Decimal, default=Decimal("0.10"))
     parser.add_argument("--min-rr", type=Decimal, default=Decimal("2"))
     parser.add_argument(
@@ -112,6 +116,10 @@ async def main() -> None:
         default="/tmp/tradingcenter-structure-risk-reward.json",
     )
     args = parser.parse_args()
+    atr_multiples = tuple(
+        Decimal(value)
+        for value in _parse_csv(args.atr_multiples)
+    )
 
     if args.lookback <= 0 or args.max_runup < 0 or args.min_rr < 0:
         raise SystemExit("lookback must be positive; max-runup/min-rr cannot be negative")
@@ -121,6 +129,12 @@ async def main() -> None:
         raise SystemExit("--resistance-min must be between 0 and 100")
     if args.support_max_distance < 0 or args.stop_buffer < 0 or args.target_buffer < 0:
         raise SystemExit("distance/buffer values cannot be negative")
+    if not atr_multiples or any(
+        value < 0 for value in atr_multiples
+    ):
+        raise SystemExit(
+            "--atr-multiples must contain non-negative values"
+        )
 
     settings = get_settings()
     symbols = [value.upper() for value in _parse_csv(args.symbols)]
@@ -152,13 +166,16 @@ async def main() -> None:
         "entry=120m/0.25%+strong_support_15m_60m+positive_15m_macd "
         f"risk_tfs={','.join(map(str, risk_tfs))} "
         f"support_min={args.support_min} resistance_min={args.resistance_min} "
-        f"stop_buffer={args.stop_buffer}% target_buffer={args.target_buffer}% "
+        f"stop_buffer={args.stop_buffer}% "
+        f"atr_multiples={','.join(map(str, atr_multiples))} "
+        f"target_buffer={args.target_buffer}% "
         f"min_rr={args.min_rr}",
         flush=True,
     )
 
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    trade_diagnostics: list[dict[str, Any]] = []
 
     for symbol in symbols:
         for month in months:
@@ -235,10 +252,29 @@ async def main() -> None:
                 target_buffer_pct=args.target_buffer,
                 min_reward_risk=args.min_rr,
             )
+            atr_variants = []
+            for multiple in atr_multiples:
+                atr_plan = build_structure_risk_plan(
+                    timeframes=risk_tfs,
+                    min_support_strength=args.support_min,
+                    min_resistance_strength=args.resistance_min,
+                    stop_buffer_atr_multiple=multiple,
+                    target_buffer_pct=args.target_buffer,
+                    min_reward_risk=args.min_rr,
+                )
+                label = str(multiple).replace(".", "_")
+                atr_variants.append(
+                    (
+                        f"ATR_{label}x_rr{args.min_rr}",
+                        atr_plan,
+                    )
+                )
+
             variants = (
                 ("A_fixed_genome_risk", None),
                 ("B_structure_stop_target", structure_plan),
                 ("C_structure_stop_target_rr2", rr_plan),
+                *atr_variants,
             )
 
             for variant, risk_plan in variants:
@@ -285,6 +321,47 @@ async def main() -> None:
                     "exit_reason_counts": result["exit_reason_counts"],
                 }
                 rows.append(row)
+
+                for trade in result["trade_audit"]:
+                    path = trade.get("path_metrics") or {}
+                    regime = (
+                        trade.get("entry_market_regime")
+                        or {}
+                    )
+                    post_60 = (
+                        trade.get("post_exit") or {}
+                    ).get("60") or {}
+                    trade_diagnostics.append(
+                        {
+                            "variant": variant,
+                            "symbol": symbol,
+                            "month": month,
+                            "net_pnl_usd": trade.get(
+                                "net_pnl_usd"
+                            ),
+                            "exit_reason": trade.get(
+                                "exit_reason"
+                            ),
+                            "regime": regime.get(
+                                "regime",
+                                "unknown",
+                            ),
+                            "mfe_r": path.get("mfe_r"),
+                            "mae_r": path.get("mae_r"),
+                            "mfe_pct": path.get("mfe_pct"),
+                            "mae_pct": path.get("mae_pct"),
+                            "post_exit_60m_close_return_pct": (
+                                post_60.get(
+                                    "close_return_pct"
+                                )
+                                if post_60.get(
+                                    "available"
+                                )
+                                else None
+                            ),
+                        }
+                    )
+
                 print(
                     f"{variant}: return={row['return_pct']}% dd={row['max_drawdown_pct']}% "
                     f"trades={row['trade_count']} W/L={row['wins']}/{row['losses']} "
@@ -304,6 +381,87 @@ async def main() -> None:
             f"positive_windows={item['positive_windows']}/{item['windows']}",
             flush=True,
         )
+
+    print("\n=== TRADE PATH / REGIME SUMMARY ===", flush=True)
+    diagnostic_summary: list[dict[str, Any]] = []
+    variants_seen = sorted(
+        {item["variant"] for item in trade_diagnostics}
+    )
+    for variant in variants_seen:
+        variant_rows = [
+            item
+            for item in trade_diagnostics
+            if item["variant"] == variant
+        ]
+        regimes = sorted(
+            {item["regime"] for item in variant_rows}
+        )
+        for regime in regimes:
+            samples = [
+                item
+                for item in variant_rows
+                if item["regime"] == regime
+            ]
+            mfe_values = [
+                Decimal(str(item["mfe_r"]))
+                for item in samples
+                if item["mfe_r"] is not None
+            ]
+            mae_values = [
+                Decimal(str(item["mae_r"]))
+                for item in samples
+                if item["mae_r"] is not None
+            ]
+            pnl_values = [
+                Decimal(str(item["net_pnl_usd"]))
+                for item in samples
+                if item["net_pnl_usd"] is not None
+            ]
+            wins = sum(
+                1 for value in pnl_values if value > 0
+            )
+            row = {
+                "variant": variant,
+                "regime": regime,
+                "trades": len(samples),
+                "wins": wins,
+                "win_rate_pct": (
+                    str(
+                        (
+                            Decimal(wins)
+                            / Decimal(len(samples))
+                            * Decimal("100")
+                        )
+                    )
+                    if samples
+                    else "0"
+                ),
+                "mean_mfe_r": (
+                    str(
+                        sum(mfe_values, Decimal("0"))
+                        / Decimal(len(mfe_values))
+                    )
+                    if mfe_values
+                    else None
+                ),
+                "mean_mae_r": (
+                    str(
+                        sum(mae_values, Decimal("0"))
+                        / Decimal(len(mae_values))
+                    )
+                    if mae_values
+                    else None
+                ),
+            }
+            diagnostic_summary.append(row)
+            print(
+                f"{variant} regime={regime} "
+                f"trades={row['trades']} "
+                f"wins={row['wins']} "
+                f"mean_mfe_r={row['mean_mfe_r']} "
+                f"mean_mae_r={row['mean_mae_r']}",
+                flush=True,
+            )
 
     payload = {
         "lineage": args.lineage,
@@ -333,13 +491,16 @@ async def main() -> None:
         },
         "symbols": symbols,
         "months": months,
-        "variants": [name for name, _ in (
-            ("A_fixed_genome_risk", None),
-            ("B_structure_stop_target", None),
-            ("C_structure_stop_target_rr2", None),
-        )],
+        "atr_multiples": [
+            str(value) for value in atr_multiples
+        ],
+        "variants": sorted(
+            {item["variant"] for item in rows}
+        ),
         "windows": rows,
         "summary": summary,
+        "trade_diagnostics": trade_diagnostics,
+        "diagnostic_summary": diagnostic_summary,
         "skipped": skipped,
     }
     output = Path(args.output)

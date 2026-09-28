@@ -1284,6 +1284,7 @@ def build_structure_risk_plan(
     min_support_strength: Decimal = Decimal("70"),
     min_resistance_strength: Decimal = Decimal("45"),
     stop_buffer_pct: Decimal = Decimal("0.25"),
+    stop_buffer_atr_multiple: Decimal | None = None,
     target_buffer_pct: Decimal = Decimal("0.10"),
     min_reward_risk: Decimal = Decimal("0"),
 ) -> EntryRiskPlan:
@@ -1295,6 +1296,13 @@ def build_structure_risk_plan(
         raise ValueError("min_resistance_strength must be between 0 and 100")
     if stop_buffer_pct < ZERO or target_buffer_pct < ZERO:
         raise ValueError("Structure buffers cannot be negative")
+    if (
+        stop_buffer_atr_multiple is not None
+        and stop_buffer_atr_multiple < ZERO
+    ):
+        raise ValueError(
+            "stop_buffer_atr_multiple cannot be negative"
+        )
     if min_reward_risk < ZERO:
         raise ValueError("min_reward_risk cannot be negative")
 
@@ -1357,8 +1365,34 @@ def build_structure_risk_plan(
             resistances, key=lambda item: item[0]
         )
 
-        stop_loss_price = support_price * (
-            Decimal("1") - stop_buffer_pct / hundred
+        support_snapshot = _market_structure_snapshot(
+            context,
+            support_tf,
+        )
+        support_atr = _optional_decimal(
+            support_snapshot.get("atr_14")
+        )
+        if stop_buffer_atr_multiple is not None:
+            if support_atr is None or support_atr <= ZERO:
+                return {
+                    "approved": False,
+                    "reason": "missing_atr_for_structure_stop",
+                }
+            stop_buffer_usd = (
+                support_atr
+                * stop_buffer_atr_multiple
+            )
+            stop_buffer_mode = "atr"
+        else:
+            stop_buffer_usd = (
+                support_price
+                * stop_buffer_pct
+                / hundred
+            )
+            stop_buffer_mode = "percent"
+
+        stop_loss_price = (
+            support_price - stop_buffer_usd
         )
         take_profit_price = resistance_price * (
             Decimal("1") - target_buffer_pct / hundred
@@ -1399,7 +1433,23 @@ def build_structure_risk_plan(
             "resistance_price_usd": resistance_price,
             "resistance_strength": resistance_strength,
             "resistance_timeframe_minutes": resistance_tf,
-            "stop_buffer_pct": stop_buffer_pct,
+            "stop_buffer_mode": stop_buffer_mode,
+            "stop_buffer_pct": (
+                stop_buffer_pct
+                if stop_buffer_mode == "percent"
+                else None
+            ),
+            "stop_buffer_atr_multiple": (
+                stop_buffer_atr_multiple
+                if stop_buffer_mode == "atr"
+                else None
+            ),
+            "stop_buffer_atr_14": (
+                support_atr
+                if stop_buffer_mode == "atr"
+                else None
+            ),
+            "stop_buffer_usd": stop_buffer_usd,
             "target_buffer_pct": target_buffer_pct,
         }
 

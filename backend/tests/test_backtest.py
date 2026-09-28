@@ -3,6 +3,9 @@ from decimal import Decimal
 
 from app.domain.models import BacktestMode
 from app.services.backtest import (
+    _detect_intrabar_protective_exit,
+    _post_exit_metrics,
+    _trade_path_metrics,
     prepare_multitimeframe_backtest,
     quant_only_strategy_score,
     run_backtest,
@@ -580,3 +583,125 @@ def test_entry_risk_plan_is_written_to_trade_audit() -> None:
         "approved_structure_risk_plan"
     )
     assert first["entry_risk_plan"]["reward_risk"] == "2"
+
+
+def test_intrabar_stop_uses_low_even_when_close_is_above_stop() -> None:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles = [
+        {
+            "open_time": start.isoformat(),
+            "open": "101",
+            "high": "102",
+            "low": "99",
+            "close": "101",
+        }
+    ]
+    close_times = [
+        start + timedelta(minutes=1)
+    ]
+
+    hit = _detect_intrabar_protective_exit(
+        base_candles=candles,
+        base_close_times=close_times,
+        after=start,
+        through=close_times[0],
+        stop_loss=Decimal("100"),
+        take_profit=Decimal("104"),
+    )
+
+    assert hit is not None
+    assert hit["reason"] == "stop_loss_exit"
+    assert hit["market_price_usd"] == Decimal("100")
+
+
+def test_intrabar_both_touched_uses_conservative_stop_first() -> None:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles = [
+        {
+            "open_time": start.isoformat(),
+            "open": "101",
+            "high": "105",
+            "low": "99",
+            "close": "103",
+        }
+    ]
+    close_times = [
+        start + timedelta(minutes=1)
+    ]
+
+    hit = _detect_intrabar_protective_exit(
+        base_candles=candles,
+        base_close_times=close_times,
+        after=start,
+        through=close_times[0],
+        stop_loss=Decimal("100"),
+        take_profit=Decimal("104"),
+    )
+
+    assert hit is not None
+    assert hit["reason"] == "stop_loss_exit"
+    assert hit["both_touched"] is True
+    assert hit["tie_break_rule"] == (
+        "stop_first_conservative"
+    )
+
+
+def test_trade_path_and_post_exit_metrics_use_base_candle_extremes() -> None:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles = []
+    for minute, values in enumerate(
+        (
+            ("100", "102", "99", "101"),
+            ("101", "103", "100", "102"),
+            ("102", "104", "101", "103"),
+            ("103", "105", "102", "104"),
+        )
+    ):
+        open_price, high, low, close = values
+        candles.append(
+            {
+                "open_time": (
+                    start + timedelta(minutes=minute)
+                ).isoformat(),
+                "open": open_price,
+                "high": high,
+                "low": low,
+                "close": close,
+            }
+        )
+    close_times = [
+        start + timedelta(minutes=index + 1)
+        for index in range(len(candles))
+    ]
+    trade = {
+        "entry_time": start.isoformat(),
+        "exit_time": (
+            start + timedelta(minutes=2)
+        ).isoformat(),
+        "entry_fill_price_usd": "100",
+        "entry_market_price_usd": "100",
+        "exit_fill_price_usd": "102",
+        "exit_market_price_usd": "102",
+        "stop_loss_price_usd": "98",
+        "exit_reason": "signal_exit",
+    }
+
+    path = _trade_path_metrics(
+        trade=trade,
+        base_candles=candles,
+        base_close_times=close_times,
+    )
+    post = _post_exit_metrics(
+        trade=trade,
+        base_candles=candles,
+        base_close_times=close_times,
+        horizons_minutes=(1, 2),
+    )
+
+    assert path["mfe_pct"] == "3.00000000"
+    assert path["mae_pct"] == "1.00000000"
+    assert path["mfe_r"] == "1.50000000"
+    assert path["mae_r"] == "0.50000000"
+    assert post["1"]["available"] is True
+    assert post["2"]["available"] is True
+    assert Decimal(post["2"]["close_return_pct"]) > 0

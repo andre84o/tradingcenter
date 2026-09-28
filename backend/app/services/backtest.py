@@ -1,4 +1,4 @@
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
 from app.services.paper import execute_paper_order
+from app.services.market_regime import classify_point_in_time_regime
 from app.services.quant import compute_quant_snapshot
 from app.services.risk import RiskContext, evaluate_risk
 
@@ -70,6 +71,288 @@ def _money(value: Decimal) -> str:
     return str(value.quantize(Decimal("0.00000001")))
 
 
+def _metric(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _candle_close_time(
+    candle: dict[str, Any],
+    interval_minutes: int,
+) -> datetime:
+    return _time(candle["open_time"]) + timedelta(
+        minutes=interval_minutes
+    )
+
+
+def _detect_intrabar_protective_exit(
+    *,
+    base_candles: list[dict[str, Any]],
+    base_close_times: list[datetime],
+    after: datetime,
+    through: datetime,
+    base_interval_minutes: int = 1,
+    stop_loss: Decimal | None,
+    take_profit: Decimal | None,
+) -> dict[str, Any] | None:
+    start = bisect_right(base_close_times, after)
+    end = bisect_right(base_close_times, through)
+
+    for index in range(start, end):
+        candle = base_candles[index]
+        candle_open = _d(candle.get("open"))
+        candle_high = _d(candle.get("high"))
+        candle_low = _d(candle.get("low"))
+
+        stop_touched = (
+            stop_loss is not None
+            and candle_low <= stop_loss
+        )
+        take_touched = (
+            take_profit is not None
+            and candle_high >= take_profit
+        )
+
+        if not stop_touched and not take_touched:
+            continue
+
+        both_touched = stop_touched and take_touched
+        if stop_touched:
+            market_price = (
+                min(stop_loss, candle_open)
+                if stop_loss is not None
+                else candle_open
+            )
+            reason = "stop_loss_exit"
+        else:
+            market_price = take_profit
+            reason = "take_profit_exit"
+
+        return {
+            "reason": reason,
+            "trigger_time": base_close_times[index],
+            "market_price_usd": market_price,
+            "base_candle_open_time": _time(
+                candle["open_time"]
+            ).isoformat(),
+            "base_candle_interval_minutes": (
+                base_interval_minutes
+            ),
+            "stop_touched": stop_touched,
+            "take_profit_touched": take_touched,
+            "both_touched": both_touched,
+            "tie_break_rule": (
+                "stop_first_conservative"
+                if both_touched
+                else None
+            ),
+            "trigger_time_resolution": "base_candle_close",
+        }
+
+    return None
+
+
+def _trade_path_metrics(
+    *,
+    trade: dict[str, Any],
+    base_candles: list[dict[str, Any]],
+    base_close_times: list[datetime],
+) -> dict[str, Any]:
+    entry_time = _time(trade["entry_time"])
+    exit_time = _time(trade["exit_time"])
+    entry_price = _d(
+        trade.get("entry_fill_price_usd")
+        or trade.get("entry_market_price_usd")
+    )
+    exit_reason = str(trade.get("exit_reason") or "")
+    exit_price = _d(
+        trade.get("exit_market_price_usd")
+    )
+
+    if entry_price <= ZERO or exit_time <= entry_time:
+        return {
+            "mfe_pct": "0.00000000",
+            "mae_pct": "0.00000000",
+            "mfe_r": None,
+            "mae_r": None,
+            "time_to_mfe_minutes": 0,
+            "time_to_mae_minutes": 0,
+        }
+
+    start = bisect_right(base_close_times, entry_time)
+    end = bisect_right(base_close_times, exit_time)
+
+    max_price = entry_price
+    min_price = entry_price
+    max_time = entry_time
+    min_time = entry_time
+
+    for index in range(start, end):
+        candle = base_candles[index]
+        close_time = base_close_times[index]
+        high = _d(candle.get("high"))
+        low = _d(candle.get("low"))
+
+        if (
+            close_time == exit_time
+            and exit_reason == "stop_loss_exit"
+        ):
+            high = _d(candle.get("open"))
+            low = exit_price
+        elif (
+            close_time == exit_time
+            and exit_reason == "take_profit_exit"
+        ):
+            high = exit_price
+            low = _d(candle.get("open"))
+
+        if high > max_price:
+            max_price = high
+            max_time = close_time
+        if low < min_price:
+            min_price = low
+            min_time = close_time
+
+    mfe = max(ZERO, max_price - entry_price)
+    mae = max(ZERO, entry_price - min_price)
+    mfe_pct = (mfe / entry_price) * Decimal("100")
+    mae_pct = (mae / entry_price) * Decimal("100")
+
+    stop = (
+        _d(trade.get("stop_loss_price_usd"))
+        if trade.get("stop_loss_price_usd") is not None
+        else None
+    )
+    initial_risk = (
+        entry_price - stop
+        if stop is not None and stop < entry_price
+        else None
+    )
+
+    return {
+        "max_favorable_price_usd": _money(max_price),
+        "max_adverse_price_usd": _money(min_price),
+        "mfe_pct": _metric(mfe_pct),
+        "mae_pct": _metric(mae_pct),
+        "mfe_r": (
+            _metric(mfe / initial_risk)
+            if initial_risk is not None
+            and initial_risk > ZERO
+            else None
+        ),
+        "mae_r": (
+            _metric(mae / initial_risk)
+            if initial_risk is not None
+            and initial_risk > ZERO
+            else None
+        ),
+        "initial_risk_per_unit_usd": (
+            _money(initial_risk)
+            if initial_risk is not None
+            and initial_risk > ZERO
+            else None
+        ),
+        "time_to_mfe_minutes": max(
+            0,
+            int(
+                (max_time - entry_time).total_seconds()
+                // 60
+            ),
+        ),
+        "time_to_mae_minutes": max(
+            0,
+            int(
+                (min_time - entry_time).total_seconds()
+                // 60
+            ),
+        ),
+    }
+
+
+def _post_exit_metrics(
+    *,
+    trade: dict[str, Any],
+    base_candles: list[dict[str, Any]],
+    base_close_times: list[datetime],
+    horizons_minutes: tuple[int, ...] = (15, 60, 240),
+    evaluation_end: datetime | None = None,
+) -> dict[str, Any]:
+    exit_time = _time(trade["exit_time"])
+    exit_price = _d(
+        trade.get("exit_fill_price_usd")
+        or trade.get("exit_market_price_usd")
+    )
+    if exit_price <= ZERO:
+        return {}
+
+    outputs: dict[str, Any] = {}
+    start = bisect_right(base_close_times, exit_time)
+
+    for horizon in horizons_minutes:
+        target = exit_time + timedelta(minutes=horizon)
+        if evaluation_end is not None and target > evaluation_end:
+            outputs[str(horizon)] = {"available": False}
+            continue
+
+        target_index = bisect_left(
+            base_close_times,
+            target,
+        )
+        if target_index >= len(base_close_times):
+            outputs[str(horizon)] = {"available": False}
+            continue
+
+        if base_close_times[target_index] < target:
+            outputs[str(horizon)] = {"available": False}
+            continue
+
+        window = base_candles[
+            start : target_index + 1
+        ]
+        if not window:
+            outputs[str(horizon)] = {"available": False}
+            continue
+
+        close_price = _d(
+            base_candles[target_index].get("close")
+        )
+        max_high = max(
+            _d(candle.get("high"))
+            for candle in window
+        )
+        min_low = min(
+            _d(candle.get("low"))
+            for candle in window
+        )
+
+        outputs[str(horizon)] = {
+            "available": True,
+            "close_return_pct": _metric(
+                (
+                    close_price / exit_price
+                    - Decimal("1")
+                )
+                * Decimal("100")
+            ),
+            "max_up_pct": _metric(
+                max(
+                    ZERO,
+                    (max_high / exit_price - Decimal("1"))
+                    * Decimal("100"),
+                )
+            ),
+            "max_down_pct": _metric(
+                max(
+                    ZERO,
+                    (Decimal("1") - min_low / exit_price)
+                    * Decimal("100"),
+                )
+            ),
+            "samples": len(window),
+        }
+
+    return outputs
+
+
 def _build_trade_audit_record(
     *,
     entry: dict[str, Any],
@@ -80,6 +363,7 @@ def _build_trade_audit_record(
     exit_quant_score: Decimal,
     exit_timeframe_scores: dict[str, float],
     exit_reason: str,
+    exit_intrabar: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Decimal]:
     entry_time = entry.get("entry_time", exit_time)
     quantity = _d(
@@ -138,6 +422,9 @@ def _build_trade_audit_record(
         "entry_risk_plan": entry.get(
             "entry_risk_plan"
         ),
+        "entry_market_regime": entry.get(
+            "entry_market_regime"
+        ),
         "stop_loss_price_usd": (
             _money(
                 _d(entry.get("stop_loss_price_usd"))
@@ -167,6 +454,7 @@ def _build_trade_audit_record(
             exit_timeframe_scores
         ),
         "exit_reason": exit_reason,
+        "exit_intrabar": exit_intrabar,
         "holding_minutes": holding_minutes,
         "quantity": _money(quantity),
         "gross_pnl_usd": _money(gross_pnl),
@@ -575,6 +863,13 @@ def run_multitimeframe_backtest(
 
     ordered_sets = prepared.ordered_sets
     base_candles = ordered_sets[base_interval_minutes]
+    base_close_times = [
+        _candle_close_time(
+            candle,
+            base_interval_minutes,
+        )
+        for candle in base_candles
+    ]
 
     agent_id = uuid4()
     cash = initial_capital_usd
@@ -584,6 +879,7 @@ def run_multitimeframe_backtest(
     stop_loss: Decimal | None = None
     take_profit: Decimal | None = None
     last_trade_at: datetime | None = None
+    last_protective_check_at: datetime | None = None
 
     peak_net = initial_capital_usd
     max_drawdown = ZERO
@@ -716,27 +1012,82 @@ def run_multitimeframe_backtest(
                 ),
             }
         )
-        gross_equity = cash + quantity * price
-        net_equity = max(ZERO, gross_equity - total_ai_cost)
+        forced_reason: str | None = None
+        forced_exit_time: datetime | None = None
+        forced_market_price: Decimal | None = None
+        forced_intrabar: dict[str, Any] | None = None
+        candidate_risk_plan: dict[str, Any] | None = None
+
+        if quantity > ZERO and opened_at is not None:
+            protective_hit = _detect_intrabar_protective_exit(
+                base_candles=base_candles,
+                base_close_times=base_close_times,
+                after=(
+                    last_protective_check_at
+                    or opened_at
+                ),
+                through=now,
+                base_interval_minutes=(
+                    base_interval_minutes
+                ),
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+            )
+            if protective_hit is not None:
+                forced_reason = str(
+                    protective_hit["reason"]
+                )
+                forced_exit_time = protective_hit[
+                    "trigger_time"
+                ]
+                forced_market_price = _d(
+                    protective_hit[
+                        "market_price_usd"
+                    ]
+                )
+                forced_intrabar = {
+                    key: (
+                        value.isoformat()
+                        if isinstance(value, datetime)
+                        else value
+                    )
+                    for key, value
+                    in protective_hit.items()
+                    if key != "market_price_usd"
+                }
+            else:
+                last_protective_check_at = now
+
+            if (
+                forced_reason is None
+                and now
+                >= opened_at
+                + timedelta(
+                    minutes=max_hold_minutes
+                )
+            ):
+                forced_reason = (
+                    "maximum_holding_time_exit"
+                )
+
+        equity_mark_price = (
+            forced_market_price
+            if forced_market_price is not None
+            else price
+        )
+        gross_equity = (
+            cash + quantity * equity_mark_price
+        )
+        net_equity = max(
+            ZERO,
+            gross_equity - total_ai_cost,
+        )
         peak_net = max(peak_net, net_equity)
         if peak_net > ZERO:
             max_drawdown = max(
                 max_drawdown,
                 (peak_net - net_equity) / peak_net,
             )
-
-        forced_reason: str | None = None
-        candidate_risk_plan: dict[str, Any] | None = None
-        if quantity > ZERO:
-            if stop_loss is not None and price <= stop_loss:
-                forced_reason = "stop_loss_exit"
-            elif take_profit is not None and price >= take_profit:
-                forced_reason = "take_profit_exit"
-            elif (
-                opened_at is not None
-                and now >= opened_at + timedelta(minutes=max_hold_minutes)
-            ):
-                forced_reason = "maximum_holding_time_exit"
 
         if forced_reason is not None:
             requested_action = TradeAction.CLOSE
@@ -785,6 +1136,17 @@ def run_multitimeframe_backtest(
             requested_action = TradeAction.HOLD
             confidence = ONE - min(ONE, abs(score))
 
+        execution_time = (
+            forced_exit_time
+            if forced_exit_time is not None
+            else now
+        )
+        execution_price = (
+            forced_market_price
+            if forced_market_price is not None
+            else price
+        )
+
         risk_genome = genome
         if (
             requested_action == TradeAction.BUY
@@ -810,7 +1172,7 @@ def run_multitimeframe_backtest(
             peak_net_equity_usd=peak_net,
             cash_balance_usd=cash,
             position_quantity=quantity,
-            market_price_usd=price,
+            market_price_usd=execution_price,
             last_trade_at=last_trade_at,
             genome=risk_genome,
         )
@@ -820,7 +1182,7 @@ def run_multitimeframe_backtest(
             context=context,
             fee_bps=fee_bps,
             forced_exit_reason=forced_reason,
-            now=now,
+            now=execution_time,
         )
 
         if not approval.approved or approval.approved_action is None:
@@ -831,7 +1193,7 @@ def run_multitimeframe_backtest(
                 agent_id=agent_id,
                 symbol=symbol,
                 action=approval.approved_action,
-                market_price_usd=price,
+                market_price_usd=execution_price,
                 notional_usd=approval.approved_notional_usd,
                 cash_balance_usd=cash,
                 position_quantity=quantity,
@@ -853,10 +1215,11 @@ def run_multitimeframe_backtest(
         total_fee += fill.exchange_fee_usd
         total_slippage += fill.slippage_cost_usd
         fills += 1
-        last_trade_at = now
+        last_trade_at = execution_time
 
         if fill.action == TradeAction.BUY:
-            opened_at = opened_at or now
+            opened_at = opened_at or execution_time
+            last_protective_check_at = execution_time
             stop_loss = (
                 _d(
                     candidate_risk_plan[
@@ -888,8 +1251,8 @@ def run_multitimeframe_backtest(
                         in candidate_risk_plan.items()
                     }
                 open_trade = {
-                    "entry_time": now,
-                    "entry_market_price_usd": price,
+                    "entry_time": execution_time,
+                    "entry_market_price_usd": execution_price,
                     "entry_fill_price_usd": (
                         fill.fill_price_usd
                     ),
@@ -911,20 +1274,26 @@ def run_multitimeframe_backtest(
                     "stop_loss_price_usd": stop_loss,
                     "take_profit_price_usd": take_profit,
                     "entry_risk_plan": risk_plan_audit,
+                    "entry_market_regime": (
+                        classify_point_in_time_regime(
+                            prepared_snapshots
+                        )
+                    ),
                 }
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
             record, net_pnl = _build_trade_audit_record(
                 entry=open_trade or {},
                 fill=fill,
-                exit_time=now,
-                exit_market_price=price,
+                exit_time=execution_time,
+                exit_market_price=execution_price,
                 exit_score=score,
                 exit_quant_score=quant_score,
                 exit_timeframe_scores=(
                     latest_timeframe_scores
                 ),
                 exit_reason=reason,
+                exit_intrabar=forced_intrabar,
             )
             trade_audit.append(record)
             exit_reason_counts[reason] = (
@@ -939,6 +1308,7 @@ def run_multitimeframe_backtest(
             opened_at = None
             stop_loss = None
             take_profit = None
+            last_protective_check_at = None
 
     if evaluated_steps == 0:
         raise ValueError(
@@ -1002,6 +1372,19 @@ def run_multitimeframe_backtest(
             wins += 1
         else:
             losses += 1
+
+    for trade in trade_audit:
+        trade["path_metrics"] = _trade_path_metrics(
+            trade=trade,
+            base_candles=base_candles,
+            base_close_times=base_close_times,
+        )
+        trade["post_exit"] = _post_exit_metrics(
+            trade=trade,
+            base_candles=base_candles,
+            base_close_times=base_close_times,
+            evaluation_end=prepared.evaluation_end,
+        )
 
     ending_net = max(ZERO, cash - total_ai_cost)
     return_pct = (
@@ -1168,6 +1551,12 @@ def run_multitimeframe_backtest(
         ),
         "ai_cost_usd": str(
             total_ai_cost.quantize(Decimal("0.00000001"))
+        ),
+        "protective_exit_model": (
+            "base_candle_high_low_stop_first"
+        ),
+        "protective_exit_time_resolution_minutes": (
+            base_interval_minutes
         ),
         "historical_order_book_available": False,
         "historical_ai_context_available": False,

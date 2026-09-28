@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **105 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **113 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -46,8 +46,8 @@ The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure
 3. Keep Gemini news discovery disabled until the taxonomy/event-risk scaffolding has been observed safely in the live Intelligence pipeline.
 4. **Implemented for research:** structure-based stop-loss / take-profit replay using 15m/60m/4h/1d support/resistance.
 5. **Implemented for research:** frozen 2:1 reward/risk entry variant. Run Q2 discovery, then freeze before separate out-of-sample validation.
-6. Backtest the combined news-risk + market-structure + R/R logic across separate Q1/Q2 windows for BTC/USD and ETH/USD. Freeze hypotheses before out-of-sample validation.
-7. Build the trade/decision audit view with exact entry/exit, news/event context, 1m/5m/15m/60m/4h/1d structure, stop/target, fees/slippage, MFE/MAE and post-exit price behavior.
+6. **Implemented for research:** protective exits now replay every base 1m candle using high/low; if both stop and target are touched in the same 1m candle, stop wins conservatively.
+7. **Implemented for research:** trade audit now records MFE/MAE, R-normalized excursions, post-exit movement and point-in-time market regime. Re-run Q2 A/B/C plus the frozen ATR-buffer discovery set before out-of-sample validation.
 8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
 9. Keep the current PAPER strategy unchanged until the new rules have deterministic, out-of-sample evidence.
 
@@ -462,7 +462,11 @@ Variants:
 - **B_structure_stop_target:** stop below nearest strong support and target below nearest meaningful resistance; no minimum R/R filter.
 - **C_structure_stop_target_rr2:** same structure levels, but candidate entries below 2:1 reward/risk are rejected.
 
-The default structure search uses 15m/60m/240m/1440m, support strength >= 70, resistance strength >= 45, a 0.25% stop buffer below support and a 0.10% target buffer below resistance. The script is deterministic, makes zero AI calls, writes /tmp/tradingcenter-structure-risk-reward.json, and does **not** change PAPER behavior.
+The corrected research replay now evaluates protective exits on every available base 1m candle using high/low rather than waiting for the 15-minute decision close. If both stop and take-profit fall inside the same 1m candle range, the backtest assumes the stop was hit first. This is deliberately conservative because OHLC alone cannot reveal intraminute order.
+
+Every closed trade now records MFE, MAE, MFE/MAE in R, time-to-excursion, 15/60/240-minute post-exit movement and a point-in-time regime label based only on closed 60m/240m Quant snapshots. Regime labels are audit metadata only and do not alter entry or PAPER behavior.
+
+The structure-risk runner still compares A/B/C and now adds a frozen ATR discovery set using 0.5x, 0.75x, 1.0x and 1.25x ATR below the selected support. The ATR comes from the same timeframe as the selected support. The target remains 0.10% below resistance and ATR variants retain the 2:1 minimum R/R filter. The script is deterministic, makes zero AI calls, writes /tmp/tradingcenter-structure-risk-reward.json, and does **not** change PAPER behavior.
 
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
@@ -675,7 +679,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after structure risk/reward research support, news-taxonomy scaffolding, compact Quant AI context, DeepSeek retry hardening and macro-history import support: **105 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after intrabar backtest execution, MAE/MFE audit, ATR risk research, point-in-time regime classification and prior Intelligence hardening: **113 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

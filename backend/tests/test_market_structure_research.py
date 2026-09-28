@@ -354,3 +354,32 @@ def test_structure_risk_plan_rejects_missing_meaningful_support() -> None:
         "approved": False,
         "reason": "no_meaningful_support",
     }
+
+
+def test_structure_risk_plan_can_use_atr_buffer() -> None:
+    context = _risk_context()
+    context["snapshots"][15]["atr_14"] = "2"
+
+    plan = build_structure_risk_plan(
+        timeframes=(15,),
+        stop_buffer_atr_multiple=Decimal("0.5"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["stop_buffer_mode"] == "atr"
+    assert result["stop_buffer_usd"] == Decimal("1.0")
+    assert result["stop_loss_price_usd"] == Decimal("97.0")
+
+
+def test_structure_risk_plan_requires_atr_when_atr_buffer_enabled() -> None:
+    plan = build_structure_risk_plan(
+        timeframes=(15,),
+        stop_buffer_atr_multiple=Decimal("1"),
+    )
+    result = plan(_risk_context())
+
+    assert result == {
+        "approved": False,
+        "reason": "missing_atr_for_structure_stop",
+    }
