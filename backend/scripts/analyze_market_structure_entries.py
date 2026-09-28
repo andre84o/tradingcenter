@@ -25,6 +25,14 @@ from app.services.backtest_repository import (
 
 DEFAULT_MONTHS = ("2026-04", "2026-05", "2026-06")
 DEFAULT_SYMBOLS = ("BTC/USD", "ETH/USD")
+DEFAULT_VARIANTS = (
+    "A_runup_baseline",
+    "B_strong_support_near",
+    "C_no_near_strong_resistance",
+    "D_support_stronger_than_resistance",
+    "E_support_confirmed_15m_60m",
+    "F_structure_confluence",
+)
 
 
 def _parse_csv(value: str) -> list[str]:
@@ -167,6 +175,14 @@ async def main() -> None:
         default="momentum-day",
     )
     parser.add_argument(
+        "--variants",
+        default=",".join(DEFAULT_VARIANTS),
+        help=(
+            "Comma-separated market-structure variants to run. "
+            "Use a frozen subset for out-of-sample validation."
+        ),
+    )
+    parser.add_argument(
         "--lookback",
         type=int,
         default=120,
@@ -225,6 +241,19 @@ async def main() -> None:
         for value in _parse_csv(args.symbols)
     ]
     months = _parse_csv(args.months)
+    selected_variants = _parse_csv(args.variants)
+    if not selected_variants:
+        raise SystemExit("--variants cannot be empty")
+    unknown_variants = [
+        item
+        for item in selected_variants
+        if item not in DEFAULT_VARIANTS
+    ]
+    if unknown_variants:
+        raise SystemExit(
+            "Unknown variants: "
+            + ", ".join(unknown_variants)
+        )
     structure_timeframes = tuple(
         int(value)
         for value in _parse_csv(
@@ -298,7 +327,8 @@ async def main() -> None:
         f"support_max_distance="
         f"{args.max_support_distance}% "
         f"resistance_max_distance="
-        f"{args.max_resistance_distance}%",
+        f"{args.max_resistance_distance}% "
+        f"variants={','.join(selected_variants)}",
         flush=True,
     )
 
@@ -343,6 +373,15 @@ async def main() -> None:
                 )
                 continue
 
+            def progress(update: dict[str, Any]) -> None:
+                print(
+                    f"{update['phase']} "
+                    f"{update['completed']}/"
+                    f"{update['total']} "
+                    f"({update['percent']}%)",
+                    flush=True,
+                )
+
             prepared = prepare_multitimeframe_backtest(
                 candle_sets=candle_sets,
                 symbol=symbol,
@@ -356,6 +395,8 @@ async def main() -> None:
                 min_candles=settings.quant_min_candles,
                 evaluation_start=start,
                 evaluation_end=end,
+                progress_callback=progress,
+                progress_every=250,
             )
             base_gate = build_price_runup_gate(
                 base_candles=candle_sets[base_interval],
@@ -374,6 +415,11 @@ async def main() -> None:
                     args.max_resistance_distance
                 ),
             )
+            variants = [
+                item
+                for item in variants
+                if item[0] in selected_variants
+            ]
 
             for variant, gate in variants:
                 result = run_multitimeframe_backtest(
@@ -479,6 +525,7 @@ async def main() -> None:
         },
         "symbols": symbols,
         "months": months,
+        "variants": selected_variants,
         "windows": rows,
         "summary": summary,
         "skipped": skipped,

@@ -378,6 +378,23 @@ python scripts/analyze_market_structure_entries.py
 
 Results are written to `/tmp/tradingcenter-market-structure-entry-test.json` and include per-window return, max drawdown, trades, wins/losses, gate rejections plus aggregate win rate and average net PnL per trade. Thresholds are explicit CLI arguments so later validation can reuse frozen values instead of silently tuning them in code.
 
+After Q2 discovery, validate only the unchanged run-up baseline and the frozen strong-support-near hypothesis on February/March Q1. This keeps the Q2-selected structure thresholds fixed and avoids wasting time replaying rejected variants:
+
+~~~bash
+python scripts/analyze_market_structure_entries.py \\
+  --months 2026-02,2026-03 \\
+  --variants A_runup_baseline,B_strong_support_near \\
+  --lookback 120 \\
+  --max-runup 0.25 \\
+  --structure-timeframes 15,60 \\
+  --strong-min 70 \\
+  --max-support-distance 1 \\
+  --max-resistance-distance 0.75 \\
+  --output /tmp/tradingcenter-q1-market-structure-validation.json
+~~~
+
+The runner now reports Quant precompute progress for each symbol/month so a long deterministic replay does not appear stalled. It still makes zero AI provider calls.
+
 The default analysis replays the 120m / 0.25% gate with configured PAPER fee/slippage and zero AI cost across BTC/USD and ETH/USD for April, May and June. It compares winner and loser entry state on each timeframe using scale-aware metrics such as MACD as a percentage of price, ATR%, VWAP distance%, support/resistance distance, and 20-candle range position. Full samples and aggregate feature statistics are written to `/tmp/tradingcenter-gated-entry-analysis.json`.
 
 For independent out-of-sample validation, import all of Q1 from the already-downloaded Kraken archive, then score February and March. January is deliberately used as warm-up because an exact January test would require late-December 2025 candles:
