@@ -368,7 +368,7 @@ async def main() -> None:
     rest_url = f"{settings.supabase_url.rstrip('/')}/rest/v1"
     headers = {
         "apikey": settings.supabase_secret_key,
-        "Authorization": f"Bearer {settings.supabase_secret_key}",
+        "Content-Type": "application/json",
     }
 
     conn = await AsyncConnection.connect(
