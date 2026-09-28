@@ -197,24 +197,61 @@ def _level_candidates(
     side: str,
     min_strength: Decimal = ZERO,
 ) -> list[dict[str, Decimal]]:
-    key = (
-        "support_levels"
-        if side == "support"
-        else "resistance_levels"
-    )
-    candidates: list[dict[str, Decimal]] = []
+    # Market-structure lists were classified relative to each timeframe close.
+    # At decision time combine both lists and reclassify every absolute level
+    # against the actual decision price. Otherwise an old resistance that price
+    # has reclaimed could never become support, and vice versa.
+    raw_levels: list[dict[str, Any]] = []
+    for key in ("support_levels", "resistance_levels"):
+        values = snapshot.get(key) or []
+        if isinstance(values, list):
+            raw_levels.extend(
+                item
+                for item in values
+                if isinstance(item, dict)
+            )
 
-    for raw in snapshot.get(key) or []:
-        if not isinstance(raw, dict):
-            continue
+    if not raw_levels:
+        for prefix in (
+            "nearest_support",
+            "nearest_resistance",
+        ):
+            price = snapshot.get(prefix)
+            if price is None:
+                continue
+            raw_levels.append(
+                {
+                    "price": price,
+                    "strength": snapshot.get(
+                        f"{prefix}_strength"
+                    ),
+                }
+            )
+
+    candidates: list[dict[str, Decimal]] = []
+    seen_prices: set[Decimal] = set()
+    for raw in raw_levels:
         price = _d(raw.get("price"))
         strength = _d(raw.get("strength"))
-        if price <= ZERO or strength < min_strength:
+        if (
+            price <= ZERO
+            or price in seen_prices
+            or strength < min_strength
+        ):
             continue
-        if side == "support" and price > current_price:
-            continue
-        if side == "resistance" and price <= current_price:
-            continue
+        seen_prices.add(price)
+
+        if side == "support":
+            if price > current_price:
+                continue
+        elif side == "resistance":
+            if price <= current_price:
+                continue
+        else:
+            raise ValueError(
+                f"Unsupported market-structure side: {side}"
+            )
+
         distance = (
             abs(current_price - price)
             / current_price
@@ -228,37 +265,10 @@ def _level_candidates(
             }
         )
 
-    if candidates:
-        return sorted(
-            candidates,
-            key=lambda item: item["distance_pct"],
-        )
-
-    prefix = "nearest_support" if side == "support" else "nearest_resistance"
-    price = _d(snapshot.get(prefix))
-    strength = _d(snapshot.get(f"{prefix}_strength"))
-    if (
-        price > ZERO
-        and strength >= min_strength
-        and (
-            (side == "support" and price <= current_price)
-            or (side == "resistance" and price > current_price)
-        )
-    ):
-        distance = (
-            abs(current_price - price)
-            / current_price
-            * ONE_HUNDRED
-        )
-        return [
-            {
-                "price": price,
-                "strength": strength,
-                "distance_pct": distance,
-            }
-        ]
-
-    return []
+    return sorted(
+        candidates,
+        key=lambda item: item["distance_pct"],
+    )
 
 
 def _trend_pullback_signal(
