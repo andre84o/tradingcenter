@@ -400,3 +400,53 @@ def test_walk_forward_summary_compounds_and_groups_regimes() -> None:
     ] == "3.00000000"
     assert "bull:high" in summary["regime_breakdown"]
     assert summary["methodology"]["test_windows_overlap"] is False
+
+
+
+def test_walk_forward_summary_reports_win_rate_and_profit_factor() -> None:
+    rows = [
+        {
+            "window": {"index": 1},
+            "strategy": {
+                "return_pct": "2",
+                "max_drawdown_pct": "1",
+                "trade_count": 3,
+                "wins": 2,
+                "losses": 1,
+                "trade_audit": [
+                    {"net_pnl_usd": "2"},
+                    {"net_pnl_usd": "1"},
+                    {"net_pnl_usd": "-1"},
+                ],
+            },
+            "benchmarks": {
+                "buy_and_hold": {
+                    "return_pct": "1",
+                    "max_drawdown_pct": "1",
+                    "trade_count": 1,
+                    "wins": 1,
+                    "losses": 0,
+                    "trade_pnl_usd": ["1"],
+                },
+                "sma_trend": {
+                    "return_pct": "0",
+                    "max_drawdown_pct": "1",
+                    "trade_count": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "trade_pnl_usd": [],
+                },
+            },
+            "regime": {
+                "trend_regime": "range",
+                "realized_bar_volatility_pct": "1",
+            },
+        }
+    ]
+
+    summary = summarize_walk_forward(rows)
+
+    assert summary["strategy"]["win_rate_pct"] == "66.66666667"
+    assert summary["strategy"]["gross_profit_usd"] == "3.00000000"
+    assert summary["strategy"]["gross_loss_usd"] == "1.00000000"
+    assert summary["strategy"]["profit_factor"] == "3.00000000"
