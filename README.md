@@ -25,7 +25,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- Current automated backend verification target: **95 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
+- Current automated backend verification target: **96 tests**. The remaining warning is an upstream Starlette/httpx deprecation warning.
 
 ### Current research finding
 
@@ -42,7 +42,7 @@ The project now also maintains **4h (240m) and 1d (1440m) Quant/market-structure
 ### Next
 
 1. Keep the current PAPER strategy unchanged while the new 4h / 1d structure layer warms up and is observed.
-2. Import historical 240m and 1440m candles for BTC/USD and ETH/USD before using macro-structure rules in historical validation.
+2. Run the Q1/Q2 macro-history importer on the VPS and verify the 240m/1440m BTC/USD + ETH/USD row coverage before using macro-structure rules in historical validation.
 3. Build a trade/decision audit view that explains each BUY/SELL with exact price, time, entry gates, support/resistance context, exit reason, fees/slippage and what price did after entry/exit.
 4. Use 4h / 1d structure to study major support/resistance zones, breakout/breakdown and retest behavior rather than tuning short indicators blindly.
 5. Freeze any promising macro-structure rule before validating it on separate historical windows.
@@ -452,7 +452,19 @@ ETHUSD_60.csv
 
 The import is idempotent because `historical_candles` uses `(exchange, symbol, interval_minutes, open_time)` as its primary key.
 
-Live/PAPER now also maintains 4h and 1d Quant snapshots for macro structure. The currently documented Q2 historical research rows remain 1m/5m/15m/60m only; 240m/1440m history must be imported before macro-structure rules are included in historical backtests.
+Live/PAPER now also maintains 4h and 1d Quant snapshots for macro structure. A dedicated importer now loads Kraken's native 240m and 1440m BTC/USD + ETH/USD candles for the Q1/Q2 2026 research windows into the same idempotent `historical_candles` store:
+
+~~~bash
+cd /opt/tradingcenter/app/backend
+source .venv/bin/activate
+set -a
+source /etc/tradingcenter/.env
+set +a
+
+python scripts/import_kraken_macro_history.py
+~~~
+
+The importer reuses `/tmp/Kraken_OHLCVT_2026Q1.zip` or `/tmp/Kraken_OHLCVT_2026Q2.zip` when already present, downloads a missing quarterly archive from Kraken, imports only `XBTUSD_240.csv`, `XBTUSD_1440.csv`, `ETHUSD_240.csv` and `ETHUSD_1440.csv`, and makes zero AI provider calls. Re-running it is safe because `historical_candles` upserts on `(exchange,symbol,interval_minutes,open_time)`.
 
 The current validation target is a 30-day comparison of `faithful` and `research` modes before running the full five-lineage × two-symbol matrix. Warm-up candles are used only to calculate indicators; the scored evaluation window is explicitly bounded to the requested historical period. With complete 1-minute data, 30 days at the 15-minute Intelligence cadence produces exactly 2,880 evaluation steps.
 
@@ -604,7 +616,7 @@ uvicorn app.main:app --reload --port 8100
 pytest
 ```
 
-Current backend verification target after compact Quant AI context and DeepSeek retry hardening: **95 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
+Current backend verification target after compact Quant AI context, DeepSeek retry hardening and macro-history import support: **96 tests**. The remaining test-suite warning is an upstream Starlette/httpx deprecation warning and does not represent a failing TradingCenter test.
 
 ## Safety and remaining production gaps
 

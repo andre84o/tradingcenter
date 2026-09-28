@@ -139,3 +139,27 @@ def test_iter_kraken_ohlcvt_rows_rejects_bad_window() -> None:
                 end=point,
             )
         )
+
+
+
+def test_macro_history_import_targets_q1_q2_and_4h_1d() -> None:
+    from scripts.import_kraken_macro_history import (
+        ARCHIVE_SPECS,
+        TARGET_FILES,
+        _parse_quarters,
+    )
+
+    assert _parse_quarters("2026q1,2026Q2,2026Q1") == [
+        "2026Q1",
+        "2026Q2",
+    ]
+    assert set(ARCHIVE_SPECS) == {"2026Q1", "2026Q2"}
+    assert {
+        (symbol, interval, filename)
+        for symbol, interval, filename in TARGET_FILES
+    } == {
+        ("BTC/USD", 240, "XBTUSD_240.csv"),
+        ("BTC/USD", 1440, "XBTUSD_1440.csv"),
+        ("ETH/USD", 240, "ETHUSD_240.csv"),
+        ("ETH/USD", 1440, "ETHUSD_1440.csv"),
+    }
