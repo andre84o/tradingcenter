@@ -2,7 +2,7 @@
 
 ## Design principle
 
-AI analyzes evidence; deterministic Python decides what action is requested, what is mathematically true, what is permitted and what reaches execution.
+Target architecture: AI analyzes evidence; deterministic Python decides what action is requested, what is mathematically true, what is permitted and what reaches execution. This mode is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false` so current PAPER behavior is not changed until explicitly activated.
 
 TradingCenter is intentionally split into three concerns:
 
@@ -193,7 +193,7 @@ The Intelligence cadence defaults to 15 minutes.
 
 Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control.
 
-AI output is advisory. DeepSeek and Kimi may influence configured analytical components, while Claude may only reduce risk through structured flags. OpenAI is not part of the trade score. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard.
+In Python-chief mode, AI output is advisory. Kimi provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude may only reduce risk through structured flags. OpenAI is not part of the trade score. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
 
 ## Agent strategy
 
