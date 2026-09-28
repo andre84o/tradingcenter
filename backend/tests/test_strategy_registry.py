@@ -132,6 +132,7 @@ def test_trend_pullback_waits_when_higher_timeframe_trend_is_not_allowed() -> No
 
     assert signal is not None
     assert signal.action == TradeAction.HOLD
+    assert signal.score == Decimal("0")
     assert signal.snapshot["failed_gate"] == "higher_timeframe_trend"
 
 
@@ -148,6 +149,7 @@ def test_trend_pullback_requires_strong_support_close_to_price() -> None:
 
     assert signal is not None
     assert signal.action == TradeAction.HOLD
+    assert signal.score == Decimal("0")
     assert signal.snapshot["failed_gate"] == "strong_support_pullback"
 
 
@@ -163,6 +165,7 @@ def test_trend_pullback_rejects_nearby_local_resistance() -> None:
 
     assert signal is not None
     assert signal.action == TradeAction.HOLD
+    assert signal.score == Decimal("0")
     assert signal.snapshot["failed_gate"] == "room_to_resistance"
 
 
@@ -179,6 +182,7 @@ def test_trend_pullback_requires_bounce_on_both_short_timeframes() -> None:
 
     assert signal is not None
     assert signal.action == TradeAction.HOLD
+    assert signal.score == Decimal("0")
     assert signal.snapshot["failed_gate"] == "bounce_confirmation"
 
 
