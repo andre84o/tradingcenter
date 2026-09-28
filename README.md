@@ -227,7 +227,7 @@ python scripts/run_historical_backtest.py \
 
 The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
 
-The current historical runner still recomputes point-in-time Quant and market structure from historical candles. It does **not yet read `public.historical_market_structure` directly**. The persistent cache is still being completed so the next research step can verify it and then add a cache-backed adapter for broad 2019-2026 runs without changing the strategy semantics.
+Historical and walk-forward runners can now consume `public.historical_market_structure` directly. Cached rows are matched **exactly** to each prepared Quant snapshot's `source_candle_open_time`, validated against the expected market-structure version/history length, then rebased to the actual decision price. `--structure-cache-mode prefer` uses cache hits and falls back to the already point-in-time candle-computed structure on misses; `require` fails on any eligible cache miss; `off` disables the overlay. This adapter does not alter Quant scores and never uses a prior stale cache row as a substitute for the exact source candle.
 
 ### Walk-forward and deterministic benchmarks
 
@@ -261,7 +261,7 @@ python scripts/run_walk_forward_benchmark.py \
   --benchmark-sma-lookback 20
 ~~~
 
-The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It makes zero AI provider calls. Broad runs should still wait for the current VPS market-structure job to finish and for the planned persistent-cache adapter to be verified.
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only the matching persistent structure rows for cache-eligible timeframes. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should wait for the current VPS market-structure job to finish and final cache coverage to be verified.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
