@@ -97,15 +97,36 @@ These thresholds are Q2 discovery hypotheses, not production settings. A promisi
 
 The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical 4h/1d BTC/USD and ETH/USD data for Q1 + Q2 2026 has already been imported, so macro-structure research can use those periods without pretending unavailable candles existed.
 
-### Next
+### Working diagnosis
 
-1. **Frozen for validation:** ROOM_0.05pct is the only Q2 room variant carried forward because it improved loss/drawdown while retaining seven trades. ROOM_0.10pct and ROOM_BOUNCE are not promoted because they left only two and one trade respectively.
-2. Run the locked February + March 2026 Q1 out-of-sample comparison with `validate_room_005_q1_oos.py`. The validator intentionally uses only the 1m/5m/15m/60m trading timeframes because neither the frozen baseline nor ROOM_0.05pct uses 4h/1d, and momentum-day has no 240m/1440m trading weights.
-3. Do not change the 0.05% threshold, months, baseline entry rule or cost model based on Q1 results. Q1 is validation, not another tuning surface.
-4. Keep ATR/target exit research frozen unless entry quality improves enough to justify reopening exit design.
-5. Keep Gemini Google Search/news discovery disabled. News taxonomy and deterministic event-risk remain scaffolding only and are not connected to PAPER permissioning.
-6. Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
-7. Keep the current PAPER strategy unchanged until deterministic evidence survives a separate validation window.
+The current momentum family is best treated as a **damage-control research baseline**, not as an established edge. Its deterministic Quant score is dominated by correlated recent-price-strength inputs (RSI, MACD histogram, momentum and price-vs-VWAP, plus order-book imbalance). Existing research repeatedly improves when late/overextended entries are rejected: run-up guards, strong-support proximity and room-to-resistance all reduce damage, while the unfiltered/frictionless momentum result remains negative.
+
+This does **not** prove that pullback trading will work. It motivates the next independent strategy hypothesis: trend-permitted pullbacks into strong support with enough room to resistance and short-horizon bounce confirmation.
+
+The current AI chain also sees heavily overlapping evidence when news discovery is disabled. Until its forward predictive value is measured separately, LLM analysis should be treated as advisory/shadow evidence rather than assumed alpha.
+
+### Agreed research order
+
+This order is intentionally fixed so research does not drift into parameter hunting.
+
+1. **Finish the frozen Q1 validation first.** Run the locked February + March 2026 comparison of BASELINE versus `ROOM_0.05pct`. Do not change the 0.05% threshold, months, baseline entry rule or cost model after seeing Q1. Q1 is validation, not another tuning surface.
+2. **Create a separate `trend-pullback` strategy family next.** Do not mutate `momentum-day` until it becomes unrecognizable. The new family should be long-only spot, use 4h/1d for higher-timeframe trend permission, 15m/60m for pullback into strong support, 5m/15m for room to resistance, and 1m/5m for bounce/reversal confirmation.
+3. **Expand historical data and validation depth.** Move beyond Q1/Q2 2026 toward multiple market regimes and substantially more observations. Add buy-and-hold and simple deterministic benchmarks. Use walk-forward validation rather than one discovery/test split. Additional symbols may be added only when liquidity/data quality are adequate; correlated altcoins must not be treated as independent evidence.
+4. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/Chief outputs, but evaluate their forward predictive value and real `ai_usage` cost independently from deterministic strategy performance. AI should earn non-zero trading weight from measured evidence. Event-risk veto/advisory use is preferred over using LLM output as an unverified directional signal.
+5. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis, liquidation activity and related derivatives/microstructure features. Prefer sources that can be captured historically and live with the same semantics.
+6. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). LightGBM/XGBoost should initially act as a meta-labeler that accepts/rejects deterministic trade candidates, not as an opaque end-to-end trading oracle. Hundreds/thousands of labeled candidates and purged walk-forward validation are required before this stage is considered meaningful.
+7. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier instead of assuming a permanent 40 bps fee. Maker/limit execution may later be researched, but backtests must model non-fills/partial fills rather than assuming every maker order fills.
+8. **Run genome evolution offline, not as proof of live intelligence.** If evolution is revisited, fitness must use out-of-sample risk-adjusted net performance after exchange and AI costs, and strategy family may mutate in addition to numeric parameters. PAPER reproduction rules are not evidence of strategy quality.
+
+### Guardrails
+
+- PAPER entry/exit behavior remains unchanged until a deterministic rule survives independent historical validation.
+- Gemini Google Search/news discovery stays disabled during this deterministic strategy work.
+- Historical research scripts remain provider-free.
+- ATR/target-exit tuning stays frozen unless entry quality improves enough to justify reopening exit design.
+- Do not tune `ROOM_0.05pct` on Q1 after viewing its result.
+- Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
+- Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
 
 ### Current research commands
 
@@ -145,6 +166,7 @@ The generated detailed report is written to:
 
 ~~~text
 /tmp/tradingcenter-entry-failure-analysis.json
+~~~
 
 The console now also prints:
 
@@ -160,7 +182,6 @@ BTC/USD 2026-05 time=... entry=$... support_gate_by=15m
 ~~~
 
 The JSON field `actual_entry_structure_snapshots` additionally contains the full support/resistance zone lists (up to the market-structure engine's configured maximum) for each available timeframe.
-~~~
 
 Use --rebuild-cache only when a fresh Quant precompute is intentionally required. Changing a research-only entry gate does not require Quant to be recomputed.
 ### Important cost-control status

@@ -465,22 +465,31 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Keep PAPER entry/exit behavior unchanged while the Q2 entry-filter discovery set is measured.
-2. Separate first-hit behavior for all qualifying signals from actual executed entries; use each executed trade's exact initial stop distance as 1R.
-3. Compare ROOM_0.05pct, ROOM_0.10pct, ROOM_0.15pct and the frozen ROOM_BOUNCE composite on the same Q2 discovery windows.
-4. Do not add more threshold variants on Q2. If one rule is materially better and still leaves a meaningful sample, freeze it before a separate validation window.
-5. Keep structure-stop, ATR-buffer and fixed-target research frozen unless entry quality improves enough to justify reopening exit design.
-6. Continue using 4h/1d zones as macro structure context; historical 240m/1440m data is already available across Q1 + Q2 2026.
-7. Keep Gemini Google Search discovery disabled until the local news-ingestion/event-risk path is ready for controlled observation.
-8. Add hard AI hourly/daily spend limits before long unattended PAPER evaluation.
+1. Finish the locked February/March 2026 Q1 out-of-sample validation of BASELINE versus ROOM_0.05pct. Do not retune the threshold or validation months after seeing the result.
+2. After that result is recorded, build a **separate trend-pullback lineage** rather than continuing to patch momentum-day. The intended information hierarchy is: 4h/1d trend permission; 15m/60m pullback-to-support; 5m/15m room-to-resistance; 1m/5m bounce confirmation.
+3. Expand historical coverage across multiple bull/bear/range/volatility regimes and add buy-and-hold plus simple deterministic benchmarks. Move toward walk-forward validation with enough observations to distinguish signal from noise.
+4. Put LLM trading influence into shadow/evaluation mode before increasing its weight. Persist the existing DeepSeek/Kimi/Claude/Chief outputs, measure forward returns and actual ai_usage cost, and require demonstrated predictive value before any LLM component receives material trading weight. Event-risk veto/advisory use is preferred while directional value is unproven.
+5. After a deterministic pullback baseline exists, add orthogonal derivatives/microstructure data such as funding, open interest, basis and liquidation activity using sources that can be reproduced historically and live.
+6. Delay LightGBM/XGBoost meta-labeling and large offline genome evolution until the system has hundreds/thousands of labeled candidate entries. Use purged walk-forward validation and net performance after costs. ML should first decide whether to accept a deterministic candidate, not replace the strategy with an opaque end-to-end model.
+7. Revisit maker/limit execution only with a realistic fill model. Measure actual Kraken fees rather than permanently assuming the current 40 bps PAPER fee.
+8. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
 
-The current out-of-sample entry validation is deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule:
+The current out-of-sample entry validation remains deliberately locked to February + March 2026 and the Q2-discovered ROOM_0.05pct rule:
 
 ~~~bash
 nice -n 10 python scripts/validate_room_005_q1_oos.py
 ~~~
 
-This validator intentionally loads only 1m/5m/15m/60m. The frozen baseline and ROOM_0.05pct entry gate do not consume 240m/1440m, and momentum-day has no macro trading weights. Excluding unused macro snapshots avoids changing the rule merely to satisfy a daily-candle warm-up requirement. The validation script exposes no threshold/month tuning flags. Q1 is a validation surface, not a continuation of Q2 parameter search.
+This validator intentionally loads only 1m/5m/15m/60m. The frozen baseline and ROOM_0.05pct entry gate do not consume 240m/1440m, and momentum-day has no macro trading weights. Q1 is a validation surface, not a continuation of Q2 parameter search.
+
+Research guardrails:
+
+- PAPER remains unchanged until an independently validated deterministic rule exists.
+- Exit/ATR tuning remains frozen while entry-family research is unresolved.
+- Gemini Google Search/news discovery remains disabled during deterministic strategy research.
+- Historical backtests remain provider-free.
+- The current 18 completed Q2 trades are sufficient for diagnosis/hypothesis generation, not for ML training or proof of edge.
+
 FAITHFUL-mode interpretation warning:
 
 ~~~text
@@ -494,15 +503,43 @@ After the entry hypothesis has been validated, run the broader comparison matrix
 
 No genome thresholds should be changed solely because one short backtest looks bad.
 
+### Planned strategy family: trend-pullback
+
+This is a new lineage, not a renamed momentum-day genome.
+
+Proposed deterministic hierarchy:
+
+~~~text
+4h / 1d
+  higher-timeframe trend permission
+        ↓
+15m / 60m
+  pullback into strong support
+        ↓
+5m / 15m
+  sufficient room to resistance
+        ↓
+1m / 5m
+  bounce / reversal confirmation
+        ↓
+candidate BUY
+~~~
+
+Because the initial execution scope is long spot only, the family should be allowed to stay fully out of the market when higher-timeframe structure is bearish. The first version must remain simple enough to backtest deterministically before derivatives data, LLM vetoes or ML meta-labeling are added.
+
 ### Phase 2: backtest quality and research tooling
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
 - prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
-- expand historical periods beyond Q2 2026;
-- add regime segmentation such as trend / range / high-volatility periods;
+- expand historical periods well beyond Q1/Q2 2026 and cover materially different bull, bear, range and volatility regimes;
 - add benchmark comparisons such as buy-and-hold and simple deterministic baselines;
+- add walk-forward validation and explicit purging/embargo rules before any ML stage;
+- keep correlated symbols/regimes from being counted as independent evidence;
 - add richer aggregate trade-audit comparison views and experiment persistence;
-- add walk-forward validation instead of optimizing and testing on the same window;
+- persist forward-return labels for signal/LLM shadow evaluation;
+- add actual AI-cost reporting from ai_usage beside trading-equity results;
+- add funding/open-interest/basis/liquidation history only after the deterministic trend-pullback baseline is measurable;
+- later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;
 - separate trading-equity performance from operating-cost-adjusted economic performance in reports;
 - keep PAPER, FAITHFUL and RESEARCH metrics clearly separated.
 

@@ -166,3 +166,17 @@ Current evidence:
 - 4h/1d macro history is available for Q1/Q2 2026, but the frozen February/March ROOM_0.05pct validation excludes macro snapshots because that entry rule does not use them.
 
 No one of those findings is sufficient by itself to promote a new production entry or exit rule. ROOM_0.05pct is now frozen as the sole local-resistance candidate for the February/March Q1 out-of-sample check; the validation window must not be used to retune the threshold.
+
+### Research sequence after ROOM_0.05pct
+
+The next stages are intentionally ordered:
+
+1. Record the frozen Q1 ROOM_0.05pct result without retuning it.
+2. Build a separate deterministic trend-pullback lineage using higher-timeframe trend permission, pullback-to-support, room-to-resistance and short-horizon bounce confirmation.
+3. Expand historical coverage across multiple market regimes and add buy-and-hold/simple baselines plus walk-forward validation.
+4. Evaluate DeepSeek/Kimi/Claude/Chief in shadow mode: log decisions, future returns and real ai_usage cost. Do not assume that multiple LLM interpretations of the same Quant context are independent alpha.
+5. Add orthogonal derivatives/microstructure features such as funding, open interest, basis and liquidation data only after the deterministic strategy baseline exists.
+6. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist. Use purged walk-forward validation and net-after-cost fitness.
+
+The current momentum-day Quant score should therefore be treated as a research baseline. RSI, MACD histogram, momentum and price-vs-VWAP are correlated recent-price-strength measurements; order-book imbalance is the distinct fifth component. Improvement from run-up/support/resistance gates is evidence that entry location matters, not proof that the underlying momentum family has a durable edge.
+
