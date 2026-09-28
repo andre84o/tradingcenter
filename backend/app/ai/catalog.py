@@ -17,7 +17,9 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 4096, "low"),
     "macro": ModelSpec("macro", "kimi", "kimi-k3", 1800, "low"),
     "critic": ModelSpec("critic", "anthropic", "claude-sonnet-5", 2400, "low"),
-    "chief_trader": ModelSpec(
+    # Persist the legacy chief_trader role until the existing database constraint
+    # is migrated. Behaviorally this model is synthesis/explanation only.
+    "synthesis": ModelSpec(
         "chief_trader", "openai", "gpt-5.6-terra", 1800, "medium"
     ),
 }
