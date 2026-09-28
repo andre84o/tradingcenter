@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
+
 from app.domain.models import BacktestMode
 from app.services.backtest import (
     _detect_intrabar_protective_exit,
@@ -12,6 +14,9 @@ from app.services.backtest import (
     run_multitimeframe_backtest,
     slice_prepared_multitimeframe_backtest,
     weighted_timeframe_score,
+)
+from app.services.strategy_registry import (
+    TREND_PULLBACK_RESEARCH_GENOME,
 )
 
 
@@ -774,4 +779,72 @@ def test_prepared_backtest_slice_rejects_empty_window() -> None:
     else:
         raise AssertionError(
             "Expected empty prepared slice to fail"
+        )
+
+
+
+def test_registered_trend_pullback_uses_context_timeframes() -> None:
+    end = datetime(2026, 6, 30, tzinfo=timezone.utc)
+    candle_sets = {
+        interval: _candles(
+            180,
+            interval_minutes=interval,
+            end=end,
+        )
+        for interval in (1, 5, 15, 60, 240, 1440)
+    }
+
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=TREND_PULLBACK_RESEARCH_GENOME,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        min_candles=40,
+    )
+
+    assert result["strategy_type"] == "trend_pullback_v1"
+    assert result["strategy_research_only"] is True
+    assert result["timeframes"] == [1, 5, 15, 60]
+    assert result["context_timeframes"] == [
+        1,
+        5,
+        15,
+        60,
+        240,
+        1440,
+    ]
+    assert result["signal_source"] == (
+        "historical_registered_trend_pullback_v1"
+    )
+
+
+def test_registered_trend_pullback_rejects_faithful_mode() -> None:
+    end = datetime(2026, 6, 30, tzinfo=timezone.utc)
+    candle_sets = {
+        interval: _candles(
+            60,
+            interval_minutes=interval,
+            end=end,
+        )
+        for interval in (1, 5, 15, 60, 240, 1440)
+    }
+
+    with pytest.raises(
+        ValueError,
+        match="research-only",
+    ):
+        run_multitimeframe_backtest(
+            candle_sets=candle_sets,
+            genome=TREND_PULLBACK_RESEARCH_GENOME,
+            symbol="BTC/USD",
+            base_interval_minutes=1,
+            initial_capital_usd=Decimal("100"),
+            fee_bps=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            mode=BacktestMode.FAITHFUL,
+            min_candles=40,
         )
