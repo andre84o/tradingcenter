@@ -198,6 +198,32 @@ def _chief_score(
     return ZERO
 
 
+def _critic_guard(
+    critic: dict[str, Any],
+    symbol: str,
+) -> tuple[str, bool, str]:
+    global_risk = str(critic.get("risk_level") or "low").strip().lower()
+    if global_risk not in {"low", "medium", "high"}:
+        global_risk = "low"
+
+    per_symbol = critic.get("per_symbol") or {}
+    item = per_symbol.get(symbol) if isinstance(per_symbol, dict) else None
+    if not isinstance(item, dict):
+        item = {}
+
+    risk_level = str(
+        item.get("risk_level")
+        or item.get("risk")
+        or global_risk
+    ).strip().lower()
+    if risk_level not in {"low", "medium", "high"}:
+        risk_level = global_risk
+
+    block_entry = item.get("block_entry") is True
+    warning = str(item.get("warning") or "").strip()[:400]
+    return risk_level, block_entry, warning
+
+
 def evaluate_agent_signal(
     *,
     genome: dict[str, Any],
@@ -225,9 +251,11 @@ def evaluate_agent_signal(
             )
         )
     )
-    chief = _chief_score(
-        intelligence_run.get("final_decisions") or {},
-        symbol,
+
+    final_decisions = intelligence_run.get("final_decisions") or {}
+    python_chief_enabled = (
+        final_decisions.get("decision_engine")
+        == "python_agent_strategy_v2"
     )
 
     weights = genome.get("weights") or {}
@@ -235,6 +263,30 @@ def evaluate_agent_signal(
     w_news = _d(weights.get("news"), "1")
     w_macro = _d(weights.get("macro"), "1")
     w_chief = _d(weights.get("chief"), "1")
+
+    if python_chief_enabled:
+        chief = ZERO
+        critic_risk_level, critic_block_entry, critic_warning = _critic_guard(
+            outputs.get("critic", {}),
+            symbol,
+        )
+        event_risk = max(
+            ZERO,
+            min(
+                ONE,
+                _d(outputs.get("news", {}).get("event_risk"), "0"),
+            ),
+        )
+    else:
+        chief = _chief_score(final_decisions, symbol)
+        critic_risk_level = "low"
+        critic_block_entry = False
+        critic_warning = ""
+        event_risk = ZERO
+
+    # Keep the legacy chief weight in the denominator when Python chief mode is
+    # enabled. It acts as a neutral reserve so existing strategy thresholds are
+    # not silently amplified merely because OpenAI lost trading authority.
     denominator = (
         abs(w_quant)
         + abs(w_news)
@@ -271,19 +323,36 @@ def evaluate_agent_signal(
         action = TradeAction.HOLD
         confidence = ONE - min(ONE, abs(score))
 
+    components = {
+        "quant": float(quant),
+        "news": float(news),
+        "macro": float(macro),
+    }
+    score_weights = {
+        "quant": float(w_quant),
+        "news": float(w_news),
+        "macro": float(w_macro),
+    }
+    if python_chief_enabled:
+        score_weights["neutral_reserve"] = float(w_chief)
+    else:
+        components["chief"] = float(chief)
+        score_weights["chief"] = float(w_chief)
+
     snapshot = {
-        "components": {
-            "quant": float(quant),
-            "news": float(news),
-            "macro": float(macro),
-            "chief": float(chief),
-        },
-        "weights": {
-            "quant": float(w_quant),
-            "news": float(w_news),
-            "macro": float(w_macro),
-            "chief": float(w_chief),
-        },
+        "decision_engine": (
+            "python_weighted_v2"
+            if python_chief_enabled
+            else "legacy_ai_chief_v1"
+        ),
+        "python_chief_trader_enabled": python_chief_enabled,
+        "llm_synthesis_used_for_decision": not python_chief_enabled,
+        "components": components,
+        "weights": score_weights,
+        "event_risk": float(event_risk),
+        "critic_risk_level": critic_risk_level,
+        "critic_block_entry": critic_block_entry,
+        "critic_warning": critic_warning,
         "entry_threshold": float(entry_threshold),
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,
@@ -293,8 +362,17 @@ def evaluate_agent_signal(
     rationale = (
         f"strategy_score={score:.4f}; "
         f"quant={quant:.3f}; news={news:.3f}; "
-        f"macro={macro:.3f}; chief={chief:.3f}"
+        f"macro={macro:.3f}; "
+        f"decision_engine={snapshot['decision_engine']}"
     )
+    if python_chief_enabled:
+        rationale += (
+            f"; event_risk={event_risk:.3f}; "
+            f"critic_risk={critic_risk_level}; "
+            f"critic_block_entry={critic_block_entry}"
+        )
+    else:
+        rationale += f"; chief={chief:.3f}"
 
     return AgentSignal(
         action=action,
@@ -303,3 +381,4 @@ def evaluate_agent_signal(
         rationale=rationale,
         snapshot=snapshot,
     )
+

@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     kimi_api_key: str = ""
 
+    bea_api_key: str = ""
+    bls_api_key: str = ""
+    alpha_vantage_api_key: str = ""
+    sec_user_agent: str = ""
+
     execution_mode: ExecutionMode = ExecutionMode.PAPER
     day_max_hold_minutes: int = 1080
     swing_max_hold_minutes: int = 4320
@@ -48,6 +53,8 @@ class Settings(BaseSettings):
     macro_structure_timeframes: str = "240,1440"
 
     intelligence_poll_seconds: int = 900
+    python_chief_trader_enabled: bool = False
+    market_event_feeds_enabled: bool = False
     news_research_enabled: bool = False
     news_cache_ttl_seconds: int = 3600
 

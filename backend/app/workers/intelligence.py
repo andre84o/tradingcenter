@@ -9,16 +9,21 @@ async def run_once() -> None:
     settings = get_settings()
     result = await run_intelligence_cycle(settings=settings)
 
-    decisions = result["final_decisions"]["decisions"]
-    summary = ",".join(
-        f"{item['symbol']}={item['action']}:{item['confidence']:.2f}"
-        for item in decisions
+    decision_engine = result["final_decisions"].get(
+        "decision_engine",
+        "legacy_ai_chief_v1",
+    )
+    openai_role = (
+        "synthesis_only"
+        if decision_engine == "python_agent_strategy_v2"
+        else "legacy_chief"
     )
 
     print(
         "[intelligence] completed "
         f"run_id={result['run_id']} "
-        f"decisions={summary} "
+        f"decision_engine={decision_engine} "
+        f"openai_role={openai_role} "
         f"estimated_ai_cost_usd={result['estimated_ai_cost_usd']}",
         flush=True,
     )

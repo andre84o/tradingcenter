@@ -98,6 +98,33 @@ def test_neutral_news_context_has_zero_event_risk() -> None:
     assert news["events"] == []
 
 
+def test_macro_observation_does_not_raise_event_risk() -> None:
+    news = normalize_news_output(
+        {
+            "market_regime": "neutral",
+            "summary": "Latest macro observations.",
+            "events": [
+                {
+                    "headline": "BLS CPI all items: 321.5",
+                    "category": "macro",
+                    "severity": "low",
+                    "impact": "neutral",
+                    "confidence": 0.95,
+                    "source_quality": "primary",
+                    "symbols": ["BTC/USD", "ETH/USD"],
+                    "surprise": 0,
+                    "is_observation": True,
+                }
+            ],
+        },
+        symbols=["BTC/USD", "ETH/USD"],
+    )
+
+    assert news["events"][0]["is_observation"] is True
+    assert news["events"][0]["event_risk"] == 0.0
+    assert news["event_risk"] == 0.0
+
+
 def test_news_taxonomy_scores_critical_macro_above_low_signal() -> None:
     news = normalize_news_output(
         {
@@ -162,6 +189,79 @@ def test_disabled_news_loader_never_touches_cache_or_provider() -> None:
     assert news["event_risk"] == 0.0
 
 
+def test_local_event_feeds_bypass_ai_provider() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved_outputs: list[dict] = []
+            self.saved_caches: list[dict] = []
+
+        async def get_fresh_news_cache(self):
+            return None
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            self.saved_outputs.append(parsed_output)
+
+        async def save_news_cache(
+            self,
+            *,
+            result,
+            parsed_output,
+            ttl_seconds,
+        ):
+            self.saved_caches.append(parsed_output)
+            return uuid4()
+
+    class FakeProviders:
+        async def call(self, **kwargs):
+            raise AssertionError("AI news provider must not run for local feeds")
+
+    class FakeEventFeeds:
+        async def fetch_news_payload(self, *, symbols):
+            return {
+                "market_regime": "risk_off",
+                "summary": "Geopolitical escalation.",
+                "generated_at": "2026-09-28T08:00:00+00:00",
+                "source_status": {"gdelt": {"ok": True, "events": 1}},
+                "source_urls": ["https://example.com/event"],
+                "events": [
+                    {
+                        "headline": "Missile strike expands regional war",
+                        "summary": "Shipping risk increased.",
+                        "source": "gdelt",
+                        "url": "https://example.com/event",
+                        "category": "geopolitics",
+                        "severity": "high",
+                        "impact": "bearish",
+                        "confidence": 0.65,
+                        "source_quality": "medium",
+                        "event_time": "2026-09-28T07:55:00+00:00",
+                        "symbols": ["BTC/USD", "ETH/USD"],
+                        "surprise": 0.5,
+                    }
+                ],
+            }
+
+    repository = FakeRepository()
+    news = asyncio.run(
+        _get_news_context(
+            settings=Settings(market_event_feeds_enabled=True),
+            symbols=["BTC/USD", "ETH/USD"],
+            now="2026-09-28T08:00:00+00:00",
+            run_id=uuid4(),
+            providers=FakeProviders(),
+            repository=repository,
+            event_feeds=FakeEventFeeds(),
+        )
+    )
+
+    assert news["research_enabled"] is True
+    assert news["market_regime"] == "risk_off"
+    assert news["events"][0]["category"] == "geopolitics"
+    assert news["events"][0]["source"] == "gdelt"
+    assert repository.saved_outputs == [news]
+    assert repository.saved_caches == [news]
+
+
 def test_gemini_cost_uses_current_introductory_rates() -> None:
     cost = estimate_cost_usd(
         spec=get_model_spec("news"),
@@ -172,6 +272,14 @@ def test_gemini_cost_uses_current_introductory_rates() -> None:
     )
 
     assert cost == Decimal("0.01512500")
+
+
+def test_openai_synthesis_alias_keeps_legacy_storage_role() -> None:
+    spec = get_model_spec("synthesis")
+
+    assert spec.provider == "openai"
+    assert spec.role == "chief_trader"
+    assert get_model_spec("chief_trader").provider == "openai"
 
 
 def test_quant_model_keeps_reasoning_with_expanded_output_budget() -> None:

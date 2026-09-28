@@ -2,13 +2,13 @@
 
 ## Design principle
 
-AI decides what it wants to do. Deterministic code decides what is mathematically true, what is permitted and what actually reaches the execution layer.
+Target architecture: AI analyzes evidence; deterministic Python decides what action is requested, what is mathematically true, what is permitted and what reaches execution. This mode is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false` so current PAPER behavior is not changed until explicitly activated.
 
 TradingCenter is intentionally split into three concerns:
 
-1. **Research and intelligence** produce market opinions and candidate trade intents.
-2. **Deterministic trading code** calculates indicators, position sizing, accounting and risk limits.
-3. **Execution** is isolated behind an exchange adapter and can never bypass the Risk Guard.
+1. **Research and intelligence** produce structured opinions, macro context and risk warnings. AI output cannot create an executable trade.
+2. **Deterministic trading code** combines configured evidence into BUY/SELL/HOLD, calculates position sizing/accounting and applies risk limits.
+3. **Execution** is isolated behind an exchange adapter and can never bypass the deterministic Risk Guard.
 
 ## Runtime architecture
 
@@ -16,41 +16,35 @@ TradingCenter is intentionally split into three concerns:
                     Public market/news sources
                               |
                               v
-                     Shared Intelligence
-            Gemini / DeepSeek / Kimi / Claude / OpenAI
-                              |
-                              v
-Kraken market data ---> Python Quant Engine
-       |                      |
-       |                      v
-       +---------------> Market State
-                              |
-                              v
-                    Agent-specific genome
-              component + timeframe weighting
-                              |
-                              v
-                         Trade intent
-                              |
-                              v
-                         Risk Guard
+                    Deterministic Python
+               ingestion / Quant / event risk
                               |
                  +------------+------------+
-                 |                         |
-                 v                         v
-             PAPER fill              LIVE adapter
-             simulator               (future Kraken)
-                 |                         |
+                 |            |            |
+                 v            v            v
+              DeepSeek       Kimi        Claude
+                Quant        Macro       Critic
+                 |            |            |
                  +------------+------------+
                               |
-                              v
-                     Positions / trades
-                              |
-                              v
-                        Agent ledger
-                              |
-                              v
-                    Lifecycle / evolution
+                +-------------+-------------+
+                |                           |
+                v                           v
+       Python Decision Engine         OpenAI sidecar
+ agent genome + deterministic score   synthesis/explanation
+                |                     no decision authority
+                v
+         BUY / SELL / HOLD
+                |
+                v
+         Python Risk Guard
+   event risk + critic risk flags
+                |
+       +--------+--------+
+       |                 |
+       v                 v
+   PAPER fill       LIVE adapter
+   simulator        (future Kraken)
 ~~~
 
 ## Application layers
@@ -176,23 +170,24 @@ Gemini
   Google Search discovery currently disabled
 
 DeepSeek
-  interpretation of deterministic quant measurements
+  quantitative interpretation of deterministic measurements
 
 Kimi
-  macro and cross-asset synthesis
+  macro and cross-asset interpretation
 
 Claude
-  independent critic and risk review
+  independent critic; emits risk_level / block_entry warnings only
 
 OpenAI
-  chief-trader synthesis
+  synthesis / explanation only
+  cannot create or alter BUY / SELL / HOLD
 ~~~
 
 The Intelligence cadence defaults to 15 minutes.
 
-Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When disabled, the Intelligence worker does not perform a Gemini news call or read the news cache; downstream analysis receives neutral news context instead.
+Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control.
 
-AI output is advisory. No AI provider can execute an order directly.
+In Python-chief mode, AI output is advisory. Kimi provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude may only reduce risk through structured flags. OpenAI is not part of the trade score and its synthesis call is fail-soft. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
 
 ## Agent strategy
 
@@ -208,7 +203,7 @@ macro-swing
 
 Each genome controls:
 
-- component weights for Quant / News / Macro / Chief;
+- component weights for Quant / News / Macro, plus the legacy OpenAI-chief weight retained as a neutral normalization reserve in Python-chief mode;
 - timeframe weights;
 - entry and exit thresholds;
 - minimum confidence;
@@ -218,9 +213,10 @@ Each genome controls:
 - take-profit risk/reward;
 - maximum drawdown;
 - cooldown;
+- maximum event-risk threshold;
 - trading style.
 
-Agents consume the same shared Intelligence run but can reach different decisions because their genomes weight the evidence differently.
+Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude risk flags are carried separately to Risk Guard rather than being converted into trade direction.
 
 ## Risk and execution
 
@@ -237,6 +233,8 @@ The deterministic Risk Guard verifies:
 - available cash;
 - current position;
 - maximum position size;
+- deterministic event-risk threshold;
+- Claude critic `block_entry` flag for new exposure;
 - stop-loss and take-profit constraints.
 
 Risk-reducing exits can bypass entry restrictions that should not prevent a position from being closed.
@@ -288,9 +286,9 @@ Historical candles are aligned by close time. A higher-timeframe candle is never
 Unavailable historical components remain neutral:
 
 ~~~text
-News  = 0
-Macro = 0
-Chief = 0
+News                 = 0
+Macro                = 0
+Legacy chief/reserve = 0
 ~~~
 
 This mode answers:
@@ -501,7 +499,7 @@ momentum-day can cross its current entry threshold from Quant alone.
 balanced-day, news-reactive-day, conservative-day and macro-swing cannot.
 ~~~
 
-This follows from the current component weights and thresholds. In FAITHFUL mode News/Macro/Chief stay neutral rather than renormalizing Quant. Therefore a zero-trade FAITHFUL run for those four lineages is expected by construction and is not a meaningful verdict on their full PAPER strategy.
+This follows from the current component weights and thresholds. In FAITHFUL mode News/Macro and the legacy chief/reserve slot stay neutral rather than renormalizing Quant. Therefore a zero-trade FAITHFUL run for those four lineages is expected by construction and is not a meaningful verdict on their full PAPER strategy.
 
 After the entry hypothesis has been validated, run the broader comparison matrix with this caveat explicitly reflected in reporting.
 
@@ -567,7 +565,7 @@ Measure:
 - cost per profitable trade;
 - lifecycle/reproduction behavior.
 
-PAPER behavior must be compared with deterministic backtest expectations, but differences caused by live News/Macro/Chief inputs must remain visible rather than being hidden.
+PAPER behavior must be compared with deterministic backtest expectations, but differences caused by live News/Macro and, in legacy mode, OpenAI-chief inputs must remain visible rather than being hidden.
 
 ### Phase 4: production hardening
 
