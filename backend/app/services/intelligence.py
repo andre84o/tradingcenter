@@ -1006,9 +1006,9 @@ async def run_intelligence_cycle(
             symbols=symbols,
         )
 
-        claude_called = False
+        critic_called = False
         if settings.python_chief_trader_enabled and disagreements:
-            claude_called = True
+            critic_called = True
             critic_instruction = (
                 "Act as an independent critic and adversarial counterparty. "
                 "DeepSeek Quant and Claude Macro disagree for: "
@@ -1151,7 +1151,7 @@ async def run_intelligence_cycle(
                 "synthesis_available": synthesis_available,
                 "analysis_gate": {
                     "deepseek_macro_disagreements": disagreements,
-                    "claude_called": claude_called,
+                    "critic_called": critic_called,
                     "openai_synthesis_called": openai_synthesis_called,
                 },
             }
