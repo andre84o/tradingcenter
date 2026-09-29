@@ -32,6 +32,7 @@ from app.services.research_vision import (
     select_vision_frames,
 )
 from app.services.research_rules import (
+    RULE_FEATURE_SCHEMA_VERSION,
     ResearchRuleError,
     attach_reviews,
     build_evidence_bundle,
@@ -667,7 +668,13 @@ async def _process_rule_extraction(
         extracted = metadata.get(
             "rule_extraction_deepseek"
         )
-        if not isinstance(extracted, dict):
+        if (
+            not isinstance(extracted, dict)
+            or extracted.get(
+                "feature_schema_version"
+            )
+            != RULE_FEATURE_SCHEMA_VERSION
+        ):
             extracted, result = (
                 await extract_rules_with_deepseek(
                     providers=providers,

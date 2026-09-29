@@ -45,9 +45,20 @@ TREND_PULLBACK_V1 = StrategyDefinition(
     research_only=True,
 )
 
+RESEARCH_RULE_SPEC_V1 = StrategyDefinition(
+    strategy_type="research_rule_spec_v1",
+    description=(
+        "Research-only declarative closed-candle rule adapter extracted "
+        "from source evidence. Current execution semantics are long spot only."
+    ),
+    required_timeframes=(),
+    research_only=True,
+)
+
 STRATEGY_REGISTRY: dict[str, StrategyDefinition] = {
     WEIGHTED_SIGNAL_V1.strategy_type: WEIGHTED_SIGNAL_V1,
     TREND_PULLBACK_V1.strategy_type: TREND_PULLBACK_V1,
+    RESEARCH_RULE_SPEC_V1.strategy_type: RESEARCH_RULE_SPEC_V1,
 }
 
 
@@ -161,10 +172,31 @@ def required_timeframes_for_genome(
     genome: dict[str, Any],
 ) -> tuple[int, ...]:
     definition = get_strategy_definition(genome)
+    dynamic: set[int] = set()
+
+    if (
+        definition.strategy_type
+        == RESEARCH_RULE_SPEC_V1.strategy_type
+    ):
+        rule_spec = genome.get("rule_spec") or {}
+        for key in ("entry_rules", "exit_rules"):
+            for rule in rule_spec.get(key) or []:
+                if not isinstance(rule, dict):
+                    continue
+                try:
+                    interval = int(
+                        rule.get("timeframe_minutes")
+                    )
+                except (TypeError, ValueError):
+                    continue
+                if interval > 0:
+                    dynamic.add(interval)
+
     return tuple(
         sorted(
             set(scoring_timeframes_for_genome(genome))
             | set(definition.required_timeframes)
+            | dynamic
         )
     )
 
@@ -617,6 +649,313 @@ def _trend_pullback_signal(
     )
 
 
+def _coerce_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    normalized = str(value).strip().lower()
+    if normalized in {"true", "1", "yes"}:
+        return True
+    if normalized in {"false", "0", "no"}:
+        return False
+    return None
+
+
+def _rule_compare(
+    actual: Any,
+    *,
+    operator: str,
+    expected: Any,
+) -> bool:
+    if actual is None:
+        return False
+
+    if operator == "eq":
+        actual_bool = _coerce_bool(actual)
+        expected_bool = _coerce_bool(expected)
+        if (
+            isinstance(actual, bool)
+            or isinstance(expected, bool)
+        ):
+            return (
+                actual_bool is not None
+                and expected_bool is not None
+                and actual_bool == expected_bool
+            )
+
+        try:
+            actual_number = Decimal(str(actual))
+            expected_number = Decimal(str(expected))
+        except Exception:
+            return (
+                str(actual).strip().lower()
+                == str(expected).strip().lower()
+            )
+        return actual_number == expected_number
+
+    try:
+        actual_number = Decimal(str(actual))
+    except Exception:
+        return False
+
+    if operator == "between":
+        if (
+            not isinstance(expected, list)
+            or len(expected) != 2
+        ):
+            return False
+        try:
+            lower = Decimal(str(expected[0]))
+            upper = Decimal(str(expected[1]))
+        except Exception:
+            return False
+        if lower > upper:
+            lower, upper = upper, lower
+        return lower <= actual_number <= upper
+
+    try:
+        expected_number = Decimal(str(expected))
+    except Exception:
+        return False
+
+    if operator == "gt":
+        return actual_number > expected_number
+    if operator == "gte":
+        return actual_number >= expected_number
+    if operator == "lt":
+        return actual_number < expected_number
+    if operator == "lte":
+        return actual_number <= expected_number
+    return False
+
+
+def _evaluate_declarative_rule(
+    *,
+    rule: dict[str, Any],
+    snapshots: dict[Any, dict[str, Any]],
+) -> dict[str, Any]:
+    try:
+        interval = int(
+            rule.get("timeframe_minutes")
+        )
+    except (TypeError, ValueError):
+        interval = 0
+    feature = str(
+        rule.get("feature") or ""
+    ).strip()
+    operator = str(
+        rule.get("operator") or ""
+    ).strip().lower()
+    snapshot = _snapshot(
+        snapshots,
+        interval,
+    )
+    actual = (
+        snapshot.get(feature)
+        if snapshot and feature
+        else None
+    )
+    passed = _rule_compare(
+        actual,
+        operator=operator,
+        expected=rule.get("value"),
+    )
+    return {
+        "timeframe_minutes": interval,
+        "feature": feature,
+        "operator": operator,
+        "expected": rule.get("value"),
+        "actual": actual,
+        "passed": passed,
+    }
+
+
+def _research_rule_spec_signal(
+    *,
+    genome: dict[str, Any],
+    snapshots: dict[Any, dict[str, Any]],
+) -> StrategySignal:
+    rule_spec = genome.get("rule_spec") or {}
+    direction = str(
+        rule_spec.get("direction") or ""
+    ).strip().lower()
+
+    if direction != "long":
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale=(
+                "research_rule_spec_v1 is long-spot only; "
+                f"candidate direction={direction or 'missing'}"
+            ),
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_RULE_SPEC_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": (
+                    "unsupported_direction_for_spot_backtest"
+                ),
+                "direction": direction or None,
+            },
+        )
+
+    required_features = [
+        str(value)
+        for value in (
+            rule_spec.get("required_features")
+            or []
+        )
+        if str(value).strip()
+    ]
+    if required_features:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale=(
+                "research rule still requires unsupported features"
+            ),
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_RULE_SPEC_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "required_features",
+                "required_features": required_features,
+            },
+        )
+
+    entry_rules = [
+        rule
+        for rule in (
+            rule_spec.get("entry_rules")
+            or []
+        )
+        if isinstance(rule, dict)
+    ]
+    exit_rules = [
+        rule
+        for rule in (
+            rule_spec.get("exit_rules")
+            or []
+        )
+        if isinstance(rule, dict)
+    ]
+    if not entry_rules:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale="research rule has no deterministic entry rules",
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_RULE_SPEC_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "missing_entry_rules",
+            },
+        )
+
+    entry_results = [
+        _evaluate_declarative_rule(
+            rule=rule,
+            snapshots=snapshots,
+        )
+        for rule in entry_rules
+    ]
+    exit_results = [
+        _evaluate_declarative_rule(
+            rule=rule,
+            snapshots=snapshots,
+        )
+        for rule in exit_rules
+    ]
+
+    exit_triggered = bool(
+        exit_results
+        and any(
+            item["passed"]
+            for item in exit_results
+        )
+    )
+    entry_allowed = all(
+        item["passed"]
+        for item in entry_results
+    )
+
+    if exit_triggered:
+        return StrategySignal(
+            action=TradeAction.SELL,
+            confidence=ONE,
+            score=-ONE,
+            rationale=(
+                "research rule exit condition matched"
+            ),
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_RULE_SPEC_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "exit_triggered": True,
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "entry_rules": entry_results,
+                "exit_rules": exit_results,
+            },
+        )
+
+    if entry_allowed:
+        return StrategySignal(
+            action=TradeAction.BUY,
+            confidence=ONE,
+            score=ONE,
+            rationale=(
+                "research rule entry conditions matched"
+            ),
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_RULE_SPEC_V1.strategy_type
+                ),
+                "entry_allowed": True,
+                "exit_triggered": False,
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "entry_rules": entry_results,
+                "exit_rules": exit_results,
+            },
+        )
+
+    passed_count = sum(
+        1
+        for item in entry_results
+        if item["passed"]
+    )
+    confidence = (
+        Decimal(passed_count)
+        / Decimal(len(entry_results))
+    )
+    return StrategySignal(
+        action=TradeAction.HOLD,
+        confidence=confidence,
+        score=ZERO,
+        rationale=(
+            "research rule entry conditions not fully matched"
+        ),
+        snapshot={
+            "strategy_type": (
+                RESEARCH_RULE_SPEC_V1.strategy_type
+            ),
+            "entry_allowed": False,
+            "failed_gate": "entry_rules",
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "entry_rules": entry_results,
+            "exit_rules": exit_results,
+        },
+    )
+
+
 def evaluate_registered_strategy(
     *,
     genome: dict[str, Any],
@@ -650,6 +989,15 @@ def evaluate_registered_strategy(
             genome=genome,
             snapshots=snapshots,
             current_price=price,
+        )
+
+    if (
+        definition.strategy_type
+        == RESEARCH_RULE_SPEC_V1.strategy_type
+    ):
+        return _research_rule_spec_signal(
+            genome=genome,
+            snapshots=snapshots,
         )
 
     raise ValueError(

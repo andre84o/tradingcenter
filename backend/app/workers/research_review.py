@@ -12,6 +12,7 @@ from app.services.research_repository import (
     ResearchRepositoryError,
 )
 from app.services.research_rules import (
+    RULE_FEATURE_SCHEMA_VERSION,
     ResearchRuleError,
     attach_reviews,
     build_evidence_bundle,
@@ -94,6 +95,10 @@ async def run_review_cycle() -> int:
         )
         if not (
             isinstance(review, dict)
+            and review.get(
+                "feature_schema_version"
+            )
+            == RULE_FEATURE_SCHEMA_VERSION
             and review_is_complete(
                 review,
                 candidate_count=candidate_count,

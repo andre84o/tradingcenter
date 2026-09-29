@@ -13,6 +13,9 @@ class ResearchRuleError(RuntimeError):
     pass
 
 
+RULE_FEATURE_SCHEMA_VERSION = "price-action-v1"
+
+
 SUPPORTED_TIMEFRAMES = {
     1,
     5,
@@ -51,6 +54,58 @@ SUPPORTED_FEATURES = {
     "nearest_resistance",
     "nearest_resistance_strength",
     "nearest_resistance_distance_pct",
+    "candle_open",
+    "candle_high",
+    "candle_low",
+    "candle_close",
+    "candle_body_size",
+    "candle_body_pct",
+    "candle_range",
+    "candle_range_pct",
+    "body_to_range_ratio",
+    "doji_ratio",
+    "candle_color",
+    "candle_direction",
+    "consecutive_color_count",
+    "consecutive_direction_count",
+    "consecutive_candle_size",
+    "swing_high",
+    "previous_swing_high",
+    "swing_low",
+    "previous_swing_low",
+    "higher_high",
+    "higher_low",
+    "lower_high",
+    "lower_low",
+    "equal_highs",
+    "equal_lows",
+    "structure_direction",
+    "trend_direction",
+    "market_structure",
+    "range_high",
+    "range_low",
+    "support_resistance",
+    "atr_contraction",
+    "atr_expansion",
+    "atr_contraction_ratio",
+}
+
+FEATURE_VALUE_GUIDANCE = {
+    "candle_color": "bullish|bearish|neutral",
+    "candle_direction": "bullish|bearish|neutral",
+    "consecutive_candle_size": "growing|shrinking|flat|mixed|unknown",
+    "structure_direction": "uptrend|downtrend|range|mixed|unknown",
+    "trend_direction": "uptrend|downtrend|range|mixed|unknown",
+    "market_structure": "uptrend|downtrend|range|mixed|unknown",
+    "support_resistance": "both|support_only|resistance_only|none",
+    "higher_high": "boolean",
+    "higher_low": "boolean",
+    "lower_high": "boolean",
+    "lower_low": "boolean",
+    "equal_highs": "boolean",
+    "equal_lows": "boolean",
+    "atr_contraction": "boolean",
+    "atr_expansion": "boolean",
 }
 SUPPORTED_DIRECTIONS = {
     "long",
@@ -197,6 +252,9 @@ def extraction_prompt(
     return f"""
 Available deterministic features:
 {sorted(SUPPORTED_FEATURES)}
+
+Categorical/boolean feature values:
+{FEATURE_VALUE_GUIDANCE}
 
 Supported timeframes in minutes:
 {sorted(SUPPORTED_TIMEFRAMES)}
@@ -559,6 +617,9 @@ def normalize_extraction(
         )
 
     return {
+        "feature_schema_version": (
+            RULE_FEATURE_SCHEMA_VERSION
+        ),
         "source_summary": str(
             payload.get("source_summary") or ""
         ).strip()[:4000],
@@ -685,8 +746,18 @@ def attach_reviews(
                 "overclaim_risks": [],
             },
         )
-        item["eligible_for_rule_adapter"] = bool(
-            item.get("feature_complete")
+        adapter_blockers: list[str] = []
+        if not item.get("feature_complete"):
+            adapter_blockers.append(
+                "missing_or_unsupported_features"
+            )
+        if item.get("direction") != "long":
+            adapter_blockers.append(
+                "long_only_spot_adapter"
+            )
+        item["adapter_blockers"] = adapter_blockers
+        item["eligible_for_rule_adapter"] = (
+            not adapter_blockers
         )
         candidates.append(item)
 
@@ -756,6 +827,8 @@ def candidate_record(
             "required_features"
         )
         or [],
+        "entry_logic": "all",
+        "exit_logic": "any",
     }
 
     return {
@@ -786,6 +859,10 @@ def candidate_record(
                 "research_rule_spec_v1"
             ),
             "research_only": True,
+            "trading_style": candidate.get(
+                "trading_style"
+            )
+            or "day",
             "rule_spec": rule_spec,
         },
         "evidence": {
@@ -822,8 +899,18 @@ def candidate_record(
                     )
                     or []
                 ),
+                "adapter_blockers": (
+                    candidate.get(
+                        "adapter_blockers"
+                    )
+                    or []
+                ),
                 "compiler_state": (
-                    "needs_rule_adapter"
+                    "ready_for_rule_adapter"
+                    if candidate.get(
+                        "eligible_for_rule_adapter"
+                    )
+                    else "blocked"
                 ),
                 "kimi_review_policy": (
                     "advisory_only"
@@ -921,6 +1008,9 @@ async def review_rules_with_kimi(
     normalized = normalize_review(
         payload,
         candidate_count=candidate_count,
+    )
+    normalized["feature_schema_version"] = (
+        RULE_FEATURE_SCHEMA_VERSION
     )
     if not review_is_complete(
         normalized,

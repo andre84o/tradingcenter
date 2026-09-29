@@ -56,6 +56,45 @@ def _reaction_atr(
 
     return max(0.0, excursion / atr)
 
+def extract_confirmed_pivots(
+    *,
+    frame: pd.DataFrame,
+    atr_14: float,
+    pivot_radius: int = 2,
+    reaction_bars: int = 3,
+) -> tuple[list[dict[str, Any]], float]:
+    """Return confirmed local pivots used by pivot-cluster-v1.
+
+    The symmetric pivot window only emits a pivot after the configured number
+    of later candles exist, so callers never need a second swing detector.
+    """
+
+    if pivot_radius < 1:
+        raise ValueError("pivot_radius must be positive")
+    if reaction_bars < 1:
+        raise ValueError("reaction_bars must be positive")
+    if frame.empty:
+        raise ValueError("frame cannot be empty")
+
+    work = frame.copy().reset_index(drop=True)
+    current_price = _safe_float(
+        work["close"].iloc[-1]
+    )
+    if current_price <= 0:
+        raise ValueError(
+            "current close price must be positive"
+        )
+
+    candidates, tolerance = extract_confirmed_pivots(
+        frame=work,
+        atr_14=atr_14,
+        pivot_radius=pivot_radius,
+        reaction_bars=reaction_bars,
+    )
+
+    return candidates, tolerance
+
+
 
 def _cluster_candidates(
     candidates: list[dict[str, Any]],

@@ -534,6 +534,52 @@ def test_rule_extraction_keeps_supported_and_missing_features() -> None:
     }
 
 
+def test_price_action_features_are_supported_by_rule_normalizer() -> None:
+    normalized = normalize_extraction(
+        {
+            "source_summary": "Price action continuation.",
+            "concepts": [],
+            "candidates": [
+                {
+                    "title": "HH HL continuation",
+                    "hypothesis": "Higher highs and lows continue upward.",
+                    "direction": "long",
+                    "trading_style": "day",
+                    "entry_rules": [
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "higher_high",
+                            "operator": "eq",
+                            "value": True,
+                        },
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "higher_low",
+                            "operator": "eq",
+                            "value": True,
+                        },
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "trend_direction",
+                            "operator": "eq",
+                            "value": "uptrend",
+                        },
+                    ],
+                    "exit_rules": [],
+                    "required_features": [],
+                }
+            ],
+        },
+        valid_segment_indexes={0},
+        max_candidates=6,
+    )
+
+    candidate = normalized["candidates"][0]
+    assert candidate["feature_complete"] is True
+    assert candidate["required_features"] == []
+    assert len(candidate["entry_rules"]) == 3
+
+
 def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
     extracted = {
         "source_summary": "Test",
@@ -543,11 +589,13 @@ def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
                 "title": "A",
                 "hypothesis": "A",
                 "feature_complete": True,
+                "direction": "long",
             },
             {
                 "title": "B",
                 "hypothesis": "B",
                 "feature_complete": True,
+                "direction": "long",
             },
         ],
     }
@@ -595,6 +643,7 @@ def test_missing_kimi_review_stays_pending_without_blocking() -> None:
                 "title": "A",
                 "hypothesis": "A",
                 "feature_complete": True,
+                "direction": "long",
             }
         ],
     }
@@ -655,7 +704,7 @@ def test_candidate_id_is_deterministic() -> None:
     assert first["genome"]["research_only"] is True
     assert first["evidence"][
         "deterministic_testability"
-    ]["compiler_state"] == "needs_rule_adapter"
+    ]["compiler_state"] == "ready_for_rule_adapter"
     assert first["evidence"][
         "deterministic_testability"
     ]["kimi_review_policy"] == "advisory_only"

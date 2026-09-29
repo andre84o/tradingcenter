@@ -61,6 +61,21 @@ def test_quant_snapshot_contains_all_core_indicators() -> None:
     assert isinstance(snapshot["resistance_levels"], list)
     assert snapshot["nearest_support"] is not None
     assert snapshot["nearest_support_strength"] is not None
+    assert snapshot["candle_open"] > 0
+    assert snapshot["candle_close"] > 0
+    assert snapshot["candle_body_size"] >= 0
+    assert snapshot["candle_range"] >= 0
+    assert snapshot["candle_color"] in {
+        "bullish", "bearish", "neutral"
+    }
+    assert snapshot["structure_direction"] in {
+        "uptrend", "downtrend", "range", "mixed", "unknown"
+    }
+    assert snapshot["range_high"] == snapshot["resistance_20"]
+    assert snapshot["range_low"] == snapshot["support_20"]
+    assert snapshot["support_resistance"] in {
+        "both", "support_only", "resistance_only", "none"
+    }
     assert -1 <= snapshot["score"] <= 1
     assert snapshot["bias"] in {"bullish", "neutral", "bearish"}
 

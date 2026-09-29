@@ -848,3 +848,64 @@ def test_registered_trend_pullback_rejects_faithful_mode() -> None:
             mode=BacktestMode.FAITHFUL,
             min_candles=40,
         )
+
+
+def test_research_rule_spec_runs_in_existing_backtest_engine() -> None:
+    candle_sets = {
+        15: _candles(
+            120,
+            interval_minutes=15,
+        )
+    }
+    genome = {
+        "lineage": "video-rule-backtest",
+        "strategy_type": "research_rule_spec_v1",
+        "trading_style": "day",
+        "min_confidence": 0.35,
+        "risk_per_trade_pct": 0.01,
+        "max_position_pct": 0.20,
+        "stop_loss_pct": 0.02,
+        "take_profit_rr": 2.0,
+        "max_drawdown_pct": 0.20,
+        "cooldown_minutes": 30,
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "long",
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "required_features": [],
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "candle_color",
+                    "operator": "eq",
+                    "value": "bullish",
+                }
+            ],
+            "exit_rules": [],
+        },
+    }
+
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=15,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        evaluation_interval_minutes=15,
+    )
+
+    assert result["strategy_type"] == (
+        "research_rule_spec_v1"
+    )
+    assert result["strategy_research_only"] is True
+    assert result["signal_source"] == (
+        "historical_registered_research_rule_spec_v1"
+    )
+    assert result["trade_count"] >= 1
+    assert result["score_diagnostics"][
+        "entry_signal_count"
+    ] >= 1

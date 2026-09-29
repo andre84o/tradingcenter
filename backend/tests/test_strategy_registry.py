@@ -4,6 +4,7 @@ from decimal import Decimal
 from app.domain.models import TradeAction
 from app.services.agent_strategy import evaluate_agent_signal
 from app.services.strategy_registry import (
+    RESEARCH_RULE_SPEC_V1,
     TREND_PULLBACK_RESEARCH_GENOME,
     evaluate_registered_strategy,
     get_strategy_definition,
@@ -277,3 +278,116 @@ def test_research_strategy_is_hard_blocked_from_paper_agent_signal() -> None:
     assert signal.action == TradeAction.HOLD
     assert signal.snapshot["research_only"] is True
     assert signal.snapshot["paper_entry_allowed"] is False
+
+
+def _research_rule_genome(
+    *,
+    direction: str = "long",
+) -> dict:
+    return {
+        "lineage": "video-rule-test",
+        "strategy_type": (
+            RESEARCH_RULE_SPEC_V1.strategy_type
+        ),
+        "trading_style": "day",
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": direction,
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "required_features": [],
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "higher_high",
+                    "operator": "eq",
+                    "value": True,
+                },
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "candle_color",
+                    "operator": "eq",
+                    "value": "bullish",
+                },
+            ],
+            "exit_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "candle_color",
+                    "operator": "eq",
+                    "value": "bearish",
+                }
+            ],
+        },
+    }
+
+
+def test_research_rule_spec_uses_dynamic_timeframes() -> None:
+    genome = _research_rule_genome()
+
+    assert required_timeframes_for_genome(
+        genome
+    ) == (15,)
+
+
+def test_research_rule_spec_enters_when_all_rules_match() -> None:
+    signal = evaluate_registered_strategy(
+        genome=_research_rule_genome(),
+        snapshots={
+            15: {
+                "close_price": "100",
+                "higher_high": True,
+                "candle_color": "bullish",
+            }
+        },
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.BUY
+    assert signal.score == Decimal("1")
+    assert signal.snapshot["entry_allowed"] is True
+    assert all(
+        item["passed"]
+        for item in signal.snapshot["entry_rules"]
+    )
+
+
+def test_research_rule_spec_exit_is_any_rule() -> None:
+    signal = evaluate_registered_strategy(
+        genome=_research_rule_genome(),
+        snapshots={
+            15: {
+                "close_price": "100",
+                "higher_high": False,
+                "candle_color": "bearish",
+            }
+        },
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.SELL
+    assert signal.snapshot["exit_triggered"] is True
+
+
+def test_research_rule_spec_blocks_short_in_long_spot_engine() -> None:
+    signal = evaluate_registered_strategy(
+        genome=_research_rule_genome(
+            direction="short"
+        ),
+        snapshots={
+            15: {
+                "close_price": "100",
+                "higher_high": True,
+                "candle_color": "bullish",
+            }
+        },
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["failed_gate"] == (
+        "unsupported_direction_for_spot_backtest"
+    )
