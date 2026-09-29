@@ -324,6 +324,12 @@ async def build_paper_monitoring_snapshot(
             "generated_at": now,
             "risk": risk,
             "ai_budget": ai_budget,
+            "ai_kill_switches": {
+                "deepseek_quant_enabled": settings.deepseek_quant_enabled,
+                "claude_macro_enabled": settings.claude_macro_enabled,
+                "claude_critic_enabled": settings.claude_critic_enabled,
+                "openai_synthesis_enabled": settings.openai_synthesis_enabled,
+            },
             "ai_agents": ai_agents,
             "shadow_summary": shadow_summary,
             "freshness": freshness,
