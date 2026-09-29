@@ -233,11 +233,21 @@ separate Kimi review worker
         +--> strategy_candidates.evidence.review
 ~~~
 
-The next unimplemented layer is:
+The deterministic rule adapter is now implemented:
 
 ~~~text
-research_rule_spec_v1 adapter/compiler
-→ deterministic backtest
+price-action feature schema (price-action-v1)
+→ research_rule_spec_v1
+→ existing provider-free multitimeframe backtest engine
+~~~
+
+The adapter evaluates closed-candle rules with deterministic Python only. Entry rules use ALL semantics, exit rules use ANY semantics, and rule timeframes are derived from the candidate itself. The current execution/backtest broker is long spot only, so short/both video candidates remain blocked instead of being silently simulated as long trades.
+
+The next unimplemented Research orchestration layer is:
+
+~~~text
+strategy_candidates at stage=backtest_candidates
+→ automatic historical candidate backtest job
 → walk-forward validation
 → challenger/PAPER eligibility
 ~~~
@@ -313,13 +323,13 @@ Selected frames are sent to Gemini 3.8 Flash in small structured-output batches 
 
 Per-frame results are stored under `research_frames.metadata.vision`. Relevant nearby frame summaries are deterministically attached to `research_segments.visual_summary` with their source frame IDs. After all selected frames are complete, the worker advances the job to `status=ready_for_analysis`, `stage=extract_rules`, `progress_pct=70`.
 
-Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure fields, supported timeframes and comparison operators. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds.
+Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure/price-action fields, supported timeframes and comparison operators. The `price-action-v1` schema adds candle geometry/direction, consecutive-candle state, confirmed swing relationships (HH/HL/LH/LL/equal highs/lows), structure direction and ATR contraction/expansion. Swing relationships reuse the exact confirmed-pivot detector behind `pivot-cluster-v1`; no second swing algorithm is maintained. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds. Cached DeepSeek/Kimi rule payloads are schema-versioned so a feature-schema change forces fresh extraction/review rather than reusing stale normalized rules.
 
 When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. This review is **advisory only**: deterministic feature completeness controls rule-adapter eligibility, so Kimi latency or disagreement cannot block `stage=backtest_candidates`. Candidates are first persisted with `review.status=pending`; the separate review worker later writes the completed Kimi review into candidate evidence. A cached Kimi review is accepted only when it contains exactly one usable review for every extracted candidate; incomplete/empty review payloads retry independently and do not roll back the main Research job.
 
 DeepSeek output is persisted before candidate creation, while Kimi output is persisted by the independent review worker. Their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. Both workers reuse completed provider output on retries so a restart does not deliberately pay for the same successful call twice.
 
-Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state and deterministic-testability metadata. Adapter eligibility depends on deterministic feature completeness, not Kimi. Candidates are **not** marked `queued_backtest` yet because the generic rule-spec adapter/compiler is intentionally the next gate. After DeepSeek + Python normalization, the main job advances immediately to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`; Kimi may still be reviewing in parallel.
+Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state and deterministic-testability metadata. Adapter eligibility depends on deterministic feature completeness plus current broker capability, not Kimi. Long, feature-complete candidates can run through the existing RESEARCH backtest engine; short/both candidates are explicitly blocked while the broker remains long spot only. Candidates are **not** automatically marked `queued_backtest` yet because automatic candidate orchestration is still the next gate. After DeepSeek + Python normalization, the main job advances immediately to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`; Kimi may still be reviewing in parallel.
 
 Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
 
