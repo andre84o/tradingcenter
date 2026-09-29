@@ -23,6 +23,14 @@ from app.services.research_vision import (
     parse_vision_response,
     select_vision_frames,
 )
+from app.services.research_rules import (
+    attach_reviews,
+    build_evidence_bundle,
+    candidate_record,
+    concepts_by_segment,
+    normalize_extraction,
+    normalize_review,
+)
 
 
 def test_youtube_url_validation_accepts_supported_hosts() -> None:
@@ -446,3 +454,204 @@ def test_gemini_vision_payload_has_images_and_no_search(
         image_item["data"]
     ) == b"jpeg-bytes"
     assert result.provider == "gemini"
+
+
+
+def test_rule_extraction_keeps_supported_and_missing_features() -> None:
+    normalized = normalize_extraction(
+        {
+            "source_summary": "Liquidity sweep and retest setup.",
+            "concepts": [
+                {
+                    "name": "liquidity sweep",
+                    "description": "Sweep below support before reclaim.",
+                    "confidence": 0.9,
+                    "segment_indexes": [1, 2, 999],
+                }
+            ],
+            "candidates": [
+                {
+                    "title": "Sweep retest long",
+                    "hypothesis": "A sweep and reclaim improves entries.",
+                    "direction": "long",
+                    "trading_style": "day",
+                    "entry_rules": [
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "macd_histogram",
+                            "operator": "gt",
+                            "value": 0,
+                            "rationale": "Momentum confirmation.",
+                        },
+                        {
+                            "timeframe_minutes": 5,
+                            "feature": "liquidity_sweep",
+                            "operator": "eq",
+                            "value": True,
+                            "rationale": "Source setup.",
+                        },
+                    ],
+                    "exit_rules": [],
+                    "risk_rules": {
+                        "stop_reference": "below sweep low",
+                        "target_reference": "nearest resistance",
+                    },
+                    "required_features": [
+                        "retest_confirmation",
+                    ],
+                    "evidence_segment_indexes": [1, 2],
+                    "uncertainties": [],
+                }
+            ],
+        },
+        valid_segment_indexes={1, 2, 3},
+        max_candidates=6,
+    )
+
+    assert normalized["concepts"][0]["name"] == (
+        "liquidity_sweep"
+    )
+    assert normalized["concepts"][0]["segment_indexes"] == [
+        1,
+        2,
+    ]
+    candidate = normalized["candidates"][0]
+    assert candidate["entry_rules"] == [
+        {
+            "timeframe_minutes": 15,
+            "feature": "macd_histogram",
+            "operator": "gt",
+            "value": 0,
+            "rationale": "Momentum confirmation.",
+        }
+    ]
+    assert candidate["feature_complete"] is False
+    assert set(candidate["required_features"]) == {
+        "liquidity_sweep",
+        "retest_confirmation",
+    }
+
+
+def test_rule_review_controls_adapter_eligibility() -> None:
+    extracted = {
+        "source_summary": "Test",
+        "concepts": [],
+        "candidates": [
+            {
+                "title": "A",
+                "hypothesis": "A",
+                "feature_complete": True,
+            },
+            {
+                "title": "B",
+                "hypothesis": "B",
+                "feature_complete": True,
+            },
+        ],
+    }
+    review = normalize_review(
+        {
+            "reviews": [
+                {
+                    "candidate_index": 0,
+                    "verdict": "supported",
+                    "confidence": 0.8,
+                    "notes": ["Supported."],
+                },
+                {
+                    "candidate_index": 1,
+                    "verdict": "contradictory",
+                    "confidence": 0.9,
+                },
+            ]
+        },
+        candidate_count=2,
+    )
+
+    final = attach_reviews(
+        extracted,
+        review,
+    )
+
+    assert final["candidates"][0][
+        "eligible_for_rule_adapter"
+    ] is True
+    assert final["candidates"][1][
+        "eligible_for_rule_adapter"
+    ] is False
+
+
+def test_candidate_id_is_deterministic() -> None:
+    from uuid import uuid4
+
+    source_id = uuid4()
+    candidate = {
+        "title": "MACD support entry",
+        "hypothesis": "Positive MACD near support.",
+        "direction": "long",
+        "trading_style": "day",
+        "entry_rules": [],
+        "exit_rules": [],
+        "risk_rules": {},
+        "required_features": [],
+        "evidence_segment_indexes": [1],
+        "uncertainties": [],
+        "deterministic_rule_count": 1,
+        "feature_complete": True,
+        "eligible_for_rule_adapter": True,
+        "review": {
+            "verdict": "supported",
+        },
+    }
+
+    first = candidate_record(
+        source_id=source_id,
+        candidate_index=0,
+        candidate=candidate,
+        concepts=[],
+        source_summary="Summary",
+    )
+    second = candidate_record(
+        source_id=source_id,
+        candidate_index=0,
+        candidate=candidate,
+        concepts=[],
+        source_summary="Summary",
+    )
+
+    assert first["id"] == second["id"]
+    assert first["status"] == "draft"
+    assert first["genome"]["research_only"] is True
+    assert first["evidence"][
+        "deterministic_testability"
+    ]["compiler_state"] == "needs_rule_adapter"
+
+
+def test_evidence_bundle_preserves_visual_context() -> None:
+    bundle = build_evidence_bundle(
+        [
+            {
+                "segment_index": 7,
+                "start_seconds": 10,
+                "end_seconds": 15,
+                "transcript": "Wait for the retest.",
+                "visual_summary": "Support line is visible.",
+            }
+        ],
+        max_chars=5000,
+    )
+
+    assert "SEGMENT 7" in bundle
+    assert "Wait for the retest." in bundle
+    assert "Support line is visible." in bundle
+
+
+def test_rule_catalog_roles_exist() -> None:
+    from app.ai.catalog import get_model_spec
+
+    assert get_model_spec(
+        "research_rules"
+    ).provider == "deepseek"
+    assert get_model_spec(
+        "research_rules_critic"
+    ).provider == "kimi"

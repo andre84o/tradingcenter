@@ -537,6 +537,20 @@ class PostgresResearchRepository:
             progress_pct=58,
         )
 
+    async def claim_rule_extraction_job(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+    ) -> dict[str, Any] | None:
+        return await self._claim_analysis_stage(
+            worker_id=worker_id,
+            lease_minutes=lease_minutes,
+            stage="extract_rules",
+            running_status="extracting_rules",
+            progress_pct=72,
+        )
+
     async def save_transcription(
         self,
         *,
@@ -675,6 +689,8 @@ class PostgresResearchRepository:
                             start_seconds,
                             end_seconds,
                             transcript,
+                            visual_summary,
+                            concepts,
                             metadata
                         from public.research_segments
                         where job_id = %s
@@ -1082,6 +1098,263 @@ class PostgresResearchRepository:
                 f"Research vision completion failed: {exc}"
             ) from exc
 
+    async def save_rule_provider_output(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        metadata_key: str,
+        payload: dict[str, Any],
+        provider: str,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        cached_tokens: int,
+        cost_usd: Any,
+        purpose: str,
+    ) -> None:
+        if metadata_key not in {
+            "rule_extraction_deepseek",
+            "rule_extraction_kimi",
+        }:
+            raise ValueError(
+                "Unsupported research rule metadata key"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    metadata_key: payload
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.ai_usage (
+                            research_job_id,
+                            provider,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            cost_usd,
+                            purpose
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        """,
+                        (
+                            job_id,
+                            provider,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            cost_usd,
+                            purpose,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research rule provider output save failed: {exc}"
+            ) from exc
+
+    async def save_segment_concepts(
+        self,
+        *,
+        job_id: UUID,
+        concepts_by_segment: dict[int, list[dict[str, Any]]],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_segments
+                           set concepts = '[]'::jsonb
+                         where job_id = %s
+                        """,
+                        (job_id,),
+                    )
+                    if concepts_by_segment:
+                        await cur.executemany(
+                            """
+                            update public.research_segments
+                               set concepts = %(concepts)s
+                             where job_id = %(job_id)s
+                               and segment_index = %(segment_index)s
+                            """,
+                            [
+                                {
+                                    "job_id": job_id,
+                                    "segment_index": int(
+                                        segment_index
+                                    ),
+                                    "concepts": Jsonb(
+                                        concepts
+                                    ),
+                                }
+                                for (
+                                    segment_index,
+                                    concepts,
+                                ) in concepts_by_segment.items()
+                            ],
+                        )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research segment concept save failed: {exc}"
+            ) from exc
+
+    async def save_strategy_candidates(
+        self,
+        *,
+        source_id: UUID,
+        candidates: list[dict[str, Any]],
+    ) -> None:
+        if not candidates:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        insert into public.strategy_candidates (
+                            id,
+                            origin_type,
+                            research_source_id,
+                            title,
+                            strategy_type,
+                            lineage,
+                            hypothesis,
+                            genome,
+                            evidence,
+                            status
+                        )
+                        values (
+                            %(id)s,
+                            'research_source',
+                            %(source_id)s,
+                            %(title)s,
+                            %(strategy_type)s,
+                            %(lineage)s,
+                            %(hypothesis)s,
+                            %(genome)s,
+                            %(evidence)s,
+                            %(status)s
+                        )
+                        on conflict (id) do update
+                           set title = excluded.title,
+                               strategy_type = excluded.strategy_type,
+                               lineage = excluded.lineage,
+                               hypothesis = excluded.hypothesis,
+                               genome = excluded.genome,
+                               evidence = excluded.evidence,
+                               updated_at = now()
+                         where public.strategy_candidates.status = 'draft'
+                        """,
+                        [
+                            {
+                                **candidate,
+                                "source_id": source_id,
+                                "hypothesis": Jsonb(
+                                    candidate.get(
+                                        "hypothesis"
+                                    )
+                                    or {}
+                                ),
+                                "genome": Jsonb(
+                                    candidate.get(
+                                        "genome"
+                                    )
+                                    or {}
+                                ),
+                                "evidence": Jsonb(
+                                    candidate.get(
+                                        "evidence"
+                                    )
+                                    or {}
+                                ),
+                            }
+                            for candidate in candidates
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research strategy candidate save failed: {exc}"
+            ) from exc
+
+    async def complete_rule_extraction(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        candidate_count: int,
+        adapter_eligible_count: int,
+        concept_count: int,
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "rule_extraction": {
+                                        "candidate_count": candidate_count,
+                                        "adapter_eligible_count": (
+                                            adapter_eligible_count
+                                        ),
+                                        "concept_count": concept_count,
+                                        "candidate_status": "draft",
+                                        "next_stage": (
+                                            "rule_adapter_backtest"
+                                        ),
+                                    }
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'backtest_candidates',
+                               progress_pct = 80,
+                               attempt_count = 0,
+                               lease_until = null,
+                               worker_id = null,
+                               available_at = now(),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        """,
+                        (job_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research rule extraction completion failed: {exc}"
+            ) from exc
+
     async def fail_or_retry_job(
         self,
         *,
@@ -1313,7 +1586,8 @@ class PostgresResearchRepository:
                                  'downloading',
                                  'transcribing',
                                  'detecting_scenes',
-                                 'analyzing_visuals'
+                                 'analyzing_visuals',
+                                 'extracting_rules'
                                )
                            and lease_until is not null
                            and lease_until < now()

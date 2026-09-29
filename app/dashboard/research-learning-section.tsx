@@ -154,12 +154,16 @@ export function ResearchLearningSection({
         "transcribing",
         "detecting_scenes",
         "analyzing_visuals",
+        "extracting_rules",
       ].includes(activeJob.status) ||
       (
         activeJob.status === "ready_for_analysis" &&
-        ["transcribe", "detect_scenes", "analyze_visuals"].includes(
-          activeJob.stage,
-        )
+        [
+          "transcribe",
+          "detect_scenes",
+          "analyze_visuals",
+          "extract_rules",
+        ].includes(activeJob.stage)
       );
     if (!processing) {
       return;

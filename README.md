@@ -17,7 +17,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
-- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, provenance and AI-cost attribution. Processing currently stops at `stage=extract_rules`; concept/rule extraction is the next layer.
+- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. Processing currently stops at `stage=backtest_candidates`; the rule-adapter/backtest bridge is the next layer.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
@@ -211,15 +211,27 @@ Gemini vision analysis
         +--> research_segments.visual_summary
         |
         v
+DeepSeek concept/rule extraction
+        |
+        +--> research_segments.concepts
+        |
+        v
+Kimi evidence review (when configured)
+        |
+        v
+Python rule/testability validation
+        |
+        +--> draft strategy_candidates
+        |
+        v
 ready_for_analysis
-stage = extract_rules
+stage = backtest_candidates
 ~~~
 
 The next unimplemented layer is:
 
 ~~~text
-concept/rule extraction
-→ strategy_candidates
+research_rule_spec_v1 adapter/compiler
 → deterministic backtest
 → walk-forward validation
 → challenger/PAPER eligibility
@@ -249,6 +261,8 @@ RESEARCH_VISION_MAX_TRIGGER_FRAMES=30
 RESEARCH_VISION_MAX_SCENE_FRAMES=20
 RESEARCH_VISION_BATCH_SIZE=4
 RESEARCH_VISION_MIN_SPACING_SECONDS=2
+RESEARCH_RULE_MAX_EVIDENCE_CHARS=60000
+RESEARCH_RULE_MAX_CANDIDATES=6
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 ~~~
 
@@ -278,7 +292,7 @@ POST /v1/research/sources/url
 
 Uploads are streamed directly to VPS disk rather than buffered into application memory. The initial URL implementation accepts public HTTPS YouTube hosts only and uses `yt-dlp`; it does not bypass authentication, DRM or access controls.
 
-The Research worker is a separate process from the Post-Trade Learning Engine because media/vision work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, retry/lease recovery and cleanup.
+The Research worker is a separate process from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, Kimi review, retry/lease recovery and cleanup.
 
 Transcription currently uses `whisper-1` because the implemented file-transcription path requires segment timestamps. The dependency is isolated in `research_media.py` so it can be replaced without changing the Research job/database state machine before the announced February 26, 2027 model shutdown.
 
@@ -293,6 +307,14 @@ Frame metadata is stored in `research_frames`. Before vision calls, the worker d
 Selected frames are sent to Gemini 3.8 Flash in small structured-output batches with nearby transcript context. Google Search is not enabled for Research vision. The model records visible chart state, labels, indicators, annotations, concepts, confidence and cautions without treating pixel-read prices as authoritative market data. Each successful batch is persisted immediately, so a retry only pays for still-pending selected frames. Gemini token cost is recorded in `ai_usage` with `purpose=research_vision`.
 
 Per-frame results are stored under `research_frames.metadata.vision`. Relevant nearby frame summaries are deterministically attached to `research_segments.visual_summary` with their source frame IDs. After all selected frames are complete, the worker advances the job to `status=ready_for_analysis`, `stage=extract_rules`, `progress_pct=70`.
+
+Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure fields, supported timeframes and comparison operators. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds.
+
+When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. Kimi does not add new trading knowledge or promote candidates. If Kimi is unavailable, extraction can still finish, but candidates receive no positive adapter eligibility from the missing review.
+
+DeepSeek and Kimi intermediate outputs are persisted in source metadata before the next provider/stage runs, and their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. This makes retries resume from saved provider work rather than paying for completed reasoning again.
+
+Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, independent review and deterministic-testability metadata. Candidates are **not** marked `queued_backtest` yet because the generic rule-spec adapter/compiler is intentionally the next gate. After extraction the job advances to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`.
 
 Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
 
@@ -1104,7 +1126,7 @@ Each agent starts with a defined birth capital.
 
 ## AI roles
 
-The Python-chief architecture is implemented behind `PYTHON_CHIEF_TRADER_ENABLED`. It defaults to `false` so pulling the repository cannot silently change current PAPER behavior. It should be enabled only after the current VPS research job is finished and the backend verification suite has been run.
+The Python-chief architecture is implemented behind `PYTHON_CHIEF_TRADER_ENABLED`. It defaults to `false` so pulling the repository cannot silently change current PAPER behavior. Enabling it is a separate operational change and should follow backend verification; Research Learning jobs do not control this feature flag.
 
 When Python-chief mode is enabled:
 

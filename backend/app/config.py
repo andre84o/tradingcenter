@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     research_vision_max_scene_frames: int = 20
     research_vision_batch_size: int = 4
     research_vision_min_spacing_seconds: float = 2.0
+    research_rule_max_evidence_chars: int = 60000
+    research_rule_max_candidates: int = 6
     cors_allowed_origins: str = "http://localhost:3000"
 
     paper_fee_bps: Decimal = Decimal("40")
@@ -347,6 +349,14 @@ class Settings(BaseSettings):
         if not 0 <= self.research_vision_min_spacing_seconds <= 30:
             raise ValueError(
                 "RESEARCH_VISION_MIN_SPACING_SECONDS must be between 0 and 30"
+            )
+        if self.research_rule_max_evidence_chars < 10000:
+            raise ValueError(
+                "RESEARCH_RULE_MAX_EVIDENCE_CHARS must be at least 10000"
+            )
+        if not 1 <= self.research_rule_max_candidates <= 12:
+            raise ValueError(
+                "RESEARCH_RULE_MAX_CANDIDATES must be between 1 and 12"
             )
 
         if self.agent_birth_capital_usd <= 0:

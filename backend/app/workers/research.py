@@ -31,6 +31,15 @@ from app.services.research_vision import (
     build_segment_visual_summaries,
     select_vision_frames,
 )
+from app.services.research_rules import (
+    ResearchRuleError,
+    attach_reviews,
+    build_evidence_bundle,
+    candidate_record,
+    concepts_by_segment,
+    extract_rules_with_deepseek,
+    review_rules_with_kimi,
+)
 from app.services.research_repository import (
     PostgresResearchRepository,
     ResearchRepositoryError,
@@ -606,6 +615,243 @@ async def _process_vision(
         return 0
 
 
+async def _process_rule_extraction(
+    *,
+    repository: PostgresResearchRepository,
+    settings,
+    worker_id: str,
+) -> int:
+    claimed = await repository.claim_rule_extraction_job(
+        worker_id=worker_id,
+        lease_minutes=(
+            settings.research_worker_lease_minutes
+        ),
+    )
+    if claimed is None:
+        return 0
+
+    job = claimed["job"]
+    source = claimed["source"]
+    job_id = UUID(str(job["id"]))
+    source_id = UUID(str(source["id"]))
+    attempt = int(job["attempt_count"])
+
+    try:
+        segments = await repository.get_transcript_segments(
+            job_id=job_id
+        )
+        if not segments:
+            raise ResearchRuleError(
+                "Research job has no transcript segments"
+            )
+
+        evidence_bundle = build_evidence_bundle(
+            segments,
+            max_chars=(
+                settings.research_rule_max_evidence_chars
+            ),
+        )
+        valid_indexes = {
+            int(segment["segment_index"])
+            for segment in segments
+        }
+        metadata = (
+            source.get("metadata")
+            if isinstance(
+                source.get("metadata"),
+                dict,
+            )
+            else {}
+        )
+        providers = AIProviderClient(settings)
+
+        extracted = metadata.get(
+            "rule_extraction_deepseek"
+        )
+        if not isinstance(extracted, dict):
+            extracted, result = (
+                await extract_rules_with_deepseek(
+                    providers=providers,
+                    evidence_bundle=evidence_bundle,
+                    valid_segment_indexes=(
+                        valid_indexes
+                    ),
+                    max_candidates=(
+                        settings.research_rule_max_candidates
+                    ),
+                )
+            )
+            await repository.save_rule_provider_output(
+                job_id=job_id,
+                source_id=source_id,
+                metadata_key=(
+                    "rule_extraction_deepseek"
+                ),
+                payload=extracted,
+                provider=result.provider,
+                model=result.model,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                cached_tokens=result.cached_tokens,
+                cost_usd=(
+                    result.estimated_cost_usd
+                ),
+                purpose=(
+                    "research_rule_extraction"
+                ),
+            )
+            print(
+                "[research] rules_extracted "
+                f"job_id={job_id} "
+                f"concepts={len(extracted.get('concepts') or [])} "
+                f"candidates={len(extracted.get('candidates') or [])} "
+                f"cost_usd={result.estimated_cost_usd}",
+                flush=True,
+            )
+
+        review = metadata.get(
+            "rule_extraction_kimi"
+        )
+        if not isinstance(review, dict):
+            if (
+                extracted.get("candidates")
+                and settings.kimi_api_key.strip()
+            ):
+                review, result = (
+                    await review_rules_with_kimi(
+                        providers=providers,
+                        extracted=extracted,
+                        evidence_bundle=evidence_bundle,
+                    )
+                )
+                await repository.save_rule_provider_output(
+                    job_id=job_id,
+                    source_id=source_id,
+                    metadata_key=(
+                        "rule_extraction_kimi"
+                    ),
+                    payload=review,
+                    provider=result.provider,
+                    model=result.model,
+                    input_tokens=result.input_tokens,
+                    output_tokens=result.output_tokens,
+                    cached_tokens=result.cached_tokens,
+                    cost_usd=(
+                        result.estimated_cost_usd
+                    ),
+                    purpose=(
+                        "research_rule_review"
+                    ),
+                )
+                print(
+                    "[research] rules_reviewed "
+                    f"job_id={job_id} "
+                    f"reviews={len(review.get('reviews') or {})} "
+                    f"cost_usd={result.estimated_cost_usd}",
+                    flush=True,
+                )
+            else:
+                review = {
+                    "reviews": {},
+                    "source_notes": [
+                        (
+                            "Kimi review unavailable because no "
+                            "candidates were extracted."
+                            if not extracted.get("candidates")
+                            else (
+                                "Kimi review skipped because "
+                                "KIMI_API_KEY is not configured."
+                            )
+                        )
+                    ],
+                }
+
+        finalized = attach_reviews(
+            extracted,
+            review,
+        )
+        concepts = (
+            finalized.get("concepts")
+            or []
+        )
+        candidates = [
+            candidate_record(
+                source_id=source_id,
+                candidate_index=index,
+                candidate=candidate,
+                concepts=concepts,
+                source_summary=str(
+                    finalized.get(
+                        "source_summary"
+                    )
+                    or ""
+                ),
+            )
+            for index, candidate in enumerate(
+                finalized.get("candidates")
+                or []
+            )
+        ]
+
+        await repository.save_segment_concepts(
+            job_id=job_id,
+            concepts_by_segment=(
+                concepts_by_segment(
+                    concepts
+                )
+            ),
+        )
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=candidates,
+        )
+
+        adapter_eligible_count = sum(
+            1
+            for candidate in (
+                finalized.get("candidates")
+                or []
+            )
+            if candidate.get(
+                "eligible_for_rule_adapter"
+            )
+        )
+        await repository.complete_rule_extraction(
+            job_id=job_id,
+            source_id=source_id,
+            candidate_count=len(candidates),
+            adapter_eligible_count=(
+                adapter_eligible_count
+            ),
+            concept_count=len(concepts),
+        )
+        print(
+            "[research] rules_ready "
+            f"job_id={job_id} "
+            f"candidates={len(candidates)} "
+            f"adapter_eligible={adapter_eligible_count} "
+            f"concepts={len(concepts)}",
+            flush=True,
+        )
+        return 1
+    except Exception as exc:
+        status = await repository.fail_or_retry_job(
+            job_id=job_id,
+            source_id=source_id,
+            error=f"{type(exc).__name__}: {exc}",
+            retry_delay_seconds=_retry_delay(attempt),
+            retry_status="ready_for_analysis",
+        )
+        print(
+            "[research] rule_error "
+            f"job_id={job_id} "
+            f"status={status} "
+            f"error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 0
+
+
 async def run_research_ingest_cycle() -> dict[str, int]:
     settings = get_settings()
     if not settings.research_learning_enabled:
@@ -614,6 +860,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "transcribed": 0,
             "framed": 0,
             "visualized": 0,
+            "rules_extracted": 0,
             "cleaned": 0,
             "recovered": 0,
         }
@@ -634,6 +881,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
     transcribed = 0
     framed = 0
     visualized = 0
+    rules_extracted = 0
 
     if not ingested:
         transcribed = await _process_transcription(
@@ -656,6 +904,19 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             repository=repository,
             settings=settings,
             worker_id=worker_id,
+        )
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+    ):
+        rules_extracted = (
+            await _process_rule_extraction(
+                repository=repository,
+                settings=settings,
+                worker_id=worker_id,
+            )
         )
 
     cleaned = 0
@@ -703,6 +964,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "transcribed": transcribed,
         "framed": framed,
         "visualized": visualized,
+        "rules_extracted": rules_extracted,
         "cleaned": cleaned,
         "recovered": recovered,
     }
@@ -729,6 +991,7 @@ async def run_forever() -> None:
                     f"transcribed={result['transcribed']} "
                     f"framed={result['framed']} "
                     f"visualized={result['visualized']} "
+                    f"rules={result['rules_extracted']} "
                     f"cleaned={result['cleaned']} "
                     f"recovered={result['recovered']}",
                     flush=True,
@@ -737,6 +1000,7 @@ async def run_forever() -> None:
             ResearchRepositoryError,
             ResearchMediaError,
             ResearchVisionError,
+            ResearchRuleError,
         ) as exc:
             print(
                 f"[research] processing_error={exc}",
