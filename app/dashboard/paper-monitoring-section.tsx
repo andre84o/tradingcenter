@@ -27,6 +27,12 @@ export type PaperMonitoring = {
     blocked_reason?: string | null;
     error?: string;
   };
+  ai_kill_switches?: {
+    deepseek_quant_enabled: boolean;
+    claude_macro_enabled: boolean;
+    claude_critic_enabled: boolean;
+    openai_synthesis_enabled: boolean;
+  };
   ai_agents: Array<{
     role: string;
     provider: string;
@@ -109,6 +115,16 @@ function roleLabel(role: string) {
   if (role === "macro") return "Macro Agent";
   if (role === "critic") return "Critic Agent";
   return role;
+}
+
+function switchLabel(name: string) {
+  const labels: Record<string, string> = {
+    deepseek_quant_enabled: "DeepSeek Quant",
+    claude_macro_enabled: "Claude Macro",
+    claude_critic_enabled: "Claude Critic",
+    openai_synthesis_enabled: "OpenAI Synthesis",
+  };
+  return labels[name] ?? name;
 }
 
 function freshnessLabel(
@@ -394,6 +410,43 @@ export function PaperMonitoringSection({
           </div>
         </article>
       </div>
+
+      <article className="glass-panel p-6">
+        <div className="mb-5">
+          <p className="eyebrow">AI kill switches</p>
+          <h3 className="mt-1 text-lg font-semibold text-white">
+            Provider-role controls
+          </h3>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {Object.entries(monitoring.ai_kill_switches ?? {}).map(
+            ([name, enabled]) => (
+              <div key={name} className="environment-row">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-white">
+                    {switchLabel(name)}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Environment kill switch
+                  </p>
+                </div>
+                <span
+                  className={
+                    "status-pill "
+                    + (
+                      enabled
+                        ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
+                        : "border-rose-300/20 bg-rose-400/10 text-rose-200"
+                    )
+                  }
+                >
+                  {enabled ? "Enabled" : "Disabled"}
+                </span>
+              </div>
+            ),
+          )}
+        </div>
+      </article>
 
       <article className="glass-panel p-6">
         <div className="mb-5">
