@@ -717,10 +717,17 @@ class PostgresLearningRepository:
                                 provider,
                                 model,
                                 horizon_minutes,
+                                prediction_kind,
                                 count(*) as samples,
                                 count(*) filter (
                                     where correct is not null
                                 ) as scored_samples,
+                                count(*) filter (
+                                    where reused_cache = false
+                                ) as fresh_samples,
+                                count(*) filter (
+                                    where reused_cache = true
+                                ) as reused_samples,
                                 avg(
                                     case
                                         when correct is true then 1.0
@@ -728,17 +735,125 @@ class PostgresLearningRepository:
                                         else null
                                     end
                                 ) as accuracy,
+                                avg(
+                                    case
+                                        when correct is true then 1.0
+                                        when correct is false then 0.0
+                                        else null
+                                    end
+                                ) filter (
+                                    where reused_cache = false
+                                ) as fresh_accuracy,
+                                avg(
+                                    case
+                                        when correct is true then 1.0
+                                        when correct is false then 0.0
+                                        else null
+                                    end
+                                ) filter (
+                                    where reused_cache = true
+                                ) as reused_accuracy,
                                 avg(forward_return_pct)
                                     as mean_forward_return_pct,
                                 count(*) filter (
-                                    where reused_cache
-                                ) as reused_samples
+                                    where future_direction = 'up'
+                                ) as future_up_samples,
+                                count(*) filter (
+                                    where future_direction = 'flat'
+                                ) as future_flat_samples,
+                                count(*) filter (
+                                    where future_direction = 'down'
+                                ) as future_down_samples,
+                                avg(
+                                    case
+                                        when future_direction = 'up'
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'directional'
+                                ) as always_up_accuracy,
+                                avg(
+                                    case
+                                        when future_direction = 'flat'
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'directional'
+                                ) as always_flat_accuracy,
+                                avg(
+                                    case
+                                        when future_direction = 'down'
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'directional'
+                                ) as always_down_accuracy,
+                                avg(
+                                    case
+                                        when forward_return_pct < 0
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'risk'
+                                      and correct is not null
+                                ) as always_avoid_long_accuracy,
+                                avg(
+                                    case
+                                        when forward_return_pct >= 0
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'risk'
+                                      and correct is not null
+                                ) as always_clear_accuracy
                             from base
                             group by
                                 role,
                                 provider,
                                 model,
-                                horizon_minutes
+                                horizon_minutes,
+                                prediction_kind
+                        ),
+                        benchmarked as (
+                            select
+                                m.*,
+                                case
+                                    when prediction_kind = 'directional'
+                                        then greatest(
+                                            always_up_accuracy,
+                                            always_flat_accuracy,
+                                            always_down_accuracy
+                                        )
+                                    when prediction_kind = 'risk'
+                                        then greatest(
+                                            always_avoid_long_accuracy,
+                                            always_clear_accuracy
+                                        )
+                                    else null
+                                end as best_naive_accuracy,
+                                case
+                                    when prediction_kind = 'directional'
+                                         and always_up_accuracy >= always_flat_accuracy
+                                         and always_up_accuracy >= always_down_accuracy
+                                        then 'always_up'
+                                    when prediction_kind = 'directional'
+                                         and always_flat_accuracy >= always_down_accuracy
+                                        then 'always_flat'
+                                    when prediction_kind = 'directional'
+                                        then 'always_down'
+                                    when prediction_kind = 'risk'
+                                         and always_avoid_long_accuracy >= always_clear_accuracy
+                                        then 'always_avoid_long'
+                                    when prediction_kind = 'risk'
+                                        then 'always_clear'
+                                    else null
+                                end as best_naive_strategy
+                            from metrics m
                         ),
                         costs as (
                             select
@@ -765,12 +880,29 @@ class PostgresLearningRepository:
                                 horizon_minutes
                         )
                         select
-                            m.*,
+                            b.*,
+                            case
+                                when b.samples > 0
+                                    then (
+                                        b.scored_samples::numeric
+                                        / b.samples::numeric
+                                    )
+                                else null
+                            end as scoring_coverage,
+                            case
+                                when b.accuracy is not null
+                                 and b.best_naive_accuracy is not null
+                                    then 100 * (
+                                        b.accuracy
+                                        - b.best_naive_accuracy
+                                    )
+                                else null
+                            end as edge_vs_best_naive_pp,
                             coalesce(
                                 c.evaluated_call_cost_usd,
                                 0
                             ) as evaluated_call_cost_usd
-                        from metrics m
+                        from benchmarked b
                         left join costs c
                           using (
                             role,
