@@ -1223,11 +1223,21 @@ class PostgresResearchRepository:
         source_id: UUID,
         candidates: list[dict[str, Any]],
     ) -> None:
-        if not candidates:
-            return
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        delete from public.strategy_candidates
+                         where research_source_id = %s
+                           and origin_type = 'research_source'
+                           and status = 'draft'
+                        """,
+                        (source_id,),
+                    )
+                    if not candidates:
+                        return
+
                     await cur.executemany(
                         """
                         insert into public.strategy_candidates (
