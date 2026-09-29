@@ -38,6 +38,7 @@ from app.services.learning_repository import (
     PostgresLearningRepository,
 )
 from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
+from app.services.monitoring import build_paper_monitoring_snapshot
 from app.services.paper import PaperTradeError, execute_paper_order
 from app.services.repository_factory import (
     create_backtest_repository,
@@ -181,7 +182,14 @@ async def dashboard_overview():
     settings = get_settings()
     repository = create_dashboard_repository(settings)
     try:
-        return await repository.get_overview()
+        overview = await repository.get_overview()
+        overview["monitoring"] = (
+            await build_paper_monitoring_snapshot(
+                settings=settings,
+                overview=overview,
+            )
+        )
+        return overview
     except DashboardRepositoryError as exc:
         raise HTTPException(
             status_code=503,
