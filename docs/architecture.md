@@ -19,32 +19,29 @@ TradingCenter is intentionally split into three concerns:
                     Deterministic Python
                ingestion / Quant / event risk
                               |
-                 +------------+------------+
-                 |            |            |
-                 v            v            v
-              DeepSeek       Kimi        Claude
-                Quant        Macro       Critic
-                 |            |            |
-                 +------------+------------+
+                              v
+                        AI ANALYSTS
+             DeepSeek Quant every 15 minutes
+             Kimi Macro cached for 3 hours
+             Claude Critic only on disagreement
+             OpenAI synthesis only on conflict/risk
+             OpenAI decision weight = 0
                               |
-                +-------------+-------------+
-                |                           |
-                v                           v
-       Python Decision Engine         OpenAI sidecar
- agent genome + deterministic score   synthesis/explanation
-                |                     no decision authority
-                v
-         BUY / SELL / HOLD
-                |
-                v
-         Python Risk Guard
-   event risk + critic risk flags
-                |
-       +--------+--------+
-       |                 |
-       v                 v
-   PAPER fill       LIVE adapter
-   simulator        (future Kraken)
+                              v
+                   Python Decision Engine
+             agent genome + deterministic score
+                              |
+                     BUY / SELL / HOLD
+                              |
+                              v
+                    Python Risk Guard
+          event risk + critic veto/risk sizing
+                              |
+                    +---------+---------+
+                    |                   |
+                    v                   v
+                PAPER fill         LIVE adapter
+                simulator          (future Kraken)
 ~~~
 
 ## Application layers
@@ -157,6 +154,42 @@ The legacy 20-candle extrema remain available, but they are no longer the only m
 
 Historical structure is also persisted separately in `public.historical_market_structure`. The cache stores absolute zone prices/widths, strength, touches, reaction/volume metadata and the structure algorithm version, but not `distance_pct`. Distances and support/resistance side must be rebased against the actual decision price when consumed. This keeps historical structure reusable and prevents stale timeframe-close distances from being treated as entry-price distances.
 
+
+## Research candidate validation
+
+Research-video hypotheses cannot move directly into PAPER. After rule extraction and deterministic feature normalization, every `research_rule_spec_v1` candidate follows a provider-free validation path:
+
+~~~text
+draft candidate
+    |
+    v
+logical consistency gate
+    |
+    +--> contradictory / unsupported / non-long -> rejected
+    |
+    v
+180-day historical preflight
+    |
+    v
+chronological walk-forward
+2019-01-01 -> 2026-07-01 by default
+(clamped to common data coverage)
+    |
+    +--> fee/slippage-aware buy-and-hold
+    +--> lookahead-free 4h SMA trend benchmark
+    |
+    v
+challenger eligibility
+    |
+    +--> validated
+    +--> rejected
+~~~
+
+The contradiction gate is deterministic Python. It detects impossible ALL-entry combinations such as mutually exclusive pivot states, structure-direction conflicts, conflicting equalities and numeric constraints with an empty intersection.
+
+Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge and a 7-day embargo. A candidate is challenger-eligible only if the configured minimum evidence gate passes: at least four walk-forward windows, at least ten completed trades, positive mean out-of-sample return, positive mean delta versus both benchmarks and worst maximum drawdown no greater than 20%.
+
+A `validated` candidate remains `research_only=true`. Validation records evidence for a future challenger decision; it does not permit automatic PAPER or LIVE promotion.
 
 ## Shared AI Intelligence
 

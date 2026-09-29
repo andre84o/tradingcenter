@@ -17,7 +17,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
-- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer and `research_rule_spec_v1` adapter are implemented and can run through the existing provider-free RESEARCH backtest engine. Automatic candidate backtest orchestration, walk-forward validation and challenger/PAPER eligibility remain the next layer.
+- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer, `research_rule_spec_v1` adapter, logical-contradiction gate, automatic historical preflight, 2019-2026 walk-forward evaluation, buy-and-hold/SMA benchmarks and challenger-eligibility gate are implemented. Candidates remain research-only and cannot enter PAPER automatically.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Kimi Macro is reused for 3 hours by default, Claude is called only when DeepSeek and Kimi disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
@@ -221,8 +221,21 @@ Python rule/testability validation
         +--> draft strategy_candidates
         |
         v
-ready_for_analysis
-stage = backtest_candidates
+deterministic contradiction / adapter gate
+        |
+        v
+historical preflight backtest
+        |
+        v
+chronological walk-forward
++ buy-and-hold benchmark
++ SMA-trend benchmark
+        |
+        v
+validated or rejected
+        |
+        +--> challenger_eligibility metadata
+             (no automatic PAPER promotion)
 
 Parallel advisory path:
 strategy_candidates
@@ -243,14 +256,11 @@ price-action feature schema (price-action-v1)
 
 The adapter evaluates closed-candle rules with deterministic Python only. Entry rules use ALL semantics, exit rules use ANY semantics, and rule timeframes are derived from the candidate itself. The current execution/backtest broker is long spot only, so short/both video candidates remain blocked instead of being silently simulated as long trades.
 
-The next unimplemented Research orchestration layer is:
+Candidate orchestration is now automatic inside `tradingcenter-research.service`. Entry rules are first checked for deterministic impossibilities such as mutually exclusive pivot states, incompatible structure direction, conflicting equalities or empty numeric intersections. Blocked candidates are rejected before historical data is loaded.
 
-~~~text
-strategy_candidates at stage=backtest_candidates
-→ automatic historical candidate backtest job
-→ walk-forward validation
-→ challenger/PAPER eligibility
-~~~
+Eligible long-only candidates receive a provider-free historical preflight and chronological walk-forward validation over the configured history range (default 2019-01-01 through 2026-07-01, clamped to the common candle coverage required by that candidate). Walk-forward defaults are 365 training days, 90 test days, a 1-day purge and a 7-day embargo. Every test window is compared with fee/slippage-aware buy-and-hold and a lookahead-free 4h SMA-trend benchmark.
+
+A candidate is marked `validated` only when the configured challenger gate passes. The default gate requires at least 4 walk-forward windows, at least 10 completed strategy trades, positive mean out-of-sample return, positive mean delta versus both benchmarks and worst maximum drawdown no greater than 20%. `validated` means challenger-eligible evidence only: `research_only=true` remains in the genome and automatic PAPER promotion is explicitly disabled.
 
 Repository defaults keep Research Learning disabled so a code pull cannot silently start media/API work:
 
@@ -278,6 +288,16 @@ RESEARCH_VISION_BATCH_SIZE=4
 RESEARCH_VISION_MIN_SPACING_SECONDS=2
 RESEARCH_RULE_MAX_EVIDENCE_CHARS=60000
 RESEARCH_RULE_MAX_CANDIDATES=6
+RESEARCH_VALIDATION_START_DATE=2019-01-01
+RESEARCH_VALIDATION_END_DATE=2026-07-01
+RESEARCH_BACKTEST_DAYS=180
+RESEARCH_WALK_FORWARD_TRAIN_DAYS=365
+RESEARCH_WALK_FORWARD_TEST_DAYS=90
+RESEARCH_WALK_FORWARD_PURGE_MINUTES=1440
+RESEARCH_WALK_FORWARD_EMBARGO_DAYS=7
+RESEARCH_CHALLENGER_MIN_WINDOWS=4
+RESEARCH_CHALLENGER_MIN_TRADES=10
+RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT=20
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 ~~~
 
@@ -329,7 +349,7 @@ When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted can
 
 DeepSeek output is persisted before candidate creation, while Kimi output is persisted by the independent review worker. Their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. Both workers reuse completed provider output on retries so a restart does not deliberately pay for the same successful call twice.
 
-Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state and deterministic-testability metadata. Adapter eligibility depends on deterministic feature completeness plus current broker capability, not Kimi. Long, feature-complete candidates can run through the existing RESEARCH backtest engine; short/both candidates are explicitly blocked while the broker remains long spot only. Candidates are **not** automatically marked `queued_backtest` yet because automatic candidate orchestration is still the next gate. After DeepSeek + Python normalization, the main job advances immediately to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`; Kimi may still be reviewing in parallel.
+Candidates use deterministic UUIDs per source/hypothesis and are initially upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state, deterministic-testability metadata and any logical contradictions found by Python. Adapter eligibility depends on deterministic feature completeness, logical consistency and current broker capability, not Kimi. When the source reaches `stage=backtest_candidates`, the Research worker claims the job, moves unfinished candidates through `queued_backtest` / `backtesting`, runs historical preflight plus walk-forward/benchmarks and ends each candidate as `validated` or `rejected`. Kimi may still review in parallel because its source-evidence review remains advisory only.
 
 Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
 

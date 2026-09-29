@@ -40,7 +40,9 @@ const stageIndex: Record<string, number> = {
   analyze_visuals: 3,
   extract_rules: 4,
   backtest: 5,
+  backtest_candidates: 5,
   validate: 6,
+  candidate_validation: 6,
 };
 
 function jobLabel(job: ResearchJob) {
@@ -155,6 +157,8 @@ export function ResearchLearningSection({
         "detecting_scenes",
         "analyzing_visuals",
         "extracting_rules",
+        "backtesting",
+        "validating",
       ].includes(activeJob.status) ||
       (
         activeJob.status === "ready_for_analysis" &&
@@ -163,6 +167,7 @@ export function ResearchLearningSection({
           "detect_scenes",
           "analyze_visuals",
           "extract_rules",
+          "backtest_candidates",
         ].includes(activeJob.stage)
       );
     if (!processing) {
