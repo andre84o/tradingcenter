@@ -7,6 +7,7 @@ ENV_FILE="/etc/tradingcenter/.env"
 DATA_DIR="/opt/tradingcenter/data/research"
 API_SERVICE="tradingcenter-api.service"
 RESEARCH_SERVICE="tradingcenter-research.service"
+RESEARCH_REVIEW_SERVICE="tradingcenter-research-review.service"
 FRONTEND_ORIGINS="https://one.tradingcenter.intenzze.com,https://tradingcenter-seven.vercel.app,http://localhost:3000"
 
 if [[ ! -d "$BACKEND_DIR" ]]; then
@@ -112,9 +113,14 @@ echo "[research-setup] installing systemd worker"
 sudo install -m 0644 \
   "$APP_ROOT/deploy/systemd/tradingcenter-research.service" \
   "/etc/systemd/system/$RESEARCH_SERVICE"
+sudo install -m 0644 \
+  "$APP_ROOT/deploy/systemd/tradingcenter-research-review.service" \
+  "/etc/systemd/system/$RESEARCH_REVIEW_SERVICE"
 sudo systemctl daemon-reload
 sudo systemctl enable "$RESEARCH_SERVICE"
+sudo systemctl enable "$RESEARCH_REVIEW_SERVICE"
 sudo systemctl restart "$RESEARCH_SERVICE"
+sudo systemctl restart "$RESEARCH_REVIEW_SERVICE"
 
 echo "[research-setup] restarting API for new endpoints/config"
 sudo systemctl restart "$API_SERVICE"
@@ -122,6 +128,7 @@ sudo systemctl restart "$API_SERVICE"
 echo "[research-setup] verification"
 systemctl is-active "$API_SERVICE"
 systemctl is-active "$RESEARCH_SERVICE"
+systemctl is-active "$RESEARCH_REVIEW_SERVICE"
 
 HEALTH_OK=false
 for _ in {1..15}; do

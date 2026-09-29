@@ -31,6 +31,7 @@ from app.services.research_rules import (
     normalize_extraction,
     normalize_review,
     parse_json_payload,
+    review_is_complete,
 )
 
 
@@ -533,7 +534,53 @@ def test_rule_extraction_keeps_supported_and_missing_features() -> None:
     }
 
 
-def test_rule_review_controls_adapter_eligibility() -> None:
+def test_price_action_features_are_supported_by_rule_normalizer() -> None:
+    normalized = normalize_extraction(
+        {
+            "source_summary": "Price action continuation.",
+            "concepts": [],
+            "candidates": [
+                {
+                    "title": "HH HL continuation",
+                    "hypothesis": "Higher highs and lows continue upward.",
+                    "direction": "long",
+                    "trading_style": "day",
+                    "entry_rules": [
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "higher_high",
+                            "operator": "eq",
+                            "value": True,
+                        },
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "higher_low",
+                            "operator": "eq",
+                            "value": True,
+                        },
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": "trend_direction",
+                            "operator": "eq",
+                            "value": "uptrend",
+                        },
+                    ],
+                    "exit_rules": [],
+                    "required_features": [],
+                }
+            ],
+        },
+        valid_segment_indexes={0},
+        max_candidates=6,
+    )
+
+    candidate = normalized["candidates"][0]
+    assert candidate["feature_complete"] is True
+    assert candidate["required_features"] == []
+    assert len(candidate["entry_rules"]) == 3
+
+
+def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
     extracted = {
         "source_summary": "Test",
         "concepts": [],
@@ -542,11 +589,13 @@ def test_rule_review_controls_adapter_eligibility() -> None:
                 "title": "A",
                 "hypothesis": "A",
                 "feature_complete": True,
+                "direction": "long",
             },
             {
                 "title": "B",
                 "hypothesis": "B",
                 "feature_complete": True,
+                "direction": "long",
             },
         ],
     }
@@ -579,7 +628,37 @@ def test_rule_review_controls_adapter_eligibility() -> None:
     ] is True
     assert final["candidates"][1][
         "eligible_for_rule_adapter"
-    ] is False
+    ] is True
+    assert final["candidates"][1]["review"][
+        "verdict"
+    ] == "contradictory"
+
+
+def test_missing_kimi_review_stays_pending_without_blocking() -> None:
+    extracted = {
+        "source_summary": "Test",
+        "concepts": [],
+        "candidates": [
+            {
+                "title": "A",
+                "hypothesis": "A",
+                "feature_complete": True,
+                "direction": "long",
+            }
+        ],
+    }
+
+    final = attach_reviews(
+        extracted,
+        {"reviews": {}, "source_notes": []},
+    )
+
+    candidate = final["candidates"][0]
+    assert candidate["review"]["status"] == "pending"
+    assert candidate["review"]["verdict"] is None
+    assert candidate[
+        "eligible_for_rule_adapter"
+    ] is True
 
 
 def test_candidate_id_is_deterministic() -> None:
@@ -625,7 +704,10 @@ def test_candidate_id_is_deterministic() -> None:
     assert first["genome"]["research_only"] is True
     assert first["evidence"][
         "deterministic_testability"
-    ]["compiler_state"] == "needs_rule_adapter"
+    ]["compiler_state"] == "ready_for_rule_adapter"
+    assert first["evidence"][
+        "deterministic_testability"
+    ]["kimi_review_policy"] == "advisory_only"
 
 
 def test_evidence_bundle_preserves_visual_context() -> None:
@@ -677,3 +759,47 @@ def test_rule_json_parser_rejects_truncated_object() -> None:
         parse_json_payload(
             '{"source_summary":"cut off","concepts":['
         )
+
+
+
+def test_kimi_review_must_cover_every_candidate() -> None:
+    incomplete = normalize_review(
+        {
+            "reviews": [
+                {
+                    "candidate_index": 0,
+                    "verdict": "supported",
+                    "confidence": 0.9,
+                }
+            ]
+        },
+        candidate_count=2,
+    )
+
+    assert review_is_complete(
+        incomplete,
+        candidate_count=2,
+    ) is False
+
+    complete = normalize_review(
+        {
+            "reviews": [
+                {
+                    "candidate_index": 0,
+                    "verdict": "supported",
+                    "confidence": 0.9,
+                },
+                {
+                    "candidate_index": 1,
+                    "verdict": "weak",
+                    "confidence": 0.6,
+                },
+            ]
+        },
+        candidate_count=2,
+    )
+
+    assert review_is_complete(
+        complete,
+        candidate_count=2,
+    ) is True

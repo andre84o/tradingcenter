@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -172,6 +172,113 @@ class SupabaseColonyRepository:
             },
         )
         return rows or []
+
+    async def get_colony_risk_net_equity(
+        self,
+        *,
+        risk_date: date,
+    ) -> Decimal:
+        day_start = datetime.combine(
+            risk_date,
+            datetime.min.time(),
+            tzinfo=timezone.utc,
+        ).isoformat()
+        rows = await self._request(
+            "GET",
+            "agents",
+            params={
+                "select": "net_equity_usd,status,died_at",
+                "execution_mode": "eq.paper",
+                "or": (
+                    f"(status.neq.dead,died_at.gte.{day_start})"
+                ),
+            },
+        )
+        return sum(
+            (
+                Decimal(str(row.get("net_equity_usd") or "0"))
+                for row in rows or []
+            ),
+            Decimal("0"),
+        )
+
+    async def get_colony_total_exposure_usd(
+        self,
+        *,
+        exchange: str,
+    ) -> Decimal:
+        rows = await self._request(
+            "GET",
+            "paper_positions",
+            params={
+                "select": "symbol,quantity",
+                "quantity": "gt.0",
+            },
+        )
+        prices: dict[str, Decimal] = {}
+        exposure = Decimal("0")
+        for row in rows or []:
+            symbol = str(row["symbol"])
+            if symbol not in prices:
+                prices[symbol] = await self.get_latest_market_price(
+                    exchange=exchange,
+                    symbol=symbol,
+                )
+            exposure += (
+                Decimal(str(row["quantity"]))
+                * prices[symbol]
+            )
+        return exposure
+
+    async def get_or_create_colony_daily_baseline(
+        self,
+        *,
+        risk_date: date,
+        starting_net_equity_usd: Decimal,
+    ) -> Decimal:
+        date_value = risk_date.isoformat()
+        rows = await self._request(
+            "GET",
+            "colony_daily_risk",
+            params={
+                "select": "starting_net_equity_usd",
+                "risk_date": f"eq.{date_value}",
+                "limit": "1",
+            },
+        )
+        if rows:
+            return Decimal(
+                str(rows[0]["starting_net_equity_usd"])
+            )
+
+        await self._request(
+            "POST",
+            "colony_daily_risk",
+            params={"on_conflict": "risk_date"},
+            json_body={
+                "risk_date": date_value,
+                "starting_net_equity_usd": str(
+                    max(Decimal("0"), starting_net_equity_usd)
+                ),
+            },
+            prefer="resolution=ignore-duplicates,return=minimal",
+        )
+        rows = await self._request(
+            "GET",
+            "colony_daily_risk",
+            params={
+                "select": "starting_net_equity_usd",
+                "risk_date": f"eq.{date_value}",
+                "limit": "1",
+            },
+        )
+        if not rows:
+            raise ColonyRepositoryError(
+                "Colony daily risk baseline was not persisted"
+            )
+        return Decimal(
+            str(rows[0]["starting_net_equity_usd"])
+        )
 
     async def get_agent(self, agent_id: UUID | str) -> dict[str, Any]:
         rows = await self._request(

@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from app.services.market_structure import compute_market_structure
+from app.services.price_action import compute_price_action_features
 
 
 class QuantComputationError(ValueError):
@@ -173,6 +174,29 @@ def compute_quant_snapshot(
         atr_14=atr_14,
         interval_minutes=interval_minutes,
     )
+    price_action = compute_price_action_features(
+        frame=frame,
+        atr_14=atr_14,
+        atr_series=atr_series,
+    )
+    price_action["range_high"] = resistance_20
+    price_action["range_low"] = support_20
+    has_support = (
+        market_structure.get("nearest_support")
+        is not None
+    )
+    has_resistance = (
+        market_structure.get("nearest_resistance")
+        is not None
+    )
+    if has_support and has_resistance:
+        price_action["support_resistance"] = "both"
+    elif has_support:
+        price_action["support_resistance"] = "support_only"
+    elif has_resistance:
+        price_action["support_resistance"] = "resistance_only"
+    else:
+        price_action["support_resistance"] = "none"
 
     rsi_component = _clip((rsi_14 - 50.0) / 20.0)
     macd_component = _clip(
@@ -236,5 +260,6 @@ def compute_quant_snapshot(
         "close_price": close_price,
         **values,
         **market_structure,
+        **price_action,
         "bias": bias,
     }

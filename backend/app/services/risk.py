@@ -22,6 +22,12 @@ class RiskContext:
     event_risk: Decimal = ZERO
     critic_risk_level: str = "low"
     critic_block_entry: bool = False
+    critic_high_risk_size_multiplier: Decimal = Decimal("0.50")
+    colony_starting_net_equity_usd: Decimal = ZERO
+    colony_current_net_equity_usd: Decimal = ZERO
+    colony_total_exposure_usd: Decimal = ZERO
+    colony_max_daily_loss_pct: Decimal = ZERO
+    colony_max_total_exposure_pct: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -135,6 +141,33 @@ def evaluate_risk(
             take_profit_price_usd=None,
         )
 
+    colony_start = max(
+        ZERO,
+        context.colony_starting_net_equity_usd,
+    )
+    colony_current = max(
+        ZERO,
+        context.colony_current_net_equity_usd,
+    )
+    colony_daily_loss = max(
+        ZERO,
+        colony_start - colony_current,
+    )
+    colony_daily_loss_pct = (
+        ZERO
+        if colony_start <= ZERO
+        else colony_daily_loss / colony_start
+    )
+    max_colony_daily_loss = max(
+        ZERO,
+        context.colony_max_daily_loss_pct,
+    )
+    if (
+        max_colony_daily_loss > ZERO
+        and colony_daily_loss_pct >= max_colony_daily_loss
+    ):
+        return reject("colony_daily_loss_guard")
+
     if context.critic_block_entry:
         return reject("critic_entry_block")
 
@@ -232,8 +265,42 @@ def evaluate_risk(
         cash_capacity,
     )
 
+    critic_reduced = False
+    if context.critic_risk_level.strip().lower() == "high":
+        multiplier = max(
+            ZERO,
+            min(ONE, context.critic_high_risk_size_multiplier),
+        )
+        approved_notional *= multiplier
+        critic_reduced = True
+
     if approved_notional < min_notional:
-        return reject("insufficient_risk_capacity")
+        return reject(
+            "critic_high_risk_below_min_notional"
+            if critic_reduced
+            else "insufficient_risk_capacity"
+        )
+
+    max_colony_exposure = max(
+        ZERO,
+        context.colony_max_total_exposure_pct,
+    )
+    if max_colony_exposure > ZERO:
+        current_exposure = max(
+            ZERO,
+            context.colony_total_exposure_usd,
+        )
+        allowed_exposure = (
+            colony_current * max_colony_exposure
+        )
+        projected_exposure = (
+            current_exposure + approved_notional
+        )
+        if (
+            colony_current <= ZERO
+            or projected_exposure > allowed_exposure
+        ):
+            return reject("colony_total_exposure_guard")
 
     stop_loss_price = (
         context.market_price_usd * (ONE - stop_loss_pct)
@@ -247,7 +314,11 @@ def evaluate_risk(
         approved=True,
         requested_action=action,
         approved_action=TradeAction.BUY,
-        reason="approved_entry",
+        reason=(
+            "approved_entry_critic_reduced"
+            if critic_reduced
+            else "approved_entry"
+        ),
         confidence=confidence,
         drawdown_pct=drawdown,
         approved_notional_usd=approved_notional,

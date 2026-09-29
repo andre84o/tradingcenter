@@ -117,6 +117,38 @@ def test_critic_block_can_only_block_new_entry() -> None:
     assert exit_result.approved_action == TradeAction.CLOSE
 
 
+def test_critic_high_risk_halves_position_size() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            critic_risk_level="high",
+            critic_high_risk_size_multiplier=Decimal("0.50"),
+        ),
+    )
+
+    assert result.approved is True
+    assert result.reason == "approved_entry_critic_reduced"
+    assert result.approved_notional_usd == Decimal("10.000")
+
+
+def test_critic_high_risk_holds_when_reduced_size_is_too_small() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            net_equity_usd=Decimal("40"),
+            peak_net_equity_usd=Decimal("40"),
+            cash_balance_usd=Decimal("40"),
+            critic_risk_level="high",
+            critic_high_risk_size_multiplier=Decimal("0.50"),
+        ),
+    )
+
+    assert result.approved is False
+    assert result.reason == "critic_high_risk_below_min_notional"
+
+
 def test_event_risk_guard_blocks_new_entry() -> None:
     result = evaluate_risk(
         action=TradeAction.BUY,
@@ -141,3 +173,62 @@ def test_event_risk_below_threshold_keeps_normal_sizing() -> None:
 
     assert result.approved is True
     assert result.reason == "approved_entry"
+
+
+def test_colony_daily_loss_guard_blocks_new_entry() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            colony_starting_net_equity_usd=Decimal("500"),
+            colony_current_net_equity_usd=Decimal("450"),
+            colony_max_daily_loss_pct=Decimal("0.10"),
+        ),
+    )
+    assert result.approved is False
+    assert result.reason == "colony_daily_loss_guard"
+
+
+def test_colony_total_exposure_guard_uses_projected_entry() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            colony_current_net_equity_usd=Decimal("500"),
+            colony_total_exposure_usd=Decimal("285"),
+            colony_max_total_exposure_pct=Decimal("0.60"),
+        ),
+    )
+    assert result.approved is False
+    assert result.reason == "colony_total_exposure_guard"
+
+
+def test_colony_guard_allows_entry_at_exact_exposure_cap() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            colony_current_net_equity_usd=Decimal("500"),
+            colony_total_exposure_usd=Decimal("280"),
+            colony_max_total_exposure_pct=Decimal("0.60"),
+        ),
+    )
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("20.00")
+
+
+def test_colony_guards_never_block_exit() -> None:
+    result = evaluate_risk(
+        action=TradeAction.SELL,
+        confidence=Decimal("0.10"),
+        context=_context(
+            position_quantity=Decimal("0.25"),
+            colony_starting_net_equity_usd=Decimal("500"),
+            colony_current_net_equity_usd=Decimal("400"),
+            colony_total_exposure_usd=Decimal("450"),
+            colony_max_daily_loss_pct=Decimal("0.05"),
+            colony_max_total_exposure_pct=Decimal("0.50"),
+        ),
+    )
+    assert result.approved is True
+    assert result.approved_action == TradeAction.CLOSE

@@ -2,7 +2,7 @@
 
 ## Design principle
 
-Target architecture: AI analyzes evidence; deterministic Python decides what action is requested, what is mathematically true, what is permitted and what reaches execution. This mode is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false` so current PAPER behavior is not changed until explicitly activated.
+Target architecture: AI analyzes evidence; deterministic Python decides what action is requested, what is mathematically true, what is permitted and what reaches execution. Python-chief is now the default with `PYTHON_CHIEF_TRADER_ENABLED=true`; the legacy OpenAI-chief path remains only for compatibility.
 
 TradingCenter is intentionally split into three concerns:
 
@@ -183,7 +183,7 @@ OpenAI
   cannot create or alter BUY / SELL / HOLD
 ~~~
 
-The Intelligence cadence defaults to 15 minutes.
+The deterministic Quant worker runs every 60 seconds. DeepSeek Quant interpretation follows the 15-minute Intelligence cadence. Kimi Macro is refreshed every 3 hours by default (`MACRO_ANALYSIS_CACHE_SECONDS=10800`) and its latest real provider output is reused between refreshes. Python calls Claude only when DeepSeek direction and Kimi macro regime disagree. OpenAI synthesis is conditional on that conflict/risk path and has no decision authority.
 
 Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control.
 
@@ -216,7 +216,7 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
-Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude risk flags are carried separately to Risk Guard rather than being converted into trade direction.
+Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude is not converted into trade direction: `block_entry=true` deterministically changes a candidate Python BUY to HOLD and remains a second hard check in Risk Guard. `risk_level=high` reduces approved BUY notional by the configured multiplier (default 0.50); exits are never blocked by the critic.
 
 ## Risk and execution
 

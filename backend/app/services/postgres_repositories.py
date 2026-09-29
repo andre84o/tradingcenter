@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, AsyncIterator
 from uuid import UUID
@@ -804,6 +804,67 @@ class PostgresIntelligenceRepository(_PostgresBase):
                 f"Postgres cached news output insert failed: {exc}"
             ) from exc
 
+    async def get_fresh_role_output(
+        self,
+        *,
+        role: str,
+        ttl_seconds: int,
+    ) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select role, provider, model, output, raw_text,
+                       source_urls, created_at
+                  from public.intelligence_outputs
+                 where role = %s
+                   and reused_cache = false
+                   and created_at >= now() - (%s * interval '1 second')
+                 order by created_at desc
+                 limit 1
+                """,
+                (role, ttl_seconds),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres role cache read failed: {exc}"
+            ) from exc
+
+    async def save_cached_role_output(
+        self,
+        *,
+        run_id: UUID,
+        role: str,
+        cache: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.intelligence_outputs (
+                    run_id, role, provider, model, output, raw_text,
+                    source_urls, input_tokens, output_tokens,
+                    cached_tokens, search_queries, estimated_cost_usd,
+                    reused_cache
+                )
+                values (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    0, 0, 0, 0, 0, true
+                )
+                """,
+                (
+                    run_id,
+                    role,
+                    str(cache["provider"]),
+                    str(cache["model"]),
+                    _json(cache["output"]),
+                    str(cache.get("raw_text") or ""),
+                    _json(cache.get("source_urls") or []),
+                ),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres cached role output insert failed: {exc}"
+            ) from exc
+
     async def get_latest_quant_snapshots(
         self,
         *,
@@ -1159,6 +1220,119 @@ class PostgresColonyRepository(_PostgresBase):
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres active-agent read failed: {exc}"
+            ) from exc
+
+    async def get_colony_risk_net_equity(
+        self,
+        *,
+        risk_date: date,
+    ) -> Decimal:
+        try:
+            day_start = datetime.combine(
+                risk_date,
+                datetime.min.time(),
+                tzinfo=timezone.utc,
+            )
+            row = await self._fetchone(
+                """
+                select coalesce(sum(net_equity_usd), 0) as total
+                  from public.agents
+                 where execution_mode = 'paper'
+                   and (
+                       status <> 'dead'
+                       or died_at >= %s
+                   )
+                """,
+                (day_start,),
+            )
+            return Decimal(
+                str(row["total"] if row else 0)
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres colony net-equity read failed: {exc}"
+            ) from exc
+
+    async def get_colony_total_exposure_usd(
+        self,
+        *,
+        exchange: str,
+    ) -> Decimal:
+        try:
+            rows = await self._fetchall(
+                """
+                select symbol, sum(quantity) as quantity
+                  from public.paper_positions
+                 where quantity > 0
+                 group by symbol
+                """
+            )
+            exposure = Decimal("0")
+            for row in rows:
+                price = await self.get_latest_market_price(
+                    exchange=exchange,
+                    symbol=str(row["symbol"]),
+                )
+                exposure += (
+                    Decimal(str(row["quantity"]))
+                    * price
+                )
+            return exposure
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres colony exposure read failed: {exc}"
+            ) from exc
+
+    async def get_or_create_colony_daily_baseline(
+        self,
+        *,
+        risk_date: date,
+        starting_net_equity_usd: Decimal,
+    ) -> Decimal:
+        try:
+            starting = max(
+                Decimal("0"),
+                starting_net_equity_usd,
+            )
+            row = await self._fetchone(
+                """
+                insert into public.colony_daily_risk (
+                    risk_date,
+                    starting_net_equity_usd
+                )
+                values (%s, %s)
+                on conflict (risk_date) do nothing
+                returning starting_net_equity_usd
+                """,
+                (risk_date, starting),
+            )
+            if row is not None:
+                return Decimal(
+                    str(row["starting_net_equity_usd"])
+                )
+
+            row = await self._fetchone(
+                """
+                select starting_net_equity_usd
+                  from public.colony_daily_risk
+                 where risk_date = %s
+                """,
+                (risk_date,),
+            )
+            if row is None:
+                raise ColonyRepositoryError(
+                    "Colony daily risk baseline was not persisted"
+                )
+            return Decimal(
+                str(row["starting_net_equity_usd"])
+            )
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres colony daily baseline failed: {exc}"
             ) from exc
 
     async def get_agent(self, agent_id: UUID | str) -> dict[str, Any]:

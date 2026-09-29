@@ -37,6 +37,66 @@ def _position_values(
     )
 
 
+async def _colony_risk_snapshot(
+    *,
+    repository: Any,
+    settings,
+    exchange: str,
+) -> dict[str, Decimal]:
+    max_daily_loss = _d(settings.colony_max_daily_loss_pct)
+    max_exposure = _d(settings.colony_max_total_exposure_pct)
+    if max_daily_loss <= 0 and max_exposure <= 0:
+        return {
+            "starting_net_equity_usd": Decimal("0"),
+            "current_net_equity_usd": Decimal("0"),
+            "total_exposure_usd": Decimal("0"),
+            "daily_loss_usd": Decimal("0"),
+            "daily_loss_pct": Decimal("0"),
+            "exposure_pct": Decimal("0"),
+            "max_daily_loss_pct": Decimal("0"),
+            "max_total_exposure_pct": Decimal("0"),
+        }
+
+    risk_date = datetime.now(timezone.utc).date()
+    current_net = await repository.get_colony_risk_net_equity(
+        risk_date=risk_date,
+    )
+    starting_net = current_net
+    if max_daily_loss > 0:
+        starting_net = await repository.get_or_create_colony_daily_baseline(
+            risk_date=risk_date,
+            starting_net_equity_usd=current_net,
+        )
+
+    exposure = Decimal("0")
+    if max_exposure > 0:
+        exposure = await repository.get_colony_total_exposure_usd(
+            exchange=exchange,
+        )
+
+    daily_loss = max(Decimal("0"), starting_net - current_net)
+    daily_loss_pct = (
+        Decimal("0")
+        if starting_net <= 0
+        else daily_loss / starting_net
+    )
+    exposure_pct = (
+        Decimal("0")
+        if current_net <= 0
+        else exposure / current_net
+    )
+    return {
+        "starting_net_equity_usd": starting_net,
+        "current_net_equity_usd": current_net,
+        "total_exposure_usd": exposure,
+        "daily_loss_usd": daily_loss,
+        "daily_loss_pct": daily_loss_pct,
+        "exposure_pct": exposure_pct,
+        "max_daily_loss_pct": max_daily_loss,
+        "max_total_exposure_pct": max_exposure,
+    }
+
+
 async def _risk_context(
     *,
     repository: Any,
@@ -46,6 +106,7 @@ async def _risk_context(
     event_risk: Decimal = Decimal("0"),
     critic_risk_level: str = "low",
     critic_block_entry: bool = False,
+    colony_risk: dict[str, Decimal] | None = None,
 ) -> tuple[RiskContext, dict[str, Any] | None]:
     account = await repository.get_account(agent["id"])
     position = await repository.get_position(
@@ -76,6 +137,24 @@ async def _risk_context(
             event_risk=event_risk,
             critic_risk_level=critic_risk_level,
             critic_block_entry=critic_block_entry,
+            critic_high_risk_size_multiplier=_d(
+                get_settings().critic_high_risk_size_multiplier
+            ),
+            colony_starting_net_equity_usd=_d(
+                (colony_risk or {}).get("starting_net_equity_usd")
+            ),
+            colony_current_net_equity_usd=_d(
+                (colony_risk or {}).get("current_net_equity_usd")
+            ),
+            colony_total_exposure_usd=_d(
+                (colony_risk or {}).get("total_exposure_usd")
+            ),
+            colony_max_daily_loss_pct=_d(
+                (colony_risk or {}).get("max_daily_loss_pct")
+            ),
+            colony_max_total_exposure_pct=_d(
+                (colony_risk or {}).get("max_total_exposure_pct")
+            ),
         ),
         position,
     )
@@ -367,6 +446,32 @@ async def run_once() -> None:
         exchange=exchange,
     )
 
+    colony_risk_enabled = (
+        settings.colony_max_daily_loss_pct > 0
+        or settings.colony_max_total_exposure_pct > 0
+    )
+    if colony_risk_enabled:
+        for agent in agents:
+            await colony.refresh_agent_equity(
+                agent=agent,
+                exchange=exchange,
+            )
+        agents = await colony.get_active_agents()
+    initial_colony_risk = await _colony_risk_snapshot(
+        repository=colony,
+        settings=settings,
+        exchange=exchange,
+    )
+    if colony_risk_enabled:
+        print(
+            "[colony] risk guard "
+            f"daily_loss_pct={initial_colony_risk['daily_loss_pct']:.6f} "
+            f"max_daily_loss_pct={initial_colony_risk['max_daily_loss_pct']} "
+            f"exposure_pct={initial_colony_risk['exposure_pct']:.6f} "
+            f"max_exposure_pct={initial_colony_risk['max_total_exposure_pct']}",
+            flush=True,
+        )
+
     intelligence_run = (
         await intelligence.get_latest_completed_run()
     )
@@ -378,6 +483,10 @@ async def run_once() -> None:
         return
 
     run_id = str(intelligence_run["id"])
+    final_decisions = intelligence_run.get("final_decisions") or {}
+    ai_budget_paused = bool(
+        final_decisions.get("ai_budget_paused")
+    )
     active_count = max(1, len(agents))
     shared_cost = _d(
         intelligence_run.get("total_ai_cost_usd")
@@ -431,6 +540,16 @@ async def run_once() -> None:
                     symbol=symbol,
                     intelligence_run=intelligence_run,
                 )
+                colony_risk = initial_colony_risk
+                if (
+                    colony_risk_enabled
+                    and signal.action == TradeAction.BUY
+                ):
+                    colony_risk = await _colony_risk_snapshot(
+                        repository=colony,
+                        settings=settings,
+                        exchange=exchange,
+                    )
                 context, position = await _risk_context(
                     repository=colony,
                     agent=agent,
@@ -443,9 +562,13 @@ async def run_once() -> None:
                         signal.snapshot.get("critic_risk_level")
                         or "low"
                     ),
-                    critic_block_entry=bool(
-                        signal.snapshot.get("critic_block_entry")
+                    critic_block_entry=(
+                        bool(
+                            signal.snapshot.get("critic_block_entry")
+                        )
+                        or ai_budget_paused
                     ),
+                    colony_risk=colony_risk,
                 )
                 approval = evaluate_risk(
                     action=signal.action,
@@ -496,6 +619,25 @@ async def run_once() -> None:
                         ),
                         "critic_block_entry": (
                             context.critic_block_entry
+                        ),
+                        "critic_high_risk_size_multiplier": str(
+                            context.critic_high_risk_size_multiplier
+                        ),
+                        "ai_budget_paused": ai_budget_paused,
+                        "colony_starting_net_equity_usd": str(
+                            context.colony_starting_net_equity_usd
+                        ),
+                        "colony_current_net_equity_usd": str(
+                            context.colony_current_net_equity_usd
+                        ),
+                        "colony_total_exposure_usd": str(
+                            context.colony_total_exposure_usd
+                        ),
+                        "colony_max_daily_loss_pct": str(
+                            context.colony_max_daily_loss_pct
+                        ),
+                        "colony_max_total_exposure_pct": str(
+                            context.colony_max_total_exposure_pct
                         ),
                     },
                 )
@@ -549,6 +691,16 @@ async def run_once() -> None:
                 flush=True,
             )
 
+    final_colony_risk = (
+        await _colony_risk_snapshot(
+            repository=colony,
+            settings=settings,
+            exchange=exchange,
+        )
+        if colony_risk_enabled
+        else initial_colony_risk
+    )
+
     print(
         "[colony] completed "
         f"run_id={run_id} agents={processed} "
@@ -556,6 +708,9 @@ async def run_once() -> None:
         f"rejected={rejected} "
         f"protective_exits={protective_closed} "
         f"deaths={deaths} births={births} "
+        f"ai_budget_paused={ai_budget_paused} "
+        f"colony_daily_loss_pct={final_colony_risk['daily_loss_pct']:.6f} "
+        f"colony_exposure_pct={final_colony_risk['exposure_pct']:.6f} "
         f"shared_ai_cost_usd={shared_cost}",
         flush=True,
     )

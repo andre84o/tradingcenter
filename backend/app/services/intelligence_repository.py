@@ -133,6 +133,61 @@ class SupabaseIntelligenceRepository:
             prefer="return=minimal",
         )
 
+    async def get_fresh_role_output(
+        self,
+        *,
+        role: str,
+        ttl_seconds: int,
+    ) -> dict[str, Any] | None:
+        cutoff = (
+            datetime.now(timezone.utc)
+            - timedelta(seconds=ttl_seconds)
+        ).isoformat()
+        rows = await self._request(
+            "GET",
+            "intelligence_outputs",
+            params={
+                "select": (
+                    "role,provider,model,output,raw_text,"
+                    "source_urls,created_at"
+                ),
+                "role": f"eq.{role}",
+                "reused_cache": "eq.false",
+                "created_at": f"gte.{cutoff}",
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+        )
+        return rows[0] if rows else None
+
+    async def save_cached_role_output(
+        self,
+        *,
+        run_id: UUID,
+        role: str,
+        cache: dict[str, Any],
+    ) -> None:
+        await self._request(
+            "POST",
+            "intelligence_outputs",
+            json_body={
+                "run_id": str(run_id),
+                "role": role,
+                "provider": str(cache["provider"]),
+                "model": str(cache["model"]),
+                "output": cache["output"],
+                "raw_text": str(cache.get("raw_text") or ""),
+                "source_urls": cache.get("source_urls") or [],
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cached_tokens": 0,
+                "search_queries": 0,
+                "estimated_cost_usd": "0",
+                "reused_cache": True,
+            },
+            prefer="return=minimal",
+        )
+
     async def get_latest_quant_snapshots(
         self,
         *,

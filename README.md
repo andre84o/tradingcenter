@@ -19,7 +19,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
 - Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. Processing currently stops at `stage=backtest_candidates`; the rule-adapter/backtest bridge is the next layer.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
-- Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
+- Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Kimi Macro is reused for 3 hours by default, Claude is called only when DeepSeek and Kimi disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
@@ -216,9 +216,6 @@ DeepSeek concept/rule extraction
         +--> research_segments.concepts
         |
         v
-Kimi evidence review (when configured)
-        |
-        v
 Python rule/testability validation
         |
         +--> draft strategy_candidates
@@ -226,13 +223,31 @@ Python rule/testability validation
         v
 ready_for_analysis
 stage = backtest_candidates
+
+Parallel advisory path:
+strategy_candidates
+        |
+        v
+separate Kimi review worker
+        |
+        +--> strategy_candidates.evidence.review
 ~~~
 
-The next unimplemented layer is:
+The deterministic rule adapter is now implemented:
 
 ~~~text
-research_rule_spec_v1 adapter/compiler
-→ deterministic backtest
+price-action feature schema (price-action-v1)
+→ research_rule_spec_v1
+→ existing provider-free multitimeframe backtest engine
+~~~
+
+The adapter evaluates closed-candle rules with deterministic Python only. Entry rules use ALL semantics, exit rules use ANY semantics, and rule timeframes are derived from the candidate itself. The current execution/backtest broker is long spot only, so short/both video candidates remain blocked instead of being silently simulated as long trades.
+
+The next unimplemented Research orchestration layer is:
+
+~~~text
+strategy_candidates at stage=backtest_candidates
+→ automatic historical candidate backtest job
 → walk-forward validation
 → challenger/PAPER eligibility
 ~~~
@@ -292,7 +307,7 @@ POST /v1/research/sources/url
 
 Uploads are streamed directly to VPS disk rather than buffered into application memory. The initial URL implementation accepts public HTTPS YouTube hosts only and uses `yt-dlp`; it does not bypass authentication, DRM or access controls.
 
-The Research worker is a separate process from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, Kimi review, retry/lease recovery and cleanup.
+The main Research worker is separate from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, retry/lease recovery and cleanup. Kimi review runs in a second systemd worker, `tradingcenter-research-review.service`, so a slow Kimi request cannot stall ingestion, transcription, vision or candidate creation.
 
 Transcription currently uses `whisper-1` because the implemented file-transcription path requires segment timestamps. The dependency is isolated in `research_media.py` so it can be replaced without changing the Research job/database state machine before the announced February 26, 2027 model shutdown.
 
@@ -308,13 +323,13 @@ Selected frames are sent to Gemini 3.8 Flash in small structured-output batches 
 
 Per-frame results are stored under `research_frames.metadata.vision`. Relevant nearby frame summaries are deterministically attached to `research_segments.visual_summary` with their source frame IDs. After all selected frames are complete, the worker advances the job to `status=ready_for_analysis`, `stage=extract_rules`, `progress_pct=70`.
 
-Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure fields, supported timeframes and comparison operators. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds.
+Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure/price-action fields, supported timeframes and comparison operators. The `price-action-v1` schema adds candle geometry/direction, consecutive-candle state, confirmed swing relationships (HH/HL/LH/LL/equal highs/lows), structure direction and ATR contraction/expansion. Swing relationships reuse the exact confirmed-pivot detector behind `pivot-cluster-v1`; no second swing algorithm is maintained. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds. Cached DeepSeek/Kimi rule payloads are schema-versioned so a feature-schema change forces fresh extraction/review rather than reusing stale normalized rules.
 
-When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. Kimi does not add new trading knowledge or promote candidates. If Kimi is unavailable, extraction can still finish, but candidates receive no positive adapter eligibility from the missing review.
+When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. This review is **advisory only**: deterministic feature completeness controls rule-adapter eligibility, so Kimi latency or disagreement cannot block `stage=backtest_candidates`. Candidates are first persisted with `review.status=pending`; the separate review worker later writes the completed Kimi review into candidate evidence. A cached Kimi review is accepted only when it contains exactly one usable review for every extracted candidate; incomplete/empty review payloads retry independently and do not roll back the main Research job.
 
-DeepSeek and Kimi intermediate outputs are persisted in source metadata before the next provider/stage runs, and their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. This makes retries resume from saved provider work rather than paying for completed reasoning again.
+DeepSeek output is persisted before candidate creation, while Kimi output is persisted by the independent review worker. Their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. Both workers reuse completed provider output on retries so a restart does not deliberately pay for the same successful call twice.
 
-Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, independent review and deterministic-testability metadata. Candidates are **not** marked `queued_backtest` yet because the generic rule-spec adapter/compiler is intentionally the next gate. After extraction the job advances to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`.
+Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state and deterministic-testability metadata. Adapter eligibility depends on deterministic feature completeness plus current broker capability, not Kimi. Long, feature-complete candidates can run through the existing RESEARCH backtest engine; short/both candidates are explicitly blocked while the broker remains long spot only. Candidates are **not** automatically marked `queued_backtest` yet because automatic candidate orchestration is still the next gate. After DeepSeek + Python normalization, the main job advances immediately to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`; Kimi may still be reviewing in parallel.
 
 Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
 
@@ -332,15 +347,17 @@ Transcription cost is written to the existing `ai_usage` ledger through `researc
 
 ### Python-chief deployment status
 
-The Python-chief architecture is implemented in the repository but remains disabled by default with `PYTHON_CHIEF_TRADER_ENABLED=false`.
+Python-chief is now the repository default with `PYTHON_CHIEF_TRADER_ENABLED=true`. VPS environments created before this change must set the variable explicitly because a pre-existing external `.env` overrides repository defaults.
 
 Current rollout state:
 
-- OpenAI keeps the legacy chief-decision role while the flag is false, preserving current PAPER behavior.
-- When the flag is enabled, OpenAI becomes synthesis/explanation only and cannot affect BUY/SELL/HOLD.
-- Claude `block_entry` and deterministic `event_risk` can block new exposure through Risk Guard only in Python-chief mode; they cannot block risk-reducing exits.
-- The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
-- Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
+- Python alone produces BUY/SELL/HOLD, confidence and the requested trading signal.
+- DeepSeek Quant runs on the 15-minute Intelligence cadence.
+- Kimi Macro refreshes every 3 hours by default and is reused between refreshes.
+- Claude runs only when the deterministic DeepSeek/Kimi agreement gate detects a directional disagreement.
+- Claude `block_entry=true` vetoes a Python BUY to HOLD before Risk Guard; Risk Guard retains the same block as defense in depth. Claude high risk halves entry notional by default and never blocks exits.
+- OpenAI is conditional synthesis/explanation only on the conflict/risk path and cannot affect BUY/SELL/HOLD, confidence or position sizing.
+- The legacy OpenAI chief weight is retained only as a neutral normalization reserve so existing strategy-score thresholds are not silently amplified.
 - Repository defaults keep `PYTHON_CHIEF_TRADER_ENABLED=false`; enabling it is an explicit operational change and is not implied by a deploy or repository pull.
 
 ### Market-event/news deployment status
@@ -667,7 +684,7 @@ Central model configuration lives in `backend/app/ai/catalog.py`:
 - **Claude Sonnet 5**: independent critic and risk review.
 - **GPT-5.6 Terra**: legacy chief-trader synthesis while `PYTHON_CHIEF_TRADER_ENABLED=false`; synthesis/explanation only when Python-chief mode is enabled.
 
-The chain is sequential where context depends on earlier work. Gemini or local event ingestion supplies news context, deterministic Quant is interpreted by DeepSeek, Kimi assesses macro context, and Claude reviews the combined evidence. In Python-chief mode, Python produces the trade action while OpenAI separately summarizes the shared evidence without feeding back into the decision.
+The chain is selectively gated. Gemini or local event ingestion supplies news context; deterministic Quant is interpreted by DeepSeek every Intelligence cycle. Kimi assesses macro context at most once per `MACRO_ANALYSIS_CACHE_SECONDS` (default 10800 / 3 hours), with the latest real Kimi output reused between calls. Python compares DeepSeek direction with Kimi regime deterministically. Claude runs only on disagreement. OpenAI synthesis runs only when that conflict path is active or Claude raises risk/contradiction flags, and never feeds back into the trading score.
 
 The worker defaults to one shared run every 15 minutes. Gemini Google Search discovery is currently hard-disabled with `NEWS_RESEARCH_ENABLED=false`; when disabled, the worker skips both the Gemini news call and the cached-news path. DeepSeek, Kimi, Claude and OpenAI can continue to evaluate the shared deterministic context.
 
@@ -687,7 +704,9 @@ Python computes the final event-risk score deterministically using category, sev
 
 The enabled Python-chief lifecycle is:
 
-`Market Data -> Quant / Event Risk -> DeepSeek + Kimi + Claude -> Python Decision Engine -> Python Risk Guard -> PAPER`, with OpenAI synthesis running as a non-authoritative sidecar over the shared analysis.
+`Market Data -> Python Quant/Event Risk -> DeepSeek (15m) -> Kimi Macro (3h cache) -> deterministic agreement gate -> Claude only on disagreement -> OpenAI synthesis only on conflict/risk -> Python Decision Engine -> Python Risk Guard -> PAPER`.
+
+OpenAI remains explanation-only and is excluded from score, confidence and position sizing. Claude is an adversarial risk authority rather than a directional trader: `block_entry=true` vetoes new BUY entries, while `risk_level=high` reduces approved entry notional using `CRITIC_HIGH_RISK_SIZE_MULTIPLIER` (default 0.50).
 
 ### Planned free news/data ingestion sources
 

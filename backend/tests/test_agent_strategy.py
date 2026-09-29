@@ -160,7 +160,7 @@ def test_openai_final_decision_is_ignored_by_python_strategy() -> None:
     assert bullish.score == bearish.score
 
 
-def test_critic_block_is_risk_metadata_not_trade_direction() -> None:
+def test_critic_block_vetoes_python_buy_before_risk_guard() -> None:
     run = _run(python_chief=True)
     for output in run["outputs"]:
         if output["role"] == "critic":
@@ -176,9 +176,10 @@ def test_critic_block_is_risk_metadata_not_trade_direction() -> None:
         intelligence_run=run,
     )
 
-    assert signal.action == TradeAction.BUY
+    assert signal.action == TradeAction.HOLD
     assert signal.snapshot["critic_risk_level"] == "high"
     assert signal.snapshot["critic_block_entry"] is True
+    assert signal.snapshot["critic_veto_applied"] is True
 
 
 def test_python_chief_preserves_neutral_legacy_score_scale() -> None:

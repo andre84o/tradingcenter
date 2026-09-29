@@ -1223,11 +1223,21 @@ class PostgresResearchRepository:
         source_id: UUID,
         candidates: list[dict[str, Any]],
     ) -> None:
-        if not candidates:
-            return
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        delete from public.strategy_candidates
+                         where research_source_id = %s
+                           and origin_type = 'research_source'
+                           and status = 'draft'
+                        """,
+                        (source_id,),
+                    )
+                    if not candidates:
+                        return
+
                     await cur.executemany(
                         """
                         insert into public.strategy_candidates (
@@ -1303,6 +1313,7 @@ class PostgresResearchRepository:
         candidate_count: int,
         adapter_eligible_count: int,
         concept_count: int,
+        review_status: str,
     ) -> None:
         try:
             async with self._connection() as conn:
@@ -1328,7 +1339,11 @@ class PostgresResearchRepository:
                                         "next_stage": (
                                             "rule_adapter_backtest"
                                         ),
-                                    }
+                                    },
+                                    "rule_review_state": {
+                                        "status": review_status,
+                                        "attempt_count": 0,
+                                    },
                                 }
                             ),
                             source_id,
@@ -1353,6 +1368,328 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research rule extraction completion failed: {exc}"
+            ) from exc
+
+    async def claim_rule_review_job(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+        max_attempts: int = 3,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            s.*,
+                            j.id as review_job_id
+                        from public.research_sources s
+                        join public.research_jobs j
+                          on j.source_id = s.id
+                        where s.metadata ? 'rule_extraction_deepseek'
+                          and coalesce(
+                                s.metadata
+                                  -> 'rule_review_state'
+                                  ->> 'status',
+                                'pending'
+                              ) in ('pending', 'retry', 'running')
+                          and coalesce(
+                                (
+                                  s.metadata
+                                    -> 'rule_review_state'
+                                    ->> 'attempt_count'
+                                )::integer,
+                                0
+                              ) < %s
+                          and (
+                                coalesce(
+                                  s.metadata
+                                    -> 'rule_review_state'
+                                    ->> 'status',
+                                  'pending'
+                                ) <> 'running'
+                                or coalesce(
+                                  (
+                                    s.metadata
+                                      -> 'rule_review_state'
+                                      ->> 'lease_until'
+                                  )::timestamptz,
+                                  'epoch'::timestamptz
+                                ) < now()
+                              )
+                          and coalesce(
+                                (
+                                  s.metadata
+                                    -> 'rule_review_state'
+                                    ->> 'available_at'
+                                )::timestamptz,
+                                now()
+                              ) <= now()
+                        order by s.created_at
+                        for update of s skip locked
+                        limit 1
+                        """,
+                        (max_attempts,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+
+                    source = dict(row)
+                    job_id = source.pop("review_job_id")
+                    metadata = (
+                        source.get("metadata")
+                        if isinstance(
+                            source.get("metadata"),
+                            dict,
+                        )
+                        else {}
+                    )
+                    state = (
+                        metadata.get("rule_review_state")
+                        if isinstance(
+                            metadata.get(
+                                "rule_review_state"
+                            ),
+                            dict,
+                        )
+                        else {}
+                    )
+                    attempt_count = (
+                        int(
+                            state.get(
+                                "attempt_count",
+                                0,
+                            )
+                        )
+                        + 1
+                    )
+                    now = datetime.now(timezone.utc)
+                    lease_until = now + timedelta(
+                        minutes=lease_minutes
+                    )
+                    review_state = {
+                        "status": "running",
+                        "attempt_count": attempt_count,
+                        "claimed_at": now.isoformat(),
+                        "lease_until": (
+                            lease_until.isoformat()
+                        ),
+                        "worker_id": worker_id,
+                        "error": None,
+                    }
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "rule_review_state": (
+                                        review_state
+                                    )
+                                }
+                            ),
+                            source["id"],
+                        ),
+                    )
+                    source["metadata"] = {
+                        **metadata,
+                        "rule_review_state": review_state,
+                    }
+                    return {
+                        "job_id": job_id,
+                        "source": source,
+                        "attempt_count": attempt_count,
+                    }
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research rule review claim failed: {exc}"
+            ) from exc
+
+    async def save_candidate_reviews(
+        self,
+        *,
+        candidates: list[dict[str, Any]],
+    ) -> None:
+        if not candidates:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        update public.strategy_candidates
+                           set evidence = jsonb_set(
+                                 evidence,
+                                 '{review}',
+                                 %(review)s,
+                                 true
+                               ),
+                               updated_at = now()
+                         where id = %(id)s
+                        """,
+                        [
+                            {
+                                "id": candidate["id"],
+                                "review": Jsonb(
+                                    (
+                                        candidate.get(
+                                            "evidence"
+                                        )
+                                        or {}
+                                    ).get(
+                                        "review"
+                                    )
+                                    or {}
+                                ),
+                            }
+                            for candidate in candidates
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate review save failed: {exc}"
+            ) from exc
+
+    async def complete_rule_review(
+        self,
+        *,
+        source_id: UUID,
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "rule_review_state": {
+                                        "status": "completed",
+                                        "completed_at": (
+                                            datetime.now(
+                                                timezone.utc
+                                            ).isoformat()
+                                        ),
+                                        "error": None,
+                                    }
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research rule review completion failed: {exc}"
+            ) from exc
+
+    async def fail_rule_review(
+        self,
+        *,
+        source_id: UUID,
+        error: str,
+        retry_delay_seconds: int,
+        max_attempts: int = 3,
+    ) -> str:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select metadata
+                        from public.research_sources
+                        where id = %s
+                        for update
+                        """,
+                        (source_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchRepositoryError(
+                            "Research source is missing"
+                        )
+                    metadata = (
+                        row.get("metadata")
+                        if isinstance(
+                            row.get("metadata"),
+                            dict,
+                        )
+                        else {}
+                    )
+                    state = (
+                        metadata.get("rule_review_state")
+                        if isinstance(
+                            metadata.get(
+                                "rule_review_state"
+                            ),
+                            dict,
+                        )
+                        else {}
+                    )
+                    attempt_count = int(
+                        state.get(
+                            "attempt_count",
+                            0,
+                        )
+                    )
+                    exhausted = (
+                        attempt_count >= max_attempts
+                    )
+                    status = (
+                        "failed"
+                        if exhausted
+                        else "retry"
+                    )
+                    available_at = (
+                        datetime.now(timezone.utc)
+                        + timedelta(
+                            seconds=retry_delay_seconds
+                        )
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "rule_review_state": {
+                                        "status": status,
+                                        "attempt_count": (
+                                            attempt_count
+                                        ),
+                                        "available_at": (
+                                            available_at.isoformat()
+                                        ),
+                                        "lease_until": None,
+                                        "worker_id": None,
+                                        "error": error[:2000],
+                                    }
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    return status
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research rule review failure save failed: {exc}"
             ) from exc
 
     async def fail_or_retry_job(

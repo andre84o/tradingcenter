@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     kimi_api_key: str = ""
 
+    ai_hourly_spend_limit_usd: Decimal = Decimal("0")
+    ai_daily_spend_limit_usd: Decimal = Decimal("0")
+
     bea_api_key: str = ""
     bls_api_key: str = ""
     alpha_vantage_api_key: str = ""
@@ -55,13 +58,17 @@ class Settings(BaseSettings):
     macro_structure_timeframes: str = "240,1440"
 
     intelligence_poll_seconds: int = 900
-    python_chief_trader_enabled: bool = False
+    macro_analysis_cache_seconds: int = 10800
+    python_chief_trader_enabled: bool = True
+    critic_high_risk_size_multiplier: Decimal = Decimal("0.50")
     market_event_feeds_enabled: bool = False
     news_research_enabled: bool = False
     news_cache_ttl_seconds: int = 3600
 
     colony_poll_seconds: int = 60
     agent_birth_capital_usd: Decimal = Decimal("100")
+    colony_max_daily_loss_pct: Decimal = Decimal("0")
+    colony_max_total_exposure_pct: Decimal = Decimal("0")
 
     learning_enabled: bool = False
     learning_poll_seconds: int = 300
@@ -164,6 +171,30 @@ class Settings(BaseSettings):
                 "DATABASE_URL is required when DATABASE_BACKEND=postgres"
             )
 
+        if min(
+            self.ai_hourly_spend_limit_usd,
+            self.ai_daily_spend_limit_usd,
+        ) < Decimal("0"):
+            raise ValueError("AI spend limits cannot be negative")
+        ai_budget_enabled = (
+            self.ai_hourly_spend_limit_usd > Decimal("0")
+            or self.ai_daily_spend_limit_usd > Decimal("0")
+        )
+        if ai_budget_enabled and backend != "postgres":
+            raise ValueError(
+                "AI spend limits require DATABASE_BACKEND=postgres"
+            )
+        if (
+            self.ai_hourly_spend_limit_usd > Decimal("0")
+            and self.ai_daily_spend_limit_usd > Decimal("0")
+            and self.ai_hourly_spend_limit_usd
+            > self.ai_daily_spend_limit_usd
+        ):
+            raise ValueError(
+                "AI_HOURLY_SPEND_LIMIT_USD cannot exceed "
+                "AI_DAILY_SPEND_LIMIT_USD"
+            )
+
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
             raise ValueError("Maximum holding time must be greater than zero")
 
@@ -238,6 +269,18 @@ class Settings(BaseSettings):
 
         if self.intelligence_poll_seconds < 60:
             raise ValueError("INTELLIGENCE_POLL_SECONDS must be at least 60")
+        if self.macro_analysis_cache_seconds < 7200:
+            raise ValueError(
+                "MACRO_ANALYSIS_CACHE_SECONDS must be at least 7200"
+            )
+        if not (
+            Decimal("0")
+            < self.critic_high_risk_size_multiplier
+            <= Decimal("1")
+        ):
+            raise ValueError(
+                "CRITIC_HIGH_RISK_SIZE_MULTIPLIER must be > 0 and <= 1"
+            )
 
         if self.news_cache_ttl_seconds < self.intelligence_poll_seconds:
             raise ValueError(
@@ -246,6 +289,18 @@ class Settings(BaseSettings):
 
         if self.colony_poll_seconds < 10:
             raise ValueError("COLONY_POLL_SECONDS must be at least 10")
+        if not Decimal("0") <= self.colony_max_daily_loss_pct <= Decimal("1"):
+            raise ValueError(
+                "COLONY_MAX_DAILY_LOSS_PCT must be between 0 and 1"
+            )
+        if not (
+            Decimal("0")
+            <= self.colony_max_total_exposure_pct
+            <= Decimal("1")
+        ):
+            raise ValueError(
+                "COLONY_MAX_TOTAL_EXPOSURE_PCT must be between 0 and 1"
+            )
 
         if self.learning_poll_seconds < 60:
             raise ValueError(

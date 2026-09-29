@@ -32,13 +32,13 @@ from app.services.research_vision import (
     select_vision_frames,
 )
 from app.services.research_rules import (
+    RULE_FEATURE_SCHEMA_VERSION,
     ResearchRuleError,
     attach_reviews,
     build_evidence_bundle,
     candidate_record,
     concepts_by_segment,
     extract_rules_with_deepseek,
-    review_rules_with_kimi,
 )
 from app.services.research_repository import (
     PostgresResearchRepository,
@@ -668,7 +668,13 @@ async def _process_rule_extraction(
         extracted = metadata.get(
             "rule_extraction_deepseek"
         )
-        if not isinstance(extracted, dict):
+        if (
+            not isinstance(extracted, dict)
+            or extracted.get(
+                "feature_schema_version"
+            )
+            != RULE_FEATURE_SCHEMA_VERSION
+        ):
             extracted, result = (
                 await extract_rules_with_deepseek(
                     providers=providers,
@@ -709,62 +715,12 @@ async def _process_rule_extraction(
                 flush=True,
             )
 
-        review = metadata.get(
-            "rule_extraction_kimi"
-        )
-        if not isinstance(review, dict):
-            if (
-                extracted.get("candidates")
-                and settings.kimi_api_key.strip()
-            ):
-                review, result = (
-                    await review_rules_with_kimi(
-                        providers=providers,
-                        extracted=extracted,
-                        evidence_bundle=evidence_bundle,
-                    )
-                )
-                await repository.save_rule_provider_output(
-                    job_id=job_id,
-                    source_id=source_id,
-                    metadata_key=(
-                        "rule_extraction_kimi"
-                    ),
-                    payload=review,
-                    provider=result.provider,
-                    model=result.model,
-                    input_tokens=result.input_tokens,
-                    output_tokens=result.output_tokens,
-                    cached_tokens=result.cached_tokens,
-                    cost_usd=(
-                        result.estimated_cost_usd
-                    ),
-                    purpose=(
-                        "research_rule_review"
-                    ),
-                )
-                print(
-                    "[research] rules_reviewed "
-                    f"job_id={job_id} "
-                    f"reviews={len(review.get('reviews') or {})} "
-                    f"cost_usd={result.estimated_cost_usd}",
-                    flush=True,
-                )
-            else:
-                review = {
-                    "reviews": {},
-                    "source_notes": [
-                        (
-                            "Kimi review unavailable because no "
-                            "candidates were extracted."
-                            if not extracted.get("candidates")
-                            else (
-                                "Kimi review skipped because "
-                                "KIMI_API_KEY is not configured."
-                            )
-                        )
-                    ],
-                }
+        review = {
+            "reviews": {},
+            "source_notes": [
+                "Kimi review runs independently and is advisory only."
+            ],
+        }
 
         finalized = attach_reviews(
             extracted,
@@ -824,6 +780,12 @@ async def _process_rule_extraction(
                 adapter_eligible_count
             ),
             concept_count=len(concepts),
+            review_status=(
+                "pending"
+                if candidates
+                and settings.kimi_api_key.strip()
+                else "skipped"
+            ),
         )
         print(
             "[research] rules_ready "
