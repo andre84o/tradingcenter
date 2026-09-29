@@ -291,7 +291,7 @@ export function PaperMonitoringSection({
 
         <article className="glass-panel p-4">
           <div className="mb-3">
-            <p className="eyebrow">Pipeline freshness</p>
+            <p className="eyebrow">Pipeline freshness & health</p>
             <h3 className="mt-0.5 text-base font-semibold text-white">Persisted activity</h3>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2">
