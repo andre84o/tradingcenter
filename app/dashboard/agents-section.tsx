@@ -313,7 +313,7 @@ export function AgentsSection() {
           </p>
         </div>
 
-        <div className="grid gap-4 [grid-template-columns:repeat(4,14rem)]">
+        <div className="mx-auto flex flex-wrap justify-center gap-4 [max-width:74rem]">
           {PIPELINE.flatMap((stage) => stage.nodes).map((node) => (
             <AgentCard key={node.code} node={node} />
           ))}
