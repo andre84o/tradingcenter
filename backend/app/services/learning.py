@@ -666,7 +666,10 @@ def _shadow_prediction(
             "scoring_rule": "direction_with_0.10pct_neutral_band",
         }
 
-    if normalized_role == "macro" and normalized_provider == "kimi":
+    if (
+        normalized_role == "macro"
+        and normalized_provider in {"kimi", "anthropic"}
+    ):
         regime = str(
             output.get("macro_regime") or "neutral"
         ).strip().lower()
