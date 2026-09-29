@@ -110,19 +110,32 @@ def _strip_json_fence(text: str) -> str:
 
 
 def parse_json_payload(text: str) -> dict[str, Any]:
+    cleaned = _strip_json_fence(text)
+
     try:
-        payload = json.loads(
-            _strip_json_fence(text)
-        )
-    except json.JSONDecodeError as exc:
-        raise ResearchRuleError(
-            "Rule provider returned invalid JSON"
-        ) from exc
-    if not isinstance(payload, dict):
-        raise ResearchRuleError(
-            "Rule provider JSON must be an object"
-        )
-    return payload
+        payload = json.loads(cleaned)
+    except json.JSONDecodeError:
+        payload = None
+
+    if isinstance(payload, dict):
+        return payload
+
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(cleaned):
+        if char != "{":
+            continue
+        try:
+            candidate, _ = decoder.raw_decode(
+                cleaned[index:]
+            )
+        except json.JSONDecodeError:
+            continue
+        if isinstance(candidate, dict):
+            return candidate
+
+    raise ResearchRuleError(
+        "Rule provider returned invalid or truncated JSON"
+    )
 
 
 def build_evidence_bundle(
@@ -844,8 +857,12 @@ async def extract_rules_with_deepseek(
             max_candidates=max_candidates,
         ),
         reasoning_effort_override="low",
-        max_output_tokens_override=7000,
+        max_output_tokens_override=16000,
     )
+    if result.finish_reason == "length":
+        raise ResearchRuleError(
+            "DeepSeek rule JSON was truncated at the output-token limit"
+        )
     payload = parse_json_payload(
         result.text
     )
