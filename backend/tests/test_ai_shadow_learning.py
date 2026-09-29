@@ -90,6 +90,30 @@ def test_kimi_macro_is_scored_as_directional_shadow_signal() -> None:
     assert outcome["correct"] is True
 
 
+def test_claude_macro_is_scored_as_directional_shadow_signal() -> None:
+    outcome = compute_ai_shadow_outcome(
+        output_row=_row(
+            role="macro",
+            provider="anthropic",
+            output={
+                "macro_regime": "risk_on",
+                "drivers": ["test"],
+                "btc_sensitivity": "positive",
+                "eth_sensitivity": "positive",
+            },
+        ),
+        symbol="BTC/USD",
+        candles=_candles("101"),
+        horizon_minutes=15,
+    )
+
+    assert outcome is not None
+    assert outcome["prediction_kind"] == "directional"
+    assert outcome["predicted_direction"] == "up"
+    assert outcome["future_direction"] == "up"
+    assert outcome["correct"] is True
+
+
 def test_claude_block_entry_scores_as_avoided_long_risk() -> None:
     outcome = compute_ai_shadow_outcome(
         output_row=_row(
