@@ -776,9 +776,52 @@ def quant_macro_disagreements(
     return disagreements
 
 
+def neutral_quant_analysis(
+    symbols: list[str],
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "symbols": {
+            symbol: {
+                "bias": "neutral",
+                "strength": 0.0,
+                "timeframes": {},
+                "key_signals": [],
+                "risk_flags": [reason],
+            }
+            for symbol in symbols
+        },
+        "cross_market_note": reason,
+        "agent_disabled": True,
+        "disabled_reason": reason,
+    }
+
+
+def neutral_macro_context(
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "macro_regime": "neutral",
+        "drivers": [],
+        "btc_sensitivity": "neutral",
+        "eth_sensitivity": "neutral",
+        "uncertainties": [reason],
+        "agent_disabled": True,
+        "disabled_reason": reason,
+    }
+
+
 def neutral_critic_context(
     symbols: list[str],
+    *,
+    reason: str | None = None,
 ) -> dict[str, Any]:
+    positioning_note = (
+        reason
+        or "Claude Critic skipped because DeepSeek Quant and Claude Macro agree."
+    )
     return {
         "risk_level": "low",
         "contradictions": [],
@@ -791,11 +834,45 @@ def neutral_critic_context(
             }
             for symbol in symbols
         },
-        "positioning_note": (
-            "Claude Critic skipped because DeepSeek Quant and Claude Macro agree."
-        ),
+        "positioning_note": positioning_note,
         "critic_skipped": True,
+        "agent_disabled": reason is not None,
+        "disabled_reason": reason,
     }
+
+
+async def _save_disabled_role_output(
+    *,
+    run_id: UUID,
+    role: str,
+    parsed_output: dict[str, Any],
+    repository: Any,
+    reason: str,
+) -> dict[str, Any]:
+    result = ProviderResult(
+        role=role,
+        provider="python",
+        model="kill-switch-v1",
+        text=json.dumps(parsed_output, separators=(",", ":")),
+        input_tokens=0,
+        output_tokens=0,
+        cached_tokens=0,
+        search_queries=0,
+        source_urls=[],
+        estimated_cost_usd=Decimal("0"),
+        finish_reason="disabled",
+    )
+    await repository.save_output(
+        run_id=run_id,
+        result=result,
+        parsed_output=parsed_output,
+    )
+    print(
+        "[intelligence] AI role disabled "
+        f"role={role} reason={reason}",
+        flush=True,
+    )
+    return parsed_output
 
 
 def critic_has_flags(
@@ -830,6 +907,16 @@ async def _get_macro_context(
     providers: AIProviderClient,
     repository: Any,
 ) -> dict[str, Any]:
+    if not settings.claude_macro_enabled:
+        reason = "Claude Macro disabled by CLAUDE_MACRO_ENABLED=false."
+        return await _save_disabled_role_output(
+            run_id=run_id,
+            role="macro",
+            parsed_output=neutral_macro_context(reason=reason),
+            repository=repository,
+            reason=reason,
+        )
+
     macro_spec = get_model_spec("macro")
     cached = await repository.get_fresh_role_output(
         role="macro",
@@ -954,43 +1041,59 @@ async def run_intelligence_cycle(
             repository=repo,
         )
 
-        quant_result, quant_analysis = await _call_and_store(
-            role="quant",
-            run_id=run_id,
-            providers=ai,
-            repository=repo,
-            prompt=(
-                "Deterministic quant analysis context:\n"
-                f"{json.dumps(quant_analysis_context, separators=(',', ':'))}\n\n"
-                "Interpret the supplied multi-timeframe measurements. "
-                "live_order_book_imbalance is one current microstructure reading "
-                "per symbol; do not reinterpret it as a 4h/1d measurement. Pay "
-                "special attention to strong/weak support and resistance zones, "
-                "distance to the nearest level, repeated touches, role reversals "
-                "and agreement across timeframes. Treat 240m (4h) and 1440m (1d) "
-                "as higher-timeframe market-structure context for major zones, "
-                "breakout/breakdown risk and broader trend location. They are not "
-                "direct short-horizon entry weights. Treat levels as probabilistic "
-                "context, never guarantees. Do not recalculate indicators and "
-                "do not use outside market facts. "
-                "Return a compact JSON object with a symbols object keyed by "
-                "BTC/USD and ETH/USD. Each symbol must contain composite bias "
-                "(bullish|neutral|bearish), strength from 0 to 1, a timeframes "
-                "object describing 1m/5m/15m/60m agreement or conflict and, when "
-                "available, 240m/1440m structural context. Each timeframe entry "
-                "must contain bias plus one short note no longer than 120 "
-                "characters. key_signals and risk_flags must each contain at most "
-                "5 short items. Also include cross_market_note no longer than 240 "
-                "characters."
-            ),
-        )
-        print(
-            "[intelligence] quant completed "
-            f"input_tokens={quant_result.input_tokens} "
-            f"output_tokens={quant_result.output_tokens} "
-            f"finish_reason={quant_result.finish_reason or 'unknown'}",
-            flush=True,
-        )
+        if settings.deepseek_quant_enabled:
+            quant_result, quant_analysis = await _call_and_store(
+                role="quant",
+                run_id=run_id,
+                providers=ai,
+                repository=repo,
+                prompt=(
+                    "Deterministic quant analysis context:\n"
+                    f"{json.dumps(quant_analysis_context, separators=(',', ':'))}\n\n"
+                    "Interpret the supplied multi-timeframe measurements. "
+                    "live_order_book_imbalance is one current microstructure reading "
+                    "per symbol; do not reinterpret it as a 4h/1d measurement. Pay "
+                    "special attention to strong/weak support and resistance zones, "
+                    "distance to the nearest level, repeated touches, role reversals "
+                    "and agreement across timeframes. Treat 240m (4h) and 1440m (1d) "
+                    "as higher-timeframe market-structure context for major zones, "
+                    "breakout/breakdown risk and broader trend location. They are not "
+                    "direct short-horizon entry weights. Treat levels as probabilistic "
+                    "context, never guarantees. Do not recalculate indicators and "
+                    "do not use outside market facts. "
+                    "Return a compact JSON object with a symbols object keyed by "
+                    "BTC/USD and ETH/USD. Each symbol must contain composite bias "
+                    "(bullish|neutral|bearish), strength from 0 to 1, a timeframes "
+                    "object describing 1m/5m/15m/60m agreement or conflict and, when "
+                    "available, 240m/1440m structural context. Each timeframe entry "
+                    "must contain bias plus one short note no longer than 120 "
+                    "characters. key_signals and risk_flags must each contain at most "
+                    "5 short items. Also include cross_market_note no longer than 240 "
+                    "characters."
+                ),
+            )
+            print(
+                "[intelligence] quant completed "
+                f"input_tokens={quant_result.input_tokens} "
+                f"output_tokens={quant_result.output_tokens} "
+                f"finish_reason={quant_result.finish_reason or 'unknown'}",
+                flush=True,
+            )
+        else:
+            quant_reason = (
+                "DeepSeek Quant disabled by DEEPSEEK_QUANT_ENABLED=false; "
+                "deterministic Python quant snapshots remain active."
+            )
+            quant_analysis = await _save_disabled_role_output(
+                run_id=run_id,
+                role="quant",
+                parsed_output=neutral_quant_analysis(
+                    symbols,
+                    reason=quant_reason,
+                ),
+                repository=repo,
+                reason=quant_reason,
+            )
 
         macro = await _get_macro_context(
             settings=settings,
@@ -1000,14 +1103,38 @@ async def run_intelligence_cycle(
             providers=ai,
             repository=repo,
         )
-        disagreements = quant_macro_disagreements(
-            quant_analysis=quant_analysis,
-            macro=macro,
-            symbols=symbols,
+
+        gate_inputs_enabled = (
+            settings.deepseek_quant_enabled
+            and settings.claude_macro_enabled
+        )
+        disagreements = (
+            quant_macro_disagreements(
+                quant_analysis=quant_analysis,
+                macro=macro,
+                symbols=symbols,
+            )
+            if gate_inputs_enabled
+            else []
         )
 
         critic_called = False
-        if settings.python_chief_trader_enabled and disagreements:
+        critic_reason: str | None = None
+        if not settings.claude_critic_enabled:
+            critic_reason = (
+                "Claude Critic disabled by CLAUDE_CRITIC_ENABLED=false."
+            )
+            critic = await _save_disabled_role_output(
+                run_id=run_id,
+                role="critic",
+                parsed_output=neutral_critic_context(
+                    symbols,
+                    reason=critic_reason,
+                ),
+                repository=repo,
+                reason=critic_reason,
+            )
+        elif settings.python_chief_trader_enabled and disagreements:
             critic_called = True
             critic_instruction = (
                 "Act as an independent critic and adversarial counterparty. "
@@ -1061,6 +1188,7 @@ async def run_intelligence_cycle(
                 parsed_output=critic,
             )
         else:
+            critic_called = True
             critic_instruction = (
                 "Act as an independent critic. Look for contradictions, "
                 "overconfidence, stale assumptions, event risk, weak evidence and "
@@ -1097,7 +1225,7 @@ async def run_intelligence_cycle(
                     symbols=symbols,
                 )
             )
-            if needs_synthesis:
+            if needs_synthesis and settings.openai_synthesis_enabled:
                 openai_synthesis_called = True
                 try:
                     _, synthesis = await _call_and_store(
@@ -1153,6 +1281,22 @@ async def run_intelligence_cycle(
                     "deepseek_macro_disagreements": disagreements,
                     "critic_called": critic_called,
                     "openai_synthesis_called": openai_synthesis_called,
+                    "kill_switches": {
+                        "deepseek_quant_enabled": (
+                            settings.deepseek_quant_enabled
+                        ),
+                        "claude_macro_enabled": (
+                            settings.claude_macro_enabled
+                        ),
+                        "claude_critic_enabled": (
+                            settings.claude_critic_enabled
+                        ),
+                        "openai_synthesis_enabled": (
+                            settings.openai_synthesis_enabled
+                        ),
+                    },
+                    "gate_inputs_enabled": gate_inputs_enabled,
+                    "critic_skipped_reason": critic_reason,
                 },
             }
         else:
