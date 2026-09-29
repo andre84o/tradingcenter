@@ -165,6 +165,7 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
         ai_daily_spend_limit_usd=Decimal("5"),
         quant_poll_seconds=60,
         intelligence_poll_seconds=900,
+        claude_critic_enabled=False,
     )
 
     snapshot = asyncio.run(
@@ -190,6 +191,12 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
     )
 
     budget = snapshot["ai_budget"]
+    assert snapshot["ai_kill_switches"] == {
+        "deepseek_quant_enabled": True,
+        "claude_macro_enabled": True,
+        "claude_critic_enabled": False,
+        "openai_synthesis_enabled": True,
+    }
     assert budget["hourly_spend_usd"] == "0.25"
     assert budget["daily_spend_usd"] == "1.50"
     assert budget["blocked_reason"] is None

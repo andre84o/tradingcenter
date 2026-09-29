@@ -6,7 +6,11 @@ from uuid import uuid4
 import pytest
 
 from app.ai.catalog import estimate_cost_usd, get_model_spec
-from app.ai.providers import AIProviderClient, ProviderResult
+from app.ai.providers import (
+    AIProviderClient,
+    AIProviderDisabledError,
+    ProviderResult,
+)
 from app.config import Settings
 from app.services.intelligence import (
     IntelligenceError,
@@ -16,7 +20,10 @@ from app.services.intelligence import (
     compact_quant_context,
     critic_has_flags,
     neutral_critic_context,
+    neutral_macro_context,
+    neutral_quant_analysis,
     quant_macro_disagreements,
+    run_intelligence_cycle,
     _get_macro_context,
     neutral_news_context,
     normalize_news_output,
@@ -119,6 +126,151 @@ def test_neutral_critic_has_no_flags() -> None:
         critic,
         symbols=["BTC/USD", "ETH/USD"],
     ) is False
+
+
+def test_neutral_ai_kill_switch_contexts_are_safe() -> None:
+    quant = neutral_quant_analysis(
+        ["BTC/USD", "ETH/USD"],
+        reason="quant disabled",
+    )
+    macro = neutral_macro_context(reason="macro disabled")
+    critic = neutral_critic_context(
+        ["BTC/USD", "ETH/USD"],
+        reason="critic disabled",
+    )
+
+    assert quant["agent_disabled"] is True
+    assert quant["symbols"]["BTC/USD"]["bias"] == "neutral"
+    assert macro["agent_disabled"] is True
+    assert macro["macro_regime"] == "neutral"
+    assert critic["agent_disabled"] is True
+    assert critic["risk_level"] == "low"
+    assert critic_has_flags(
+        critic,
+        symbols=["BTC/USD", "ETH/USD"],
+    ) is False
+
+
+def test_provider_boundary_rejects_disabled_quant() -> None:
+    client = AIProviderClient(
+        Settings(
+            deepseek_quant_enabled=False,
+            deepseek_api_key="should-not-be-used",
+        )
+    )
+
+    with pytest.raises(
+        AIProviderDisabledError,
+        match="quant",
+    ):
+        asyncio.run(
+            client.call(
+                role="quant",
+                system="system",
+                prompt="prompt",
+            )
+        )
+
+
+def test_all_paper_ai_kill_switches_fail_soft_without_provider_calls() -> None:
+    intervals = [1, 5, 15, 60, 240, 1440]
+    snapshots = {
+        symbol: {
+            str(interval): {
+                "id": index * 10 + interval,
+                "interval_minutes": interval,
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "1",
+                "score": "0",
+                "bias": "neutral",
+            }
+            for interval in intervals
+        }
+        for index, symbol in enumerate(
+            ["BTC/USD", "ETH/USD"],
+            start=1,
+        )
+    }
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved_outputs: list[tuple[str, str, dict]] = []
+            self.completed: dict | None = None
+
+        async def get_latest_quant_snapshots(self, **kwargs):
+            return snapshots
+
+        async def create_run(self, **kwargs):
+            return uuid4()
+
+        async def save_output(
+            self,
+            *,
+            run_id,
+            result,
+            parsed_output,
+        ):
+            self.saved_outputs.append(
+                (result.role, result.model, parsed_output)
+            )
+
+        async def complete_run(
+            self,
+            *,
+            run_id,
+            final_decisions,
+        ):
+            self.completed = final_decisions
+            return Decimal("0")
+
+        async def fail_run(self, **kwargs):
+            raise AssertionError("disabled AI roles must not fail the run")
+
+    class NoProviderCalls:
+        async def call(self, **kwargs):
+            raise AssertionError(
+                "provider call attempted while all PAPER AI roles disabled"
+            )
+
+    repository = FakeRepository()
+    result = asyncio.run(
+        run_intelligence_cycle(
+            settings=Settings(
+                database_backend="supabase",
+                deepseek_quant_enabled=False,
+                claude_macro_enabled=False,
+                claude_critic_enabled=False,
+                openai_synthesis_enabled=False,
+            ),
+            repository=repository,
+            providers=NoProviderCalls(),
+        )
+    )
+
+    assert result["estimated_ai_cost_usd"] == "0"
+    saved = {
+        role: (model, output)
+        for role, model, output in repository.saved_outputs
+    }
+    assert saved["quant"][0] == "kill-switch-v1"
+    assert saved["quant"][1]["agent_disabled"] is True
+    assert saved["macro"][0] == "kill-switch-v1"
+    assert saved["macro"][1]["macro_regime"] == "neutral"
+    assert saved["critic"][0] == "kill-switch-v1"
+    assert saved["critic"][1]["risk_level"] == "low"
+
+    gate = result["final_decisions"]["analysis_gate"]
+    assert gate["deepseek_macro_disagreements"] == []
+    assert gate["critic_called"] is False
+    assert gate["openai_synthesis_called"] is False
+    assert gate["gate_inputs_enabled"] is False
+    assert gate["kill_switches"] == {
+        "deepseek_quant_enabled": False,
+        "claude_macro_enabled": False,
+        "claude_critic_enabled": False,
+        "openai_synthesis_enabled": False,
+    }
 
 
 def test_macro_cache_reuse_skips_claude_provider() -> None:

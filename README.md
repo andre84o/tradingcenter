@@ -21,6 +21,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, stores net trade outcomes with entry regime/genome context, and shadow-scores DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic outputs against later market returns. Historical Kimi Macro rows remain available for before/after comparison. It is disabled by default and cannot alter strategy behavior.
 - Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer, `research_rule_spec_v1` adapter, logical-contradiction gate, automatic historical preflight, 2019-2026 walk-forward evaluation, buy-and-hold/SMA benchmarks and challenger-eligibility gate are implemented. Candidates remain research-only and cannot enter PAPER automatically.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
+- Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis. Disabled roles fail soft to deterministic/neutral Python outputs, remain visible in the dashboard, record zero provider cost, and cannot be called through the provider client.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
@@ -179,6 +180,27 @@ bash deploy/setup-worker-watchdog.sh
 ~~~
 
 The timer runs every 60 seconds as root, leaves systemd `activating/auto-restart` states alone, and only attempts recovery for the four core PAPER workers when they are left failed/inactive/degraded. The dashboard API itself never receives restart privileges.
+
+
+PAPER AI roles can be disabled individually without editing application code:
+
+~~~env
+DEEPSEEK_QUANT_ENABLED=true
+CLAUDE_MACRO_ENABLED=true
+CLAUDE_CRITIC_ENABLED=true
+OPENAI_SYNTHESIS_ENABLED=true
+~~~
+
+Operational helper:
+
+~~~bash
+bash deploy/set-ai-kill-switch.sh quant off
+bash deploy/set-ai-kill-switch.sh macro off
+bash deploy/set-ai-kill-switch.sh critic off
+bash deploy/set-ai-kill-switch.sh synthesis off
+~~~
+
+Use `on` instead of `off` to re-enable a role. The helper updates `/etc/tradingcenter/.env` and restarts Intelligence plus the API so the change is immediately visible. When DeepSeek Quant is off, deterministic Python Quant snapshots still drive the strategy; disabled Macro/Critic use neutral, non-vetoing local outputs. Kill-switch placeholders are stored as `provider=python, model=kill-switch-v1`, so the reason is auditable and excluded from provider shadow scoring.
 
 The PAPER colony now embeds the full current agent genome inside each ordinary decision's JSON strategy snapshot so future learning remains reproducible even after the agent mutates.
 

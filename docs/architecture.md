@@ -26,6 +26,7 @@ TradingCenter is intentionally split into three concerns:
              Claude Sonnet 5 Critic only on disagreement
              OpenAI synthesis only on conflict/risk
              OpenAI decision weight = 0
+             role kill switches -> local neutral/deterministic fallback
                               |
                               v
                    Python Decision Engine
@@ -682,7 +683,7 @@ Before real-money trading:
 - database/RLS review;
 - exchange reconciliation;
 - emergency stop;
-- hard AI provider-spend kill switch;
+- role-scoped AI provider kill switches are implemented; extend only if future providers require additional controls;
 - maximum daily loss;
 - maximum total exposure;
 - duplicate-order protection;
