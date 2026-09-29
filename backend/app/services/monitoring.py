@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from app.ai.budget import AIBudgetBlockedError, AIBudgetGuard
+from app.config import Settings
+from app.services.colony_repository import ColonyRepositoryError
+from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.learning_repository import (
+    LearningRepositoryError,
+    PostgresLearningRepository,
+)
+from app.services.repository_factory import (
+    create_colony_repository,
+    create_intelligence_repository,
+)
+
+
+ZERO = Decimal("0")
+ONE_HUNDRED = Decimal("100")
+
+
+def _d(value: Any) -> Decimal:
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return ZERO
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(
+                value.strip().replace("Z", "+00:00")
+            )
+        except ValueError:
+            return None
+    else:
+        return None
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _latest_time(
+    rows: list[dict[str, Any]],
+    field: str,
+) -> datetime | None:
+    values = [
+        parsed
+        for row in rows
+        if (parsed := _parse_time(row.get(field))) is not None
+    ]
+    return max(values, default=None)
+
+
+def _freshness(
+    *,
+    timestamp: datetime | None,
+    now: datetime,
+    healthy_seconds: int | None,
+) -> dict[str, Any]:
+    if timestamp is None:
+        return {
+            "status": "unknown",
+            "last_at": None,
+            "age_seconds": None,
+        }
+
+    age_seconds = max(
+        0,
+        int((now - timestamp).total_seconds()),
+    )
+    if healthy_seconds is None:
+        status = "observed"
+    elif age_seconds <= healthy_seconds:
+        status = "healthy"
+    elif age_seconds <= healthy_seconds * 2:
+        status = "delayed"
+    else:
+        status = "stale"
+
+    return {
+        "status": status,
+        "last_at": timestamp.isoformat(),
+        "age_seconds": age_seconds,
+    }
+
+
+async def build_paper_monitoring_snapshot(
+    *,
+    settings: Settings,
+    overview: dict[str, Any],
+) -> dict[str, Any]:
+    """Build dashboard-only PAPER observability without changing trade authority."""
+
+    now = datetime.now(timezone.utc)
+    colony = create_colony_repository(settings)
+    intelligence = create_intelligence_repository(settings)
+
+    max_daily_loss = _d(settings.colony_max_daily_loss_pct)
+    max_exposure = _d(settings.colony_max_total_exposure_pct)
+
+    risk: dict[str, Any]
+    try:
+        risk_date = now.date()
+        current_net = await colony.get_colony_risk_net_equity(
+            risk_date=risk_date,
+        )
+        starting_net = current_net
+        if max_daily_loss > ZERO:
+            # Uses the same persisted baseline as the colony risk guard.
+            starting_net = await colony.get_or_create_colony_daily_baseline(
+                risk_date=risk_date,
+                starting_net_equity_usd=current_net,
+            )
+
+        exposure = await colony.get_colony_total_exposure_usd(
+            exchange=settings.market_data_provider.lower(),
+        )
+        daily_pnl = current_net - starting_net
+        daily_loss = max(ZERO, -daily_pnl)
+        daily_loss_pct = (
+            ZERO
+            if starting_net <= ZERO
+            else daily_loss / starting_net
+        )
+        exposure_pct = (
+            ZERO
+            if current_net <= ZERO
+            else exposure / current_net
+        )
+        daily_loss_limit_usd = (
+            starting_net * max_daily_loss
+            if max_daily_loss > ZERO
+            else ZERO
+        )
+        exposure_limit_usd = (
+            current_net * max_exposure
+            if max_exposure > ZERO
+            else ZERO
+        )
+        daily_loss_utilization_pct = (
+            ZERO
+            if daily_loss_limit_usd <= ZERO
+            else (
+                daily_loss
+                / daily_loss_limit_usd
+                * ONE_HUNDRED
+            )
+        )
+        exposure_utilization_pct = (
+            ZERO
+            if exposure_limit_usd <= ZERO
+            else (
+                exposure
+                / exposure_limit_usd
+                * ONE_HUNDRED
+            )
+        )
+        risk = {
+            "available": True,
+            "starting_net_equity_usd": starting_net,
+            "current_net_equity_usd": current_net,
+            "daily_pnl_usd": daily_pnl,
+            "daily_loss_usd": daily_loss,
+            "daily_loss_pct": daily_loss_pct * ONE_HUNDRED,
+            "daily_loss_limit_pct": max_daily_loss * ONE_HUNDRED,
+            "daily_loss_limit_usd": daily_loss_limit_usd,
+            "daily_loss_utilization_pct": daily_loss_utilization_pct,
+            "total_exposure_usd": exposure,
+            "exposure_pct": exposure_pct * ONE_HUNDRED,
+            "exposure_limit_pct": max_exposure * ONE_HUNDRED,
+            "exposure_limit_usd": exposure_limit_usd,
+            "exposure_utilization_pct": exposure_utilization_pct,
+        }
+    except (ColonyRepositoryError, ValueError) as exc:
+        risk = {
+            "available": False,
+            "error": str(exc)[:400],
+        }
+
+    ai_budget: dict[str, Any]
+    try:
+        budget = await AIBudgetGuard(settings).snapshot()
+        ai_budget = {
+            "available": True,
+            "enabled": budget.enabled,
+            "hourly_spend_usd": budget.hourly_spend_usd,
+            "daily_spend_usd": budget.daily_spend_usd,
+            "hourly_limit_usd": budget.hourly_limit_usd,
+            "daily_limit_usd": budget.daily_limit_usd,
+            "blocked_reason": budget.exceeded_reason(),
+        }
+    except (AIBudgetBlockedError, ValueError) as exc:
+        ai_budget = {
+            "available": False,
+            "enabled": True,
+            "error": str(exc)[:400],
+        }
+
+    latest_intelligence: dict[str, Any] | None = None
+    ai_agents: list[dict[str, Any]] = []
+    try:
+        latest_intelligence = (
+            await intelligence.get_latest_completed_run()
+        )
+        if latest_intelligence is not None:
+            latest_by_role: dict[str, dict[str, Any]] = {}
+            for output in latest_intelligence.get("outputs") or []:
+                role = str(output.get("role") or "")
+                if role in {"quant", "macro", "critic"}:
+                    latest_by_role[role] = output
+            ai_agents = [
+                {
+                    "role": role,
+                    "provider": output.get("provider"),
+                    "model": output.get("model"),
+                    "reused_cache": bool(
+                        output.get("reused_cache")
+                    ),
+                    "estimated_cost_usd": output.get(
+                        "estimated_cost_usd"
+                    ),
+                    "created_at": output.get("created_at"),
+                }
+                for role, output in latest_by_role.items()
+            ]
+    except (IntelligenceRepositoryError, ValueError):
+        latest_intelligence = None
+        ai_agents = []
+
+    shadow_summary: list[dict[str, Any]] = []
+    if (
+        settings.database_backend.strip().lower() == "postgres"
+        and settings.database_url
+    ):
+        try:
+            shadow_repository = PostgresLearningRepository(
+                database_url=settings.database_url
+            )
+            shadow_summary = (
+                await shadow_repository.get_ai_shadow_summary()
+            )
+        except (LearningRepositoryError, ValueError):
+            shadow_summary = []
+
+    latest_quant_at = _latest_time(
+        overview.get("latest_quant") or [],
+        "calculated_at",
+    )
+    latest_decision_at = _latest_time(
+        overview.get("recent_decisions") or [],
+        "created_at",
+    )
+    intelligence_completed_at = _parse_time(
+        (latest_intelligence or {}).get("completed_at")
+    )
+    learning_labeled_at = _latest_time(
+        shadow_summary,
+        "latest_labeled_at",
+    )
+
+    freshness = {
+        "quant": _freshness(
+            timestamp=latest_quant_at,
+            now=now,
+            healthy_seconds=max(
+                180,
+                int(settings.quant_poll_seconds) * 3,
+            ),
+        ),
+        "intelligence": _freshness(
+            timestamp=intelligence_completed_at,
+            now=now,
+            healthy_seconds=max(
+                1800,
+                int(settings.intelligence_poll_seconds) * 2,
+            ),
+        ),
+        "colony_decisions": _freshness(
+            timestamp=latest_decision_at,
+            now=now,
+            healthy_seconds=max(
+                1800,
+                int(settings.intelligence_poll_seconds) * 2,
+            ),
+        ),
+        # Label activity is event-driven: no eligible row can legitimately
+        # mean no new write, so expose recency without pretending it is
+        # systemd process health.
+        "learning_labels": _freshness(
+            timestamp=learning_labeled_at,
+            now=now,
+            healthy_seconds=None,
+        ),
+    }
+
+    return _json_safe(
+        {
+            "generated_at": now,
+            "risk": risk,
+            "ai_budget": ai_budget,
+            "ai_agents": ai_agents,
+            "shadow_summary": shadow_summary,
+            "freshness": freshness,
+            "freshness_semantics": (
+                "Database activity freshness only; this is not a systemd "
+                "worker-process health check."
+            ),
+        }
+    )

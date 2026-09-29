@@ -521,3 +521,410 @@ class PostgresLearningRepository:
             raise LearningRepositoryError(
                 f"Trade learning outcome write failed: {exc}"
             ) from exc
+
+
+    async def get_pending_ai_outputs(
+        self,
+        *,
+        horizon_minutes: int,
+        now: datetime,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        cutoff = now - timedelta(
+            minutes=horizon_minutes
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            o.id as intelligence_output_id,
+                            o.run_id as intelligence_run_id,
+                            o.role,
+                            o.provider,
+                            o.model,
+                            o.output,
+                            o.estimated_cost_usd,
+                            o.reused_cache,
+                            o.created_at as output_created_at,
+                            r.exchange,
+                            r.symbols,
+                            r.quant_context,
+                            r.started_at as run_started_at
+                        from public.intelligence_outputs o
+                        join public.intelligence_runs r
+                          on r.id = o.run_id
+                        where r.status = 'completed'
+                          and r.started_at <= %s
+                          and (
+                            (o.role = 'quant' and o.provider = 'deepseek')
+                            or
+                            (
+                              o.role = 'macro'
+                              and o.provider in ('kimi', 'anthropic')
+                            )
+                            or
+                            (o.role = 'critic' and o.provider = 'anthropic')
+                          )
+                          and exists (
+                            select 1
+                            from unnest(r.symbols) as target(symbol)
+                            where not exists (
+                                select 1
+                                from public.ai_shadow_outcomes s
+                                where s.intelligence_output_id = o.id
+                                  and s.symbol = target.symbol
+                                  and s.horizon_minutes = %s
+                            )
+                          )
+                        order by r.started_at desc, o.id desc
+                        limit %s
+                        """,
+                        (
+                            cutoff,
+                            horizon_minutes,
+                            limit,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Pending AI shadow output read failed: {exc}"
+            ) from exc
+
+    async def save_ai_shadow_outcome(
+        self,
+        outcome: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.ai_shadow_outcomes (
+                            intelligence_run_id,
+                            intelligence_output_id,
+                            role,
+                            provider,
+                            model,
+                            symbol,
+                            horizon_minutes,
+                            prediction_at,
+                            prediction_kind,
+                            predicted_direction,
+                            risk_signal,
+                            prediction_confidence,
+                            reference_price_usd,
+                            horizon_at,
+                            horizon_close_time,
+                            horizon_close_price_usd,
+                            forward_return_pct,
+                            mfe_pct,
+                            mae_pct,
+                            future_direction,
+                            correct,
+                            scoring_rule,
+                            estimated_cost_usd,
+                            reused_cache,
+                            prediction_snapshot
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (
+                            intelligence_output_id,
+                            symbol,
+                            horizon_minutes
+                        )
+                        do update set
+                            horizon_close_time =
+                                excluded.horizon_close_time,
+                            horizon_close_price_usd =
+                                excluded.horizon_close_price_usd,
+                            forward_return_pct =
+                                excluded.forward_return_pct,
+                            mfe_pct = excluded.mfe_pct,
+                            mae_pct = excluded.mae_pct,
+                            future_direction =
+                                excluded.future_direction,
+                            correct = excluded.correct,
+                            scoring_rule =
+                                excluded.scoring_rule,
+                            estimated_cost_usd =
+                                excluded.estimated_cost_usd,
+                            reused_cache =
+                                excluded.reused_cache,
+                            prediction_snapshot =
+                                excluded.prediction_snapshot,
+                            labeled_at = now()
+                        """,
+                        (
+                            outcome["intelligence_run_id"],
+                            outcome["intelligence_output_id"],
+                            outcome["role"],
+                            outcome["provider"],
+                            outcome["model"],
+                            outcome["symbol"],
+                            outcome["horizon_minutes"],
+                            outcome["prediction_at"],
+                            outcome["prediction_kind"],
+                            outcome["predicted_direction"],
+                            outcome["risk_signal"],
+                            outcome["prediction_confidence"],
+                            outcome["reference_price_usd"],
+                            outcome["horizon_at"],
+                            outcome["horizon_close_time"],
+                            outcome["horizon_close_price_usd"],
+                            outcome["forward_return_pct"],
+                            outcome["mfe_pct"],
+                            outcome["mae_pct"],
+                            outcome["future_direction"],
+                            outcome["correct"],
+                            outcome["scoring_rule"],
+                            outcome["estimated_cost_usd"],
+                            outcome["reused_cache"],
+                            Jsonb(
+                                outcome.get(
+                                    "prediction_snapshot"
+                                )
+                                or {}
+                            ),
+                        ),
+                    )
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"AI shadow outcome write failed: {exc}"
+            ) from exc
+
+    async def get_ai_shadow_summary(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        with base as (
+                            select *
+                            from public.ai_shadow_outcomes
+                        ),
+                        metrics as (
+                            select
+                                role,
+                                provider,
+                                model,
+                                horizon_minutes,
+                                prediction_kind,
+                                count(*) as samples,
+                                count(*) filter (
+                                    where correct is not null
+                                ) as scored_samples,
+                                count(*) filter (
+                                    where reused_cache = false
+                                ) as fresh_samples,
+                                count(*) filter (
+                                    where reused_cache = true
+                                ) as reused_samples,
+                                avg(
+                                    case
+                                        when correct is true then 1.0
+                                        when correct is false then 0.0
+                                        else null
+                                    end
+                                ) as accuracy,
+                                avg(
+                                    case
+                                        when correct is true then 1.0
+                                        when correct is false then 0.0
+                                        else null
+                                    end
+                                ) filter (
+                                    where reused_cache = false
+                                ) as fresh_accuracy,
+                                avg(
+                                    case
+                                        when correct is true then 1.0
+                                        when correct is false then 0.0
+                                        else null
+                                    end
+                                ) filter (
+                                    where reused_cache = true
+                                ) as reused_accuracy,
+                                avg(forward_return_pct)
+                                    as mean_forward_return_pct,
+                                max(labeled_at)
+                                    as latest_labeled_at,
+                                count(*) filter (
+                                    where future_direction = 'up'
+                                ) as future_up_samples,
+                                count(*) filter (
+                                    where future_direction = 'flat'
+                                ) as future_flat_samples,
+                                count(*) filter (
+                                    where future_direction = 'down'
+                                ) as future_down_samples,
+                                avg(
+                                    case
+                                        when future_direction = 'up'
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'directional'
+                                ) as always_up_accuracy,
+                                avg(
+                                    case
+                                        when future_direction = 'flat'
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'directional'
+                                ) as always_flat_accuracy,
+                                avg(
+                                    case
+                                        when future_direction = 'down'
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'directional'
+                                ) as always_down_accuracy,
+                                avg(
+                                    case
+                                        when forward_return_pct < 0
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'risk'
+                                      and correct is not null
+                                ) as always_avoid_long_accuracy,
+                                avg(
+                                    case
+                                        when forward_return_pct >= 0
+                                            then 1.0
+                                        else 0.0
+                                    end
+                                ) filter (
+                                    where prediction_kind = 'risk'
+                                      and correct is not null
+                                ) as always_clear_accuracy
+                            from base
+                            group by
+                                role,
+                                provider,
+                                model,
+                                horizon_minutes,
+                                prediction_kind
+                        ),
+                        benchmarked as (
+                            select
+                                m.*,
+                                case
+                                    when prediction_kind = 'directional'
+                                        then greatest(
+                                            always_up_accuracy,
+                                            always_flat_accuracy,
+                                            always_down_accuracy
+                                        )
+                                    when prediction_kind = 'risk'
+                                        then greatest(
+                                            always_avoid_long_accuracy,
+                                            always_clear_accuracy
+                                        )
+                                    else null
+                                end as best_naive_accuracy,
+                                case
+                                    when prediction_kind = 'directional'
+                                         and always_up_accuracy >= always_flat_accuracy
+                                         and always_up_accuracy >= always_down_accuracy
+                                        then 'always_up'
+                                    when prediction_kind = 'directional'
+                                         and always_flat_accuracy >= always_down_accuracy
+                                        then 'always_flat'
+                                    when prediction_kind = 'directional'
+                                        then 'always_down'
+                                    when prediction_kind = 'risk'
+                                         and always_avoid_long_accuracy >= always_clear_accuracy
+                                        then 'always_avoid_long'
+                                    when prediction_kind = 'risk'
+                                        then 'always_clear'
+                                    else null
+                                end as best_naive_strategy
+                            from metrics m
+                        ),
+                        costs as (
+                            select
+                                role,
+                                provider,
+                                model,
+                                horizon_minutes,
+                                sum(estimated_cost_usd)
+                                    as evaluated_call_cost_usd
+                            from (
+                                select distinct
+                                    intelligence_output_id,
+                                    role,
+                                    provider,
+                                    model,
+                                    horizon_minutes,
+                                    estimated_cost_usd
+                                from base
+                            ) deduped
+                            group by
+                                role,
+                                provider,
+                                model,
+                                horizon_minutes
+                        )
+                        select
+                            b.*,
+                            case
+                                when b.samples > 0
+                                    then (
+                                        b.scored_samples::numeric
+                                        / b.samples::numeric
+                                    )
+                                else null
+                            end as scoring_coverage,
+                            case
+                                when b.accuracy is not null
+                                 and b.best_naive_accuracy is not null
+                                    then 100 * (
+                                        b.accuracy
+                                        - b.best_naive_accuracy
+                                    )
+                                else null
+                            end as edge_vs_best_naive_pp,
+                            coalesce(
+                                c.evaluated_call_cost_usd,
+                                0
+                            ) as evaluated_call_cost_usd
+                        from benchmarked b
+                        left join costs c
+                          using (
+                            role,
+                            provider,
+                            model,
+                            horizon_minutes
+                          )
+                        order by
+                            role,
+                            horizon_minutes
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"AI shadow summary read failed: {exc}"
+            ) from exc

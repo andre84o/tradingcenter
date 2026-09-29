@@ -25,8 +25,8 @@ async def run_once() -> None:
         f"run_id={result['run_id']} "
         f"decision_engine={decision_engine} "
         f"openai_role={openai_role} "
-        f"disagreements={gate.get('deepseek_kimi_disagreements', [])} "
-        f"claude_called={gate.get('claude_called', False)} "
+        f"disagreements={gate.get('deepseek_macro_disagreements', [])} "
+        f"critic_called={gate.get('critic_called', False)} "
         f"openai_called={gate.get('openai_synthesis_called', False)} "
         f"estimated_ai_cost_usd={result['estimated_ai_cost_usd']}",
         flush=True,

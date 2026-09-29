@@ -725,6 +725,288 @@ def review_is_complete(
     )
 
 
+_STRUCTURE_FEATURES = {
+    "structure_direction",
+    "trend_direction",
+    "market_structure",
+}
+_MUTUALLY_EXCLUSIVE_BOOLEAN_GROUPS = (
+    ("higher_high", "lower_high", "equal_highs"),
+    ("higher_low", "lower_low", "equal_lows"),
+    ("atr_contraction", "atr_expansion"),
+)
+
+
+def _canonical_rule_feature(feature: str) -> str:
+    return (
+        "structure_direction"
+        if feature in _STRUCTURE_FEATURES
+        else feature
+    )
+
+
+def entry_rule_contradictions(
+    rules: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return deterministic contradictions for ALL-entry rule sets."""
+
+    normalized: list[dict[str, Any]] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        try:
+            timeframe = int(rule.get("timeframe_minutes"))
+        except (TypeError, ValueError):
+            continue
+        normalized.append(
+            {
+                **rule,
+                "timeframe_minutes": timeframe,
+                "feature": _canonical_rule_feature(
+                    str(rule.get("feature") or "")
+                ),
+                "operator": str(
+                    rule.get("operator") or ""
+                ).strip().lower(),
+            }
+        )
+
+    contradictions: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+
+    def add(
+        *,
+        code: str,
+        timeframe: int,
+        features: list[str],
+        message: str,
+    ) -> None:
+        key = (
+            code,
+            timeframe,
+            tuple(sorted(features)),
+            message,
+        )
+        if key in seen:
+            return
+        seen.add(key)
+        contradictions.append(
+            {
+                "code": code,
+                "timeframe_minutes": timeframe,
+                "features": features,
+                "message": message,
+            }
+        )
+
+    by_key: dict[
+        tuple[int, str],
+        list[dict[str, Any]],
+    ] = {}
+    for rule in normalized:
+        key = (
+            int(rule["timeframe_minutes"]),
+            str(rule["feature"]),
+        )
+        by_key.setdefault(key, []).append(rule)
+
+    for (timeframe, feature), grouped in by_key.items():
+        eq_values = [
+            rule.get("value")
+            for rule in grouped
+            if rule["operator"] == "eq"
+        ]
+        unique_eq = {
+            json.dumps(value, sort_keys=True)
+            for value in eq_values
+        }
+        if len(unique_eq) > 1:
+            add(
+                code="conflicting_equalities",
+                timeframe=timeframe,
+                features=[feature],
+                message=(
+                    f"{feature} cannot equal multiple values "
+                    "inside one ALL-entry rule set"
+                ),
+            )
+
+        numeric_rules: list[tuple[str, float | list[float]]] = []
+        for rule in grouped:
+            operator = rule["operator"]
+            value = rule.get("value")
+            try:
+                if operator == "between":
+                    if not isinstance(value, list) or len(value) != 2:
+                        continue
+                    numeric_rules.append(
+                        (
+                            operator,
+                            [float(value[0]), float(value[1])],
+                        )
+                    )
+                elif operator in {"gt", "gte", "lt", "lte", "eq"}:
+                    numeric_rules.append((operator, float(value)))
+            except (TypeError, ValueError):
+                continue
+
+        if numeric_rules:
+            lower = float("-inf")
+            lower_inclusive = False
+            upper = float("inf")
+            upper_inclusive = False
+            exact: float | None = None
+
+            for operator, raw_value in numeric_rules:
+                if operator == "between":
+                    low, high = raw_value
+                    if low > high:
+                        low, high = high, low
+                    if low > lower:
+                        lower = low
+                        lower_inclusive = True
+                    if high < upper:
+                        upper = high
+                        upper_inclusive = True
+                elif operator == "gt":
+                    value = float(raw_value)
+                    if value >= lower:
+                        lower = value
+                        lower_inclusive = False
+                elif operator == "gte":
+                    value = float(raw_value)
+                    if value > lower or (
+                        value == lower and not lower_inclusive
+                    ):
+                        lower = value
+                        lower_inclusive = True
+                elif operator == "lt":
+                    value = float(raw_value)
+                    if value <= upper:
+                        upper = value
+                        upper_inclusive = False
+                elif operator == "lte":
+                    value = float(raw_value)
+                    if value < upper or (
+                        value == upper and not upper_inclusive
+                    ):
+                        upper = value
+                        upper_inclusive = True
+                elif operator == "eq":
+                    exact = float(raw_value)
+
+            impossible = (
+                lower > upper
+                or (
+                    lower == upper
+                    and not (
+                        lower_inclusive
+                        and upper_inclusive
+                    )
+                )
+            )
+            if exact is not None:
+                impossible = impossible or exact < lower or exact > upper
+                if exact == lower and not lower_inclusive:
+                    impossible = True
+                if exact == upper and not upper_inclusive:
+                    impossible = True
+            if impossible:
+                add(
+                    code="empty_numeric_intersection",
+                    timeframe=timeframe,
+                    features=[feature],
+                    message=(
+                        f"{feature} numeric constraints have no "
+                        "possible intersection"
+                    ),
+                )
+
+    timeframes = sorted(
+        {
+            int(rule["timeframe_minutes"])
+            for rule in normalized
+        }
+    )
+    for timeframe in timeframes:
+        rows = [
+            rule
+            for rule in normalized
+            if int(rule["timeframe_minutes"]) == timeframe
+        ]
+        true_features = {
+            str(rule["feature"])
+            for rule in rows
+            if rule["operator"] == "eq"
+            and rule.get("value") is True
+        }
+
+        for group in _MUTUALLY_EXCLUSIVE_BOOLEAN_GROUPS:
+            active = [
+                feature
+                for feature in group
+                if feature in true_features
+            ]
+            if len(active) > 1:
+                add(
+                    code="mutually_exclusive_state",
+                    timeframe=timeframe,
+                    features=active,
+                    message=(
+                        "Mutually exclusive deterministic states "
+                        "cannot all be true"
+                    ),
+                )
+
+        structure_values = {
+            str(rule.get("value"))
+            for rule in rows
+            if rule["feature"] == "structure_direction"
+            and rule["operator"] == "eq"
+        }
+        for structure in structure_values:
+            forbidden: set[str] = set()
+            if structure == "uptrend":
+                forbidden = {
+                    "lower_high",
+                    "lower_low",
+                    "equal_highs",
+                    "equal_lows",
+                }
+            elif structure == "downtrend":
+                forbidden = {
+                    "higher_high",
+                    "higher_low",
+                    "equal_highs",
+                    "equal_lows",
+                }
+            elif structure == "range":
+                forbidden = {
+                    "higher_high",
+                    "higher_low",
+                    "lower_high",
+                    "lower_low",
+                }
+            active = sorted(
+                forbidden & true_features
+            )
+            if active:
+                add(
+                    code="structure_state_conflict",
+                    timeframe=timeframe,
+                    features=[
+                        "structure_direction",
+                        *active,
+                    ],
+                    message=(
+                        f"structure_direction={structure} conflicts "
+                        "with required pivot states"
+                    ),
+                )
+
+    return contradictions
+
+
 def attach_reviews(
     extracted: dict[str, Any],
     review: dict[str, Any],
@@ -746,6 +1028,10 @@ def attach_reviews(
                 "overclaim_risks": [],
             },
         )
+        contradictions = entry_rule_contradictions(
+            item.get("entry_rules") or []
+        )
+        item["logical_contradictions"] = contradictions
         adapter_blockers: list[str] = []
         if not item.get("feature_complete"):
             adapter_blockers.append(
@@ -754,6 +1040,10 @@ def attach_reviews(
         if item.get("direction") != "long":
             adapter_blockers.append(
                 "long_only_spot_adapter"
+            )
+        if contradictions:
+            adapter_blockers.append(
+                "contradictory_entry_rules"
             )
         item["adapter_blockers"] = adapter_blockers
         item["eligible_for_rule_adapter"] = (
@@ -902,6 +1192,12 @@ def candidate_record(
                 "adapter_blockers": (
                     candidate.get(
                         "adapter_blockers"
+                    )
+                    or []
+                ),
+                "logical_contradictions": (
+                    candidate.get(
+                        "logical_contradictions"
                     )
                     or []
                 ),

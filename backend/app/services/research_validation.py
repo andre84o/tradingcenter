@@ -1,0 +1,653 @@
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from app.config import Settings
+from app.domain.models import BacktestMode
+from app.services.backtest import run_multitimeframe_backtest
+from app.services.research_rules import entry_rule_contradictions
+from app.services.strategy_registry import required_timeframes_for_genome
+from app.services.walk_forward import (
+    build_walk_forward_windows,
+    evaluate_walk_forward_window,
+    summarize_walk_forward,
+)
+
+ZERO = Decimal("0")
+
+
+class ResearchValidationError(RuntimeError):
+    pass
+
+
+def _d(value: Any, default: str = "0") -> Decimal:
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return Decimal(default)
+
+
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _date_start(value: str) -> datetime:
+    parsed = date.fromisoformat(value)
+    return datetime.combine(
+        parsed,
+        time.min,
+        tzinfo=timezone.utc,
+    )
+
+
+def _compact_backtest(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "symbol": result.get("symbol"),
+        "strategy_type": result.get("strategy_type"),
+        "signal_source": result.get("signal_source"),
+        "interval_minutes": result.get("interval_minutes"),
+        "timeframes": result.get("timeframes"),
+        "context_timeframes": result.get("context_timeframes"),
+        "evaluation_window_started_at": result.get(
+            "evaluation_window_started_at"
+        ),
+        "evaluation_window_ended_at": result.get(
+            "evaluation_window_ended_at"
+        ),
+        "return_pct": result.get("return_pct"),
+        "max_drawdown_pct": result.get(
+            "max_drawdown_pct"
+        ),
+        "trade_count": result.get("trade_count"),
+        "wins": result.get("wins"),
+        "losses": result.get("losses"),
+        "exchange_fee_usd": result.get(
+            "exchange_fee_usd"
+        ),
+        "slippage_cost_usd": result.get(
+            "slippage_cost_usd"
+        ),
+        "score_diagnostics": result.get(
+            "score_diagnostics"
+        ),
+        "exit_reason_counts": result.get(
+            "exit_reason_counts"
+        ),
+    }
+
+
+def _compact_walk_forward(
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    summary = summarize_walk_forward(results)
+    compact_windows = []
+    for item in summary.get("windows") or []:
+        compact_windows.append(
+            {
+                "window": item.get("window"),
+                "strategy": _compact_backtest(
+                    item.get("strategy") or {}
+                ),
+                "benchmarks": {
+                    "buy_and_hold": {
+                        key: value
+                        for key, value in (
+                            item.get("benchmarks", {})
+                            .get("buy_and_hold", {})
+                            .items()
+                        )
+                        if key in {
+                            "return_pct",
+                            "max_drawdown_pct",
+                            "trade_count",
+                            "wins",
+                            "losses",
+                        }
+                    },
+                    "sma_trend": {
+                        key: value
+                        for key, value in (
+                            item.get("benchmarks", {})
+                            .get("sma_trend", {})
+                            .items()
+                        )
+                        if key in {
+                            "return_pct",
+                            "max_drawdown_pct",
+                            "trade_count",
+                            "wins",
+                            "losses",
+                        }
+                    },
+                },
+                "regime": item.get("regime"),
+            }
+        )
+
+    return {
+        key: value
+        for key, value in summary.items()
+        if key != "windows"
+    } | {
+        "windows": compact_windows
+    }
+
+
+def challenger_eligibility(
+    *,
+    per_symbol: dict[str, dict[str, Any]],
+    settings: Settings,
+) -> dict[str, Any]:
+    summaries = [
+        value.get("walk_forward")
+        for value in per_symbol.values()
+        if isinstance(
+            value.get("walk_forward"),
+            dict,
+        )
+        and int(
+            value["walk_forward"].get(
+                "window_count"
+            )
+            or 0
+        ) > 0
+    ]
+    if not summaries:
+        return {
+            "eligible": False,
+            "reason": "no_walk_forward_results",
+            "checks": {},
+        }
+
+    total_windows = sum(
+        int(item.get("window_count") or 0)
+        for item in summaries
+    )
+    total_trades = sum(
+        int(
+            (item.get("strategy") or {}).get(
+                "trade_count"
+            )
+            or 0
+        )
+        for item in summaries
+    )
+
+    mean_returns = [
+        _d(
+            (item.get("strategy") or {}).get(
+                "mean_return_pct"
+            )
+        )
+        for item in summaries
+        if (item.get("strategy") or {}).get(
+            "mean_return_pct"
+        )
+        is not None
+    ]
+    bh_deltas = [
+        _d(
+            (item.get("paired_deltas") or {}).get(
+                "strategy_minus_buy_and_hold_mean_pct"
+            )
+        )
+        for item in summaries
+        if (item.get("paired_deltas") or {}).get(
+            "strategy_minus_buy_and_hold_mean_pct"
+        )
+        is not None
+    ]
+    sma_deltas = [
+        _d(
+            (item.get("paired_deltas") or {}).get(
+                "strategy_minus_sma_trend_mean_pct"
+            )
+        )
+        for item in summaries
+        if (item.get("paired_deltas") or {}).get(
+            "strategy_minus_sma_trend_mean_pct"
+        )
+        is not None
+    ]
+    drawdowns = [
+        _d(
+            (item.get("strategy") or {}).get(
+                "worst_max_drawdown_pct"
+            )
+        )
+        for item in summaries
+        if (item.get("strategy") or {}).get(
+            "worst_max_drawdown_pct"
+        )
+        is not None
+    ]
+
+    mean_return = (
+        sum(mean_returns, ZERO)
+        / Decimal(len(mean_returns))
+        if mean_returns
+        else ZERO
+    )
+    mean_bh_delta = (
+        sum(bh_deltas, ZERO)
+        / Decimal(len(bh_deltas))
+        if bh_deltas
+        else ZERO
+    )
+    mean_sma_delta = (
+        sum(sma_deltas, ZERO)
+        / Decimal(len(sma_deltas))
+        if sma_deltas
+        else ZERO
+    )
+    worst_drawdown = (
+        max(drawdowns)
+        if drawdowns
+        else Decimal("100")
+    )
+
+    checks = {
+        "minimum_windows": {
+            "passed": (
+                total_windows
+                >= settings.research_challenger_min_windows
+            ),
+            "actual": total_windows,
+            "required": (
+                settings.research_challenger_min_windows
+            ),
+        },
+        "minimum_trades": {
+            "passed": (
+                total_trades
+                >= settings.research_challenger_min_trades
+            ),
+            "actual": total_trades,
+            "required": (
+                settings.research_challenger_min_trades
+            ),
+        },
+        "positive_mean_return": {
+            "passed": mean_return > ZERO,
+            "actual_pct": str(mean_return),
+            "required": "> 0",
+        },
+        "beats_buy_and_hold_mean": {
+            "passed": mean_bh_delta > ZERO,
+            "actual_pct": str(mean_bh_delta),
+            "required": "> 0",
+        },
+        "beats_sma_trend_mean": {
+            "passed": mean_sma_delta > ZERO,
+            "actual_pct": str(mean_sma_delta),
+            "required": "> 0",
+        },
+        "drawdown_limit": {
+            "passed": (
+                worst_drawdown
+                <= settings.research_challenger_max_drawdown_pct
+            ),
+            "actual_pct": str(worst_drawdown),
+            "maximum_pct": str(
+                settings.research_challenger_max_drawdown_pct
+            ),
+        },
+    }
+    eligible = all(
+        bool(value.get("passed"))
+        for value in checks.values()
+    )
+    return {
+        "eligible": eligible,
+        "reason": (
+            "all_challenger_gates_passed"
+            if eligible
+            else "one_or_more_challenger_gates_failed"
+        ),
+        "paper_promotion_allowed": False,
+        "checks": checks,
+        "aggregate": {
+            "symbols_with_walk_forward": len(summaries),
+            "total_windows": total_windows,
+            "total_trades": total_trades,
+            "mean_strategy_return_pct": str(
+                mean_return
+            ),
+            "mean_strategy_minus_buy_hold_pct": str(
+                mean_bh_delta
+            ),
+            "mean_strategy_minus_sma_pct": str(
+                mean_sma_delta
+            ),
+            "worst_max_drawdown_pct": str(
+                worst_drawdown
+            ),
+        },
+    }
+
+
+async def _common_history_bounds(
+    *,
+    repository: Any,
+    exchange: str,
+    symbol: str,
+    timeframes: set[int],
+    settings: Settings,
+) -> tuple[datetime, datetime] | None:
+    desired_start = _date_start(
+        settings.research_validation_start_date
+    )
+    desired_end = _date_start(
+        settings.research_validation_end_date
+    )
+    starts: list[datetime] = [desired_start]
+    ends: list[datetime] = [desired_end]
+
+    for interval in sorted(timeframes):
+        bounds = await repository.get_historical_candle_bounds(
+            exchange=exchange,
+            symbol=symbol,
+            interval_minutes=interval,
+        )
+        if bounds is None:
+            return None
+        starts.append(
+            _utc(bounds["first_open_time"])
+        )
+        ends.append(
+            _utc(bounds["last_open_time"])
+            + timedelta(minutes=interval)
+        )
+
+    start = max(starts)
+    end = min(ends)
+    if end <= start:
+        return None
+    return start, end
+
+
+async def _load_candle_sets(
+    *,
+    repository: Any,
+    exchange: str,
+    symbol: str,
+    timeframes: set[int],
+    start: datetime,
+    end: datetime,
+    settings: Settings,
+    benchmark_sma_lookback: int = 20,
+    benchmark_interval: int = 240,
+) -> dict[int, list[dict[str, Any]]]:
+    candle_sets: dict[int, list[dict[str, Any]]] = {}
+    for interval in sorted(timeframes):
+        warmup_bars = settings.quant_history_candles + 2
+        if interval == benchmark_interval:
+            warmup_bars = max(
+                warmup_bars,
+                benchmark_sma_lookback + 5,
+            )
+        load_start = start - timedelta(
+            minutes=interval * warmup_bars
+        )
+        rows = await repository.get_historical_candles_between(
+            exchange=exchange,
+            symbol=symbol,
+            interval_minutes=interval,
+            start=load_start,
+            end=end,
+        )
+        if len(rows) < settings.quant_min_candles:
+            raise ResearchValidationError(
+                f"{symbol} {interval}m has only {len(rows)} candles "
+                "inside the validation range"
+            )
+        candle_sets[interval] = rows
+    return candle_sets
+
+
+async def validate_strategy_candidate(
+    *,
+    candidate: dict[str, Any],
+    settings: Settings,
+    backtest_repository: Any,
+) -> tuple[str, dict[str, Any]]:
+    candidate_id = UUID(str(candidate["id"]))
+    genome = candidate.get("genome") or {}
+    rule_spec = genome.get("rule_spec") or {}
+
+    contradictions = entry_rule_contradictions(
+        rule_spec.get("entry_rules") or []
+    )
+    required_features = [
+        str(value)
+        for value in (
+            rule_spec.get("required_features")
+            or []
+        )
+        if str(value)
+    ]
+    direction = str(
+        rule_spec.get("direction") or ""
+    ).lower()
+
+    blockers: list[str] = []
+    if contradictions:
+        blockers.append("contradictory_entry_rules")
+    if required_features:
+        blockers.append(
+            "missing_or_unsupported_features"
+        )
+    if direction != "long":
+        blockers.append("long_only_spot_adapter")
+
+    required_timeframes = set(
+        required_timeframes_for_genome(genome)
+    )
+    if not required_timeframes:
+        blockers.append("no_required_timeframes")
+
+    base_summary: dict[str, Any] = {
+        "validation_version": "research-validation-v1",
+        "candidate_id": str(candidate_id),
+        "lineage": candidate.get("lineage"),
+        "strategy_type": candidate.get(
+            "strategy_type"
+        ),
+        "logical_consistency": {
+            "passed": not contradictions,
+            "contradictions": contradictions,
+        },
+        "adapter_blockers": blockers,
+        "required_timeframes": sorted(
+            required_timeframes
+        ),
+        "validation_range_requested": {
+            "start": settings.research_validation_start_date,
+            "end": settings.research_validation_end_date,
+        },
+        "provider_calls": 0,
+        "paper_promotion_allowed": False,
+    }
+
+    if blockers:
+        return "rejected", {
+            **base_summary,
+            "rejection_reason": blockers[0],
+            "challenger_eligibility": {
+                "eligible": False,
+                "paper_promotion_allowed": False,
+                "reason": blockers[0],
+            },
+        }
+
+    exchange = settings.market_data_provider.lower()
+    benchmark_interval = 240
+    validation_timeframes = (
+        required_timeframes
+        | {benchmark_interval}
+    )
+    per_symbol: dict[str, dict[str, Any]] = {}
+
+    for symbol in settings.market_data_symbol_list:
+        bounds = await _common_history_bounds(
+            repository=backtest_repository,
+            exchange=exchange,
+            symbol=symbol,
+            timeframes=validation_timeframes,
+            settings=settings,
+        )
+        if bounds is None:
+            per_symbol[symbol] = {
+                "status": "insufficient_history",
+            }
+            continue
+
+        history_start, history_end = bounds
+        base_interval = min(required_timeframes)
+        preflight_start = max(
+            history_start,
+            history_end
+            - timedelta(
+                days=settings.research_backtest_days
+            ),
+        )
+        strategy_candles = await _load_candle_sets(
+            repository=backtest_repository,
+            exchange=exchange,
+            symbol=symbol,
+            timeframes=required_timeframes,
+            start=preflight_start,
+            end=history_end,
+            settings=settings,
+        )
+
+        preflight = run_multitimeframe_backtest(
+            candle_sets=strategy_candles,
+            genome=genome,
+            symbol=symbol,
+            base_interval_minutes=base_interval,
+            initial_capital_usd=Decimal("100"),
+            fee_bps=settings.paper_fee_bps,
+            slippage_bps=settings.paper_slippage_bps,
+            mode=BacktestMode.RESEARCH,
+            evaluation_interval_minutes=max(
+                1,
+                settings.intelligence_poll_seconds // 60,
+            ),
+            history_candles=settings.quant_history_candles,
+            min_candles=settings.quant_min_candles,
+            evaluation_start=preflight_start,
+            evaluation_end=history_end,
+        )
+        backtest_id = await backtest_repository.save_run(
+            agent_id=None,
+            lineage=str(
+                candidate.get("lineage")
+                or candidate_id
+            ),
+            result=preflight,
+        )
+
+        windows = build_walk_forward_windows(
+            evaluation_start=history_start,
+            evaluation_end=history_end,
+            train_days=(
+                settings.research_walk_forward_train_days
+            ),
+            test_days=(
+                settings.research_walk_forward_test_days
+            ),
+            purge_minutes=(
+                settings.research_walk_forward_purge_minutes
+            ),
+            embargo_minutes=(
+                settings.research_walk_forward_embargo_days
+                * 24
+                * 60
+            ),
+        )
+
+        window_results: list[dict[str, Any]] = []
+        for window in windows:
+            candle_sets = await _load_candle_sets(
+                repository=backtest_repository,
+                exchange=exchange,
+                symbol=symbol,
+                timeframes=validation_timeframes,
+                start=window.test_start,
+                end=window.test_end,
+                settings=settings,
+                benchmark_interval=benchmark_interval,
+            )
+            window_results.append(
+                evaluate_walk_forward_window(
+                    window=window,
+                    candle_sets=candle_sets,
+                    genome=genome,
+                    symbol=symbol,
+                    base_interval_minutes=base_interval,
+                    initial_capital_usd=Decimal("100"),
+                    fee_bps=settings.paper_fee_bps,
+                    slippage_bps=settings.paper_slippage_bps,
+                    mode=BacktestMode.RESEARCH,
+                    evaluation_interval_minutes=max(
+                        1,
+                        settings.intelligence_poll_seconds
+                        // 60,
+                    ),
+                    history_candles=(
+                        settings.quant_history_candles
+                    ),
+                    min_candles=(
+                        settings.quant_min_candles
+                    ),
+                    benchmark_interval_minutes=(
+                        benchmark_interval
+                    ),
+                    benchmark_sma_lookback=20,
+                )
+            )
+
+        per_symbol[symbol] = {
+            "status": (
+                "completed"
+                if window_results
+                else "insufficient_walk_forward_history"
+            ),
+            "history_start": history_start.isoformat(),
+            "history_end": history_end.isoformat(),
+            "base_interval_minutes": base_interval,
+            "historical_preflight": {
+                **_compact_backtest(preflight),
+                "backtest_id": str(backtest_id),
+            },
+            "walk_forward": (
+                _compact_walk_forward(window_results)
+                if window_results
+                else {
+                    "window_count": 0,
+                    "windows": [],
+                }
+            ),
+        }
+
+    eligibility = challenger_eligibility(
+        per_symbol=per_symbol,
+        settings=settings,
+    )
+    status = (
+        "validated"
+        if eligibility["eligible"]
+        else "rejected"
+    )
+    return status, {
+        **base_summary,
+        "per_symbol": per_symbol,
+        "challenger_eligibility": eligibility,
+        "final_status": status,
+    }

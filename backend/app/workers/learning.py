@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from app.config import get_settings
 from app.services.learning import (
     build_trade_learning_outcome,
+    compute_ai_shadow_outcome,
     compute_forward_outcome,
     reconstruct_closed_trade_episodes,
 )
@@ -21,6 +22,7 @@ async def run_learning_cycle() -> dict[str, int]:
     if not settings.learning_enabled:
         return {
             "forward_labels": 0,
+            "ai_shadow_outcomes": 0,
             "trade_outcomes": 0,
         }
 
@@ -29,6 +31,7 @@ async def run_learning_cycle() -> dict[str, int]:
     )
     now = datetime.now(timezone.utc)
     forward_labels = 0
+    ai_shadow_outcomes = 0
 
     for horizon in settings.learning_horizon_list:
         pending = await repository.get_pending_decisions(
@@ -67,6 +70,40 @@ async def run_learning_cycle() -> dict[str, int]:
                 outcome
             )
             forward_labels += 1
+
+        ai_outputs = await repository.get_pending_ai_outputs(
+            horizon_minutes=horizon,
+            now=now,
+            limit=settings.learning_decision_batch_size,
+        )
+        for output_row in ai_outputs:
+            prediction_at = output_row["run_started_at"]
+            horizon_at = prediction_at + timedelta(
+                minutes=horizon
+            )
+            for symbol in output_row.get("symbols") or []:
+                candles = await repository.get_market_candles(
+                    exchange=str(
+                        output_row.get("exchange")
+                        or settings.market_data_provider
+                    ).lower(),
+                    symbol=str(symbol),
+                    start=prediction_at,
+                    end=horizon_at,
+                    interval_minutes=1,
+                )
+                shadow_outcome = compute_ai_shadow_outcome(
+                    output_row=output_row,
+                    symbol=str(symbol),
+                    candles=candles,
+                    horizon_minutes=horizon,
+                )
+                if shadow_outcome is None:
+                    continue
+                await repository.save_ai_shadow_outcome(
+                    shadow_outcome
+                )
+                ai_shadow_outcomes += 1
 
     trades = await repository.get_all_paper_trades()
     episodes = reconstruct_closed_trade_episodes(
@@ -127,6 +164,7 @@ async def run_learning_cycle() -> dict[str, int]:
 
     return {
         "forward_labels": forward_labels,
+        "ai_shadow_outcomes": ai_shadow_outcomes,
         "trade_outcomes": trade_outcomes,
     }
 
@@ -148,6 +186,8 @@ async def run_forever() -> None:
                 print(
                     "[learning] cycle "
                     f"forward_labels={result['forward_labels']} "
+                    "ai_shadow_outcomes="
+                    f"{result['ai_shadow_outcomes']} "
                     f"trade_outcomes={result['trade_outcomes']}",
                     flush=True,
                 )
@@ -181,6 +221,8 @@ def main() -> None:
         print(
             "[learning] once "
             f"forward_labels={result['forward_labels']} "
+            "ai_shadow_outcomes="
+            f"{result['ai_shadow_outcomes']} "
             f"trade_outcomes={result['trade_outcomes']}",
             flush=True,
         )

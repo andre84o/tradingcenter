@@ -121,7 +121,7 @@ def test_neutral_critic_has_no_flags() -> None:
     ) is False
 
 
-def test_macro_cache_reuse_skips_kimi_provider() -> None:
+def test_macro_cache_reuse_skips_claude_provider() -> None:
     class FakeRepository:
         def __init__(self) -> None:
             self.saved = []
@@ -130,8 +130,8 @@ def test_macro_cache_reuse_skips_kimi_provider() -> None:
             assert role == "macro"
             assert ttl_seconds == 10800
             return {
-                "provider": "kimi",
-                "model": "kimi-k3",
+                "provider": "anthropic",
+                "model": "claude-sonnet-5",
                 "output": {
                     "macro_regime": "risk_on",
                     "drivers": [],
@@ -151,7 +151,7 @@ def test_macro_cache_reuse_skips_kimi_provider() -> None:
 
     class FakeProviders:
         async def call(self, **kwargs):
-            raise AssertionError("Kimi must not run while macro cache is fresh")
+            raise AssertionError("Claude Macro must not run while macro cache is fresh")
 
     repository = FakeRepository()
     macro = asyncio.run(
@@ -177,6 +177,96 @@ def test_macro_cache_reuse_skips_kimi_provider() -> None:
             },
         )
     ]
+
+
+def test_stale_kimi_macro_cache_is_not_reused() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved_outputs = []
+            self.usages = []
+
+        async def get_fresh_role_output(self, *, role, ttl_seconds):
+            assert role == "macro"
+            assert ttl_seconds == 10800
+            return {
+                "provider": "kimi",
+                "model": "kimi-k3",
+                "output": {
+                    "macro_regime": "risk_off",
+                    "drivers": ["legacy"],
+                },
+                "raw_text": "{}",
+                "source_urls": [],
+            }
+
+        async def save_cached_role_output(self, **kwargs):
+            raise AssertionError("stale Kimi cache must not be reused")
+
+        async def record_usage(self, *, run_id, result, purpose):
+            self.usages.append((result.provider, result.model, purpose))
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            self.saved_outputs.append(
+                (result.provider, result.model, parsed_output)
+            )
+
+    class FakeProviders:
+        async def call(self, *, role, **kwargs):
+            assert role == "macro"
+            return ProviderResult(
+                role="macro",
+                provider="anthropic",
+                model="claude-sonnet-5",
+                text=(
+                    '{"macro_regime":"risk_on","drivers":["fresh"],'
+                    '"btc_sensitivity":"positive",'
+                    '"eth_sensitivity":"positive",'
+                    '"uncertainties":[]}'
+                ),
+                input_tokens=100,
+                output_tokens=40,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="end_turn",
+            )
+
+    repository = FakeRepository()
+    macro = asyncio.run(
+        _get_macro_context(
+            settings=Settings(
+                macro_analysis_cache_seconds=10800
+            ),
+            run_id=uuid4(),
+            news=neutral_news_context(),
+            quant_analysis={"symbols": {}},
+            providers=FakeProviders(),
+            repository=repository,
+        )
+    )
+
+    assert macro["macro_regime"] == "risk_on"
+    assert repository.saved_outputs[0][0:2] == (
+        "anthropic",
+        "claude-sonnet-5",
+    )
+    assert repository.usages[0][0:2] == (
+        "anthropic",
+        "claude-sonnet-5",
+    )
+
+
+def test_macro_and_critic_are_separate_claude_roles() -> None:
+    macro = get_model_spec("macro")
+    critic = get_model_spec("critic")
+
+    assert macro.role == "macro"
+    assert critic.role == "critic"
+    assert macro.provider == "anthropic"
+    assert critic.provider == "anthropic"
+    assert macro.model == "claude-sonnet-5"
+    assert critic.model == "claude-sonnet-5"
 
 
 def test_neutral_news_context_has_zero_event_risk() -> None:

@@ -459,6 +459,38 @@ class PostgresBacktestRepository(_PostgresBase):
                 f"Postgres historical range read failed: {exc}"
             ) from exc
 
+    async def get_historical_candle_bounds(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+    ) -> dict[str, Any] | None:
+        try:
+            row = await self._fetchone(
+                """
+                select min(open_time) as first_open_time,
+                       max(open_time) as last_open_time,
+                       count(*) as candle_count
+                  from public.historical_candles
+                 where exchange = %s
+                   and symbol = %s
+                   and interval_minutes = %s
+                """,
+                (exchange, symbol, interval_minutes),
+            )
+            if (
+                row is None
+                or row.get("first_open_time") is None
+                or row.get("last_open_time") is None
+            ):
+                return None
+            return row
+        except Exception as exc:
+            raise BacktestRepositoryError(
+                f"Postgres historical bounds read failed: {exc}"
+            ) from exc
+
     async def save_run(
         self,
         *,

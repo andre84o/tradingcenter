@@ -285,7 +285,31 @@ class PostgresResearchRepository:
                         (job_id, owner_user_id),
                     )
                     row = await cur.fetchone()
-                    return dict(row) if row else None
+                    if row is None:
+                        return None
+
+                    job = dict(row)
+                    await cur.execute(
+                        """
+                        select
+                            id,
+                            status,
+                            strategy_type,
+                            genome,
+                            validation_summary,
+                            created_at,
+                            updated_at
+                        from public.strategy_candidates
+                        where research_source_id = %s
+                        order by created_at, id
+                        """,
+                        (job["source_id"],),
+                    )
+                    job["candidates"] = [
+                        dict(candidate)
+                        for candidate in await cur.fetchall()
+                    ]
+                    return job
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research job read failed: {exc}"
@@ -1370,6 +1394,234 @@ class PostgresResearchRepository:
                 f"Research rule extraction completion failed: {exc}"
             ) from exc
 
+    async def claim_candidate_validation_job(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        with candidate as (
+                            select id
+                            from public.research_jobs
+                            where status = 'ready_for_analysis'
+                              and stage = 'backtest_candidates'
+                              and available_at <= now()
+                              and attempt_count < max_attempts
+                            order by created_at
+                            for update skip locked
+                            limit 1
+                        )
+                        update public.research_jobs j
+                           set status = 'backtesting',
+                               progress_pct = 82,
+                               attempt_count = j.attempt_count + 1,
+                               claimed_at = now(),
+                               lease_until = now()
+                                 + (%s * interval '1 minute'),
+                               worker_id = %s,
+                               updated_at = now(),
+                               error = null
+                          from candidate
+                         where j.id = candidate.id
+                        returning j.*
+                        """,
+                        (lease_minutes, worker_id),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        return None
+
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set status = 'queued_backtest',
+                               updated_at = now()
+                         where research_source_id = %s
+                           and status in (
+                               'draft',
+                               'queued_backtest',
+                               'backtesting',
+                               'walk_forward'
+                           )
+                        """,
+                        (job["source_id"],),
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_sources
+                        where id = %s
+                        """,
+                        (job["source_id"],),
+                    )
+                    source = await cur.fetchone()
+                    if source is None:
+                        raise ResearchRepositoryError(
+                            "Candidate validation source is missing"
+                        )
+                    return {
+                        "job": dict(job),
+                        "source": dict(source),
+                    }
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate validation claim failed: {exc}"
+            ) from exc
+
+    async def get_strategy_candidates(
+        self,
+        *,
+        source_id: UUID,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.strategy_candidates
+                        where research_source_id = %s
+                        order by created_at, id
+                        """,
+                        (source_id,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate list failed: {exc}"
+            ) from exc
+
+    async def update_strategy_candidate_validation(
+        self,
+        *,
+        candidate_id: UUID,
+        status: str,
+        validation_summary: dict[str, Any],
+    ) -> None:
+        allowed = {
+            "queued_backtest",
+            "backtesting",
+            "walk_forward",
+            "validated",
+            "rejected",
+        }
+        if status not in allowed:
+            raise ValueError(
+                f"Unsupported candidate validation status: {status}"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set status = %s,
+                               validation_summary = %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            status,
+                            Jsonb(validation_summary),
+                            candidate_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate validation save failed: {exc}"
+            ) from exc
+
+    async def update_validation_job_progress(
+        self,
+        *,
+        job_id: UUID,
+        status: str,
+        progress_pct: int,
+    ) -> None:
+        if status not in {"backtesting", "validating"}:
+            raise ValueError(
+                "Validation job status must be backtesting or validating"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = %s,
+                               progress_pct = %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            status,
+                            max(0, min(100, progress_pct)),
+                            job_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation progress save failed: {exc}"
+            ) from exc
+
+    async def complete_candidate_validation(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        summary: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'completed',
+                               metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "candidate_validation": summary
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'completed',
+                               stage = 'candidate_validation',
+                               progress_pct = 100,
+                               attempt_count = 0,
+                               lease_until = null,
+                               worker_id = null,
+                               error = null,
+                               completed_at = now(),
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (job_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate validation completion failed: {exc}"
+            ) from exc
+
     async def claim_rule_review_job(
         self,
         *,
@@ -1924,7 +2176,9 @@ class PostgresResearchRepository:
                                  'transcribing',
                                  'detecting_scenes',
                                  'analyzing_visuals',
-                                 'extracting_rules'
+                                 'extracting_rules',
+                                 'backtesting',
+                                 'validating'
                                )
                            and lease_until is not null
                            and lease_until < now()

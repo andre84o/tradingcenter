@@ -33,7 +33,12 @@ from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
 from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.learning_repository import (
+    LearningRepositoryError,
+    PostgresLearningRepository,
+)
 from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
+from app.services.monitoring import build_paper_monitoring_snapshot
 from app.services.paper import PaperTradeError, execute_paper_order
 from app.services.repository_factory import (
     create_backtest_repository,
@@ -177,12 +182,44 @@ async def dashboard_overview():
     settings = get_settings()
     repository = create_dashboard_repository(settings)
     try:
-        return await repository.get_overview()
+        overview = await repository.get_overview()
+        overview["monitoring"] = (
+            await build_paper_monitoring_snapshot(
+                settings=settings,
+                overview=overview,
+            )
+        )
+        return overview
     except DashboardRepositoryError as exc:
         raise HTTPException(
             status_code=503,
             detail="Dashboard data unavailable",
         ) from exc
+
+
+@protected_api.get("/learning/ai-shadow")
+async def learning_ai_shadow():
+    settings = get_settings()
+    if settings.database_backend.strip().lower() != "postgres":
+        raise HTTPException(
+            status_code=409,
+            detail="AI shadow evaluation requires PostgreSQL",
+        )
+    try:
+        repository = PostgresLearningRepository(
+            database_url=settings.database_url
+        )
+        summary = await repository.get_ai_shadow_summary()
+    except (ValueError, LearningRepositoryError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="AI shadow evaluation unavailable",
+        ) from exc
+    return {
+        "enabled": settings.learning_enabled,
+        "horizons_minutes": settings.learning_horizon_list,
+        "summary": summary,
+    }
 
 
 def _require_research_repository():

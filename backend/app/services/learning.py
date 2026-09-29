@@ -601,3 +601,295 @@ def build_trade_learning_outcome(
             _metric(net_pnl - entry_ai_cost_usd)
         ),
     }
+
+
+AI_SHADOW_NEUTRAL_BAND_PCT = Decimal("0.10")
+
+
+def _shadow_reference_price(
+    *,
+    quant_context: dict[str, Any],
+    symbol: str,
+) -> Decimal:
+    symbol_context = quant_context.get(symbol) or {}
+    if not isinstance(symbol_context, dict):
+        return ZERO
+    for interval in ("1", "5", "15", "60", "240", "1440"):
+        snapshot = symbol_context.get(interval)
+        if not isinstance(snapshot, dict):
+            continue
+        price = _d(snapshot.get("close_price"))
+        if price > ZERO:
+            return price
+    return ZERO
+
+
+def _shadow_prediction(
+    *,
+    role: str,
+    provider: str,
+    output: dict[str, Any],
+    symbol: str,
+) -> dict[str, Any] | None:
+    normalized_role = str(role or "").strip().lower()
+    normalized_provider = str(provider or "").strip().lower()
+
+    if normalized_role == "quant" and normalized_provider == "deepseek":
+        symbols = output.get("symbols") or {}
+        item = symbols.get(symbol) if isinstance(symbols, dict) else None
+        if not isinstance(item, dict):
+            return None
+        bias = str(item.get("bias") or "neutral").strip().lower()
+        direction = {
+            "bullish": "up",
+            "bearish": "down",
+            "neutral": "flat",
+        }.get(bias)
+        if direction is None:
+            return None
+        strength = item.get("strength")
+        confidence = (
+            max(ZERO, min(ONE, _d(strength)))
+            if strength is not None
+            else None
+        )
+        return {
+            "prediction_kind": "directional",
+            "predicted_direction": direction,
+            "risk_signal": None,
+            "prediction_confidence": (
+                _metric(confidence)
+                if confidence is not None
+                else None
+            ),
+            "prediction_snapshot": item,
+            "scoring_rule": "direction_with_0.10pct_neutral_band",
+        }
+
+    if (
+        normalized_role == "macro"
+        and normalized_provider in {"kimi", "anthropic"}
+    ):
+        regime = str(
+            output.get("macro_regime") or "neutral"
+        ).strip().lower()
+        direction = {
+            "risk_on": "up",
+            "risk_off": "down",
+            "neutral": "flat",
+        }.get(regime)
+        if direction is None:
+            return None
+        return {
+            "prediction_kind": "directional",
+            "predicted_direction": direction,
+            "risk_signal": None,
+            "prediction_confidence": None,
+            "prediction_snapshot": {
+                "macro_regime": regime,
+                "btc_sensitivity": output.get("btc_sensitivity"),
+                "eth_sensitivity": output.get("eth_sensitivity"),
+            },
+            "scoring_rule": "direction_with_0.10pct_neutral_band",
+        }
+
+    if normalized_role == "critic" and normalized_provider == "anthropic":
+        per_symbol = output.get("per_symbol") or {}
+        item = (
+            per_symbol.get(symbol)
+            if isinstance(per_symbol, dict)
+            else None
+        )
+        if not isinstance(item, dict):
+            return None
+        risk_level = str(
+            item.get("risk_level")
+            or output.get("risk_level")
+            or "low"
+        ).strip().lower()
+        block_entry = bool(item.get("block_entry"))
+        if block_entry or risk_level == "high":
+            risk_signal = "avoid_long"
+        elif risk_level == "medium":
+            risk_signal = "caution"
+        else:
+            risk_signal = "clear"
+        return {
+            "prediction_kind": "risk",
+            "predicted_direction": None,
+            "risk_signal": risk_signal,
+            "prediction_confidence": None,
+            "prediction_snapshot": item,
+            "scoring_rule": "critic_avoid_long_vs_forward_return",
+        }
+
+    return None
+
+
+def compute_ai_shadow_outcome(
+    *,
+    output_row: dict[str, Any],
+    symbol: str,
+    candles: list[dict[str, Any]],
+    horizon_minutes: int,
+    candle_interval_minutes: int = 1,
+) -> dict[str, Any] | None:
+    """Score one AI analysis output against later market data without trading impact."""
+
+    if horizon_minutes <= 0:
+        raise ValueError("horizon_minutes must be positive")
+    if candle_interval_minutes <= 0:
+        raise ValueError(
+            "candle_interval_minutes must be positive"
+        )
+
+    output = output_row.get("output") or {}
+    if not isinstance(output, dict):
+        return None
+    prediction = _shadow_prediction(
+        role=str(output_row.get("role") or ""),
+        provider=str(output_row.get("provider") or ""),
+        output=output,
+        symbol=symbol,
+    )
+    if prediction is None:
+        return None
+
+    prediction_at = _time(
+        output_row.get("run_started_at")
+        or output_row.get("output_created_at")
+    )
+    horizon_at = prediction_at + timedelta(
+        minutes=horizon_minutes
+    )
+    reference_price = _shadow_reference_price(
+        quant_context=(
+            output_row.get("quant_context")
+            if isinstance(output_row.get("quant_context"), dict)
+            else {}
+        ),
+        symbol=symbol,
+    )
+    if reference_price <= ZERO:
+        return None
+
+    eligible = [
+        candle
+        for candle in sorted(
+            candles,
+            key=lambda row: _time(row["open_time"]),
+        )
+        if (
+            _candle_close_time(
+                candle,
+                candle_interval_minutes,
+            )
+            > prediction_at
+            and _candle_close_time(
+                candle,
+                candle_interval_minutes,
+            )
+            <= horizon_at
+        )
+    ]
+    if not eligible:
+        return None
+
+    last = eligible[-1]
+    close_time = _candle_close_time(
+        last,
+        candle_interval_minutes,
+    )
+    maximum_gap = timedelta(
+        minutes=candle_interval_minutes * 2
+    )
+    if horizon_at - close_time > maximum_gap:
+        return None
+
+    close_price = _d(last.get("close"))
+    if close_price <= ZERO:
+        return None
+
+    high = max(_d(candle.get("high")) for candle in eligible)
+    low = min(_d(candle.get("low")) for candle in eligible)
+    forward_return = (
+        (close_price / reference_price) - ONE
+    ) * ONE_HUNDRED
+    mfe = max(
+        ZERO,
+        ((high / reference_price) - ONE) * ONE_HUNDRED,
+    )
+    mae = max(
+        ZERO,
+        (ONE - (low / reference_price)) * ONE_HUNDRED,
+    )
+
+    if forward_return > AI_SHADOW_NEUTRAL_BAND_PCT:
+        future_direction = "up"
+    elif forward_return < -AI_SHADOW_NEUTRAL_BAND_PCT:
+        future_direction = "down"
+    else:
+        future_direction = "flat"
+
+    correct: bool | None
+    if prediction["prediction_kind"] == "directional":
+        correct = (
+            prediction["predicted_direction"]
+            == future_direction
+        )
+    else:
+        risk_signal = prediction["risk_signal"]
+        if risk_signal == "avoid_long":
+            correct = forward_return < ZERO
+        elif risk_signal == "clear":
+            correct = forward_return >= ZERO
+        else:
+            correct = None
+
+    return {
+        "intelligence_run_id": str(
+            output_row["intelligence_run_id"]
+        ),
+        "intelligence_output_id": int(
+            output_row["intelligence_output_id"]
+        ),
+        "role": str(output_row["role"]),
+        "provider": str(output_row["provider"]),
+        "model": str(output_row["model"]),
+        "symbol": symbol,
+        "horizon_minutes": horizon_minutes,
+        "prediction_at": prediction_at.isoformat(),
+        "prediction_kind": prediction["prediction_kind"],
+        "predicted_direction": prediction[
+            "predicted_direction"
+        ],
+        "risk_signal": prediction["risk_signal"],
+        "prediction_confidence": prediction[
+            "prediction_confidence"
+        ],
+        "reference_price_usd": _metric(
+            reference_price
+        ),
+        "horizon_at": horizon_at.isoformat(),
+        "horizon_close_time": close_time.isoformat(),
+        "horizon_close_price_usd": _metric(
+            close_price
+        ),
+        "forward_return_pct": _metric(
+            forward_return
+        ),
+        "mfe_pct": _metric(mfe),
+        "mae_pct": _metric(mae),
+        "future_direction": future_direction,
+        "correct": correct,
+        "scoring_rule": prediction["scoring_rule"],
+        "estimated_cost_usd": _metric(
+            _d(output_row.get("estimated_cost_usd"))
+        ),
+        "reused_cache": bool(
+            output_row.get("reused_cache")
+        ),
+        "prediction_snapshot": prediction[
+            "prediction_snapshot"
+        ],
+    }
