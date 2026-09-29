@@ -16,6 +16,7 @@ from app.services.repository_factory import (
     create_colony_repository,
     create_intelligence_repository,
 )
+from app.services.worker_health import get_core_worker_health
 
 
 ZERO = Decimal("0")
@@ -316,6 +317,8 @@ async def build_paper_monitoring_snapshot(
         ),
     }
 
+    worker_health = await get_core_worker_health()
+
     return _json_safe(
         {
             "generated_at": now,
@@ -324,9 +327,10 @@ async def build_paper_monitoring_snapshot(
             "ai_agents": ai_agents,
             "shadow_summary": shadow_summary,
             "freshness": freshness,
+            "worker_health": worker_health,
             "freshness_semantics": (
-                "Database activity freshness only; this is not a systemd "
-                "worker-process health check."
+                "Database activity freshness only; worker_health is read "
+                "directly from systemd."
             ),
         }
     )

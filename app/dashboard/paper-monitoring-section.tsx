@@ -59,6 +59,18 @@ export type PaperMonitoring = {
       age_seconds: number | null;
     }
   >;
+  worker_health?: Array<{
+    unit: string;
+    status: string;
+    active_state?: string;
+    sub_state?: string;
+    main_pid?: number;
+    restart_count?: number;
+    started_at?: string | null;
+    result?: string | null;
+    exit_status?: number;
+    error?: string;
+  }>;
   freshness_semantics: string;
 };
 
@@ -129,6 +141,29 @@ function utilizationWidth(value: string | undefined) {
   return `${Math.max(0, Math.min(100, parsed))}%`;
 }
 
+function workerLabel(unit: string) {
+  return unit
+    .replace("tradingcenter-", "")
+    .replace(".service", "")
+    .replaceAll("-", " ");
+}
+
+function workerStatusStyle(status: string) {
+  if (status === "healthy") {
+    return "border-emerald-300/20 bg-emerald-400/10 text-emerald-200";
+  }
+  if (status === "recovering") {
+    return "border-cyan-300/20 bg-cyan-400/10 text-cyan-200";
+  }
+  if (status === "degraded") {
+    return "border-amber-300/20 bg-amber-400/10 text-amber-200";
+  }
+  if (status === "failed") {
+    return "border-rose-300/20 bg-rose-400/10 text-rose-200";
+  }
+  return "border-white/10 bg-white/[0.04] text-slate-300";
+}
+
 export function PaperMonitoringSection({
   monitoring,
 }: {
@@ -168,8 +203,8 @@ export function PaperMonitoringSection({
           Risk, AI and pipeline state
         </h2>
         <p className="mt-2 max-w-3xl text-sm text-slate-400">
-          Current PAPER guardrails and model telemetry. Pipeline status below is
-          inferred from persisted activity, not from systemd process state.
+          Current PAPER guardrails, model telemetry, systemd worker state and
+          persisted pipeline activity.
         </p>
       </div>
 
@@ -222,6 +257,37 @@ export function PaperMonitoringSection({
           </div>
         </article>
       </div>
+
+      <article className="glass-panel p-6">
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <div>
+            <p className="eyebrow">Worker health</p>
+            <h3 className="mt-1 text-lg font-semibold text-white">
+              Core PAPER processes
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400">
+            systemd
+          </span>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {(monitoring.worker_health ?? []).map((worker) => (
+            <div key={worker.unit} className="environment-row">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium capitalize text-white">
+                  {workerLabel(worker.unit)}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  PID {worker.main_pid ?? 0} · restarts {worker.restart_count ?? 0}
+                </p>
+              </div>
+              <span className={`status-pill ${workerStatusStyle(worker.status)}`}>
+                {worker.status}
+              </span>
+            </div>
+          ))}
+        </div>
+      </article>
 
       <div className="grid gap-6 xl:grid-cols-2">
         <article className="glass-panel p-6">

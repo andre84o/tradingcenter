@@ -673,7 +673,8 @@ PAPER behavior must be compared with deterministic backtest expectations, but di
 
 Before real-money trading:
 
-- PAPER dashboard data-freshness monitoring is implemented; add true systemd worker health/status reporting and recovery;
+- PAPER dashboard data-freshness monitoring plus read-only systemd health for Quant/Intelligence/Learning/Colony is implemented;
+- core worker crash recovery is layered: each unit uses `Restart=always`, and the optional root-run watchdog timer retries workers left failed/inactive/degraded without granting restart privileges to the API;
 - stale Intelligence-run recovery;
 - failed agent-cycle retry;
 - provider retry/resume policy;

@@ -121,6 +121,23 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
         FakeLearningRepository,
     )
 
+    async def fake_worker_health():
+        return [
+            {
+                "unit": "tradingcenter-quant.service",
+                "status": "healthy",
+                "active_state": "active",
+                "sub_state": "running",
+                "main_pid": 123,
+                "restart_count": 0,
+            }
+        ]
+
+    monkeypatch.setattr(
+        "app.services.monitoring.get_core_worker_health",
+        fake_worker_health,
+    )
+
     now = datetime.now(timezone.utc)
     overview = {
         "latest_quant": [
@@ -198,3 +215,5 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
         snapshot["freshness"]["learning_labels"]["status"]
         == "observed"
     )
+    assert snapshot["worker_health"][0]["status"] == "healthy"
+    assert snapshot["worker_health"][0]["restart_count"] == 0
