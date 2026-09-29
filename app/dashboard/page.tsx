@@ -186,7 +186,7 @@ export default async function DashboardPage() {
       <div className="ambient-orb ambient-orb-cyan ambient-orb-dashboard-cyan" />
       <div className="ambient-orb ambient-orb-violet ambient-orb-dashboard-violet" />
 
-      <div className="relative z-10 mx-auto max-w-7xl px-5 py-6 sm:px-8 sm:py-8">
+      <div className="relative z-10 mx-auto max-w-7xl px-5 py-6 sm:px-2 sm:py-8">
         <DashboardViewShell
           research={<ResearchLearningSection apiUrl={apiUrl ?? ""} />}
           agents={<AgentsSection />}
