@@ -12,6 +12,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
+- PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, hourly/daily AI-budget usage, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
 - Selectable TradingCenter data backend: the repository default remains Supabase REST, while VPS services can use local PostgreSQL 17 with `DATABASE_BACKEND=postgres` after schema/data verification. Supabase Auth remains separate from the application-data backend.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
@@ -167,6 +168,8 @@ trade_learning_outcomes
 `ai_shadow_outcomes` is the observation-only AI evaluation layer. For every completed Intelligence run it evaluates DeepSeek Quant, the active Claude Sonnet 5 Macro Agent (including reused macro context), historical Kimi Macro outputs, and actually-called Claude Sonnet 5 Critic outputs at the same configured 15m/30m/1h/4h/24h horizons. DeepSeek, Claude Macro and historical Kimi Macro are scored directionally with a fixed ±0.10% neutral band. Claude is scored as a risk critic: `avoid_long` is successful when the later return is negative, `clear` is successful when it is non-negative, and medium-risk `caution` remains unscored. Python agreement-gate critic rows are excluded because they are not Claude predictions. Each row keeps model/provider, cost, cache reuse, MFE/MAE and the prediction snapshot. This layer cannot change strategy weights, genomes, Risk Guard decisions or execution.
 
 The protected endpoint `GET /v1/learning/ai-shadow` exposes per-model/per-horizon sample count, scored accuracy, mean forward return, cache reuse and evaluated call cost for dashboard/reporting use.
+
+The protected `GET /v1/dashboard/overview` response also includes a PAPER monitoring snapshot. Daily loss and exposure reuse the colony guard's persisted daily baseline/current-equity semantics; AI spend uses the same hourly/daily budget ledger. Freshness badges are explicitly database-activity indicators, not systemd worker-process health.
 
 The PAPER colony now embeds the full current agent genome inside each ordinary decision's JSON strategy snapshot so future learning remains reproducible even after the agent mutates.
 
