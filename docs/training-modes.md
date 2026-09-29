@@ -12,7 +12,7 @@ Historical research scripts:
 - calculate Quant snapshots locally;
 - reuse prepared snapshots across experiments;
 - simulate fees, slippage and optional AI accounting cost;
-- **do not call Gemini, DeepSeek, Kimi, Claude or OpenAI**.
+- **do not call Gemini, DeepSeek, Claude Macro, Claude Critic, Kimi Research Review or OpenAI**.
 
 The CLI historical runner defaults simulated AI cost to zero. The protected API still accepts `assumed_ai_cost_per_15m_usd`; that field changes accounting behavior only and does not trigger provider calls.
 
@@ -178,7 +178,7 @@ The Q1 ROOM experiment is complete and archived. The next stages are intentional
 1. Finish/verify final 2019-2026 historical market-structure cache coverage on 15m/60m/4h/1d. The cache-backed research adapter is implemented and supports `off`, fallback-safe `prefer`, and strict `require` modes.
 2. The separate deterministic `trend-pullback-v1` lineage is implemented in the strategy registry and hard-blocked from PAPER.
 3. The provider-free walk-forward/benchmark framework is implemented. After final cache coverage is verified, run `trend-pullback-v1` with `--structure-cache-mode require` across chronological test windows and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
-4. DeepSeek Quant, Kimi Macro and actually-called Claude Critic are now evaluated in observation-only shadow mode against later market returns and model cost. Accumulate enough samples before changing AI authority. OpenAI synthesis remains explanation-only and is not direction-scored.
+4. DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic are evaluated in observation-only shadow mode against later market returns and model cost. Historical Kimi Macro rows remain available as a before/after comparator. Accumulate enough samples before changing AI authority. OpenAI synthesis remains explanation-only and is not direction-scored.
 5. Global hourly/daily AI spend budgets are implemented and active on the PAPER VPS. A provider-specific kill switch remains a production-hardening item.
 6. Colony-wide maximum daily loss and total-exposure controls are implemented and active on the PAPER VPS; verify them during longer unattended PAPER burn-in.
 7. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
