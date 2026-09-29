@@ -59,7 +59,9 @@ async def run_forever() -> None:
 
         elapsed = time.monotonic() - started
         if failed:
-            delay = max(1.0, min(60.0, settings.intelligence_poll_seconds))
+            # Provider/JSON failures must not turn the 15-minute intelligence
+            # cadence into a costly one-minute retry loop.
+            delay = max(60.0, float(settings.intelligence_poll_seconds))
         else:
             delay = max(1.0, settings.intelligence_poll_seconds - elapsed)
         await asyncio.sleep(delay)
