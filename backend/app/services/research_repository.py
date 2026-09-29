@@ -285,7 +285,31 @@ class PostgresResearchRepository:
                         (job_id, owner_user_id),
                     )
                     row = await cur.fetchone()
-                    return dict(row) if row else None
+                    if row is None:
+                        return None
+
+                    job = dict(row)
+                    await cur.execute(
+                        """
+                        select
+                            id,
+                            status,
+                            strategy_type,
+                            genome,
+                            validation_summary,
+                            created_at,
+                            updated_at
+                        from public.strategy_candidates
+                        where research_source_id = %s
+                        order by created_at, id
+                        """,
+                        (job["source_id"],),
+                    )
+                    job["candidates"] = [
+                        dict(candidate)
+                        for candidate in await cur.fetchall()
+                    ]
+                    return job
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research job read failed: {exc}"

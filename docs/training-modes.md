@@ -85,17 +85,17 @@ Current PAPER implementation includes:
 
 AI API usage in PAPER is a real external cost even though the orders are simulated.
 
-### PAPER cost-control gap
+### PAPER cost control
 
-Shared Intelligence and caching reduce cost, but the repository does **not** yet contain a hard hourly/daily AI spend cap or automatic provider-call shutdown.
+Shared Intelligence and caching reduce duplicate cost. The repository now also contains a deterministic global AI spend guard backed by `public.ai_usage`:
 
-Before long unattended PAPER sessions, implement:
+- configurable hourly and daily USD limits;
+- a pre-call budget check for provider requests;
+- automatic refusal of new provider calls after a configured cap is reached;
+- fail-closed behavior when an enabled budget cannot be verified;
+- explicit Intelligence logging when the budget pauses AI work.
 
-1. configurable hourly and daily spend budgets;
-2. a deterministic pre-call budget check;
-3. automatic refusal of new provider calls after the cap is reached;
-4. clear logging/dashboard state showing that Intelligence is paused for budget;
-5. manual reset/override only from trusted backend configuration.
+A provider-specific kill switch is still a production-hardening item. Existing deterministic protective exits remain independent of new AI provider calls.
 
 ## LIVE
 
@@ -178,9 +178,9 @@ The Q1 ROOM experiment is complete and archived. The next stages are intentional
 1. Finish/verify final 2019-2026 historical market-structure cache coverage on 15m/60m/4h/1d. The cache-backed research adapter is implemented and supports `off`, fallback-safe `prefer`, and strict `require` modes.
 2. The separate deterministic `trend-pullback-v1` lineage is implemented in the strategy registry and hard-blocked from PAPER.
 3. The provider-free walk-forward/benchmark framework is implemented. After final cache coverage is verified, run `trend-pullback-v1` with `--structure-cache-mode require` across chronological test windows and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
-4. Evaluate DeepSeek/Kimi/Claude/OpenAI-synthesis in shadow mode: log analysis, future returns and real `ai_usage` cost.
-5. Add hard hourly/daily AI spend budgets plus a provider kill switch before long unattended PAPER sessions.
-6. Add colony-wide maximum daily loss and total-exposure controls before wider autonomous PAPER evaluation.
+4. DeepSeek Quant, Kimi Macro and actually-called Claude Critic are now evaluated in observation-only shadow mode against later market returns and model cost. Accumulate enough samples before changing AI authority. OpenAI synthesis remains explanation-only and is not direction-scored.
+5. Global hourly/daily AI spend budgets are implemented and active on the PAPER VPS. A provider-specific kill switch remains a production-hardening item.
+6. Colony-wide maximum daily loss and total-exposure controls are implemented and active on the PAPER VPS; verify them during longer unattended PAPER burn-in.
 7. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
 8. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
 

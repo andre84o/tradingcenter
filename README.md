@@ -16,7 +16,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
-- Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
+- Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, stores net trade outcomes with entry regime/genome context, and shadow-scores DeepSeek Quant, Kimi Macro and actually-called Claude Critic outputs against later market returns. It is disabled by default and cannot alter strategy behavior.
 - Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer, `research_rule_spec_v1` adapter, logical-contradiction gate, automatic historical preflight, 2019-2026 walk-forward evaluation, buy-and-hold/SMA benchmarks and challenger-eligibility gate are implemented. Candidates remain research-only and cannot enter PAPER automatically.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Kimi Macro is reused for 3 hours by default, Claude is called only when DeepSeek and Kimi disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
@@ -163,6 +163,10 @@ trade_learning_outcomes
 `decision_forward_outcomes` labels every persisted agent decision after configurable future horizons. The default horizons are 15m, 30m, 60m, 240m and 1440m. Labels include future close return, action-aligned return, MFE/MAE, future direction, candle coverage and first-hit outcomes for symmetric 0.5% / 1% / 2% barriers. Same-candle up/down barrier hits are marked ambiguous instead of inventing an intrabar order.
 
 `trade_learning_outcomes` reconstructs completed long-only PAPER position episodes from the immutable `trades` fill ledger, including scale-ins/partial exits. It stores cash-flow-derived net PnL after exchange fees and realized slippage, trade-path MFE/MAE, entry Market Regime, immutable entry genome when available, exit reason, and entry-cycle AI cost. The AI-cost field is explicitly scoped to entry cycles only; it is not presented as full per-trade operating cost.
+
+`ai_shadow_outcomes` is the observation-only AI evaluation layer. For every completed Intelligence run it evaluates fresh DeepSeek Quant, Kimi Macro (including reused macro context) and actually-called Anthropic/Claude Critic outputs at the same configured 15m/30m/1h/4h/24h horizons. DeepSeek and Kimi are scored directionally with a fixed ±0.10% neutral band. Claude is scored as a risk critic: `avoid_long` is successful when the later return is negative, `clear` is successful when it is non-negative, and medium-risk `caution` remains unscored. Python agreement-gate critic rows are excluded because they are not Claude predictions. Each row keeps model/provider, cost, cache reuse, MFE/MAE and the prediction snapshot. This layer cannot change strategy weights, genomes, Risk Guard decisions or execution.
+
+The protected endpoint `GET /v1/learning/ai-shadow` exposes per-model/per-horizon sample count, scored accuracy, mean forward return, cache reuse and evaluated call cost for dashboard/reporting use.
 
 The PAPER colony now embeds the full current agent genome inside each ordinary decision's JSON strategy snapshot so future learning remains reproducible even after the agent mutates.
 
@@ -536,7 +540,7 @@ Do not use the Q1 validator to retune ROOM_0.05pct. Its result is archived and i
 
 Backtest and research scripts do **not** call Gemini, DeepSeek, Kimi, Claude or OpenAI. Their `--ai-cost` value is simulated accounting only.
 
-The live PAPER Intelligence pipeline does make real provider calls and records estimated usage cost. Shared Intelligence and the Gemini news cache already reduce duplicate spend, but a hard hourly/daily AI budget and provider-spend kill switch are **not implemented yet**. That is an explicit near-term safety item.
+The live PAPER Intelligence pipeline does make real provider calls and records estimated usage cost. A deterministic global hourly/daily AI budget is implemented and blocks new provider calls when either configured cap is reached. The production PAPER VPS currently enables those caps. A separate provider-specific kill switch remains a production-hardening item.
 
 ## Authentication
 
@@ -1285,14 +1289,15 @@ Already enforced:
 
 Still missing before real-money use:
 
-- hard AI hourly/daily spend cap and automatic Intelligence shutdown on budget breach;
+- provider-specific AI spend kill switches in addition to the existing global hourly/daily budget guard;
 - Kraken private authentication and order adapter;
 - exchange WebSocket/private order and fill tracking;
 - startup and continuous exchange reconciliation;
 - persistent exchange order IDs and idempotent order submission;
-- maximum daily loss and colony-wide exposure limits;
 - emergency kill switch;
 - operational alerting;
 - controlled canary rollout with deliberately small real capital.
+
+Colony-wide maximum daily loss and total-exposure guards are already implemented for PAPER and configured on the production VPS.
 
 The repository currently exposes `live_execution_implemented=false`. LIVE trading is not implemented.

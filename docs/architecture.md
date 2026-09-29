@@ -435,7 +435,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
 - deterministic point-in-time Market Regime Engine v2 with local/macro directional consensus, normalized volatility compression/expansion state and metadata-only propagation into PAPER decisions, AI context and backtest trade audits;
-- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context and entry-cycle AI-cost metadata;
+- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context, entry-cycle AI-cost metadata and per-model AI shadow outcomes for DeepSeek Quant, Kimi Macro and actually-called Claude Critic outputs;
 - automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
 
 ### Latest entry-research status
@@ -509,9 +509,9 @@ Immediate next work:
 2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
 3. Run the already implemented **research-only `trend-pullback-v1`** through isolated smoke tests, then the 2019-2026 walk-forward/benchmark framework with cache `require` mode. Do not change its initial parameters before the first benchmark pass.
 4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
-5. Put LLM trading influence into shadow/evaluation mode before increasing its weight. Persist outputs, forward returns and actual `ai_usage` cost.
-6. Add hard AI hourly/daily spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
-7. Add colony-wide maximum daily loss / total-exposure controls before any wider autonomous PAPER rollout.
+5. Keep LLM trading influence in shadow/evaluation mode before increasing its weight. `ai_shadow_outcomes` now persists DeepSeek/Kimi/Claude forward scoring; accumulate samples and compare accuracy/value with actual model cost.
+6. Global AI hourly/daily spend limits are implemented and active on the PAPER VPS. Add provider-specific kill switches as the remaining AI-cost hardening item.
+7. Colony-wide maximum daily loss / total-exposure controls are implemented and active on the PAPER VPS; verify their behavior during longer PAPER burn-in.
 8. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
 9. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
 
@@ -596,7 +596,7 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 - keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
 - keep correlated symbols/regimes from being counted as independent evidence;
 - add richer aggregate trade-audit comparison views and experiment persistence;
-- forward-return labels for persisted PAPER decisions are implemented in the local learning engine; extend the same labeled contract to LLM shadow outputs before giving LLMs more trading authority;
+- forward-return labels for persisted PAPER decisions and LLM shadow outputs are implemented in the local learning engine; accumulate enough DeepSeek/Kimi/Claude samples before giving LLMs more trading authority;
 - add actual AI-cost reporting from ai_usage beside trading-equity results;
 - add funding/open-interest/basis/liquidation history only after the deterministic trend-pullback baseline is measurable;
 - later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;
