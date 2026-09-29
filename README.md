@@ -17,7 +17,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
-- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. Processing currently stops at `stage=backtest_candidates`; the rule-adapter/backtest bridge is the next layer.
+- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer and `research_rule_spec_v1` adapter are implemented and can run through the existing provider-free RESEARCH backtest engine. Automatic candidate backtest orchestration, walk-forward validation and challenger/PAPER eligibility remain the next layer.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Kimi Macro is reused for 3 hours by default, Claude is called only when DeepSeek and Kimi disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
@@ -343,7 +343,7 @@ Transcription cost is written to the existing `ai_usage` ledger through `researc
 - ATR/target-exit tuning stays frozen unless entry quality improves enough to justify reopening exit design.
 - Do not tune `ROOM_0.05pct` on Q1 after viewing its result.
 - Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
-- Add hard hourly/daily AI spend limits and a provider-spend kill switch before long unattended PAPER evaluation.
+- Keep hard hourly/daily AI spend limits active during unattended PAPER evaluation. A provider-specific kill switch is still pending.
 
 ### Python-chief deployment status
 
@@ -358,7 +358,35 @@ Current rollout state:
 - Claude `block_entry=true` vetoes a Python BUY to HOLD before Risk Guard; Risk Guard retains the same block as defense in depth. Claude high risk halves entry notional by default and never blocks exits.
 - OpenAI is conditional synthesis/explanation only on the conflict/risk path and cannot affect BUY/SELL/HOLD, confidence or position sizing.
 - The legacy OpenAI chief weight is retained only as a neutral normalization reserve so existing strategy-score thresholds are not silently amplified.
-- Repository defaults keep `PYTHON_CHIEF_TRADER_ENABLED=false`; enabling it is an explicit operational change and is not implied by a deploy or repository pull.
+- Repository default is `PYTHON_CHIEF_TRADER_ENABLED=true`. Existing VPS installations must still set it explicitly in their external `/etc/tradingcenter/.env`, because that file overrides repository defaults.
+
+### Verified VPS AI runtime (2026-09-29)
+
+The production PAPER VPS has been explicitly configured and restarted with:
+
+~~~env
+QUANT_POLL_SECONDS=60
+INTELLIGENCE_POLL_SECONDS=900
+MACRO_ANALYSIS_CACHE_SECONDS=10800
+PYTHON_CHIEF_TRADER_ENABLED=true
+CRITIC_HIGH_RISK_SIZE_MULTIPLIER=0.50
+AI_HOURLY_SPEND_LIMIT_USD=1.00
+AI_DAILY_SPEND_LIMIT_USD=5.00
+~~~
+
+The hourly/daily limits are global AI-spend guards backed by `public.ai_usage`; they are not OpenAI-only limits.
+
+A post-deploy Intelligence cycle verified the intended gate:
+
+~~~text
+decision_engine=python_agent_strategy_v2
+reused macro cache age_window_seconds=10800
+disagreements=[]
+claude_called=False
+openai_called=False
+~~~
+
+That cycle therefore used fresh DeepSeek Quant, reused the current Kimi Macro cache, skipped Claude because DeepSeek/Kimi agreed, skipped OpenAI synthesis, and left BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
 
 ### Market-event/news deployment status
 
