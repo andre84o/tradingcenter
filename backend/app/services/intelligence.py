@@ -776,9 +776,52 @@ def quant_macro_disagreements(
     return disagreements
 
 
+def neutral_quant_analysis(
+    symbols: list[str],
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "symbols": {
+            symbol: {
+                "bias": "neutral",
+                "strength": 0.0,
+                "timeframes": {},
+                "key_signals": [],
+                "risk_flags": [reason],
+            }
+            for symbol in symbols
+        },
+        "cross_market_note": reason,
+        "agent_disabled": True,
+        "disabled_reason": reason,
+    }
+
+
+def neutral_macro_context(
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "macro_regime": "neutral",
+        "drivers": [],
+        "btc_sensitivity": "neutral",
+        "eth_sensitivity": "neutral",
+        "uncertainties": [reason],
+        "agent_disabled": True,
+        "disabled_reason": reason,
+    }
+
+
 def neutral_critic_context(
     symbols: list[str],
+    *,
+    reason: str | None = None,
 ) -> dict[str, Any]:
+    positioning_note = (
+        reason
+        or "Claude Critic skipped because DeepSeek Quant and Claude Macro agree."
+    )
     return {
         "risk_level": "low",
         "contradictions": [],
@@ -791,11 +834,45 @@ def neutral_critic_context(
             }
             for symbol in symbols
         },
-        "positioning_note": (
-            "Claude Critic skipped because DeepSeek Quant and Claude Macro agree."
-        ),
+        "positioning_note": positioning_note,
         "critic_skipped": True,
+        "agent_disabled": reason is not None,
+        "disabled_reason": reason,
     }
+
+
+async def _save_disabled_role_output(
+    *,
+    run_id: UUID,
+    role: str,
+    parsed_output: dict[str, Any],
+    repository: Any,
+    reason: str,
+) -> dict[str, Any]:
+    result = ProviderResult(
+        role=role,
+        provider="python",
+        model="kill-switch-v1",
+        text=json.dumps(parsed_output, separators=(",", ":")),
+        input_tokens=0,
+        output_tokens=0,
+        cached_tokens=0,
+        search_queries=0,
+        source_urls=[],
+        estimated_cost_usd=Decimal("0"),
+        finish_reason="disabled",
+    )
+    await repository.save_output(
+        run_id=run_id,
+        result=result,
+        parsed_output=parsed_output,
+    )
+    print(
+        "[intelligence] AI role disabled "
+        f"role={role} reason={reason}",
+        flush=True,
+    )
+    return parsed_output
 
 
 def critic_has_flags(
@@ -830,6 +907,16 @@ async def _get_macro_context(
     providers: AIProviderClient,
     repository: Any,
 ) -> dict[str, Any]:
+    if not settings.claude_macro_enabled:
+        reason = "Claude Macro disabled by CLAUDE_MACRO_ENABLED=false."
+        return await _save_disabled_role_output(
+            run_id=run_id,
+            role="macro",
+            parsed_output=neutral_macro_context(reason=reason),
+            repository=repository,
+            reason=reason,
+        )
+
     macro_spec = get_model_spec("macro")
     cached = await repository.get_fresh_role_output(
         role="macro",
