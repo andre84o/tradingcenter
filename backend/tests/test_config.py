@@ -34,6 +34,30 @@ def test_news_research_is_disabled_by_default() -> None:
     assert settings.critic_high_risk_size_multiplier == 0.50
 
 
+def test_research_validation_defaults_cover_full_history() -> None:
+    settings = Settings()
+
+    assert settings.research_validation_start_date == "2019-01-01"
+    assert settings.research_validation_end_date == "2026-07-01"
+    assert settings.research_backtest_days == 180
+    assert settings.research_walk_forward_train_days == 365
+    assert settings.research_walk_forward_test_days == 90
+    assert settings.research_challenger_min_windows == 4
+    assert settings.research_challenger_min_trades == 10
+    assert settings.research_challenger_max_drawdown_pct == 20
+
+
+def test_research_validation_rejects_reversed_dates() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="RESEARCH_VALIDATION_END_DATE",
+    ):
+        Settings(
+            research_validation_start_date="2026-01-01",
+            research_validation_end_date="2025-01-01",
+        )
+
+
 def test_learning_is_disabled_by_default() -> None:
     settings = Settings()
 

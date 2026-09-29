@@ -9,6 +9,9 @@ from uuid import UUID
 from app.ai.catalog import get_model_spec
 from app.ai.providers import AIProviderClient
 from app.config import get_settings
+from app.services.repository_factory import (
+    create_backtest_repository,
+)
 from app.services.research_ingestion import (
     delete_source_workdir,
     delete_stored_source,
@@ -44,6 +47,10 @@ from app.services.research_repository import (
     PostgresResearchRepository,
     ResearchRepositoryError,
     failed_cleanup_cutoff,
+)
+from app.services.research_validation import (
+    ResearchValidationError,
+    validate_strategy_candidate,
 )
 
 
@@ -814,6 +821,129 @@ async def _process_rule_extraction(
         return 0
 
 
+async def _process_candidate_validation(
+    *,
+    repository: PostgresResearchRepository,
+    settings,
+    worker_id: str,
+) -> int:
+    claimed = await repository.claim_candidate_validation_job(
+        worker_id=worker_id,
+        lease_minutes=settings.research_worker_lease_minutes,
+    )
+    if claimed is None:
+        return 0
+
+    job = claimed["job"]
+    source = claimed["source"]
+    job_id = UUID(str(job["id"]))
+    source_id = UUID(str(source["id"]))
+    attempt = int(job["attempt_count"])
+
+    try:
+        candidates = await repository.get_strategy_candidates(
+            source_id=source_id
+        )
+        targets = [
+            item
+            for item in candidates
+            if str(item.get("status")) == "queued_backtest"
+        ]
+        backtest_repository = create_backtest_repository(
+            settings
+        )
+
+        validated = 0
+        rejected = 0
+        for index, candidate in enumerate(
+            targets,
+            start=1,
+        ):
+            candidate_id = UUID(str(candidate["id"]))
+            await repository.update_strategy_candidate_validation(
+                candidate_id=candidate_id,
+                status="backtesting",
+                validation_summary={
+                    "validation_version": (
+                        "research-validation-v1"
+                    ),
+                    "stage": "historical_preflight",
+                    "provider_calls": 0,
+                    "paper_promotion_allowed": False,
+                },
+            )
+            status, summary = await validate_strategy_candidate(
+                candidate=candidate,
+                settings=settings,
+                backtest_repository=backtest_repository,
+            )
+            await repository.update_strategy_candidate_validation(
+                candidate_id=candidate_id,
+                status=status,
+                validation_summary=summary,
+            )
+            if status == "validated":
+                validated += 1
+            else:
+                rejected += 1
+
+            progress = 82 + int(
+                16 * index / max(1, len(targets))
+            )
+            await repository.update_validation_job_progress(
+                job_id=job_id,
+                status="validating",
+                progress_pct=progress,
+            )
+            print(
+                "[research] candidate_validated "
+                f"candidate_id={candidate_id} "
+                f"status={status} "
+                "challenger_eligible="
+                f"{bool((summary.get('challenger_eligibility') or {}).get('eligible'))}",
+                flush=True,
+            )
+
+        completion = {
+            "validation_version": "research-validation-v1",
+            "candidate_count": len(targets),
+            "validated": validated,
+            "rejected": rejected,
+            "provider_calls": 0,
+            "paper_promotion_allowed": False,
+        }
+        await repository.complete_candidate_validation(
+            job_id=job_id,
+            source_id=source_id,
+            summary=completion,
+        )
+        print(
+            "[research] validation_complete "
+            f"job_id={job_id} "
+            f"candidates={len(targets)} "
+            f"validated={validated} "
+            f"rejected={rejected}",
+            flush=True,
+        )
+        return 1
+    except Exception as exc:
+        status = await repository.fail_or_retry_job(
+            job_id=job_id,
+            source_id=source_id,
+            error=f"{type(exc).__name__}: {exc}",
+            retry_delay_seconds=_retry_delay(attempt),
+            retry_status="ready_for_analysis",
+        )
+        print(
+            "[research] validation_error "
+            f"job_id={job_id} "
+            f"status={status} "
+            f"error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 0
+
+
 async def run_research_ingest_cycle() -> dict[str, int]:
     settings = get_settings()
     if not settings.research_learning_enabled:
@@ -823,6 +953,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "framed": 0,
             "visualized": 0,
             "rules_extracted": 0,
+            "candidates_validated": 0,
             "cleaned": 0,
             "recovered": 0,
         }
@@ -881,6 +1012,22 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             )
         )
 
+    candidates_validated = 0
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+        and not rules_extracted
+    ):
+        candidates_validated = (
+            await _process_candidate_validation(
+                repository=repository,
+                settings=settings,
+                worker_id=worker_id,
+            )
+        )
+
     cleaned = 0
     cleanup_rows = await repository.get_sources_due_cleanup(
         failed_before=failed_cleanup_cutoff(
@@ -927,6 +1074,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "framed": framed,
         "visualized": visualized,
         "rules_extracted": rules_extracted,
+        "candidates_validated": candidates_validated,
         "cleaned": cleaned,
         "recovered": recovered,
     }
@@ -954,6 +1102,7 @@ async def run_forever() -> None:
                     f"framed={result['framed']} "
                     f"visualized={result['visualized']} "
                     f"rules={result['rules_extracted']} "
+                    f"validation={result['candidates_validated']} "
                     f"cleaned={result['cleaned']} "
                     f"recovered={result['recovered']}",
                     flush=True,
@@ -963,6 +1112,7 @@ async def run_forever() -> None:
             ResearchMediaError,
             ResearchVisionError,
             ResearchRuleError,
+            ResearchValidationError,
         ) as exc:
             print(
                 f"[research] processing_error={exc}",
@@ -998,6 +1148,8 @@ def main() -> None:
             f"transcribed={result['transcribed']} "
             f"framed={result['framed']} "
             f"visualized={result['visualized']} "
+            f"rules={result['rules_extracted']} "
+            f"validation={result['candidates_validated']} "
             f"cleaned={result['cleaned']} "
             f"recovered={result['recovered']}",
             flush=True,

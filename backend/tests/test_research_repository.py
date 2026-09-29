@@ -38,6 +38,114 @@ def _candidate(candidate_id, title: str) -> dict:
     }
 
 
+def test_candidate_validation_claim_and_completion() -> None:
+    asyncio.run(_exercise_candidate_validation_claim())
+
+
+async def _exercise_candidate_validation_claim() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="validation.mp4",
+        mime_type="video/mp4",
+    )
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[
+                _candidate(
+                    candidate_id,
+                    "Validation candidate",
+                )
+            ],
+        )
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_jobs
+                       set status = 'ready_for_analysis',
+                           stage = 'backtest_candidates',
+                           progress_pct = 80
+                     where source_id = %s
+                    """,
+                    (source_id,),
+                )
+
+        claimed = await repository.claim_candidate_validation_job(
+            worker_id="pytest-worker",
+            lease_minutes=30,
+        )
+        assert claimed is not None
+        assert claimed["job"]["status"] == "backtesting"
+
+        candidates = await repository.get_strategy_candidates(
+            source_id=source_id
+        )
+        assert len(candidates) == 1
+        assert candidates[0]["status"] == "queued_backtest"
+
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="rejected",
+            validation_summary={"reason": "test"},
+        )
+        await repository.complete_candidate_validation(
+            job_id=claimed["job"]["id"],
+            source_id=source_id,
+            summary={
+                "candidate_count": 1,
+                "validated": 0,
+                "rejected": 1,
+            },
+        )
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select status, stage, progress_pct
+                    from public.research_jobs
+                    where source_id = %s
+                    """,
+                    (source_id,),
+                )
+                job = dict(await cur.fetchone())
+                await cur.execute(
+                    """
+                    select status, validation_summary
+                    from public.strategy_candidates
+                    where id = %s
+                    """,
+                    (candidate_id,),
+                )
+                candidate = dict(await cur.fetchone())
+
+        assert job["status"] == "completed"
+        assert job["stage"] == "candidate_validation"
+        assert job["progress_pct"] == 100
+        assert candidate["status"] == "rejected"
+        assert candidate["validation_summary"]["reason"] == "test"
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
+
+
 def test_new_extraction_replaces_only_old_draft_candidates() -> None:
     asyncio.run(_exercise_candidate_replacement())
 

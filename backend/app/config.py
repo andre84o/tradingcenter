@@ -98,6 +98,16 @@ class Settings(BaseSettings):
     research_vision_min_spacing_seconds: float = 2.0
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
+    research_validation_start_date: str = "2019-01-01"
+    research_validation_end_date: str = "2026-07-01"
+    research_backtest_days: int = 180
+    research_walk_forward_train_days: int = 365
+    research_walk_forward_test_days: int = 90
+    research_walk_forward_purge_minutes: int = 1440
+    research_walk_forward_embargo_days: int = 7
+    research_challenger_min_windows: int = 4
+    research_challenger_min_trades: int = 10
+    research_challenger_max_drawdown_pct: Decimal = Decimal("20")
     cors_allowed_origins: str = "http://localhost:3000"
 
     paper_fee_bps: Decimal = Decimal("40")
@@ -412,6 +422,51 @@ class Settings(BaseSettings):
         if not 1 <= self.research_rule_max_candidates <= 12:
             raise ValueError(
                 "RESEARCH_RULE_MAX_CANDIDATES must be between 1 and 12"
+            )
+        try:
+            from datetime import date
+            validation_start = date.fromisoformat(
+                self.research_validation_start_date
+            )
+            validation_end = date.fromisoformat(
+                self.research_validation_end_date
+            )
+        except ValueError as exc:
+            raise ValueError(
+                "Research validation dates must use YYYY-MM-DD"
+            ) from exc
+        if validation_end <= validation_start:
+            raise ValueError(
+                "RESEARCH_VALIDATION_END_DATE must be after start date"
+            )
+        if self.research_backtest_days <= 0:
+            raise ValueError(
+                "RESEARCH_BACKTEST_DAYS must be positive"
+            )
+        if min(
+            self.research_walk_forward_train_days,
+            self.research_walk_forward_test_days,
+            self.research_challenger_min_windows,
+            self.research_challenger_min_trades,
+        ) <= 0:
+            raise ValueError(
+                "Research validation window/trade limits must be positive"
+            )
+        if self.research_walk_forward_purge_minutes < 0:
+            raise ValueError(
+                "RESEARCH_WALK_FORWARD_PURGE_MINUTES cannot be negative"
+            )
+        if self.research_walk_forward_embargo_days < 0:
+            raise ValueError(
+                "RESEARCH_WALK_FORWARD_EMBARGO_DAYS cannot be negative"
+            )
+        if not (
+            Decimal("0")
+            < self.research_challenger_max_drawdown_pct
+            <= Decimal("100")
+        ):
+            raise ValueError(
+                "RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT must be > 0 and <= 100"
             )
 
         if self.agent_birth_capital_usd <= 0:

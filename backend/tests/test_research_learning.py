@@ -28,11 +28,87 @@ from app.services.research_rules import (
     build_evidence_bundle,
     candidate_record,
     concepts_by_segment,
+    entry_rule_contradictions,
     normalize_extraction,
     normalize_review,
     parse_json_payload,
     review_is_complete,
 )
+
+
+def test_entry_rule_consistency_rejects_impossible_structure() -> None:
+    contradictions = entry_rule_contradictions(
+        [
+            {
+                "timeframe_minutes": 1440,
+                "feature": "trend_direction",
+                "operator": "eq",
+                "value": "downtrend",
+            },
+            {
+                "timeframe_minutes": 1440,
+                "feature": "higher_high",
+                "operator": "eq",
+                "value": True,
+            },
+        ]
+    )
+
+    assert any(
+        item["code"] == "structure_state_conflict"
+        for item in contradictions
+    )
+
+
+def test_entry_rule_consistency_accepts_coherent_uptrend() -> None:
+    contradictions = entry_rule_contradictions(
+        [
+            {
+                "timeframe_minutes": 1440,
+                "feature": "market_structure",
+                "operator": "eq",
+                "value": "uptrend",
+            },
+            {
+                "timeframe_minutes": 1440,
+                "feature": "higher_high",
+                "operator": "eq",
+                "value": True,
+            },
+            {
+                "timeframe_minutes": 1440,
+                "feature": "higher_low",
+                "operator": "eq",
+                "value": True,
+            },
+        ]
+    )
+
+    assert contradictions == []
+
+
+def test_entry_rule_consistency_rejects_empty_numeric_intersection() -> None:
+    contradictions = entry_rule_contradictions(
+        [
+            {
+                "timeframe_minutes": 15,
+                "feature": "rsi_14",
+                "operator": "gt",
+                "value": 70,
+            },
+            {
+                "timeframe_minutes": 15,
+                "feature": "rsi_14",
+                "operator": "lt",
+                "value": 30,
+            },
+        ]
+    )
+
+    assert any(
+        item["code"] == "empty_numeric_intersection"
+        for item in contradictions
+    )
 
 
 def test_youtube_url_validation_accepts_supported_hosts() -> None:
