@@ -216,9 +216,6 @@ DeepSeek concept/rule extraction
         +--> research_segments.concepts
         |
         v
-Kimi evidence review (when configured)
-        |
-        v
 Python rule/testability validation
         |
         +--> draft strategy_candidates
@@ -226,6 +223,14 @@ Python rule/testability validation
         v
 ready_for_analysis
 stage = backtest_candidates
+
+Parallel advisory path:
+strategy_candidates
+        |
+        v
+separate Kimi review worker
+        |
+        +--> strategy_candidates.evidence.review
 ~~~
 
 The next unimplemented layer is:
@@ -292,7 +297,7 @@ POST /v1/research/sources/url
 
 Uploads are streamed directly to VPS disk rather than buffered into application memory. The initial URL implementation accepts public HTTPS YouTube hosts only and uses `yt-dlp`; it does not bypass authentication, DRM or access controls.
 
-The Research worker is a separate process from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, Kimi review, retry/lease recovery and cleanup.
+The main Research worker is separate from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, retry/lease recovery and cleanup. Kimi review runs in a second systemd worker, `tradingcenter-research-review.service`, so a slow Kimi request cannot stall ingestion, transcription, vision or candidate creation.
 
 Transcription currently uses `whisper-1` because the implemented file-transcription path requires segment timestamps. The dependency is isolated in `research_media.py` so it can be replaced without changing the Research job/database state machine before the announced February 26, 2027 model shutdown.
 
@@ -310,11 +315,11 @@ Per-frame results are stored under `research_frames.metadata.vision`. Relevant n
 
 Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure fields, supported timeframes and comparison operators. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds.
 
-When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. Kimi does not add new trading knowledge or promote candidates. A cached Kimi review is accepted only when it contains exactly one usable review for every extracted candidate; incomplete/empty review payloads are retried instead of being treated as finished. If Kimi is unavailable, extraction can still finish, but candidates receive no positive adapter eligibility from the missing review.
+When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. This review is **advisory only**: deterministic feature completeness controls rule-adapter eligibility, so Kimi latency or disagreement cannot block `stage=backtest_candidates`. Candidates are first persisted with `review.status=pending`; the separate review worker later writes the completed Kimi review into candidate evidence. A cached Kimi review is accepted only when it contains exactly one usable review for every extracted candidate; incomplete/empty review payloads retry independently and do not roll back the main Research job.
 
-DeepSeek and Kimi intermediate outputs are persisted in source metadata before the next provider/stage runs, and their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. This makes retries resume from saved provider work rather than paying for completed reasoning again.
+DeepSeek output is persisted before candidate creation, while Kimi output is persisted by the independent review worker. Their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. Both workers reuse completed provider output on retries so a restart does not deliberately pay for the same successful call twice.
 
-Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, independent review and deterministic-testability metadata. Candidates are **not** marked `queued_backtest` yet because the generic rule-spec adapter/compiler is intentionally the next gate. After extraction the job advances to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`.
+Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state and deterministic-testability metadata. Adapter eligibility depends on deterministic feature completeness, not Kimi. Candidates are **not** marked `queued_backtest` yet because the generic rule-spec adapter/compiler is intentionally the next gate. After DeepSeek + Python normalization, the main job advances immediately to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`; Kimi may still be reviewing in parallel.
 
 Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
 

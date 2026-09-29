@@ -534,7 +534,7 @@ def test_rule_extraction_keeps_supported_and_missing_features() -> None:
     }
 
 
-def test_rule_review_controls_adapter_eligibility() -> None:
+def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
     extracted = {
         "source_summary": "Test",
         "concepts": [],
@@ -580,7 +580,36 @@ def test_rule_review_controls_adapter_eligibility() -> None:
     ] is True
     assert final["candidates"][1][
         "eligible_for_rule_adapter"
-    ] is False
+    ] is True
+    assert final["candidates"][1]["review"][
+        "verdict"
+    ] == "contradictory"
+
+
+def test_missing_kimi_review_stays_pending_without_blocking() -> None:
+    extracted = {
+        "source_summary": "Test",
+        "concepts": [],
+        "candidates": [
+            {
+                "title": "A",
+                "hypothesis": "A",
+                "feature_complete": True,
+            }
+        ],
+    }
+
+    final = attach_reviews(
+        extracted,
+        {"reviews": {}, "source_notes": []},
+    )
+
+    candidate = final["candidates"][0]
+    assert candidate["review"]["status"] == "pending"
+    assert candidate["review"]["verdict"] is None
+    assert candidate[
+        "eligible_for_rule_adapter"
+    ] is True
 
 
 def test_candidate_id_is_deterministic() -> None:
@@ -627,6 +656,9 @@ def test_candidate_id_is_deterministic() -> None:
     assert first["evidence"][
         "deterministic_testability"
     ]["compiler_state"] == "needs_rule_adapter"
+    assert first["evidence"][
+        "deterministic_testability"
+    ]["kimi_review_policy"] == "advisory_only"
 
 
 def test_evidence_bundle_preserves_visual_context() -> None:

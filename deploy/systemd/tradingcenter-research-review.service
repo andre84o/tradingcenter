@@ -1,0 +1,17 @@
+[Unit]
+Description=TradingCenter Research Kimi Review Worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.research_review
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -271,7 +271,7 @@ Review these extracted candidates against the evidence.
 
 You MUST return exactly one review for every extracted candidate.
 candidate_index values MUST cover every integer from 0 through
-${len(extracted.get('candidates') or []) - 1} exactly once.
+{len(extracted.get('candidates') or []) - 1} exactly once.
 
 Return:
 {{
@@ -601,6 +601,7 @@ def normalize_review(
         if verdict not in allowed:
             verdict = "underspecified"
         reviews[index] = {
+            "status": "completed",
             "verdict": verdict,
             "confidence": _confidence(
                 raw.get("confidence")
@@ -676,19 +677,16 @@ def attach_reviews(
         item["review"] = review_map.get(
             index,
             {
-                "verdict": "underspecified",
-                "confidence": 0.0,
-                "notes": [
-                    "No independent review was returned."
-                ],
+                "status": "pending",
+                "verdict": None,
+                "confidence": None,
+                "notes": [],
                 "missing_evidence": [],
                 "overclaim_risks": [],
             },
         )
         item["eligible_for_rule_adapter"] = bool(
             item.get("feature_complete")
-            and item["review"].get("verdict")
-            == "supported"
         )
         candidates.append(item)
 
@@ -826,6 +824,9 @@ def candidate_record(
                 ),
                 "compiler_state": (
                     "needs_rule_adapter"
+                ),
+                "kimi_review_policy": (
+                    "advisory_only"
                 ),
             },
         },
