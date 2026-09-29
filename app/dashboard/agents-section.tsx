@@ -208,7 +208,7 @@ const colorMap: Record<AgentColor, { badge: string; source: string; bar: string;
 function AgentCard({ node }: { node: SystemAgent }) {
   const c = colorMap[node.color];
   return (
-    <article className="no-lift flex h-[290px] w-56 shrink-0 flex-col gap-3 rounded-[1.35rem] border border-white/[0.14] bg-[rgba(8,20,52,0.72)] p-4 shadow-[0_2px_6px_rgba(0,0,0,0.5),0_12px_32px_rgba(0,0,0,0.36),inset_1px_1px_0_rgba(255,255,255,0.08)]">
+    <article className="glass-card no-lift flex h-[290px] w-56 shrink-0 flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className={`module-code ${c.text}`}>{node.code}</span>
@@ -304,7 +304,7 @@ export function AgentsSection() {
           </p>
         </div>
 
-        <div className="flex min-w-0 gap-2 overflow-x-auto pb-2">
+        <div className="flex min-w-0 gap-6 overflow-x-auto pb-2">
           {PIPELINE.map((stage, i) => (
             <div key={stage.stage} className="flex shrink-0 gap-3">
               {/* Stage column */}
@@ -317,14 +317,6 @@ export function AgentsSection() {
                 ))}
               </div>
 
-              {/* Arrow divider */}
-              {i < PIPELINE.length - 1 && (
-                <div className="flex shrink-0 flex-col items-center justify-center gap-1 pt-6">
-                  <svg width="20" height="16" viewBox="0 0 20 16" fill="none" aria-hidden="true" className="text-slate-600">
-                    <path d="M1 8h16M12 2l6 6-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </div>
-              )}
             </div>
           ))}
         </div>
