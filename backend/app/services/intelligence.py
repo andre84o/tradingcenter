@@ -741,6 +741,131 @@ async def _get_news_context(
     return news
 
 
+def _direction_label(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized in {"bullish", "risk_on"}:
+        return "bullish"
+    if normalized in {"bearish", "risk_off"}:
+        return "bearish"
+    return "neutral"
+
+
+def quant_macro_disagreements(
+    *,
+    quant_analysis: dict[str, Any],
+    macro: dict[str, Any],
+    symbols: list[str],
+) -> list[str]:
+    macro_direction = _direction_label(
+        str(macro.get("macro_regime") or "neutral")
+    )
+    quant_symbols = quant_analysis.get("symbols") or {}
+    disagreements: list[str] = []
+    for symbol in symbols:
+        item = (
+            quant_symbols.get(symbol)
+            if isinstance(quant_symbols, dict)
+            else None
+        )
+        quant_direction = _direction_label(
+            str((item or {}).get("bias") or "neutral")
+        )
+        if quant_direction != macro_direction:
+            disagreements.append(symbol)
+    return disagreements
+
+
+def neutral_critic_context(
+    symbols: list[str],
+) -> dict[str, Any]:
+    return {
+        "risk_level": "low",
+        "contradictions": [],
+        "invalidations": [],
+        "per_symbol": {
+            symbol: {
+                "risk_level": "low",
+                "block_entry": False,
+                "warning": "",
+            }
+            for symbol in symbols
+        },
+        "positioning_note": (
+            "Claude critic skipped because DeepSeek Quant and Kimi Macro agree."
+        ),
+        "critic_skipped": True,
+    }
+
+
+def critic_has_flags(
+    critic: dict[str, Any],
+    *,
+    symbols: list[str],
+) -> bool:
+    if str(critic.get("risk_level") or "").strip().lower() == "high":
+        return True
+    if critic.get("contradictions") or critic.get("invalidations"):
+        return True
+    per_symbol = critic.get("per_symbol") or {}
+    if not isinstance(per_symbol, dict):
+        return False
+    for symbol in symbols:
+        item = per_symbol.get(symbol) or {}
+        if not isinstance(item, dict):
+            continue
+        if item.get("block_entry") is True:
+            return True
+        if str(item.get("risk_level") or "").strip().lower() == "high":
+            return True
+    return False
+
+
+async def _get_macro_context(
+    *,
+    settings: Settings,
+    run_id: UUID,
+    news: dict[str, Any],
+    quant_analysis: dict[str, Any],
+    providers: AIProviderClient,
+    repository: Any,
+) -> dict[str, Any]:
+    cached = await repository.get_fresh_role_output(
+        role="macro",
+        ttl_seconds=settings.macro_analysis_cache_seconds,
+    )
+    if cached is not None and isinstance(cached.get("output"), dict):
+        await repository.save_cached_role_output(
+            run_id=run_id,
+            role="macro",
+            cache=cached,
+        )
+        print(
+            "[intelligence] reused macro cache "
+            f"age_window_seconds={settings.macro_analysis_cache_seconds}",
+            flush=True,
+        )
+        return cached["output"]
+
+    _, macro = await _call_and_store(
+        role="macro",
+        run_id=run_id,
+        providers=providers,
+        repository=repository,
+        prompt=(
+            "News context (Gemini research may be disabled):\n"
+            f"{json.dumps(news, separators=(',', ':'))}\n"
+            "Deterministic quant interpretation:\n"
+            f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"
+            "Assess macro and cross-asset implications using only this shared "
+            "research. Do not invent unseen news or economic releases. Return "
+            'JSON with "macro_regime" (risk_on|neutral|risk_off), "drivers" '
+            'array, "btc_sensitivity", "eth_sensitivity", and "uncertainties" '
+            "array."
+        ),
+    )
+    return macro
+
+
 async def run_intelligence_cycle(
     *,
     settings: Settings,
@@ -846,36 +971,73 @@ async def run_intelligence_cycle(
             flush=True,
         )
 
-        _, macro = await _call_and_store(
-            role="macro",
+        macro = await _get_macro_context(
+            settings=settings,
             run_id=run_id,
+            news=news,
+            quant_analysis=quant_analysis,
             providers=ai,
             repository=repo,
-            prompt=(
-                f"Current UTC time: {now}\n"
-                "News context (Gemini research may be disabled):\n"
-                f"{json.dumps(news, separators=(',', ':'))}\n"
-                "Deterministic quant interpretation:\n"
-                f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"
-                "Assess macro and cross-asset implications using only this shared "
-                "research. Do not invent unseen news or economic releases. Return "
-                'JSON with "macro_regime" (risk_on|neutral|risk_off), "drivers" '
-                'array, "btc_sensitivity", "eth_sensitivity", and "uncertainties" '
-                "array."
-            ),
+        )
+        disagreements = quant_macro_disagreements(
+            quant_analysis=quant_analysis,
+            macro=macro,
+            symbols=symbols,
         )
 
-        if settings.python_chief_trader_enabled:
+        claude_called = False
+        if settings.python_chief_trader_enabled and disagreements:
+            claude_called = True
             critic_instruction = (
-                "Act as an independent critic. Look for contradictions, "
-                "overconfidence, stale assumptions, event risk, weak evidence and "
-                "reasons not to add exposure. You may only reduce risk; you do not "
-                "create BUY/SELL decisions. Return JSON with global risk_level "
-                "(low|medium|high), contradictions array, invalidations array, "
-                "and a per_symbol object keyed by BTC/USD and ETH/USD. Each symbol "
-                "must contain risk_level (low|medium|high), block_entry boolean, "
-                "and warning. Set block_entry=true only when the supplied evidence "
-                "supports blocking new exposure. Also include positioning_note."
+                "Act as an independent critic and adversarial counterparty. "
+                "DeepSeek Quant and Kimi Macro disagree for: "
+                + ", ".join(disagreements)
+                + ". Look for contradictions, overconfidence, stale assumptions, "
+                "event risk, weak evidence and reasons not to add exposure. "
+                "You may only reduce risk; you do not create BUY/SELL decisions. "
+                "Return JSON with global risk_level (low|medium|high), "
+                "contradictions array, invalidations array, and a per_symbol "
+                "object keyed by BTC/USD and ETH/USD. Each symbol must contain "
+                "risk_level (low|medium|high), block_entry boolean, and warning. "
+                "Set block_entry=true only when the supplied evidence supports "
+                "blocking new exposure. Also include positioning_note."
+            )
+            _, critic = await _call_and_store(
+                role="critic",
+                run_id=run_id,
+                providers=ai,
+                repository=repo,
+                prompt=(
+                    "Quant context:\n"
+                    f"{json.dumps(quant_context, separators=(',', ':'))}\n"
+                    "News:\n"
+                    f"{json.dumps(news, separators=(',', ':'))}\n"
+                    "Quant interpretation:\n"
+                    f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
+                    "Macro:\n"
+                    f"{json.dumps(macro, separators=(',', ':'))}\n\n"
+                    + critic_instruction
+                ),
+            )
+        elif settings.python_chief_trader_enabled:
+            critic = neutral_critic_context(symbols)
+            local_critic = ProviderResult(
+                role="critic",
+                provider="python",
+                model="agreement-gate-v1",
+                text=json.dumps(critic, separators=(",", ":")),
+                input_tokens=0,
+                output_tokens=0,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0"),
+                finish_reason="deterministic",
+            )
+            await repo.save_output(
+                run_id=run_id,
+                result=local_critic,
+                parsed_output=critic,
             )
         else:
             critic_instruction = (
@@ -886,66 +1048,75 @@ async def run_intelligence_cycle(
                 "per_symbol object for BTC/USD and ETH/USD containing risk and "
                 "warning, plus positioning_note."
             )
-
-        _, critic = await _call_and_store(
-            role="critic",
-            run_id=run_id,
-            providers=ai,
-            repository=repo,
-            prompt=(
-                "Quant context:\n"
-                f"{json.dumps(quant_context, separators=(',', ':'))}\n"
-                "News:\n"
-                f"{json.dumps(news, separators=(',', ':'))}\n"
-                "Quant interpretation:\n"
-                f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
-                "Macro:\n"
-                f"{json.dumps(macro, separators=(',', ':'))}\n\n"
-                + critic_instruction
-            ),
-        )
+            _, critic = await _call_and_store(
+                role="critic",
+                run_id=run_id,
+                providers=ai,
+                repository=repo,
+                prompt=(
+                    "Quant context:\n"
+                    f"{json.dumps(quant_context, separators=(',', ':'))}\n"
+                    "News:\n"
+                    f"{json.dumps(news, separators=(',', ':'))}\n"
+                    "Quant interpretation:\n"
+                    f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
+                    "Macro:\n"
+                    f"{json.dumps(macro, separators=(',', ':'))}\n\n"
+                    + critic_instruction
+                ),
+            )
 
         if settings.python_chief_trader_enabled:
             synthesis_available = False
-            try:
-                _, synthesis = await _call_and_store(
-                    role="synthesis",
-                    run_id=run_id,
-                    providers=ai,
-                    repository=repo,
-                    prompt=(
-                        f"Current UTC time: {now}\n"
-                        "Deterministic market context:\n"
-                        f"{json.dumps(quant_context, separators=(',', ':'))}\n"
-                        "Fresh news:\n"
-                        f"{json.dumps(news, separators=(',', ':'))}\n"
-                        "Quant interpretation:\n"
-                        f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
-                        "Macro analysis:\n"
-                        f"{json.dumps(macro, separators=(',', ':'))}\n"
-                        "Independent critic:\n"
-                        f"{json.dumps(critic, separators=(',', ':'))}\n\n"
-                        "You are a synthesis/explanation analyst only. Python, "
-                        "not you, will produce every BUY/SELL/HOLD action and "
-                        "position decision. Do not output, imply or recommend a "
-                        "trade action, position size or order. Explain agreement, "
-                        "disagreement, evidence quality and uncertainty. Return "
-                        "JSON with market_summary, a per_symbol object keyed by "
-                        "BTC/USD and ETH/USD where each symbol contains "
-                        "evidence_for, evidence_against, risk_summary and "
-                        "uncertainties, plus portfolio_observations. Do not "
-                        "include an action field."
-                    ),
+            openai_synthesis_called = False
+            needs_synthesis = (
+                bool(disagreements)
+                or critic_has_flags(
+                    critic,
+                    symbols=symbols,
                 )
-                synthesis_available = bool(synthesis)
-            except AIBudgetBlockedError:
-                raise
-            except Exception as exc:
-                print(
-                    "[intelligence] optional OpenAI synthesis failed "
-                    f"error={type(exc).__name__}: {exc}",
-                    flush=True,
-                )
+            )
+            if needs_synthesis:
+                openai_synthesis_called = True
+                try:
+                    _, synthesis = await _call_and_store(
+                        role="synthesis",
+                        run_id=run_id,
+                        providers=ai,
+                        repository=repo,
+                        prompt=(
+                            f"Current UTC time: {now}\n"
+                            "Deterministic market context:\n"
+                            f"{json.dumps(quant_context, separators=(',', ':'))}\n"
+                            "Fresh news:\n"
+                            f"{json.dumps(news, separators=(',', ':'))}\n"
+                            "Quant interpretation:\n"
+                            f"{json.dumps(quant_analysis, separators=(',', ':'))}\n"
+                            "Macro analysis:\n"
+                            f"{json.dumps(macro, separators=(',', ':'))}\n"
+                            "Independent critic:\n"
+                            f"{json.dumps(critic, separators=(',', ':'))}\n\n"
+                            "You are a synthesis/explanation analyst only. Python, "
+                            "not you, will produce every BUY/SELL/HOLD action and "
+                            "position decision. Do not output, imply or recommend a "
+                            "trade action, position size or order. Explain agreement, "
+                            "disagreement, evidence quality and uncertainty. Return "
+                            "JSON with market_summary, a per_symbol object keyed by "
+                            "BTC/USD and ETH/USD where each symbol contains "
+                            "evidence_for, evidence_against, risk_summary and "
+                            "uncertainties, plus portfolio_observations. Do not "
+                            "include an action field."
+                        ),
+                    )
+                    synthesis_available = bool(synthesis)
+                except AIBudgetBlockedError:
+                    raise
+                except Exception as exc:
+                    print(
+                        "[intelligence] optional OpenAI synthesis failed "
+                        f"error={type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
 
             final_decisions = {
                 "decision_engine": "python_agent_strategy_v2",
@@ -957,6 +1128,11 @@ async def run_intelligence_cycle(
                 ),
                 "openai_synthesis_advisory_only": True,
                 "synthesis_available": synthesis_available,
+                "analysis_gate": {
+                    "deepseek_kimi_disagreements": disagreements,
+                    "claude_called": claude_called,
+                    "openai_synthesis_called": openai_synthesis_called,
+                },
             }
         else:
             _, chief = await _call_and_store(

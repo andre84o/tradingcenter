@@ -58,7 +58,9 @@ class Settings(BaseSettings):
     macro_structure_timeframes: str = "240,1440"
 
     intelligence_poll_seconds: int = 900
-    python_chief_trader_enabled: bool = False
+    macro_analysis_cache_seconds: int = 10800
+    python_chief_trader_enabled: bool = True
+    critic_high_risk_size_multiplier: Decimal = Decimal("0.50")
     market_event_feeds_enabled: bool = False
     news_research_enabled: bool = False
     news_cache_ttl_seconds: int = 3600
@@ -267,6 +269,18 @@ class Settings(BaseSettings):
 
         if self.intelligence_poll_seconds < 60:
             raise ValueError("INTELLIGENCE_POLL_SECONDS must be at least 60")
+        if self.macro_analysis_cache_seconds < 7200:
+            raise ValueError(
+                "MACRO_ANALYSIS_CACHE_SECONDS must be at least 7200"
+            )
+        if not (
+            Decimal("0")
+            < self.critic_high_risk_size_multiplier
+            <= Decimal("1")
+        ):
+            raise ValueError(
+                "CRITIC_HIGH_RISK_SIZE_MULTIPLIER must be > 0 and <= 1"
+            )
 
         if self.news_cache_ttl_seconds < self.intelligence_poll_seconds:
             raise ValueError(

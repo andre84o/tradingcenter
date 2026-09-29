@@ -22,6 +22,7 @@ class RiskContext:
     event_risk: Decimal = ZERO
     critic_risk_level: str = "low"
     critic_block_entry: bool = False
+    critic_high_risk_size_multiplier: Decimal = Decimal("0.50")
     colony_starting_net_equity_usd: Decimal = ZERO
     colony_current_net_equity_usd: Decimal = ZERO
     colony_total_exposure_usd: Decimal = ZERO
@@ -264,8 +265,21 @@ def evaluate_risk(
         cash_capacity,
     )
 
+    critic_reduced = False
+    if context.critic_risk_level.strip().lower() == "high":
+        multiplier = max(
+            ZERO,
+            min(ONE, context.critic_high_risk_size_multiplier),
+        )
+        approved_notional *= multiplier
+        critic_reduced = True
+
     if approved_notional < min_notional:
-        return reject("insufficient_risk_capacity")
+        return reject(
+            "critic_high_risk_below_min_notional"
+            if critic_reduced
+            else "insufficient_risk_capacity"
+        )
 
     max_colony_exposure = max(
         ZERO,
@@ -300,7 +314,11 @@ def evaluate_risk(
         approved=True,
         requested_action=action,
         approved_action=TradeAction.BUY,
-        reason="approved_entry",
+        reason=(
+            "approved_entry_critic_reduced"
+            if critic_reduced
+            else "approved_entry"
+        ),
         confidence=confidence,
         drawdown_pct=drawdown,
         approved_notional_usd=approved_notional,

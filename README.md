@@ -19,7 +19,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
 - Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. Processing currently stops at `stage=backtest_candidates`; the rule-adapter/backtest bridge is the next layer.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
-- Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
+- Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Kimi Macro is reused for 3 hours by default, Claude is called only when DeepSeek and Kimi disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
 - Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
@@ -682,7 +682,7 @@ Central model configuration lives in `backend/app/ai/catalog.py`:
 - **Claude Sonnet 5**: independent critic and risk review.
 - **GPT-5.6 Terra**: legacy chief-trader synthesis while `PYTHON_CHIEF_TRADER_ENABLED=false`; synthesis/explanation only when Python-chief mode is enabled.
 
-The chain is sequential where context depends on earlier work. Gemini or local event ingestion supplies news context, deterministic Quant is interpreted by DeepSeek, Kimi assesses macro context, and Claude reviews the combined evidence. In Python-chief mode, Python produces the trade action while OpenAI separately summarizes the shared evidence without feeding back into the decision.
+The chain is selectively gated. Gemini or local event ingestion supplies news context; deterministic Quant is interpreted by DeepSeek every Intelligence cycle. Kimi assesses macro context at most once per `MACRO_ANALYSIS_CACHE_SECONDS` (default 10800 / 3 hours), with the latest real Kimi output reused between calls. Python compares DeepSeek direction with Kimi regime deterministically. Claude runs only on disagreement. OpenAI synthesis runs only when that conflict path is active or Claude raises risk/contradiction flags, and never feeds back into the trading score.
 
 The worker defaults to one shared run every 15 minutes. Gemini Google Search discovery is currently hard-disabled with `NEWS_RESEARCH_ENABLED=false`; when disabled, the worker skips both the Gemini news call and the cached-news path. DeepSeek, Kimi, Claude and OpenAI can continue to evaluate the shared deterministic context.
 
@@ -702,7 +702,9 @@ Python computes the final event-risk score deterministically using category, sev
 
 The enabled Python-chief lifecycle is:
 
-`Market Data -> Quant / Event Risk -> DeepSeek + Kimi + Claude -> Python Decision Engine -> Python Risk Guard -> PAPER`, with OpenAI synthesis running as a non-authoritative sidecar over the shared analysis.
+`Market Data -> Python Quant/Event Risk -> DeepSeek (15m) -> Kimi Macro (3h cache) -> deterministic agreement gate -> Claude only on disagreement -> OpenAI synthesis only on conflict/risk -> Python Decision Engine -> Python Risk Guard -> PAPER`.
+
+OpenAI remains explanation-only and is excluded from score, confidence and position sizing. Claude is an adversarial risk authority rather than a directional trader: `block_entry=true` vetoes new BUY entries, while `risk_level=high` reduces approved entry notional using `CRITIC_HIGH_RISK_SIZE_MULTIPLIER` (default 0.50).
 
 ### Planned free news/data ingestion sources
 

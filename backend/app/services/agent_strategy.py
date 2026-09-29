@@ -383,6 +383,15 @@ def evaluate_agent_signal(
         action = TradeAction.HOLD
         confidence = ONE - min(ONE, abs(score))
 
+    critic_veto_applied = False
+    if (
+        python_chief_enabled
+        and critic_block_entry
+        and action == TradeAction.BUY
+    ):
+        action = TradeAction.HOLD
+        critic_veto_applied = True
+
     components = {
         "quant": float(quant),
         "news": float(news),
@@ -413,6 +422,7 @@ def evaluate_agent_signal(
         "critic_risk_level": critic_risk_level,
         "critic_block_entry": critic_block_entry,
         "critic_warning": critic_warning,
+        "critic_veto_applied": critic_veto_applied,
         "entry_threshold": float(entry_threshold),
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,

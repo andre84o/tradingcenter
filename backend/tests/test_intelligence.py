@@ -14,6 +14,10 @@ from app.services.intelligence import (
     _get_news_context,
     compact_quant_analysis_context,
     compact_quant_context,
+    critic_has_flags,
+    neutral_critic_context,
+    quant_macro_disagreements,
+    _get_macro_context,
     neutral_news_context,
     normalize_news_output,
     parse_json_object,
@@ -87,6 +91,92 @@ def test_validate_final_decisions_normalizes_valid_payload() -> None:
 
     assert result["advisory_only"] is True
     assert result["decisions"][0]["action"] == "buy"
+
+
+def test_quant_macro_disagreement_is_deterministic() -> None:
+    quant = {
+        "symbols": {
+            "BTC/USD": {"bias": "bullish"},
+            "ETH/USD": {"bias": "neutral"},
+        }
+    }
+    macro = {"macro_regime": "risk_on"}
+
+    assert quant_macro_disagreements(
+        quant_analysis=quant,
+        macro=macro,
+        symbols=["BTC/USD", "ETH/USD"],
+    ) == ["ETH/USD"]
+
+
+def test_neutral_critic_has_no_flags() -> None:
+    critic = neutral_critic_context(
+        ["BTC/USD", "ETH/USD"]
+    )
+
+    assert critic["critic_skipped"] is True
+    assert critic_has_flags(
+        critic,
+        symbols=["BTC/USD", "ETH/USD"],
+    ) is False
+
+
+def test_macro_cache_reuse_skips_kimi_provider() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved = []
+
+        async def get_fresh_role_output(self, *, role, ttl_seconds):
+            assert role == "macro"
+            assert ttl_seconds == 10800
+            return {
+                "provider": "kimi",
+                "model": "kimi-k3",
+                "output": {
+                    "macro_regime": "risk_on",
+                    "drivers": [],
+                },
+                "raw_text": "{}",
+                "source_urls": [],
+            }
+
+        async def save_cached_role_output(
+            self,
+            *,
+            run_id,
+            role,
+            cache,
+        ):
+            self.saved.append((role, cache["output"]))
+
+    class FakeProviders:
+        async def call(self, **kwargs):
+            raise AssertionError("Kimi must not run while macro cache is fresh")
+
+    repository = FakeRepository()
+    macro = asyncio.run(
+        _get_macro_context(
+            settings=Settings(
+                macro_analysis_cache_seconds=10800
+            ),
+            run_id=uuid4(),
+            news=neutral_news_context(),
+            quant_analysis={"symbols": {}},
+            providers=FakeProviders(),
+            repository=repository,
+        )
+    )
+
+    assert macro["macro_regime"] == "risk_on"
+    assert repository.saved == [
+        (
+            "macro",
+            {
+                "macro_regime": "risk_on",
+                "drivers": [],
+            },
+        )
+    ]
 
 
 def test_neutral_news_context_has_zero_event_risk() -> None:

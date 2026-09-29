@@ -804,6 +804,67 @@ class PostgresIntelligenceRepository(_PostgresBase):
                 f"Postgres cached news output insert failed: {exc}"
             ) from exc
 
+    async def get_fresh_role_output(
+        self,
+        *,
+        role: str,
+        ttl_seconds: int,
+    ) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select role, provider, model, output, raw_text,
+                       source_urls, created_at
+                  from public.intelligence_outputs
+                 where role = %s
+                   and reused_cache = false
+                   and created_at >= now() - (%s * interval '1 second')
+                 order by created_at desc
+                 limit 1
+                """,
+                (role, ttl_seconds),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres role cache read failed: {exc}"
+            ) from exc
+
+    async def save_cached_role_output(
+        self,
+        *,
+        run_id: UUID,
+        role: str,
+        cache: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.intelligence_outputs (
+                    run_id, role, provider, model, output, raw_text,
+                    source_urls, input_tokens, output_tokens,
+                    cached_tokens, search_queries, estimated_cost_usd,
+                    reused_cache
+                )
+                values (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    0, 0, 0, 0, 0, true
+                )
+                """,
+                (
+                    run_id,
+                    role,
+                    str(cache["provider"]),
+                    str(cache["model"]),
+                    _json(cache["output"]),
+                    str(cache.get("raw_text") or ""),
+                    _json(cache.get("source_urls") or []),
+                ),
+            )
+        except Exception as exc:
+            raise IntelligenceRepositoryError(
+                f"Postgres cached role output insert failed: {exc}"
+            ) from exc
+
     async def get_latest_quant_snapshots(
         self,
         *,

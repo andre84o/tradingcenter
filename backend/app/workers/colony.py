@@ -137,6 +137,9 @@ async def _risk_context(
             event_risk=event_risk,
             critic_risk_level=critic_risk_level,
             critic_block_entry=critic_block_entry,
+            critic_high_risk_size_multiplier=_d(
+                get_settings().critic_high_risk_size_multiplier
+            ),
             colony_starting_net_equity_usd=_d(
                 (colony_risk or {}).get("starting_net_equity_usd")
             ),
@@ -616,6 +619,9 @@ async def run_once() -> None:
                         ),
                         "critic_block_entry": (
                             context.critic_block_entry
+                        ),
+                        "critic_high_risk_size_multiplier": str(
+                            context.critic_high_risk_size_multiplier
                         ),
                         "ai_budget_paused": ai_budget_paused,
                         "colony_starting_net_equity_usd": str(

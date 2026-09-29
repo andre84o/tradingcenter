@@ -117,6 +117,37 @@ def test_critic_block_can_only_block_new_entry() -> None:
     assert exit_result.approved_action == TradeAction.CLOSE
 
 
+def test_critic_high_risk_halves_position_size() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            critic_risk_level="high",
+            critic_high_risk_size_multiplier=Decimal("0.50"),
+        ),
+    )
+
+    assert result.approved is True
+    assert result.reason == "approved_entry_critic_reduced"
+    assert result.approved_notional_usd == Decimal("10.000")
+
+
+def test_critic_high_risk_holds_when_reduced_size_is_too_small() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            net_equity_usd=Decimal("40"),
+            cash_balance_usd=Decimal("40"),
+            critic_risk_level="high",
+            critic_high_risk_size_multiplier=Decimal("0.50"),
+        ),
+    )
+
+    assert result.approved is False
+    assert result.reason == "critic_high_risk_below_min_notional"
+
+
 def test_event_risk_guard_blocks_new_entry() -> None:
     result = evaluate_risk(
         action=TradeAction.BUY,

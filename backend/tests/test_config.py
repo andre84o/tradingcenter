@@ -29,7 +29,9 @@ def test_news_research_is_disabled_by_default() -> None:
 
     assert settings.news_research_enabled is False
     assert settings.market_event_feeds_enabled is False
-    assert settings.python_chief_trader_enabled is False
+    assert settings.python_chief_trader_enabled is True
+    assert settings.macro_analysis_cache_seconds == 10800
+    assert settings.critic_high_risk_size_multiplier == 0.50
 
 
 def test_learning_is_disabled_by_default() -> None:
