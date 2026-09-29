@@ -95,7 +95,16 @@ Shared Intelligence and caching reduce duplicate cost. The repository now also c
 - fail-closed behavior when an enabled budget cannot be verified;
 - explicit Intelligence logging when the budget pauses AI work.
 
-A provider-specific kill switch is still a production-hardening item. Existing deterministic protective exits remain independent of new AI provider calls.
+PAPER now also has role-scoped provider kill switches:
+
+~~~env
+DEEPSEEK_QUANT_ENABLED=true
+CLAUDE_MACRO_ENABLED=true
+CLAUDE_CRITIC_ENABLED=true
+OPENAI_SYNTHESIS_ENABLED=true
+~~~
+
+A disabled paid role is replaced by an auditable local `python/kill-switch-v1` output with zero provider cost. DeepSeek Quant falls back to the deterministic Quant snapshots already used by Python strategy scoring. Disabled Macro is neutral. Disabled Critic is low-risk/non-vetoing. OpenAI synthesis is simply omitted because it has no decision authority. Existing deterministic protective exits remain independent of all new AI provider calls.
 
 ## LIVE
 
@@ -179,7 +188,7 @@ The Q1 ROOM experiment is complete and archived. The next stages are intentional
 2. The separate deterministic `trend-pullback-v1` lineage is implemented in the strategy registry and hard-blocked from PAPER.
 3. The provider-free walk-forward/benchmark framework is implemented. After final cache coverage is verified, run `trend-pullback-v1` with `--structure-cache-mode require` across chronological test windows and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
 4. DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic are evaluated in observation-only shadow mode against later market returns and model cost. Historical Kimi Macro rows remain available as a before/after comparator. Accumulate enough samples before changing AI authority. OpenAI synthesis remains explanation-only and is not direction-scored.
-5. Global hourly/daily AI spend budgets are implemented and active on the PAPER VPS. A provider-specific kill switch remains a production-hardening item.
+5. Global hourly/daily AI spend budgets and role-scoped provider kill switches are implemented. Keep disabled-role behavior fail-soft and auditable during PAPER burn-in.
 6. Colony-wide maximum daily loss and total-exposure controls are implemented and active on the PAPER VPS; verify them during longer unattended PAPER burn-in.
 7. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
 8. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
