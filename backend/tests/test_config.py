@@ -34,6 +34,31 @@ def test_news_research_is_disabled_by_default() -> None:
     assert settings.critic_high_risk_size_multiplier == 0.50
 
 
+def test_ai_kill_switches_default_on_and_map_by_role() -> None:
+    settings = Settings()
+
+    assert settings.deepseek_quant_enabled is True
+    assert settings.claude_macro_enabled is True
+    assert settings.claude_critic_enabled is True
+    assert settings.openai_synthesis_enabled is True
+    assert settings.ai_role_enabled("quant") is True
+    assert settings.ai_role_enabled("macro") is True
+    assert settings.ai_role_enabled("critic") is True
+    assert settings.ai_role_enabled("synthesis") is True
+
+    disabled = Settings(
+        deepseek_quant_enabled=False,
+        claude_macro_enabled=False,
+        claude_critic_enabled=False,
+        openai_synthesis_enabled=False,
+    )
+    assert disabled.ai_role_enabled("quant") is False
+    assert disabled.ai_role_enabled("macro") is False
+    assert disabled.ai_role_enabled("critic") is False
+    assert disabled.ai_role_enabled("synthesis") is False
+    assert disabled.ai_role_enabled("chief_trader") is True
+
+
 def test_research_validation_defaults_cover_full_history() -> None:
     settings = Settings()
 
