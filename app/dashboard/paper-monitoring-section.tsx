@@ -198,33 +198,6 @@ export function PaperMonitoringSection({
   return (
     <section className="mt-4 space-y-4">
 
-      <article className="glass-panel p-4">
-        <div className="mb-3 flex items-center justify-between gap-4">
-          <div>
-            <p className="eyebrow">Worker health</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">Core PAPER processes</h3>
-          </div>
-          <span className="text-xs text-slate-400">systemd</span>
-        </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {(monitoring.worker_health ?? []).map((worker) => (
-            <div key={worker.unit} className="environment-row">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium capitalize text-white">
-                  {workerLabel(worker.unit)}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  PID {worker.main_pid ?? 0} · restarts {worker.restart_count ?? 0}
-                </p>
-              </div>
-              <span className={`status-pill ${workerStatusStyle(worker.status)}`}>
-                {worker.status}
-              </span>
-            </div>
-          ))}
-        </div>
-      </article>
-
       <div className="grid gap-4 xl:grid-cols-2">
         <article className="glass-panel p-4">
           <div className="mb-3 flex items-center justify-between gap-4">
@@ -305,24 +278,25 @@ export function PaperMonitoringSection({
             <p className="eyebrow">Pipeline freshness</p>
             <h3 className="mt-0.5 text-base font-semibold text-white">Persisted activity</h3>
           </div>
-          <div className="space-y-3">
-            {Object.entries(monitoring.freshness).map(
-              ([name, item]) => (
-                <div key={name} className="environment-row">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium capitalize text-white">
-                      {name.replaceAll("_", " ")}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      {freshnessLabel(item.age_seconds)}
-                    </p>
-                  </div>
-                  <span className={`status-pill ${freshnessStyle(item.status)}`}>
-                    {item.status}
-                  </span>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+            {Object.entries(monitoring.freshness).map(([name, item]) => (
+              <div key={name} className="environment-row">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium capitalize text-white">{name.replaceAll("_", " ")}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">{freshnessLabel(item.age_seconds)}</p>
                 </div>
-              ),
-            )}
+                <span className={`status-pill shrink-0 ${freshnessStyle(item.status)}`}>{item.status}</span>
+              </div>
+            ))}
+            {(monitoring.worker_health ?? []).map((worker) => (
+              <div key={worker.unit} className="environment-row">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium capitalize text-white">{workerLabel(worker.unit)}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">PID {worker.main_pid ?? 0} · restarts {worker.restart_count ?? 0}</p>
+                </div>
+                <span className={`status-pill shrink-0 ${workerStatusStyle(worker.status)}`}>{worker.status}</span>
+              </div>
+            ))}
           </div>
         </article>
       </div>
