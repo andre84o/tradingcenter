@@ -208,7 +208,7 @@ const colorMap: Record<AgentColor, { badge: string; source: string; bar: string;
 function AgentCard({ node }: { node: SystemAgent }) {
   const c = colorMap[node.color];
   return (
-    <article className="glass-card no-lift flex h-[290px] w-56 shrink-0 flex-col gap-3 p-4">
+    <article className="glass-card no-lift flex h-[290px] w-56 flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className={`module-code ${c.text}`}>{node.code}</span>
@@ -304,20 +304,9 @@ export function AgentsSection() {
           </p>
         </div>
 
-        <div className="flex min-w-0 gap-6 overflow-x-auto pb-2">
-          {PIPELINE.map((stage, i) => (
-            <div key={stage.stage} className="flex shrink-0 gap-3">
-              {/* Stage column */}
-              <div className="w-56 space-y-4">
-                <p className="px-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">
-                  {stage.stage}
-                </p>
-                {stage.nodes.map((node) => (
-                  <AgentCard key={node.code} node={node} />
-                ))}
-              </div>
-
-            </div>
+        <div className="grid gap-4 [grid-template-columns:repeat(4,14rem)]">
+          {PIPELINE.flatMap((stage) => stage.nodes).map((node) => (
+            <AgentCard key={node.code} node={node} />
           ))}
         </div>
       </section>
