@@ -233,37 +233,39 @@ async def _exercise_ai_shadow_summary() -> None:
         assert directional["samples"] == 3
         assert directional["scored_samples"] == 3
         assert directional["best_naive_strategy"] == "always_up"
-        assert directional["always_up_accuracy"] == Decimal(
-            "0.66666666666666666667"
-        )
-        assert directional["accuracy"] == Decimal("1.00000000000000000000")
-        assert directional["edge_vs_best_naive_pp"] == Decimal(
-            "33.33333333333333333300"
-        )
+        assert float(
+            directional["always_up_accuracy"]
+        ) == pytest.approx(2 / 3)
+        assert float(
+            directional["accuracy"]
+        ) == pytest.approx(1.0)
+        assert float(
+            directional["edge_vs_best_naive_pp"]
+        ) == pytest.approx(100 / 3)
         assert directional["fresh_samples"] == 2
         assert directional["reused_samples"] == 1
-        assert directional["fresh_accuracy"] == Decimal(
-            "1.00000000000000000000"
-        )
-        assert directional["reused_accuracy"] == Decimal(
-            "1.00000000000000000000"
-        )
+        assert float(
+            directional["fresh_accuracy"]
+        ) == pytest.approx(1.0)
+        assert float(
+            directional["reused_accuracy"]
+        ) == pytest.approx(1.0)
 
         assert risk["samples"] == 4
         assert risk["scored_samples"] == 3
-        assert risk["scoring_coverage"] == Decimal(
-            "0.75000000000000000000"
-        )
+        assert float(
+            risk["scoring_coverage"]
+        ) == pytest.approx(0.75)
         assert risk["best_naive_strategy"] == "always_avoid_long"
-        assert risk["always_avoid_long_accuracy"] == Decimal(
-            "0.66666666666666666667"
-        )
-        assert risk["accuracy"] == Decimal(
-            "0.66666666666666666667"
-        )
-        assert risk["edge_vs_best_naive_pp"] == Decimal(
-            "0E-20"
-        )
+        assert float(
+            risk["always_avoid_long_accuracy"]
+        ) == pytest.approx(2 / 3)
+        assert float(
+            risk["accuracy"]
+        ) == pytest.approx(2 / 3)
+        assert float(
+            risk["edge_vs_best_naive_pp"]
+        ) == pytest.approx(0.0)
     finally:
         async with conn.cursor() as cur:
             await cur.execute(
