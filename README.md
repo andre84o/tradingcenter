@@ -12,11 +12,12 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
-- Selectable TradingCenter data backend: Supabase REST remains the safe default, while local PostgreSQL 17 on the VPS can be enabled with `DATABASE_BACKEND=postgres` after a verified migration. Supabase Auth remains separate during this phase.
+- Selectable TradingCenter data backend: the repository default remains Supabase REST, while VPS services can use local PostgreSQL 17 with `DATABASE_BACKEND=postgres` after schema/data verification. Supabase Auth remains separate from the application-data backend.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, and stores net trade outcomes with entry regime/genome context. It is disabled by default and cannot alter strategy behavior.
+- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. Processing currently stops at `stage=backtest_candidates`; the rule-adapter/backtest bridge is the next layer.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Python-chief trading authority is implemented behind `PYTHON_CHIEF_TRADER_ENABLED=false`; when enabled, OpenAI becomes synthesis-only, Claude can only add entry-risk flags, and deterministic Risk Guard can block new exposure on event risk or critic flags.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
@@ -174,13 +175,69 @@ LEARNING_HORIZONS_MINUTES=15,30,60,240,1440
 LEARNING_DECISION_BATCH_SIZE=200
 ~~~
 
-`LEARNING_ENABLED=true` is accepted only with `DATABASE_BACKEND=postgres`. This prevents the new worker from starting during the current Supabase-to-local-PostgreSQL cutover. Apply every local migration, including `backend/postgres/migrations/002_learning_engine.sql`, before enabling `tradingcenter-learning.service`.
+`LEARNING_ENABLED=true` is accepted only with `DATABASE_BACKEND=postgres`. Apply the local schema through `backend/postgres/migrations/002_learning_engine.sql` or later before enabling `tradingcenter-learning.service`.
 
-### Research Learning video ingestion
+### Research Learning video pipeline
 
-Research Learning extends the existing learning/test/promotion architecture; it is not a second self-learning system. Video is an additional research source that will feed the same strategy-candidate, deterministic backtest and walk-forward gates.
+Research Learning extends the existing learning/test/promotion architecture; it is not a second self-learning system. Video/course material is treated as a research source that may produce strategy candidates, but raw source claims cannot change PAPER or LIVE behavior directly.
 
-The first ingestion layer is implemented behind:
+Current implemented flow:
+
+~~~text
+Upload or public YouTube URL
+        |
+        v
+temporary VPS source storage
+        |
+        v
+timestamped transcription
+        |
+        +--> research_segments
+        |
+        v
+scene-change frames
++ periodic frames
++ transcript-triggered trading frames
+        |
+        +--> research_frames
+        |
+        v
+deterministic frame selection + dedupe
+        |
+        v
+Gemini vision analysis
+        |
+        +--> research_frames.metadata.vision
+        +--> research_segments.visual_summary
+        |
+        v
+DeepSeek concept/rule extraction
+        |
+        +--> research_segments.concepts
+        |
+        v
+Kimi evidence review (when configured)
+        |
+        v
+Python rule/testability validation
+        |
+        +--> draft strategy_candidates
+        |
+        v
+ready_for_analysis
+stage = backtest_candidates
+~~~
+
+The next unimplemented layer is:
+
+~~~text
+research_rule_spec_v1 adapter/compiler
+→ deterministic backtest
+→ walk-forward validation
+→ challenger/PAPER eligibility
+~~~
+
+Repository defaults keep Research Learning disabled so a code pull cannot silently start media/API work:
 
 ~~~env
 RESEARCH_LEARNING_ENABLED=false
@@ -199,31 +256,32 @@ RESEARCH_MAX_SCENE_FRAMES=500
 RESEARCH_MAX_PERIODIC_FRAMES=1200
 RESEARCH_MAX_TRIGGER_FRAMES=200
 RESEARCH_FRAME_WIDTH=1280
+RESEARCH_VISION_MAX_FRAMES=60
+RESEARCH_VISION_MAX_TRIGGER_FRAMES=30
+RESEARCH_VISION_MAX_SCENE_FRAMES=20
+RESEARCH_VISION_BATCH_SIZE=4
+RESEARCH_VISION_MIN_SPACING_SECONDS=2
+RESEARCH_RULE_MAX_EVIDENCE_CHARS=60000
+RESEARCH_RULE_MAX_CANDIDATES=6
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 ~~~
 
-Local PostgreSQL migration `003_research_learning.sql` adds:
+The VPS setup is idempotent:
 
-~~~text
-research_sources
-research_jobs
-research_segments
-research_frames
-strategy_candidates
-ai_usage.research_job_id
+~~~bash
+cd /opt/tradingcenter/app
+git pull --ff-only origin main
+sudo bash deploy/setup-research-learning.sh
 ~~~
 
-The dashboard accepts a direct video upload or a public HTTPS YouTube URL. Uploads stream to VPS disk instead of being buffered into memory. YouTube jobs are downloaded by `app.workers.research` using yt-dlp.
+The setup script installs/updates backend dependencies, ensures FFmpeg is available, applies missing Research migrations, creates the media directories, writes the Research environment settings, installs/restarts `tradingcenter-research.service`, restarts the API and waits for `/health`.
 
-The worker now continues through timestamped transcription and keyframe preparation. FFmpeg extracts mono 16 kHz audio in bounded chunks, OpenAI transcription returns timestamped speech segments, and those segments are persisted in `research_segments`. Scene-change frames, periodic frames and transcript-triggered trading frames are then extracted into `research_frames`. The job stops at `stage=analyze_visuals`; vision analysis and rule extraction remain the next implementation layer.
+Local PostgreSQL schema is split deliberately:
 
-Timestamp transcription currently uses configurable `whisper-1` because the file-transcription API still exposes segment timestamps through its verbose timestamp format. This dependency is isolated behind the Research media adapter so it can be replaced before the announced February 26, 2027 model shutdown without changing the database or worker state machine.
+- `003_research_learning.sql`: `research_sources`, `research_jobs`, `research_segments`, `strategy_candidates` and `ai_usage.research_job_id`.
+- `004_research_media.sql`: `research_frames` plus indexes for source-time lookup and unanalyzed frames.
 
-Temporary storage lives under `RESEARCH_DATA_DIR` with separate upload/download/audio/frame/tmp directories. The default retention policy deletes raw source material after a future processing job reaches `completed`. Failed jobs keep their source for the configured retry window before cleanup. `keep_24h` and `keep_source` are schema-supported retention modes.
-
-Only YouTube hosts are accepted in the initial URL ingestion implementation. This intentionally avoids turning the backend into a generic URL fetcher/SSRF surface. Protected or DRM-restricted content is not bypassed.
-
-The Research API is authenticated and owner-scoped:
+The authenticated/owner-scoped Research API is:
 
 ~~~text
 GET  /v1/research/jobs
@@ -232,7 +290,35 @@ POST /v1/research/sources/upload
 POST /v1/research/sources/url
 ~~~
 
-A dedicated ingestion worker handles long downloads so the existing post-trade Learning Engine is not blocked by media work. Both feed the same research architecture and local PostgreSQL, but they remain separate processes because their workloads and polling cadence are materially different.
+Uploads are streamed directly to VPS disk rather than buffered into application memory. The initial URL implementation accepts public HTTPS YouTube hosts only and uses `yt-dlp`; it does not bypass authentication, DRM or access controls.
+
+The Research worker is a separate process from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, Kimi review, retry/lease recovery and cleanup.
+
+Transcription currently uses `whisper-1` because the implemented file-transcription path requires segment timestamps. The dependency is isolated in `research_media.py` so it can be replaced without changing the Research job/database state machine before the announced February 26, 2027 model shutdown.
+
+FFmpeg extracts mono 16 kHz audio in bounded chunks. Timestamped transcript segments are persisted in `research_segments`. Keyframe preparation combines three sources instead of relying on scene changes alone:
+
+- scene-change frames;
+- periodic frames, default every 10 seconds;
+- transcript-triggered frames around trading terms such as entry, stop loss, support/resistance, liquidity, sweep, breakout, retest, RSI, MACD and VWAP.
+
+Frame metadata is stored in `research_frames`. Before vision calls, the worker deterministically prioritizes transcript-triggered frames, then scene-change frames, then periodic coverage; exact duplicate files and frames too close to a higher-priority timestamp are skipped. Defaults cap vision at 60 frames per source, with at most 30 transcript-triggered and 20 scene frames before periodic frames fill remaining coverage.
+
+Selected frames are sent to Gemini 3.8 Flash in small structured-output batches with nearby transcript context. Google Search is not enabled for Research vision. The model records visible chart state, labels, indicators, annotations, concepts, confidence and cautions without treating pixel-read prices as authoritative market data. Each successful batch is persisted immediately, so a retry only pays for still-pending selected frames. Gemini token cost is recorded in `ai_usage` with `purpose=research_vision`.
+
+Per-frame results are stored under `research_frames.metadata.vision`. Relevant nearby frame summaries are deterministically attached to `research_segments.visual_summary` with their source frame IDs. After all selected frames are complete, the worker advances the job to `status=ready_for_analysis`, `stage=extract_rules`, `progress_pct=70`.
+
+Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure fields, supported timeframes and comparison operators. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds.
+
+When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. Kimi does not add new trading knowledge or promote candidates. If Kimi is unavailable, extraction can still finish, but candidates receive no positive adapter eligibility from the missing review.
+
+DeepSeek and Kimi intermediate outputs are persisted in source metadata before the next provider/stage runs, and their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. This makes retries resume from saved provider work rather than paying for completed reasoning again.
+
+Candidates use deterministic UUIDs per source/hypothesis and are upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, independent review and deterministic-testability metadata. Candidates are **not** marked `queued_backtest` yet because the generic rule-spec adapter/compiler is intentionally the next gate. After extraction the job advances to `status=ready_for_analysis`, `stage=backtest_candidates`, `progress_pct=80`.
+
+Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
+
+Transcription cost is written to the existing `ai_usage` ledger through `research_job_id`; Research Learning does not maintain a second cost-accounting system.
 
 ### Guardrails
 
@@ -255,8 +341,7 @@ Current rollout state:
 - Claude `block_entry` and deterministic `event_risk` can block new exposure through Risk Guard only in Python-chief mode; they cannot block risk-reducing exits.
 - The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
 - Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
-- No VPS pull, service restart or feature activation has been performed for this architecture change.
-- Repository-side backend verification is passing. VPS activation still waits for the running historical market-structure job to finish, followed by a VPS pull and local backend verification before any feature flag or service restart is changed.
+- Repository defaults keep `PYTHON_CHIEF_TRADER_ENABLED=false`; enabling it is an explicit operational change and is not implied by a deploy or repository pull.
 
 ### Market-event/news deployment status
 
@@ -277,14 +362,13 @@ Current deployment state:
 - `SEC_USER_AGENT` still needs to be configured before SEC ingestion is enabled.
 - `MARKET_EVENT_FEEDS_ENABLED=false` remains the default.
 - `NEWS_RESEARCH_ENABLED=false` remains the default, so Gemini Google Search is still disabled.
-- The repository change has **not** been pulled or activated on the VPS yet, and no running VPS process has been restarted for this feature.
-- Activation should wait until the current historical market-structure job is finished, then run backend verification before enabling the feed flag.
+- A repository pull does not enable the feeds; activation requires an explicit `MARKET_EVENT_FEEDS_ENABLED=true` change after backend verification.
 
 The local-feed path uses the existing one-hour news cache. Source failures are isolated so one unavailable provider does not abort the whole Intelligence cycle. BLS/BEA releases are currently stored as macro observations with `event_risk=0` until release-time expectations/forecast-surprise data is implemented; no surprise value is fabricated.
 
-### Current research commands
+### Historical research commands
 
-The current infrastructure task is to finish the persistent historical market-structure cache:
+To populate or resume the persistent historical market-structure cache:
 
 ~~~bash
 cd /opt/tradingcenter/app/backend
@@ -307,7 +391,7 @@ history window = 120 candles
 
 The script is resume-safe, makes zero AI provider calls and does not alter PAPER. `distance_pct` is intentionally absent from persisted levels; distance is recalculated against the actual decision price.
 
-The first isolated trend-pullback smoke backtest can be run without any AI provider calls after the current VPS job finishes, the VPS pulls current `main`, and the backend suite passes locally:
+The isolated trend-pullback smoke backtest makes no AI provider calls. Run it after the required historical candle and market-structure cache coverage has been verified:
 
 ~~~bash
 python scripts/run_historical_backtest.py \
@@ -372,7 +456,7 @@ python scripts/run_walk_forward_benchmark.py \
   --structure-cache-mode require
 ~~~
 
-The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should start only after the current VPS market-structure job finishes and final cache coverage is verified.
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
@@ -431,9 +515,9 @@ DATABASE_URL=
 
 `DATABASE_BACKEND=supabase` remains the default so a repository pull cannot silently switch storage. For local PostgreSQL, set `DATABASE_BACKEND=postgres` only after the local schema and migrated data have been verified. `DATABASE_URL` is VPS-only and must point to the dedicated `tradingcenter` database on localhost.
 
-The local schema is versioned under `backend/postgres/migrations/`; `001_initial.sql` creates the migrated TradingCenter application schema and `002_learning_engine.sql` adds the local learning dataset. These migrations intentionally omit Supabase RLS/runtime-role assumptions. The migration tool `backend/scripts/migrate_supabase_to_postgres.py` copies public TradingCenter tables through the existing Supabase REST API, upserts into local PostgreSQL, validates per-table row counts, refuses to target a database not named `tradingcenter`, and supports `--verify-only` plus table subsets for staged cutover.
+The local schema is versioned under `backend/postgres/migrations/`: `001_initial.sql` creates the migrated TradingCenter application schema, `002_learning_engine.sql` adds the post-trade learning dataset, `003_research_learning.sql` adds Research sources/jobs/segments/strategy candidates plus Research AI-cost attribution, and `004_research_media.sql` adds video keyframe metadata. These migrations intentionally omit Supabase RLS/runtime-role assumptions. The migration tool `backend/scripts/migrate_supabase_to_postgres.py` copies public TradingCenter tables through the existing Supabase REST API, upserts into local PostgreSQL, validates per-table row counts, refuses to target a database not named `tradingcenter`, and supports `--verify-only` plus table subsets for staged cutover.
 
-Supabase data must not be deleted as part of the initial cutover. Keep it as the rollback source until the PostgreSQL-backed workers/API have been verified in production. This migration does not replace Supabase Auth.
+Do not delete Supabase application data merely because a local migration has completed. Keep it as the rollback source until the PostgreSQL-backed workers/API and row-count verification have been accepted for the intended production cutover. Supabase Auth remains separate and is not replaced by this migration.
 
 ## Market data
 
@@ -1042,7 +1126,7 @@ Each agent starts with a defined birth capital.
 
 ## AI roles
 
-The Python-chief architecture is implemented behind `PYTHON_CHIEF_TRADER_ENABLED`. It defaults to `false` so pulling the repository cannot silently change current PAPER behavior. It should be enabled only after the current VPS research job is finished and the backend verification suite has been run.
+The Python-chief architecture is implemented behind `PYTHON_CHIEF_TRADER_ENABLED`. It defaults to `false` so pulling the repository cannot silently change current PAPER behavior. Enabling it is a separate operational change and should follow backend verification; Research Learning jobs do not control this feature flag.
 
 When Python-chief mode is enabled:
 
@@ -1093,7 +1177,7 @@ proxy.ts                   Next.js 16 auth/session proxy
 backend/app/               FastAPI trading backend
 backend/app/dependencies/  FastAPI authentication dependencies
 backend/app/services/      Trading and colony services
-backend/app/workers/       Long-running VPS workers
+backend/app/workers/       Long-running VPS workers, including post-trade learning and Research media processing
 backend/tests/             Python tests
 deploy/systemd/            VPS service templates
 supabase/migrations/       Supabase schema history

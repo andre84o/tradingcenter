@@ -84,6 +84,13 @@ class Settings(BaseSettings):
     research_max_periodic_frames: int = 1200
     research_max_trigger_frames: int = 200
     research_frame_width: int = 1280
+    research_vision_max_frames: int = 60
+    research_vision_max_trigger_frames: int = 30
+    research_vision_max_scene_frames: int = 20
+    research_vision_batch_size: int = 4
+    research_vision_min_spacing_seconds: float = 2.0
+    research_rule_max_evidence_chars: int = 60000
+    research_rule_max_candidates: int = 6
     cors_allowed_origins: str = "http://localhost:3000"
 
     paper_fee_bps: Decimal = Decimal("40")
@@ -323,6 +330,33 @@ class Settings(BaseSettings):
         if not 320 <= self.research_frame_width <= 1920:
             raise ValueError(
                 "RESEARCH_FRAME_WIDTH must be between 320 and 1920"
+            )
+        if self.research_vision_max_frames <= 0:
+            raise ValueError(
+                "RESEARCH_VISION_MAX_FRAMES must be positive"
+            )
+        if min(
+            self.research_vision_max_trigger_frames,
+            self.research_vision_max_scene_frames,
+        ) < 0:
+            raise ValueError(
+                "Research vision frame quotas cannot be negative"
+            )
+        if self.research_vision_batch_size not in {1, 2, 3, 4, 5, 6, 8}:
+            raise ValueError(
+                "RESEARCH_VISION_BATCH_SIZE must be 1-6 or 8"
+            )
+        if not 0 <= self.research_vision_min_spacing_seconds <= 30:
+            raise ValueError(
+                "RESEARCH_VISION_MIN_SPACING_SECONDS must be between 0 and 30"
+            )
+        if self.research_rule_max_evidence_chars < 10000:
+            raise ValueError(
+                "RESEARCH_RULE_MAX_EVIDENCE_CHARS must be at least 10000"
+            )
+        if not 1 <= self.research_rule_max_candidates <= 12:
+            raise ValueError(
+                "RESEARCH_RULE_MAX_CANDIDATES must be between 1 and 12"
             )
 
         if self.agent_birth_capital_usd <= 0:

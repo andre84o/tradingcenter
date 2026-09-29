@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -154,6 +155,119 @@ class AIProviderClient:
             return await self._call_openai(spec, system, prompt)
 
         raise ProviderCallError(f"Unsupported AI provider: {spec.provider}")
+
+    async def call_gemini_vision(
+        self,
+        *,
+        role: str,
+        system: str,
+        prompt: str,
+        images: list[dict[str, Any]],
+        response_schema: dict[str, Any],
+    ) -> ProviderResult:
+        spec = get_model_spec(role)
+        if spec.provider != "gemini":
+            raise ProviderCallError(
+                "Vision calls currently require a Gemini model"
+            )
+        if not images:
+            raise ProviderCallError(
+                "Vision call requires at least one image"
+            )
+
+        key = _require_key(
+            self.settings.gemini_api_key,
+            "Gemini",
+        )
+        input_items: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": prompt,
+            }
+        ]
+        for item in images:
+            data = item.get("data")
+            if not isinstance(data, (bytes, bytearray)):
+                raise ProviderCallError(
+                    "Vision image data must be bytes"
+                )
+            ref = str(
+                item.get("ref") or "image"
+            )
+            mime_type = str(
+                item.get("mime_type") or "image/jpeg"
+            )
+            input_items.extend(
+                [
+                    {
+                        "type": "text",
+                        "text": f"Image reference: {ref}",
+                    },
+                    {
+                        "type": "image",
+                        "data": base64.b64encode(
+                            bytes(data)
+                        ).decode("ascii"),
+                        "mime_type": mime_type,
+                    },
+                ]
+            )
+
+        payload = await _post_json(
+            url="https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={
+                "x-goog-api-key": key,
+                "Content-Type": "application/json",
+            },
+            json_body={
+                "model": spec.model,
+                "system_instruction": system,
+                "input": input_items,
+                "response_format": {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": response_schema,
+                },
+                "generation_config": {
+                    "thinking_level": (
+                        spec.reasoning_effort or "low"
+                    ),
+                    "max_output_tokens": (
+                        spec.max_output_tokens
+                    ),
+                },
+            },
+            timeout_seconds=180.0,
+        )
+
+        text, _ = _extract_gemini_text_and_urls(
+            payload
+        )
+        usage = payload.get("usage") or {}
+        if not text:
+            raise ProviderCallError(
+                "Gemini vision returned no model text"
+            )
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=int(
+                usage.get("total_input_tokens") or 0
+            ),
+            output_tokens=int(
+                usage.get("total_output_tokens") or 0
+            ),
+            cached_tokens=int(
+                usage.get("total_cached_tokens") or 0
+            ),
+            search_queries=0,
+            source_urls=[],
+            finish_reason=(
+                str(payload.get("status") or "")
+                or None
+            ),
+        )
 
     async def _call_gemini(
         self,

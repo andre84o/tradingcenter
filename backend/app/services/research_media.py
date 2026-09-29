@@ -232,6 +232,61 @@ def extract_audio_chunks(
     return chunks
 
 
+def _post_transcription_sync(
+    *,
+    chunk: AudioChunk,
+    api_key: str,
+    model: str,
+    timeout_seconds: int,
+) -> dict[str, Any]:
+    timeout = httpx.Timeout(
+        float(timeout_seconds),
+        connect=30.0,
+    )
+    data = {
+        "model": model,
+        "response_format": "verbose_json",
+        "timestamp_granularities[]": "segment",
+    }
+
+    with chunk.path.open("rb") as handle:
+        files = {
+            "file": (
+                chunk.path.name,
+                handle,
+                "audio/mpeg",
+            )
+        }
+        with httpx.Client(
+            timeout=timeout
+        ) as client:
+            response = client.post(
+                "https://api.openai.com/v1/audio/transcriptions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                },
+                data=data,
+                files=files,
+            )
+
+    if (
+        response.status_code == 429
+        or response.status_code >= 500
+    ):
+        raise httpx.HTTPStatusError(
+            "Retryable transcription response",
+            request=response.request,
+            response=response,
+        )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ResearchMediaError(
+            "OpenAI returned an invalid transcription payload"
+        )
+    return payload
+
+
 async def _transcribe_chunk(
     *,
     chunk: AudioChunk,
@@ -244,55 +299,16 @@ async def _transcribe_chunk(
             "Timestamp transcription currently requires whisper-1"
         )
 
-    data = [
-        ("model", model),
-        ("response_format", "verbose_json"),
-        ("timestamp_granularities[]", "segment"),
-    ]
-    timeout = httpx.Timeout(
-        float(timeout_seconds),
-        connect=30.0,
-    )
-
     last_error: Exception | None = None
     for attempt in range(1, 4):
         try:
-            with chunk.path.open("rb") as handle:
-                files = {
-                    "file": (
-                        chunk.path.name,
-                        handle,
-                        "audio/mpeg",
-                    )
-                }
-                async with httpx.AsyncClient(
-                    timeout=timeout
-                ) as client:
-                    response = await client.post(
-                        "https://api.openai.com/v1/audio/transcriptions",
-                        headers={
-                            "Authorization": f"Bearer {api_key}",
-                        },
-                        data=data,
-                        files=files,
-                    )
-
-            if (
-                response.status_code == 429
-                or response.status_code >= 500
-            ):
-                raise httpx.HTTPStatusError(
-                    "Retryable transcription response",
-                    request=response.request,
-                    response=response,
-                )
-            response.raise_for_status()
-            payload = response.json()
-            if not isinstance(payload, dict):
-                raise ResearchMediaError(
-                    "OpenAI returned an invalid transcription payload"
-                )
-            return payload
+            return await asyncio.to_thread(
+                _post_transcription_sync,
+                chunk=chunk,
+                api_key=api_key,
+                model=model,
+                timeout_seconds=timeout_seconds,
+            )
         except (
             httpx.HTTPError,
             ResearchMediaError,

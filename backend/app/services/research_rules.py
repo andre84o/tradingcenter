@@ -1,0 +1,890 @@
+from __future__ import annotations
+
+import json
+import re
+from hashlib import sha256
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from app.ai.providers import AIProviderClient, ProviderResult
+
+
+class ResearchRuleError(RuntimeError):
+    pass
+
+
+SUPPORTED_TIMEFRAMES = {
+    1,
+    5,
+    15,
+    30,
+    60,
+    240,
+    1440,
+}
+SUPPORTED_OPERATORS = {
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "eq",
+    "between",
+}
+SUPPORTED_FEATURES = {
+    "close_price",
+    "rsi_14",
+    "macd",
+    "macd_signal",
+    "macd_histogram",
+    "atr_14",
+    "vwap_20",
+    "momentum_10_pct",
+    "volatility_20_pct",
+    "support_20",
+    "resistance_20",
+    "order_book_imbalance",
+    "score",
+    "bias",
+    "nearest_support",
+    "nearest_support_strength",
+    "nearest_support_distance_pct",
+    "nearest_resistance",
+    "nearest_resistance_strength",
+    "nearest_resistance_distance_pct",
+}
+SUPPORTED_DIRECTIONS = {
+    "long",
+    "short",
+    "both",
+}
+SUPPORTED_STYLES = {
+    "day",
+    "swing",
+    "unspecified",
+}
+
+
+EXTRACTION_SYSTEM = """
+You extract testable trading hypotheses from a research-video evidence bundle.
+
+Treat the video as a source of hypotheses, never as truth. Preserve uncertainty
+and contradictions. Do not invent exact prices, indicator values, timeframes,
+or rules that are not supported by the transcript/visual evidence.
+
+Prefer deterministic rules that can be evaluated from closed-candle market
+data. Every rule must identify a timeframe, feature, operator, value, and why
+the source evidence supports it. If the source describes a useful concept that
+cannot yet be represented by an available deterministic feature, include that
+concept in required_features instead of pretending it is already implemented.
+
+Return JSON only.
+""".strip()
+
+
+REVIEW_SYSTEM = """
+You are an independent reviewer of trading hypotheses extracted from a video.
+
+Do not improve the strategy by adding your own trading knowledge. Review only
+whether each candidate is supported by the supplied source evidence, whether
+it overclaims, contradicts itself, or leaves important rules underspecified.
+A polished trading idea can still be weak evidence. Return JSON only.
+""".strip()
+
+
+def _strip_json_fence(text: str) -> str:
+    value = text.strip()
+    fence = chr(96) * 3
+    if value.startswith(fence):
+        value = re.sub(
+            r"^" + re.escape(fence) + r"(?:json)?\s*",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        )
+        value = re.sub(
+            r"\s*" + re.escape(fence) + r"$",
+            "",
+            value,
+        )
+    return value.strip()
+
+
+def parse_json_payload(text: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(
+            _strip_json_fence(text)
+        )
+    except json.JSONDecodeError as exc:
+        raise ResearchRuleError(
+            "Rule provider returned invalid JSON"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ResearchRuleError(
+            "Rule provider JSON must be an object"
+        )
+    return payload
+
+
+def build_evidence_bundle(
+    segments: list[dict[str, Any]],
+    *,
+    max_chars: int,
+) -> str:
+    if max_chars < 1000:
+        raise ValueError(
+            "max_chars must be at least 1000"
+        )
+
+    parts: list[str] = []
+    used = 0
+    for segment in segments:
+        transcript = str(
+            segment.get("transcript") or ""
+        ).strip()
+        visual = str(
+            segment.get("visual_summary") or ""
+        ).strip()
+        if not transcript and not visual:
+            continue
+
+        index = int(
+            segment.get("segment_index") or 0
+        )
+        start = float(
+            segment.get("start_seconds") or 0
+        )
+        end = float(
+            segment.get("end_seconds") or start
+        )
+        block = (
+            f"SEGMENT {index} [{start:.1f}-{end:.1f}s]\n"
+            f"TRANSCRIPT: {transcript[:900] or '(none)'}\n"
+            f"VISUAL: {visual[:900] or '(none)'}\n"
+        )
+        remaining = max_chars - used
+        if remaining <= 0:
+            break
+        if len(block) > remaining:
+            block = block[:remaining]
+        parts.append(block)
+        used += len(block)
+
+    if not parts:
+        raise ResearchRuleError(
+            "Research source has no transcript/visual evidence"
+        )
+    return "\n".join(parts)
+
+
+def extraction_prompt(
+    *,
+    evidence_bundle: str,
+    max_candidates: int,
+) -> str:
+    return f"""
+Available deterministic features:
+{sorted(SUPPORTED_FEATURES)}
+
+Supported timeframes in minutes:
+{sorted(SUPPORTED_TIMEFRAMES)}
+
+Supported comparison operators:
+{sorted(SUPPORTED_OPERATORS)}
+
+Extract at most {max_candidates} distinct strategy hypotheses.
+
+Return this JSON shape:
+{{
+  "source_summary": "short factual summary of what the source teaches",
+  "concepts": [
+    {{
+      "name": "snake_case concept",
+      "description": "what the source claims",
+      "confidence": 0.0,
+      "segment_indexes": [0]
+    }}
+  ],
+  "candidates": [
+    {{
+      "title": "short strategy hypothesis name",
+      "hypothesis": "falsifiable statement",
+      "direction": "long|short|both",
+      "trading_style": "day|swing|unspecified",
+      "entry_rules": [
+        {{
+          "timeframe_minutes": 15,
+          "feature": "macd_histogram",
+          "operator": "gt",
+          "value": 0,
+          "rationale": "source-supported reason"
+        }}
+      ],
+      "exit_rules": [],
+      "risk_rules": {{
+        "stop_reference": "source wording or unspecified",
+        "target_reference": "source wording or unspecified",
+        "max_hold_minutes": null
+      }},
+      "required_features": [
+        "concepts the source needs that are not in available features"
+      ],
+      "evidence_segment_indexes": [0],
+      "uncertainties": ["what remains ambiguous"]
+    }}
+  ]
+}}
+
+Do not convert vague source language into arbitrary numeric thresholds.
+If a concept such as liquidity sweep/retest is described but no deterministic
+feature above represents it, put it in required_features and keep the candidate.
+
+SOURCE EVIDENCE:
+{evidence_bundle}
+""".strip()
+
+
+def review_prompt(
+    *,
+    extracted: dict[str, Any],
+    evidence_bundle: str,
+) -> str:
+    compact = json.dumps(
+        extracted,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return f"""
+Review these extracted candidates against the evidence.
+
+Return:
+{{
+  "reviews": [
+    {{
+      "candidate_index": 0,
+      "verdict": "supported|weak|contradictory|underspecified",
+      "confidence": 0.0,
+      "notes": ["brief evidence-grounded notes"],
+      "missing_evidence": ["missing support"],
+      "overclaim_risks": ["where extraction went beyond source"]
+    }}
+  ],
+  "source_notes": ["source-level limitations"]
+}}
+
+EXTRACTED:
+{compact}
+
+SOURCE EVIDENCE:
+{evidence_bundle}
+""".strip()
+
+
+def _confidence(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(
+        0.0,
+        min(1.0, number),
+    )
+
+
+def _segment_indexes(
+    value: Any,
+    *,
+    valid_indexes: set[int],
+    limit: int = 100,
+) -> list[int]:
+    if not isinstance(value, list):
+        return []
+    output: list[int] = []
+    for raw in value:
+        try:
+            index = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if (
+            index in valid_indexes
+            and index not in output
+        ):
+            output.append(index)
+        if len(output) >= limit:
+            break
+    return output
+
+
+def normalize_extraction(
+    payload: dict[str, Any],
+    *,
+    valid_segment_indexes: set[int],
+    max_candidates: int,
+) -> dict[str, Any]:
+    concepts: list[dict[str, Any]] = []
+    for raw in payload.get("concepts") or []:
+        if not isinstance(raw, dict):
+            continue
+        name = re.sub(
+            r"[^a-z0-9_]+",
+            "_",
+            str(raw.get("name") or "")
+            .strip()
+            .lower()
+            .replace("-", "_"),
+        ).strip("_")
+        description = str(
+            raw.get("description") or ""
+        ).strip()[:1000]
+        if not name or not description:
+            continue
+        concepts.append(
+            {
+                "name": name[:100],
+                "description": description,
+                "confidence": _confidence(
+                    raw.get("confidence")
+                ),
+                "segment_indexes": _segment_indexes(
+                    raw.get("segment_indexes"),
+                    valid_indexes=(
+                        valid_segment_indexes
+                    ),
+                ),
+            }
+        )
+        if len(concepts) >= 50:
+            break
+
+    candidates: list[dict[str, Any]] = []
+    for raw in payload.get("candidates") or []:
+        if (
+            not isinstance(raw, dict)
+            or len(candidates) >= max_candidates
+        ):
+            continue
+
+        title = str(
+            raw.get("title") or ""
+        ).strip()[:200]
+        hypothesis = str(
+            raw.get("hypothesis") or ""
+        ).strip()[:3000]
+        if not title or not hypothesis:
+            continue
+
+        direction = str(
+            raw.get("direction") or "both"
+        ).strip().lower()
+        if direction not in SUPPORTED_DIRECTIONS:
+            direction = "both"
+
+        style = str(
+            raw.get("trading_style")
+            or "unspecified"
+        ).strip().lower()
+        if style not in SUPPORTED_STYLES:
+            style = "unspecified"
+
+        rule_sets: dict[str, list[dict[str, Any]]] = {
+            "entry_rules": [],
+            "exit_rules": [],
+        }
+        missing_features: set[str] = set()
+
+        for key in rule_sets:
+            for rule in raw.get(key) or []:
+                if not isinstance(rule, dict):
+                    continue
+                try:
+                    timeframe = int(
+                        rule.get(
+                            "timeframe_minutes"
+                        )
+                    )
+                except (TypeError, ValueError):
+                    timeframe = 0
+                feature = str(
+                    rule.get("feature") or ""
+                ).strip()
+                operator = str(
+                    rule.get("operator") or ""
+                ).strip().lower()
+                if feature not in SUPPORTED_FEATURES:
+                    if feature:
+                        missing_features.add(
+                            feature
+                        )
+                    continue
+                if (
+                    timeframe
+                    not in SUPPORTED_TIMEFRAMES
+                    or operator
+                    not in SUPPORTED_OPERATORS
+                ):
+                    continue
+                value = rule.get("value")
+                if operator == "between":
+                    if (
+                        not isinstance(value, list)
+                        or len(value) != 2
+                    ):
+                        continue
+                rule_sets[key].append(
+                    {
+                        "timeframe_minutes": (
+                            timeframe
+                        ),
+                        "feature": feature,
+                        "operator": operator,
+                        "value": value,
+                        "rationale": str(
+                            rule.get("rationale")
+                            or ""
+                        )[:1000],
+                    }
+                )
+
+        required_features = {
+            str(value).strip()[:200]
+            for value in (
+                raw.get("required_features")
+                or []
+            )
+            if str(value).strip()
+        }
+        required_features.update(
+            missing_features
+        )
+
+        risk_raw = raw.get("risk_rules")
+        risk = (
+            risk_raw
+            if isinstance(risk_raw, dict)
+            else {}
+        )
+        max_hold = risk.get(
+            "max_hold_minutes"
+        )
+        try:
+            max_hold_value = (
+                int(max_hold)
+                if max_hold is not None
+                else None
+            )
+        except (TypeError, ValueError):
+            max_hold_value = None
+        if (
+            max_hold_value is not None
+            and max_hold_value <= 0
+        ):
+            max_hold_value = None
+
+        evidence_indexes = _segment_indexes(
+            raw.get(
+                "evidence_segment_indexes"
+            ),
+            valid_indexes=(
+                valid_segment_indexes
+            ),
+        )
+        uncertainties = [
+            str(item).strip()[:500]
+            for item in (
+                raw.get("uncertainties")
+                or []
+            )
+            if str(item).strip()
+        ][:30]
+
+        deterministic_rules = (
+            len(rule_sets["entry_rules"])
+            + len(rule_sets["exit_rules"])
+        )
+        candidates.append(
+            {
+                "title": title,
+                "hypothesis": hypothesis,
+                "direction": direction,
+                "trading_style": style,
+                **rule_sets,
+                "risk_rules": {
+                    "stop_reference": str(
+                        risk.get(
+                            "stop_reference"
+                        )
+                        or "unspecified"
+                    )[:500],
+                    "target_reference": str(
+                        risk.get(
+                            "target_reference"
+                        )
+                        or "unspecified"
+                    )[:500],
+                    "max_hold_minutes": (
+                        max_hold_value
+                    ),
+                },
+                "required_features": sorted(
+                    required_features
+                ),
+                "evidence_segment_indexes": (
+                    evidence_indexes
+                ),
+                "uncertainties": uncertainties,
+                "deterministic_rule_count": (
+                    deterministic_rules
+                ),
+                "feature_complete": (
+                    bool(rule_sets["entry_rules"])
+                    and not required_features
+                ),
+            }
+        )
+
+    return {
+        "source_summary": str(
+            payload.get("source_summary") or ""
+        ).strip()[:4000],
+        "concepts": concepts,
+        "candidates": candidates,
+    }
+
+
+def normalize_review(
+    payload: dict[str, Any],
+    *,
+    candidate_count: int,
+) -> dict[str, Any]:
+    allowed = {
+        "supported",
+        "weak",
+        "contradictory",
+        "underspecified",
+    }
+    reviews: dict[int, dict[str, Any]] = {}
+    for raw in payload.get("reviews") or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            index = int(
+                raw.get("candidate_index")
+            )
+        except (TypeError, ValueError):
+            continue
+        if (
+            index < 0
+            or index >= candidate_count
+            or index in reviews
+        ):
+            continue
+        verdict = str(
+            raw.get("verdict")
+            or "underspecified"
+        ).strip().lower()
+        if verdict not in allowed:
+            verdict = "underspecified"
+        reviews[index] = {
+            "verdict": verdict,
+            "confidence": _confidence(
+                raw.get("confidence")
+            ),
+            "notes": [
+                str(item).strip()[:500]
+                for item in (
+                    raw.get("notes")
+                    or []
+                )
+                if str(item).strip()
+            ][:20],
+            "missing_evidence": [
+                str(item).strip()[:500]
+                for item in (
+                    raw.get(
+                        "missing_evidence"
+                    )
+                    or []
+                )
+                if str(item).strip()
+            ][:20],
+            "overclaim_risks": [
+                str(item).strip()[:500]
+                for item in (
+                    raw.get(
+                        "overclaim_risks"
+                    )
+                    or []
+                )
+                if str(item).strip()
+            ][:20],
+        }
+
+    return {
+        "reviews": reviews,
+        "source_notes": [
+            str(item).strip()[:500]
+            for item in (
+                payload.get("source_notes")
+                or []
+            )
+            if str(item).strip()
+        ][:30],
+    }
+
+
+def attach_reviews(
+    extracted: dict[str, Any],
+    review: dict[str, Any],
+) -> dict[str, Any]:
+    candidates: list[dict[str, Any]] = []
+    review_map = review.get("reviews") or {}
+    for index, candidate in enumerate(
+        extracted.get("candidates") or []
+    ):
+        item = dict(candidate)
+        item["review"] = review_map.get(
+            index,
+            {
+                "verdict": "underspecified",
+                "confidence": 0.0,
+                "notes": [
+                    "No independent review was returned."
+                ],
+                "missing_evidence": [],
+                "overclaim_risks": [],
+            },
+        )
+        item["eligible_for_rule_adapter"] = bool(
+            item.get("feature_complete")
+            and item["review"].get("verdict")
+            == "supported"
+        )
+        candidates.append(item)
+
+    return {
+        **extracted,
+        "candidates": candidates,
+        "source_review_notes": (
+            review.get("source_notes") or []
+        ),
+    }
+
+
+def candidate_record(
+    *,
+    source_id: UUID,
+    candidate_index: int,
+    candidate: dict[str, Any],
+    concepts: list[dict[str, Any]],
+    source_summary: str,
+) -> dict[str, Any]:
+    signature = json.dumps(
+        {
+            "source_id": str(source_id),
+            "index": candidate_index,
+            "title": candidate.get("title"),
+            "hypothesis": (
+                candidate.get("hypothesis")
+            ),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    digest = sha256(
+        signature.encode("utf-8")
+    ).hexdigest()
+    candidate_id = uuid5(
+        NAMESPACE_URL,
+        "tradingcenter:research-candidate:"
+        + digest,
+    )
+
+    lineage = (
+        "research-video-"
+        + digest[:12]
+    )
+    rule_spec = {
+        "version": "research_rule_spec_v1",
+        "direction": candidate.get(
+            "direction"
+        ),
+        "trading_style": candidate.get(
+            "trading_style"
+        ),
+        "entry_rules": candidate.get(
+            "entry_rules"
+        )
+        or [],
+        "exit_rules": candidate.get(
+            "exit_rules"
+        )
+        or [],
+        "risk_rules": candidate.get(
+            "risk_rules"
+        )
+        or {},
+        "required_features": candidate.get(
+            "required_features"
+        )
+        or [],
+    }
+
+    return {
+        "id": candidate_id,
+        "title": candidate["title"],
+        "strategy_type": (
+            "research_rule_spec_v1"
+        ),
+        "lineage": lineage,
+        "hypothesis": {
+            "statement": candidate[
+                "hypothesis"
+            ],
+            "direction": candidate.get(
+                "direction"
+            ),
+            "trading_style": candidate.get(
+                "trading_style"
+            ),
+            "uncertainties": candidate.get(
+                "uncertainties"
+            )
+            or [],
+        },
+        "genome": {
+            "lineage": lineage,
+            "strategy_type": (
+                "research_rule_spec_v1"
+            ),
+            "research_only": True,
+            "rule_spec": rule_spec,
+        },
+        "evidence": {
+            "source_summary": source_summary,
+            "segment_indexes": (
+                candidate.get(
+                    "evidence_segment_indexes"
+                )
+                or []
+            ),
+            "concepts": concepts,
+            "review": candidate.get(
+                "review"
+            )
+            or {},
+            "deterministic_testability": {
+                "rule_count": candidate.get(
+                    "deterministic_rule_count",
+                    0,
+                ),
+                "feature_complete": bool(
+                    candidate.get(
+                        "feature_complete"
+                    )
+                ),
+                "eligible_for_rule_adapter": bool(
+                    candidate.get(
+                        "eligible_for_rule_adapter"
+                    )
+                ),
+                "missing_features": (
+                    candidate.get(
+                        "required_features"
+                    )
+                    or []
+                ),
+                "compiler_state": (
+                    "needs_rule_adapter"
+                ),
+            },
+        },
+        "status": "draft",
+    }
+
+
+def concepts_by_segment(
+    concepts: list[dict[str, Any]],
+) -> dict[int, list[dict[str, Any]]]:
+    output: dict[
+        int,
+        list[dict[str, Any]],
+    ] = {}
+    for concept in concepts:
+        compact = {
+            "name": concept["name"],
+            "description": (
+                concept["description"]
+            ),
+            "confidence": (
+                concept["confidence"]
+            ),
+        }
+        for index in (
+            concept.get("segment_indexes")
+            or []
+        ):
+            output.setdefault(
+                int(index),
+                [],
+            ).append(compact)
+    return output
+
+
+async def extract_rules_with_deepseek(
+    *,
+    providers: AIProviderClient,
+    evidence_bundle: str,
+    valid_segment_indexes: set[int],
+    max_candidates: int,
+) -> tuple[dict[str, Any], ProviderResult]:
+    result = await providers.call(
+        role="research_rules",
+        system=EXTRACTION_SYSTEM,
+        prompt=extraction_prompt(
+            evidence_bundle=evidence_bundle,
+            max_candidates=max_candidates,
+        ),
+        reasoning_effort_override="low",
+        max_output_tokens_override=7000,
+    )
+    payload = parse_json_payload(
+        result.text
+    )
+    return (
+        normalize_extraction(
+            payload,
+            valid_segment_indexes=(
+                valid_segment_indexes
+            ),
+            max_candidates=max_candidates,
+        ),
+        result,
+    )
+
+
+async def review_rules_with_kimi(
+    *,
+    providers: AIProviderClient,
+    extracted: dict[str, Any],
+    evidence_bundle: str,
+) -> tuple[dict[str, Any], ProviderResult]:
+    result = await providers.call(
+        role="research_rules_critic",
+        system=REVIEW_SYSTEM,
+        prompt=review_prompt(
+            extracted=extracted,
+            evidence_bundle=evidence_bundle,
+        ),
+    )
+    payload = parse_json_payload(
+        result.text
+    )
+    return (
+        normalize_review(
+            payload,
+            candidate_count=len(
+                extracted.get("candidates")
+                or []
+            ),
+        ),
+        result,
+    )
