@@ -31,6 +31,7 @@ from app.services.research_rules import (
     normalize_extraction,
     normalize_review,
     parse_json_payload,
+    review_is_complete,
 )
 
 
@@ -677,3 +678,47 @@ def test_rule_json_parser_rejects_truncated_object() -> None:
         parse_json_payload(
             '{"source_summary":"cut off","concepts":['
         )
+
+
+
+def test_kimi_review_must_cover_every_candidate() -> None:
+    incomplete = normalize_review(
+        {
+            "reviews": [
+                {
+                    "candidate_index": 0,
+                    "verdict": "supported",
+                    "confidence": 0.9,
+                }
+            ]
+        },
+        candidate_count=2,
+    )
+
+    assert review_is_complete(
+        incomplete,
+        candidate_count=2,
+    ) is False
+
+    complete = normalize_review(
+        {
+            "reviews": [
+                {
+                    "candidate_index": 0,
+                    "verdict": "supported",
+                    "confidence": 0.9,
+                },
+                {
+                    "candidate_index": 1,
+                    "verdict": "weak",
+                    "confidence": 0.6,
+                },
+            ]
+        },
+        candidate_count=2,
+    )
+
+    assert review_is_complete(
+        complete,
+        candidate_count=2,
+    ) is True

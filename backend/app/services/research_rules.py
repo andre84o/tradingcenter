@@ -269,6 +269,10 @@ def review_prompt(
     return f"""
 Review these extracted candidates against the evidence.
 
+You MUST return exactly one review for every extracted candidate.
+candidate_index values MUST cover every integer from 0 through
+${len(extracted.get('candidates') or []) - 1} exactly once.
+
 Return:
 {{
   "reviews": [
@@ -644,6 +648,21 @@ def normalize_review(
     }
 
 
+def review_is_complete(
+    review: dict[str, Any],
+    *,
+    candidate_count: int,
+) -> bool:
+    if candidate_count == 0:
+        return True
+    reviews = review.get("reviews")
+    if not isinstance(reviews, dict):
+        return False
+    return set(reviews) == set(
+        range(candidate_count)
+    )
+
+
 def attach_reviews(
     extracted: dict[str, Any],
     review: dict[str, Any],
@@ -895,13 +914,18 @@ async def review_rules_with_kimi(
     payload = parse_json_payload(
         result.text
     )
-    return (
-        normalize_review(
-            payload,
-            candidate_count=len(
-                extracted.get("candidates")
-                or []
-            ),
-        ),
-        result,
+    candidate_count = len(
+        extracted.get("candidates") or []
     )
+    normalized = normalize_review(
+        payload,
+        candidate_count=candidate_count,
+    )
+    if not review_is_complete(
+        normalized,
+        candidate_count=candidate_count,
+    ):
+        raise ResearchRuleError(
+            "Kimi rule review did not cover every candidate"
+        )
+    return normalized, result

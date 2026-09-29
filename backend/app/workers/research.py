@@ -38,6 +38,7 @@ from app.services.research_rules import (
     candidate_record,
     concepts_by_segment,
     extract_rules_with_deepseek,
+    review_is_complete,
     review_rules_with_kimi,
 )
 from app.services.research_repository import (
@@ -712,7 +713,16 @@ async def _process_rule_extraction(
         review = metadata.get(
             "rule_extraction_kimi"
         )
-        if not isinstance(review, dict):
+        candidate_count = len(
+            extracted.get("candidates") or []
+        )
+        if (
+            not isinstance(review, dict)
+            or not review_is_complete(
+                review,
+                candidate_count=candidate_count,
+            )
+        ):
             if (
                 extracted.get("candidates")
                 and settings.kimi_api_key.strip()
