@@ -207,6 +207,33 @@ export default async function DashboardPage({
           initialView={initialView}
           research={<ResearchLearningSection apiUrl={apiUrl ?? ""} />}
           agents={<AgentsSection />}
+          statusBar={
+            <>
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-300/10 bg-emerald-300/[0.04] px-3 py-1.5">
+                <span className="text-xs text-slate-400">Risk guard</span>
+                <span className="text-xs font-semibold text-emerald-200">Active</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-sky-300/[0.08] bg-sky-400/[0.06] px-3 py-1.5">
+                <span className="text-xs text-slate-400">Intelligence</span>
+                <span className="text-xs font-semibold text-sky-300">{overview?.latest_intelligence?.status ?? "—"}</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-cyan-300/10 bg-cyan-300/[0.04] px-3 py-1.5">
+                <span className="text-xs text-slate-400">Backtest</span>
+                <span className="text-xs font-semibold text-cyan-200">Ready</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-1.5">
+                <span className="text-xs text-slate-400">Paper</span>
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                  <span className="status-dot status-dot-amber" />
+                  Active
+                </span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-violet-300/10 bg-violet-300/[0.04] px-3 py-1.5">
+                <span className="text-xs text-slate-400">Live</span>
+                <span className="text-xs font-semibold text-violet-200">Locked</span>
+              </div>
+            </>
+          }
           headerLeft={
             <>
               <div className="brand-mark brand-mark-small shrink-0" aria-hidden="true">
@@ -235,45 +262,16 @@ export default async function DashboardPage({
         >
         <section className="glass-panel glass-panel-strong relative overflow-hidden px-5 py-4">
           <div className="glass-highlight" />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">Paper colony</span>
-                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">{summary.generations} generations</span>
-              </div>
-              <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-white">
-                Command the colony.{" "}
-                <span className="bg-gradient-to-r from-cyan-200 via-sky-300 to-violet-300 bg-clip-text text-transparent">
-                  Measure what survives.
-                </span>
-              </h1>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-300/10 bg-emerald-300/[0.04] px-3 py-2">
-                <span className="text-xs text-slate-400">Risk guard</span>
-                <span className="text-xs font-semibold text-emerald-200">Active</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-sky-300/[0.08] bg-sky-400/[0.06] px-3 py-2">
-                <span className="text-xs text-slate-400">Intelligence</span>
-                <span className="text-xs font-semibold text-sky-300">{overview?.latest_intelligence?.status ?? "—"}</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-cyan-300/10 bg-cyan-300/[0.04] px-3 py-2">
-                <span className="text-xs text-slate-400">Backtest</span>
-                <span className="text-xs font-semibold text-cyan-200">Ready</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2">
-                <span className="text-xs text-slate-400">Paper</span>
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                  <span className="status-dot status-dot-amber" />
-                  Active
-                </span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-violet-300/10 bg-violet-300/[0.04] px-3 py-2">
-                <span className="text-xs text-slate-400">Live</span>
-                <span className="text-xs font-semibold text-violet-200">Locked</span>
-              </div>
-            </div>
+          <div className="flex flex-wrap items-center gap-2 mb-1.5">
+            <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">Paper colony</span>
+            <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">{summary.generations} generations</span>
           </div>
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            Command the colony.{" "}
+            <span className="bg-gradient-to-r from-cyan-200 via-sky-300 to-violet-300 bg-clip-text text-transparent">
+              Measure what survives.
+            </span>
+          </h1>
         </section>
 
         <section className="mt-4">
