@@ -85,12 +85,78 @@ def extract_confirmed_pivots(
             "current close price must be positive"
         )
 
-    candidates, tolerance = extract_confirmed_pivots(
-        frame=work,
-        atr_14=atr_14,
-        pivot_radius=pivot_radius,
-        reaction_bars=reaction_bars,
+    atr = max(_safe_float(atr_14), 0.0)
+    tolerance = max(
+        atr * 0.35,
+        current_price * 0.0005,
     )
+    volume_values = (
+        work["volume_base"].astype(float)
+    )
+    median_volume = float(
+        volume_values.median()
+    )
+    if median_volume <= 0:
+        median_volume = 1.0
+
+    candidates: list[dict[str, Any]] = []
+    last_pivot_index = len(work) - pivot_radius
+
+    for index in range(
+        pivot_radius,
+        max(pivot_radius, last_pivot_index),
+    ):
+        start = index - pivot_radius
+        end = index + pivot_radius + 1
+        window = work.iloc[start:end]
+        row = work.iloc[index]
+
+        high = _safe_float(row["high"])
+        low = _safe_float(row["low"])
+        volume_ratio = max(
+            0.0,
+            _safe_float(row["volume_base"])
+            / median_volume,
+        )
+        open_time = row["open_time"]
+
+        if high >= float(window["high"].max()):
+            candidates.append(
+                {
+                    "price": high,
+                    "kind": "high",
+                    "index": index,
+                    "open_time": open_time,
+                    "volume_ratio": volume_ratio,
+                    "reaction_atr": _reaction_atr(
+                        work,
+                        index=index,
+                        price=high,
+                        kind="high",
+                        atr=atr,
+                        reaction_bars=reaction_bars,
+                    ),
+                }
+            )
+
+        if low <= float(window["low"].min()):
+            candidates.append(
+                {
+                    "price": low,
+                    "kind": "low",
+                    "index": index,
+                    "open_time": open_time,
+                    "volume_ratio": volume_ratio,
+                    "reaction_atr": _reaction_atr(
+                        work,
+                        index=index,
+                        price=low,
+                        kind="low",
+                        atr=atr,
+                        reaction_bars=reaction_bars,
+                    ),
+                }
+            )
 
     return candidates, tolerance
 
