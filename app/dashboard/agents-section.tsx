@@ -208,7 +208,7 @@ const colorMap: Record<AgentColor, { badge: string; source: string; bar: string;
 function AgentCard({ node }: { node: SystemAgent }) {
   const c = colorMap[node.color];
   return (
-    <article className="glass-card flex flex-col gap-3 p-4">
+    <article className="no-lift flex h-[290px] w-56 shrink-0 flex-col gap-3 rounded-[1.35rem] border border-white/[0.14] bg-[rgba(8,20,52,0.72)] p-4 shadow-[0_2px_6px_rgba(0,0,0,0.5),0_12px_32px_rgba(0,0,0,0.36),inset_1px_1px_0_rgba(255,255,255,0.08)]">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className={`module-code ${c.text}`}>{node.code}</span>
@@ -219,7 +219,7 @@ function AgentCard({ node }: { node: SystemAgent }) {
         </div>
       </div>
 
-      <p className="text-xs leading-relaxed text-white/90">{node.description}</p>
+      <p className="flex-1 text-xs leading-relaxed text-white/90">{node.description}</p>
 
       <div className="flex flex-wrap gap-1.5">
         {node.sources.map((s) => (
@@ -293,22 +293,22 @@ function ArchetypeCard({ a }: { a: Archetype }) {
 
 export function AgentsSection() {
   return (
-    <div className="space-y-8">
+    <div>
       {/* System pipeline */}
-      <section>
-        <div className="mb-5 px-1">
+      <section className="pt-4">
+        <div className="mb-8 px-1">
           <p className="eyebrow">Data flow</p>
           <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">System Agents</h2>
-          <p className="mt-1.5 text-sm text-slate-400">
+          <p className="mt-1.5 text-sm text-slate-300">
             Seven workers forming a continuous loop from raw market data to learned outcomes.
           </p>
         </div>
 
         <div className="flex min-w-0 gap-2 overflow-x-auto pb-2">
           {PIPELINE.map((stage, i) => (
-            <div key={stage.stage} className="flex shrink-0 gap-2">
+            <div key={stage.stage} className="flex shrink-0 gap-3">
               {/* Stage column */}
-              <div className="w-56 space-y-2">
+              <div className="w-56 space-y-4">
                 <p className="px-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">
                   {stage.stage}
                 </p>
@@ -331,7 +331,7 @@ export function AgentsSection() {
       </section>
 
       {/* Trading archetypes */}
-      <section>
+      <section className="mt-24 pt-8">
         <div className="mb-5 px-1">
           <p className="eyebrow">Colony genomes</p>
           <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">Trading Archetypes</h2>
