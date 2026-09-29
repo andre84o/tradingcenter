@@ -6,6 +6,33 @@ import { createClient } from "@/lib/supabase/client";
 
 type SourceMode = "upload" | "url";
 
+type ValidationCheck = {
+  passed?: boolean;
+  actual?: number | string;
+  actual_pct?: number | string;
+  required?: number | string;
+  maximum_pct?: number | string;
+};
+
+type ResearchCandidate = {
+  id: string;
+  status: string;
+  strategy_type?: string;
+  genome?: {
+    rule_spec?: {
+      direction?: string;
+    };
+  };
+  validation_summary?: {
+    rejection_reason?: string;
+    challenger_eligibility?: {
+      eligible?: boolean;
+      reason?: string;
+      checks?: Record<string, ValidationCheck>;
+    };
+  };
+};
+
 type ResearchJob = {
   id: string;
   source_id: string;
@@ -21,6 +48,7 @@ type ResearchJob = {
   duration_seconds?: number | null;
   source_deleted_at?: string | null;
   created_at?: string;
+  candidates?: ResearchCandidate[];
 };
 
 const pipelineSteps = [
@@ -427,7 +455,10 @@ export function ResearchLearningSection({
                   <button
                     type="button"
                     key={job.id}
-                    onClick={() => setActiveJob(job)}
+                    onClick={() => {
+                      setActiveJob(job);
+                      refreshJob(job.id).catch(() => undefined);
+                    }}
                     className="environment-row w-full text-left"
                   >
                     <div className="min-w-0 flex-1">
@@ -515,6 +546,82 @@ export function ResearchLearningSection({
           {activeJob?.error && (
             <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] p-4 text-sm text-rose-100">
               {activeJob.error}
+            </div>
+          )}
+
+          {(activeJob?.candidates?.length ?? 0) > 0 && (
+            <div className="mt-5">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+                Strategy candidates
+              </p>
+              <div className="space-y-2">
+                {activeJob?.candidates?.map((candidate) => {
+                  const summary = candidate.validation_summary;
+                  const eligibility = summary?.challenger_eligibility;
+                  const failedChecks = Object.entries(
+                    eligibility?.checks ?? {},
+                  ).filter(([, check]) => check?.passed === false);
+                  const reason =
+                    summary?.rejection_reason ||
+                    eligibility?.reason ||
+                    (candidate.status === "validated"
+                      ? "all_challenger_gates_passed"
+                      : "Awaiting validation");
+                  const direction =
+                    candidate.genome?.rule_spec?.direction ?? "unknown";
+
+                  return (
+                    <div
+                      key={candidate.id}
+                      className="rounded-2xl border border-white/[0.07] bg-black/15 p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-medium text-white">
+                            {candidate.strategy_type || "Research strategy"}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-300">
+                            {direction.toUpperCase()} · {candidate.id.slice(0, 8)}
+                          </p>
+                        </div>
+                        <span
+                          className={
+                            "status-pill " +
+                            (candidate.status === "validated"
+                              ? "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200"
+                              : candidate.status === "rejected"
+                                ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-200"
+                                : "border-amber-300/20 bg-amber-300/[0.08] text-amber-200")
+                          }
+                        >
+                          {candidate.status}
+                        </span>
+                      </div>
+                      <p className="mt-3 text-xs leading-5 text-slate-300">
+                        Reason: <span className="text-slate-100">{reason}</span>
+                      </p>
+                      {failedChecks.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {failedChecks.map(([name, check]) => {
+                            const actual =
+                              check.actual_pct ?? check.actual ?? "n/a";
+                            const target =
+                              check.required ?? check.maximum_pct ?? "n/a";
+                            return (
+                              <span
+                                key={name}
+                                className="rounded-lg border border-rose-300/10 bg-rose-300/[0.05] px-2.5 py-1.5 text-[11px] text-rose-100"
+                              >
+                                {name}: {String(actual)} / {String(target)}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
