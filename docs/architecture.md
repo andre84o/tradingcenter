@@ -408,6 +408,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 ### Completed
 
 - authenticated Next.js dashboard;
+- PAPER monitoring dashboard for same-baseline daily risk/PnL, colony exposure, AI budget usage, current AI-role providers, shadow baseline edge and persisted-activity freshness;
 - protected FastAPI backend;
 - Kraken public market data;
 - 1m / 5m / 15m / 60m trading Quant Engine plus 4h / 1d macro-structure snapshots;
@@ -672,7 +673,7 @@ PAPER behavior must be compared with deterministic backtest expectations, but di
 
 Before real-money trading:
 
-- worker health/status reporting;
+- PAPER dashboard data-freshness monitoring is implemented; add true systemd worker health/status reporting and recovery;
 - stale Intelligence-run recovery;
 - failed agent-cycle retry;
 - provider retry/resume policy;
