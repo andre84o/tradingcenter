@@ -1225,7 +1225,7 @@ async def run_intelligence_cycle(
                     symbols=symbols,
                 )
             )
-            if needs_synthesis:
+            if needs_synthesis and settings.openai_synthesis_enabled:
                 openai_synthesis_called = True
                 try:
                     _, synthesis = await _call_and_store(
@@ -1281,6 +1281,22 @@ async def run_intelligence_cycle(
                     "deepseek_macro_disagreements": disagreements,
                     "critic_called": critic_called,
                     "openai_synthesis_called": openai_synthesis_called,
+                    "kill_switches": {
+                        "deepseek_quant_enabled": (
+                            settings.deepseek_quant_enabled
+                        ),
+                        "claude_macro_enabled": (
+                            settings.claude_macro_enabled
+                        ),
+                        "claude_critic_enabled": (
+                            settings.claude_critic_enabled
+                        ),
+                        "openai_synthesis_enabled": (
+                            settings.openai_synthesis_enabled
+                        ),
+                    },
+                    "gate_inputs_enabled": gate_inputs_enabled,
+                    "critic_skipped_reason": critic_reason,
                 },
             }
         else:
