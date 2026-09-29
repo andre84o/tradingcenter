@@ -323,7 +323,7 @@ export function AgentsSection() {
       </section>
 
       {/* Trading archetypes */}
-      <section className="mt-24 pt-8">
+      <section className="mt-10">
         <div className="mb-5 px-1">
           <p className="eyebrow">Colony genomes</p>
           <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">Trading Archetypes</h2>
