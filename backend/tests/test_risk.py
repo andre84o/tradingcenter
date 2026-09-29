@@ -138,6 +138,7 @@ def test_critic_high_risk_holds_when_reduced_size_is_too_small() -> None:
         confidence=Decimal("0.90"),
         context=_context(
             net_equity_usd=Decimal("40"),
+            peak_net_equity_usd=Decimal("40"),
             cash_balance_usd=Decimal("40"),
             critic_risk_level="high",
             critic_high_risk_size_multiplier=Decimal("0.50"),

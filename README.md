@@ -347,15 +347,17 @@ Transcription cost is written to the existing `ai_usage` ledger through `researc
 
 ### Python-chief deployment status
 
-The Python-chief architecture is implemented in the repository but remains disabled by default with `PYTHON_CHIEF_TRADER_ENABLED=false`.
+Python-chief is now the repository default with `PYTHON_CHIEF_TRADER_ENABLED=true`. VPS environments created before this change must set the variable explicitly because a pre-existing external `.env` overrides repository defaults.
 
 Current rollout state:
 
-- OpenAI keeps the legacy chief-decision role while the flag is false, preserving current PAPER behavior.
-- When the flag is enabled, OpenAI becomes synthesis/explanation only and cannot affect BUY/SELL/HOLD.
-- Claude `block_entry` and deterministic `event_risk` can block new exposure through Risk Guard only in Python-chief mode; they cannot block risk-reducing exits.
-- The legacy OpenAI chief weight is retained as a neutral normalization reserve in Python-chief mode so existing strategy-score thresholds are not silently amplified.
-- Kimi remains the macro analyst for now and is explicitly replaceable later based on measured shadow/out-of-sample value.
+- Python alone produces BUY/SELL/HOLD, confidence and the requested trading signal.
+- DeepSeek Quant runs on the 15-minute Intelligence cadence.
+- Kimi Macro refreshes every 3 hours by default and is reused between refreshes.
+- Claude runs only when the deterministic DeepSeek/Kimi agreement gate detects a directional disagreement.
+- Claude `block_entry=true` vetoes a Python BUY to HOLD before Risk Guard; Risk Guard retains the same block as defense in depth. Claude high risk halves entry notional by default and never blocks exits.
+- OpenAI is conditional synthesis/explanation only on the conflict/risk path and cannot affect BUY/SELL/HOLD, confidence or position sizing.
+- The legacy OpenAI chief weight is retained only as a neutral normalization reserve so existing strategy-score thresholds are not silently amplified.
 - Repository defaults keep `PYTHON_CHIEF_TRADER_ENABLED=false`; enabling it is an explicit operational change and is not implied by a deploy or repository pull.
 
 ### Market-event/news deployment status
