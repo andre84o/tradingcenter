@@ -268,7 +268,7 @@ function WeightBar({ label, value, color }: { label: string; value: number; colo
 function ArchetypeCard({ a }: { a: Archetype }) {
   const c = colorMap[a.color];
   return (
-    <article className="glass-card flex flex-col gap-4 p-4">
+    <article className="glass-card no-lift flex flex-col gap-4 p-4">
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm font-semibold text-white">{a.name}</p>
         <div className="flex shrink-0 gap-1.5">
