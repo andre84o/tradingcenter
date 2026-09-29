@@ -125,7 +125,7 @@ This order is intentionally fixed so research does not drift into parameter hunt
 2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
 3. **Validate the new research-only `trend-pullback-v1` strategy family.** The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
 4. **Run the implemented walk-forward/benchmark framework on the expanded history.** Chronological rolling windows, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, paired deltas and retrospective bull/bear/range/high-volatility breakdowns are now implemented. The current v1 keeps strategy parameters frozen and reserves each training partition for future candidate selection rather than tuning on test data.
-5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Kimi/Claude/OpenAI-synthesis outputs, but evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
+5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Claude Macro/Claude Critic/OpenAI-synthesis outputs, retain historical Kimi Macro shadow data for comparison, and evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
 7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
 8. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier and model maker/limit non-fills/partial fills rather than assuming every limit order fills.
@@ -377,8 +377,8 @@ Current rollout state:
 
 - Python alone produces BUY/SELL/HOLD, confidence and the requested trading signal.
 - DeepSeek Quant runs on the 15-minute Intelligence cadence.
-- Kimi Macro refreshes every 3 hours by default and is reused between refreshes.
-- Claude runs only when the deterministic DeepSeek/Kimi agreement gate detects a directional disagreement.
+- Claude Sonnet 5 Macro Agent refreshes every 3 hours by default and is reused only when the cached provider/model still matches the active Macro Agent.
+- The separate Claude Sonnet 5 Critic Agent runs only when the deterministic DeepSeek/Claude-Macro agreement gate detects a directional disagreement.
 - Claude `block_entry=true` vetoes a Python BUY to HOLD before Risk Guard; Risk Guard retains the same block as defense in depth. Claude high risk halves entry notional by default and never blocks exits.
 - OpenAI is conditional synthesis/explanation only on the conflict/risk path and cannot affect BUY/SELL/HOLD, confidence or position sizing.
 - The legacy OpenAI chief weight is retained only as a neutral normalization reserve so existing strategy-score thresholds are not silently amplified.
@@ -404,13 +404,13 @@ A post-deploy Intelligence cycle verified the intended gate:
 
 ~~~text
 decision_engine=python_agent_strategy_v2
-reused macro cache age_window_seconds=10800
+reused macro cache provider=anthropic model=claude-sonnet-5 age_window_seconds=10800
 disagreements=[]
 claude_called=False
 openai_called=False
 ~~~
 
-That cycle therefore used fresh DeepSeek Quant, reused the current Kimi Macro cache, skipped Claude because DeepSeek/Kimi agreed, skipped OpenAI synthesis, and left BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
+After the Claude Macro deployment, equivalent no-conflict cycles use fresh DeepSeek Quant, reuse only a matching Claude Sonnet 5 Macro cache, skip the separate Claude Critic when DeepSeek/Claude Macro agree, skip OpenAI synthesis, and leave BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
 
 ### Market-event/news deployment status
 
