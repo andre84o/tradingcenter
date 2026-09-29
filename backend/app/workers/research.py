@@ -895,12 +895,39 @@ async def _process_candidate_validation(
                 status="validating",
                 progress_pct=progress,
             )
+            eligibility = (
+                summary.get("challenger_eligibility")
+                if isinstance(
+                    summary.get("challenger_eligibility"),
+                    dict,
+                )
+                else {}
+            )
+            checks = (
+                eligibility.get("checks")
+                if isinstance(eligibility.get("checks"), dict)
+                else {}
+            )
+            failed_checks = [
+                name
+                for name, value in checks.items()
+                if isinstance(value, dict)
+                and value.get("passed") is False
+            ]
+            rejection_reason = str(
+                summary.get("rejection_reason")
+                or eligibility.get("reason")
+                or "none"
+            )
             print(
                 "[research] candidate_validated "
                 f"candidate_id={candidate_id} "
                 f"status={status} "
                 "challenger_eligible="
-                f"{bool((summary.get('challenger_eligibility') or {}).get('eligible'))}",
+                f"{bool(eligibility.get('eligible'))} "
+                f"reason={rejection_reason} "
+                "failed_checks="
+                f"{','.join(failed_checks) if failed_checks else 'none'}",
                 flush=True,
             )
 
