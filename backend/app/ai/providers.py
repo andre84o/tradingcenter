@@ -15,6 +15,10 @@ class ProviderCallError(RuntimeError):
     pass
 
 
+class AIProviderDisabledError(ProviderCallError):
+    pass
+
+
 @dataclass(frozen=True)
 class ProviderResult:
     role: str
@@ -142,6 +146,10 @@ class AIProviderClient:
         reasoning_effort_override: str | None = None,
         max_output_tokens_override: int | None = None,
     ) -> ProviderResult:
+        if not self.settings.ai_role_enabled(role):
+            raise AIProviderDisabledError(
+                f"AI role disabled by kill switch: {role}"
+            )
         spec = get_model_spec(role)
         await self.budget_guard.assert_available(
             provider=spec.provider,
