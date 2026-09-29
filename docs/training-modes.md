@@ -85,17 +85,17 @@ Current PAPER implementation includes:
 
 AI API usage in PAPER is a real external cost even though the orders are simulated.
 
-### PAPER cost-control gap
+### PAPER cost control
 
-Shared Intelligence and caching reduce cost, but the repository does **not** yet contain a hard hourly/daily AI spend cap or automatic provider-call shutdown.
+Shared Intelligence and caching reduce duplicate cost. The repository now also contains a deterministic global AI spend guard backed by `public.ai_usage`:
 
-Before long unattended PAPER sessions, implement:
+- configurable hourly and daily USD limits;
+- a pre-call budget check for provider requests;
+- automatic refusal of new provider calls after a configured cap is reached;
+- fail-closed behavior when an enabled budget cannot be verified;
+- explicit Intelligence logging when the budget pauses AI work.
 
-1. configurable hourly and daily spend budgets;
-2. a deterministic pre-call budget check;
-3. automatic refusal of new provider calls after the cap is reached;
-4. clear logging/dashboard state showing that Intelligence is paused for budget;
-5. manual reset/override only from trusted backend configuration.
+A provider-specific kill switch is still a production-hardening item. Existing deterministic protective exits remain independent of new AI provider calls.
 
 ## LIVE
 
