@@ -233,139 +233,154 @@ export default async function DashboardPage({
             </>
           }
         >
-        <section className="glass-panel glass-panel-strong hero-glass relative overflow-hidden p-6 sm:p-8 lg:p-10">
+        <section className="glass-panel glass-panel-strong relative overflow-hidden px-5 py-4">
           <div className="glass-highlight" />
-          <div className="hero-market-glow" aria-hidden="true" />
-          <div className="hero-light-streak" aria-hidden="true" />
-          <div className="grid items-end gap-8 lg:grid-cols-[1fr_340px]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="mb-5 flex flex-wrap items-center gap-2">
-                <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">
-                  Autonomous paper colony
-                </span>
-                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">
-                  {summary.generations} generations
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">Paper colony</span>
+                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">{summary.generations} generations</span>
               </div>
-              <h1 className="max-w-3xl text-4xl font-semibold tracking-[-0.035em] text-white sm:text-5xl lg:text-6xl">
-                Command the colony.
-                <span className="block bg-gradient-to-r from-cyan-200 via-sky-300 to-violet-300 bg-clip-text text-transparent">
+              <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-white">
+                Command the colony.{" "}
+                <span className="bg-gradient-to-r from-cyan-200 via-sky-300 to-violet-300 bg-clip-text text-transparent">
                   Measure what survives.
                 </span>
               </h1>
-              <p className="mt-5 max-w-2xl text-sm leading-7 text-slate-400 sm:text-base">
-                Live market intelligence, multi-timeframe quant, autonomous agents,
-                deterministic risk controls and cost-aware evolution.
-              </p>
             </div>
-
-            <div className="glass-card safety-glass p-5">
-              <div className="mini-glass-glow" aria-hidden="true" />
-              <div className="mb-5 flex items-center justify-between">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-300">
-                  Runtime
-                </p>
-                <span className="status-pill border-emerald-300/20 bg-emerald-400/10 text-emerald-200">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-300/10 bg-emerald-300/[0.04] px-3 py-2">
+                <span className="text-xs text-slate-400">Risk guard</span>
+                <span className="text-xs font-semibold text-emerald-200">Active</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-sky-300/[0.08] bg-sky-400/[0.06] px-3 py-2">
+                <span className="text-xs text-slate-400">Intelligence</span>
+                <span className="text-xs font-semibold text-sky-300">{overview?.latest_intelligence?.status ?? "—"}</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-cyan-300/10 bg-cyan-300/[0.04] px-3 py-2">
+                <span className="text-xs text-slate-400">Backtest</span>
+                <span className="text-xs font-semibold text-cyan-200">Ready</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2">
+                <span className="text-xs text-slate-400">Paper</span>
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                  <span className="status-dot status-dot-amber" />
                   Active
                 </span>
               </div>
-              <div className="space-y-3">
-                <div className="detail-row">
-                  <span>Risk guard</span>
-                  <strong>Active</strong>
-                </div>
-                <div className="detail-row">
-                  <span>Intelligence</span>
-                  <strong>{overview?.latest_intelligence?.status ?? "Unknown"}</strong>
-                </div>
-                <div className="detail-row">
-                  <span>Live execution</span>
-                  <strong className="text-violet-200">Locked</strong>
-                </div>
+              <div className="flex items-center gap-2 rounded-xl border border-violet-300/10 bg-violet-300/[0.04] px-3 py-2">
+                <span className="text-xs text-slate-400">Live</span>
+                <span className="text-xs font-semibold text-violet-200">Locked</span>
               </div>
             </div>
           </div>
         </section>
 
-        <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="metric-card">
-            <p className="metric-label">Active agents</p>
-            <div className="mt-3 flex items-end justify-between gap-3">
-              <p className="metric-value">{summary.active_agents}</p>
-              <span className="metric-tag">{summary.reproductions} births</span>
+        <section className="mt-4">
+          <div className="glass-panel overflow-hidden">
+            <div className="grid grid-cols-2 divide-x divide-white/[0.06] sm:grid-cols-4">
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">Active agents</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{summary.active_agents}</p>
+                  <span className="text-[11px] text-slate-300">{summary.reproductions} births</span>
+                </div>
+              </div>
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">Colony net equity</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{money(summary.total_net_equity_usd)}</p>
+                  <span className="text-[11px] text-slate-300">Paper</span>
+                </div>
+              </div>
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">AI cost allocated</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{money(summary.total_ai_cost_usd)}</p>
+                  <span className="text-[11px] text-slate-300">Lifetime</span>
+                </div>
+              </div>
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">Open positions</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{summary.open_positions}</p>
+                  <span className="text-[11px] text-slate-300">{summary.dead_agents} dead</span>
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="metric-card">
-            <p className="metric-label">Colony net equity</p>
-            <div className="mt-3 flex items-end justify-between gap-3">
-              <p className="metric-value">{money(summary.total_net_equity_usd)}</p>
-              <span className="metric-tag">Paper</span>
-            </div>
-          </div>
-          <div className="metric-card">
-            <p className="metric-label">AI cost allocated</p>
-            <div className="mt-3 flex items-end justify-between gap-3">
-              <p className="metric-value">{money(summary.total_ai_cost_usd)}</p>
-              <span className="metric-tag">Lifetime</span>
-            </div>
-          </div>
-          <div className="metric-card">
-            <p className="metric-label">Open positions</p>
-            <div className="mt-3 flex items-end justify-between gap-3">
-              <p className="metric-value">{summary.open_positions}</p>
-              <span className="metric-tag">{summary.dead_agents} dead</span>
+            <div className="grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.06] sm:grid-cols-4">
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">Today&apos;s PnL</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{overview?.monitoring?.risk.available ? money(overview.monitoring.risk.daily_pnl_usd) : "—"}</p>
+                  <span className="text-[11px] text-slate-300">{(Number(overview?.monitoring?.risk.daily_pnl_usd ?? 0)) >= 0 ? "above" : "below"}</span>
+                </div>
+              </div>
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">Colony exposure</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{overview?.monitoring?.risk.available ? money(overview.monitoring.risk.total_exposure_usd) : "—"}</p>
+                  <span className="text-[11px] text-slate-300">{overview?.monitoring?.risk.available ? pct(overview.monitoring.risk.exposure_pct) : ""}</span>
+                </div>
+              </div>
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">AI spend · 1h</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{overview?.monitoring?.ai_budget.available ? money(overview.monitoring.ai_budget.hourly_spend_usd) : "—"}</p>
+                  <span className="text-[11px] text-slate-300">/ {money(overview?.monitoring?.ai_budget.hourly_limit_usd)}</span>
+                </div>
+              </div>
+              <div className="px-5 py-3">
+                <p className="text-[11px] text-slate-300">AI spend · today</p>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <p className="text-2xl font-semibold text-white">{overview?.monitoring?.ai_budget.available ? money(overview.monitoring.ai_budget.daily_spend_usd) : "—"}</p>
+                  <span className="text-[11px] text-slate-300">/ {money(overview?.monitoring?.ai_budget.daily_limit_usd)}</span>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
         <PaperMonitoringSection monitoring={overview?.monitoring} />
 
-        <section className="mt-6">
-          <div className="mb-4 flex items-end justify-between gap-4 px-1">
+        <section className="mt-4">
+          <div className="mb-3 flex items-center justify-between px-1">
             <div>
               <p className="eyebrow">Colony state</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Agents
-              </h2>
+              <h2 className="mt-0.5 text-base font-semibold text-white">Agents</h2>
             </div>
-            <p className="hidden text-xs text-slate-300 sm:block">
-              Live PAPER state
-            </p>
+            <p className="text-xs text-slate-400">Live PAPER state</p>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {(overview?.agents ?? []).map((agent) => {
               const returnPct =
                 ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
               return (
-                <article key={agent.id} className="glass-card p-5">
-                  <div className="flex items-start justify-between gap-3">
+                <article key={agent.id} className="glass-card p-4">
+                  <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-base font-semibold text-white">{agent.lineage}</p>
-                      <p className="mt-1 text-xs text-slate-300">
-                        Generation {agent.generation} · {agent.trading_style}
-                      </p>
+                      <p className="text-sm font-semibold text-white">{agent.lineage}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">Gen {agent.generation} · {agent.trading_style}</p>
                     </div>
-                    <span className="status-pill border-cyan-300/15 bg-cyan-400/[0.08] text-cyan-100">
-                      {agent.status}
-                    </span>
+                    <span className="status-pill border-cyan-300/15 bg-cyan-400/[0.08] text-cyan-100">{agent.status}</span>
                   </div>
-                  <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
+                  <div className="mt-3 grid grid-cols-4 gap-2 border-t border-white/[0.06] pt-3">
                     <div>
-                      <p className="text-xs text-slate-300">Net equity</p>
-                      <p className="mt-1 font-medium text-white">{money(agent.net_equity_usd)}</p>
+                      <p className="text-[11px] text-slate-300">Equity</p>
+                      <p className="mt-0.5 text-xs font-medium text-white">{money(agent.net_equity_usd)}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-300">Return</p>
-                      <p className="mt-1 font-medium text-white">{pct(returnPct)}</p>
+                      <p className="text-[11px] text-slate-300">Return</p>
+                      <p className="mt-0.5 text-xs font-medium text-white">{pct(returnPct)}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-300">AI cost</p>
-                      <p className="mt-1 font-medium text-white">{money(agent.cumulative_ai_cost_usd)}</p>
+                      <p className="text-[11px] text-slate-300">AI cost</p>
+                      <p className="mt-0.5 text-xs font-medium text-white">{money(agent.cumulative_ai_cost_usd)}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-300">Children</p>
-                      <p className="mt-1 font-medium text-white">{agent.reproduction_count}</p>
+                      <p className="text-[11px] text-slate-300">Children</p>
+                      <p className="mt-0.5 text-xs font-medium text-white">{agent.reproduction_count}</p>
                     </div>
                   </div>
                 </article>
@@ -374,22 +389,20 @@ export default async function DashboardPage({
           </div>
 
           {!overview && (
-            <div className="glass-card mt-4 p-5 text-sm text-slate-400">
+            <div className="glass-card mt-3 p-4 text-sm text-slate-400">
               Backend data is temporarily unavailable.
             </div>
           )}
         </section>
 
-        <section className="mt-6 grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
-          <div className="glass-panel p-6">
-            <div className="mb-5">
+        <section className="mt-4 grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
+          <div className="glass-panel p-4">
+            <div className="mb-3">
               <p className="eyebrow">Multi-timeframe quant</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Latest market state
-              </h2>
+              <h2 className="mt-0.5 text-base font-semibold text-white">Latest market state</h2>
             </div>
-            <div className="space-y-2">
-              {(overview?.latest_quant ?? []).slice(0, 12).map((row) => (
+            <div className="max-h-[228px] space-y-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {(overview?.latest_quant ?? []).map((row) => (
                 <div key={`${row.symbol}-${row.interval_minutes}`} className="environment-row">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white">
@@ -407,16 +420,14 @@ export default async function DashboardPage({
             </div>
           </div>
 
-          <div className="glass-panel overflow-hidden p-6">
-            <div className="mb-5">
+          <div className="glass-panel overflow-hidden p-4">
+            <div className="mb-3">
               <p className="eyebrow">Agent decisions</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Latest signals
-              </h2>
+              <h2 className="mt-0.5 text-base font-semibold text-white">Latest signals</h2>
             </div>
-            <div className="overflow-x-auto">
+            <div className="max-h-[268px] overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <table className="w-full min-w-[620px] text-left text-sm">
-                <thead className="text-[11px] uppercase tracking-[0.12em] text-slate-300">
+                <thead className="sticky top-0 text-[11px] uppercase tracking-[0.12em] text-slate-300">
                   <tr>
                     <th className="pb-3 pr-4 font-medium">Agent</th>
                     <th className="pb-3 pr-4 font-medium">Market</th>
@@ -426,7 +437,7 @@ export default async function DashboardPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
-                  {(overview?.recent_decisions ?? []).slice(0, 10).map((decision) => (
+                  {(overview?.recent_decisions ?? []).map((decision) => (
                     <tr key={decision.id}>
                       <td className="py-3 pr-4 text-slate-300">{decision.agent_name}</td>
                       <td className="py-3 pr-4 text-white">{decision.symbol}</td>
@@ -446,28 +457,22 @@ export default async function DashboardPage({
         </section>
 
         {(overview?.recent_backtests?.length ?? 0) > 0 && (
-          <section className="mt-6 glass-panel p-6">
-            <div className="mb-5">
+          <section className="mt-4 glass-panel p-4">
+            <div className="mb-3">
               <p className="eyebrow">Historical simulation</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Recent backtests
-              </h2>
+              <h2 className="mt-0.5 text-base font-semibold text-white">Recent backtests</h2>
             </div>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {overview!.recent_backtests.map((run) => (
-                <article key={run.id} className="glass-card p-4">
-                  <p className="text-sm font-medium text-white">{run.lineage}</p>
-                  <p className="mt-1 text-xs text-slate-300">
-                    {run.symbol} · {run.interval_minutes}m · {run.trade_count} trades
-                  </p>
-                  <div className="mt-4 flex items-end justify-between gap-4">
-                    <div>
-                      <p className="text-xs text-slate-300">Return</p>
-                      <p className="mt-1 text-lg font-semibold text-white">{pct(run.return_pct)}</p>
+                <article key={run.id} className="glass-card p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-white">{run.lineage}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">{run.symbol} · {run.interval_minutes}m · {run.trade_count} trades</p>
                     </div>
-                    <div className="text-right">
-                      <p className="text-xs text-slate-300">Max DD</p>
-                      <p className="mt-1 text-sm font-medium text-slate-300">{pct(run.max_drawdown_pct)}</p>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-semibold text-white">{pct(run.return_pct)}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">DD {pct(run.max_drawdown_pct)}</p>
                     </div>
                   </div>
                 </article>
@@ -476,112 +481,49 @@ export default async function DashboardPage({
           </section>
         )}
 
-        <section className="mt-6">
-          <div className="mb-4 flex items-end justify-between gap-4 px-1">
+        <section className="mt-4">
+          <div className="mb-3 flex items-center justify-between px-1">
             <div>
               <p className="eyebrow">System architecture</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Core modules
-              </h2>
+              <h2 className="mt-0.5 text-base font-semibold text-white">Core modules</h2>
             </div>
-            <p className="hidden text-xs text-slate-300 sm:block">{modules.length} modules</p>
+            <p className="text-xs text-slate-400">{modules.length} modules</p>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {modules.map((module, index) => (
-              <article key={module.name} className="glass-card group p-5">
-                <div className="mb-8 flex items-start justify-between gap-4">
-                  <span className="module-code">{module.code}</span>
-                  <span className={"status-pill " + statusStyles[module.status]}>
-                    {module.status}
-                  </span>
+          <div className="glass-panel p-2">
+            {modules.map((module) => (
+              <div key={module.name} className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-white/[0.03]">
+                <span className="module-code shrink-0">{module.code}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-white">{module.name}</p>
+                  <p className="mt-0.5 text-xs text-slate-400">{module.description}</p>
                 </div>
-                <p className="text-lg font-semibold tracking-tight text-white">{module.name}</p>
-                <p className="mt-2 min-h-10 text-sm leading-5 text-slate-300">{module.description}</p>
-                <div className="mt-5 h-px bg-gradient-to-r from-white/10 via-white/[0.04] to-transparent" />
-                <div className="mt-4 flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-slate-400">
-                  <span>Module 0{index + 1}</span>
-                  <span className="transition group-hover:text-cyan-300">System</span>
-                </div>
-              </article>
+                <span className={"status-pill shrink-0 " + statusStyles[module.status]}>
+                  {module.status}
+                </span>
+              </div>
             ))}
           </div>
         </section>
 
-        <section className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-          <div className="glass-panel p-6">
-            <div className="mb-6">
+        <section className="mt-4">
+          <div className="glass-panel p-4">
+            <div className="mb-3">
               <p className="eyebrow">Lifecycle controls</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Evolution policy
-              </h2>
+              <h2 className="mt-0.5 text-base font-semibold text-white">Evolution policy</h2>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="metric-card">
-                <p className="metric-label">Death threshold</p>
-                <div className="mt-3 flex items-end justify-between gap-3">
-                  <p className="metric-value">50%</p>
-                  <span className="metric-tag">Net equity</span>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                { label: "Death threshold", value: "50%", tag: "Net equity" },
+                { label: "Clone threshold", value: "300%", tag: "5% mutation" },
+                { label: "Day max hold", value: "18h", tag: "Position" },
+                { label: "Swing max hold", value: "72h", tag: "Position" },
+              ].map((stat) => (
+                <div key={stat.label} className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3">
+                  <p className="text-[11px] text-slate-300">{stat.label}</p>
+                  <p className="mt-1.5 text-xl font-semibold text-white">{stat.value}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-300">{stat.tag}</p>
                 </div>
-              </div>
-              <div className="metric-card">
-                <p className="metric-label">Clone threshold</p>
-                <div className="mt-3 flex items-end justify-between gap-3">
-                  <p className="metric-value">300%</p>
-                  <span className="metric-tag">5% mutation</span>
-                </div>
-              </div>
-              <div className="metric-card">
-                <p className="metric-label">Day max hold</p>
-                <div className="mt-3 flex items-end justify-between gap-3">
-                  <p className="metric-value">18h</p>
-                  <span className="metric-tag">Position</span>
-                </div>
-              </div>
-              <div className="metric-card">
-                <p className="metric-label">Swing max hold</p>
-                <div className="mt-3 flex items-end justify-between gap-3">
-                  <p className="metric-value">72h</p>
-                  <span className="metric-tag">Position</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="glass-panel p-6">
-            <div className="mb-6">
-              <p className="eyebrow">Execution gates</p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-                Environments
-              </h2>
-            </div>
-            <div className="space-y-3">
-              <article className="environment-row border-cyan-300/10 bg-cyan-300/[0.04]">
-                <span className="environment-icon border-cyan-300/15 bg-cyan-300/10 text-cyan-200">B</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-white">Backtest</p>
-                  <p className="mt-0.5 text-xs text-slate-300">Historical quant replay</p>
-                </div>
-                <span className="text-[11px] font-medium text-cyan-200">Ready</span>
-              </article>
-              <article className="environment-row border-amber-300/15 bg-amber-300/[0.05]">
-                <span className="environment-icon border-amber-300/20 bg-amber-300/10 text-amber-200">P</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-white">Paper</p>
-                  <p className="mt-0.5 text-xs text-slate-300">Live signals, simulated money</p>
-                </div>
-                <span className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200">
-                  <span className="status-dot status-dot-amber" />
-                  Active
-                </span>
-              </article>
-              <article className="environment-row border-violet-300/10 bg-violet-300/[0.04]">
-                <span className="environment-icon border-violet-300/15 bg-violet-300/10 text-violet-200">L</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-white">Live</p>
-                  <p className="mt-0.5 text-xs text-slate-300">Real-capital execution</p>
-                </div>
-                <span className="text-[11px] font-medium text-violet-300">Locked</span>
-              </article>
+              ))}
             </div>
           </div>
         </section>

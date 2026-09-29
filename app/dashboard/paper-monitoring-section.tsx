@@ -196,79 +196,15 @@ export function PaperMonitoringSection({
   );
 
   return (
-    <section className="mt-6 space-y-6">
-      <div className="px-1">
-        <p className="eyebrow">Paper monitoring</p>
-        <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">
-          Risk, AI and pipeline state
-        </h2>
-        <p className="mt-2 max-w-3xl text-sm text-slate-400">
-          Current PAPER guardrails, model telemetry, systemd worker state and
-          persisted pipeline activity.
-        </p>
-      </div>
+    <section className="mt-4 space-y-4">
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <article className="metric-card">
-          <p className="metric-label">Today&apos;s PnL</p>
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <p className="metric-value">
-              {risk.available ? money(risk.daily_pnl_usd) : "Unavailable"}
-            </p>
-            <span className="metric-tag">
-              {dailyPnl >= 0 ? "Above baseline" : "Below baseline"}
-            </span>
-          </div>
-        </article>
-
-        <article className="metric-card">
-          <p className="metric-label">Colony exposure</p>
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <p className="metric-value">
-              {risk.available ? money(risk.total_exposure_usd) : "Unavailable"}
-            </p>
-            <span className="metric-tag">
-              {risk.available ? pct(risk.exposure_pct) : "Risk"}
-            </span>
-          </div>
-        </article>
-
-        <article className="metric-card">
-          <p className="metric-label">AI spend · 1h</p>
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <p className="metric-value">
-              {budget.available ? money(budget.hourly_spend_usd) : "Unavailable"}
-            </p>
-            <span className="metric-tag">
-              / {money(budget.hourly_limit_usd)}
-            </span>
-          </div>
-        </article>
-
-        <article className="metric-card">
-          <p className="metric-label">AI spend · today</p>
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <p className="metric-value">
-              {budget.available ? money(budget.daily_spend_usd) : "Unavailable"}
-            </p>
-            <span className="metric-tag">
-              / {money(budget.daily_limit_usd)}
-            </span>
-          </div>
-        </article>
-      </div>
-
-      <article className="glass-panel p-6">
-        <div className="mb-5 flex items-start justify-between gap-4">
+      <article className="glass-panel p-4">
+        <div className="mb-3 flex items-center justify-between gap-4">
           <div>
             <p className="eyebrow">Worker health</p>
-            <h3 className="mt-1 text-lg font-semibold text-white">
-              Core PAPER processes
-            </h3>
+            <h3 className="mt-0.5 text-base font-semibold text-white">Core PAPER processes</h3>
           </div>
-          <span className="text-xs text-slate-400">
-            systemd
-          </span>
+          <span className="text-xs text-slate-400">systemd</span>
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           {(monitoring.worker_health ?? []).map((worker) => (
@@ -289,14 +225,12 @@ export function PaperMonitoringSection({
         </div>
       </article>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <article className="glass-panel p-6">
-          <div className="mb-5 flex items-start justify-between gap-4">
+      <div className="grid gap-4 xl:grid-cols-2">
+        <article className="glass-panel p-4">
+          <div className="mb-3 flex items-center justify-between gap-4">
             <div>
               <p className="eyebrow">Risk guard</p>
-              <h3 className="mt-1 text-lg font-semibold text-white">
-                Colony limits
-              </h3>
+              <h3 className="mt-0.5 text-base font-semibold text-white">Colony limits</h3>
             </div>
             <span className="status-pill border-emerald-300/20 bg-emerald-400/10 text-emerald-200">
               Enforced
@@ -366,12 +300,10 @@ export function PaperMonitoringSection({
           )}
         </article>
 
-        <article className="glass-panel p-6">
-          <div className="mb-5">
+        <article className="glass-panel p-4">
+          <div className="mb-3">
             <p className="eyebrow">Pipeline freshness</p>
-            <h3 className="mt-1 text-lg font-semibold text-white">
-              Persisted activity
-            </h3>
+            <h3 className="mt-0.5 text-base font-semibold text-white">Persisted activity</h3>
           </div>
           <div className="space-y-3">
             {Object.entries(monitoring.freshness).map(
@@ -395,12 +327,10 @@ export function PaperMonitoringSection({
         </article>
       </div>
 
-      <article className="glass-panel p-6">
-        <div className="mb-5">
+      <article className="glass-panel p-4">
+        <div className="mb-3">
           <p className="eyebrow">AI runtime</p>
-          <h3 className="mt-1 text-lg font-semibold text-white">
-            Latest agent outputs
-          </h3>
+          <h3 className="mt-0.5 text-base font-semibold text-white">Latest agent outputs</h3>
         </div>
         <div className="grid gap-4 md:grid-cols-3">
           {monitoring.ai_agents.map((agent) => (
@@ -439,17 +369,10 @@ export function PaperMonitoringSection({
         )}
       </article>
 
-      <article className="glass-panel overflow-hidden p-6">
-        <div className="mb-5">
+      <article className="glass-panel overflow-hidden p-4">
+        <div className="mb-3">
           <p className="eyebrow">AI shadow evaluation</p>
-          <h3 className="mt-1 text-lg font-semibold text-white">
-            Accuracy versus naive baseline
-          </h3>
-          <p className="mt-2 text-sm text-slate-400">
-            Positive edge means the model beat the best constant baseline on the
-            same evaluated sample. Kimi rows are retained as historical Macro
-            comparison.
-          </p>
+          <h3 className="mt-0.5 text-base font-semibold text-white">Accuracy versus naive baseline</h3>
         </div>
 
         <div className="overflow-x-auto">
