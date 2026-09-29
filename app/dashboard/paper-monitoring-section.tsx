@@ -467,8 +467,18 @@ export function PaperMonitoringSection({
                     {agent.provider} · {agent.model}
                   </p>
                 </div>
-                <span className="metric-tag">
-                  {agent.reused_cache ? "Cached" : "Fresh"}
+                <span
+                  className={
+                    agent.model === "kill-switch-v1"
+                      ? "status-pill border-rose-300/20 bg-rose-400/10 text-rose-200"
+                      : "metric-tag"
+                  }
+                >
+                  {agent.model === "kill-switch-v1"
+                    ? "Disabled"
+                    : agent.reused_cache
+                      ? "Cached"
+                      : "Fresh"}
                 </span>
               </div>
               <div className="mt-5 flex items-end justify-between">
