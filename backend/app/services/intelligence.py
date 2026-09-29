@@ -938,6 +938,8 @@ async def run_intelligence_cycle(
                     ),
                 )
                 synthesis_available = bool(synthesis)
+            except AIBudgetBlockedError:
+                raise
             except Exception as exc:
                 print(
                     "[intelligence] optional OpenAI synthesis failed "
