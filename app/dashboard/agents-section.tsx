@@ -125,7 +125,7 @@ const PIPELINE: PipelineStage[] = [
         description: "Reconstructs trade episodes and computes barrier-based forward-outcome labels from 15m to 1440m.",
         sources: ["Python", "Postgres", "Barrier labels"],
         color: "violet",
-        feeds: [],
+        feeds: ["Colony"],
       },
     ],
   },
@@ -217,7 +217,7 @@ const colorMap: Record<AgentColor, { badge: string; source: string; bar: string;
 function AgentCard({ node }: { node: SystemAgent }) {
   const c = colorMap[node.color];
   return (
-    <article className="glass-card no-lift flex h-[290px] w-56 flex-col gap-3 p-4">
+    <article className="glass-card no-lift flex h-[340px] w-56 flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className={`module-code ${c.text}`}>{node.code}</span>
