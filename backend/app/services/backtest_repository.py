@@ -181,6 +181,70 @@ class SupabaseBacktestRepository:
 
         return rows
 
+    async def get_historical_candle_bounds(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+    ) -> dict[str, Any] | None:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            first_response = await client.get(
+                f"{self.rest_url}/historical_candles",
+                headers=self.headers,
+                params={
+                    "select": "open_time",
+                    "exchange": f"eq.{exchange}",
+                    "symbol": f"eq.{symbol}",
+                    "interval_minutes": f"eq.{interval_minutes}",
+                    "order": "open_time.asc",
+                    "limit": "1",
+                },
+            )
+            last_response = await client.get(
+                f"{self.rest_url}/historical_candles",
+                headers=self.headers,
+                params={
+                    "select": "open_time",
+                    "exchange": f"eq.{exchange}",
+                    "symbol": f"eq.{symbol}",
+                    "interval_minutes": f"eq.{interval_minutes}",
+                    "order": "open_time.desc",
+                    "limit": "1",
+                },
+            )
+
+        for response in (first_response, last_response):
+            if response.status_code != 200:
+                raise BacktestRepositoryError(
+                    "Supabase historical bounds read failed: "
+                    f"{response.status_code} "
+                    f"{response.text[:400]}"
+                )
+
+        first_rows = first_response.json() or []
+        last_rows = last_response.json() or []
+        if not first_rows or not last_rows:
+            return None
+
+        def parsed(value: Any) -> datetime:
+            result = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")
+            )
+            if result.tzinfo is None:
+                result = result.replace(tzinfo=timezone.utc)
+            return result.astimezone(timezone.utc)
+
+        return {
+            "first_open_time": parsed(
+                first_rows[0]["open_time"]
+            ),
+            "last_open_time": parsed(
+                last_rows[0]["open_time"]
+            ),
+            "candle_count": None,
+        }
+
     async def save_run(
         self,
         *,
