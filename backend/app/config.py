@@ -65,6 +65,8 @@ class Settings(BaseSettings):
 
     colony_poll_seconds: int = 60
     agent_birth_capital_usd: Decimal = Decimal("100")
+    colony_max_daily_loss_pct: Decimal = Decimal("0")
+    colony_max_total_exposure_pct: Decimal = Decimal("0")
 
     learning_enabled: bool = False
     learning_poll_seconds: int = 300
@@ -273,6 +275,18 @@ class Settings(BaseSettings):
 
         if self.colony_poll_seconds < 10:
             raise ValueError("COLONY_POLL_SECONDS must be at least 10")
+        if not Decimal("0") <= self.colony_max_daily_loss_pct <= Decimal("1"):
+            raise ValueError(
+                "COLONY_MAX_DAILY_LOSS_PCT must be between 0 and 1"
+            )
+        if not (
+            Decimal("0")
+            <= self.colony_max_total_exposure_pct
+            <= Decimal("1")
+        ):
+            raise ValueError(
+                "COLONY_MAX_TOTAL_EXPOSURE_PCT must be between 0 and 1"
+            )
 
         if self.learning_poll_seconds < 60:
             raise ValueError(

@@ -250,6 +250,27 @@ async def _exercise_repositories() -> None:
     account = await colony.get_account(agent["id"])
     assert Decimal(str(account["cash_balance_usd"])) == Decimal("100")
 
+    colony_net = await colony.get_colony_risk_net_equity(
+        risk_date=now.date(),
+    )
+    assert colony_net >= Decimal("100")
+
+    baseline = await colony.get_or_create_colony_daily_baseline(
+        risk_date=now.date(),
+        starting_net_equity_usd=colony_net,
+    )
+    baseline_again = await colony.get_or_create_colony_daily_baseline(
+        risk_date=now.date(),
+        starting_net_equity_usd=Decimal("999"),
+    )
+    assert baseline == colony_net
+    assert baseline_again == baseline
+
+    exposure = await colony.get_colony_total_exposure_usd(
+        exchange="kraken",
+    )
+    assert exposure == Decimal("0")
+
     snapshots = await intelligence.get_latest_quant_snapshots(
         exchange="kraken",
         symbols=["BTC/USD"],

@@ -141,3 +141,62 @@ def test_event_risk_below_threshold_keeps_normal_sizing() -> None:
 
     assert result.approved is True
     assert result.reason == "approved_entry"
+
+
+def test_colony_daily_loss_guard_blocks_new_entry() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            colony_starting_net_equity_usd=Decimal("500"),
+            colony_current_net_equity_usd=Decimal("450"),
+            colony_max_daily_loss_pct=Decimal("0.10"),
+        ),
+    )
+    assert result.approved is False
+    assert result.reason == "colony_daily_loss_guard"
+
+
+def test_colony_total_exposure_guard_uses_projected_entry() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            colony_current_net_equity_usd=Decimal("500"),
+            colony_total_exposure_usd=Decimal("285"),
+            colony_max_total_exposure_pct=Decimal("0.60"),
+        ),
+    )
+    assert result.approved is False
+    assert result.reason == "colony_total_exposure_guard"
+
+
+def test_colony_guard_allows_entry_at_exact_exposure_cap() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            colony_current_net_equity_usd=Decimal("500"),
+            colony_total_exposure_usd=Decimal("280"),
+            colony_max_total_exposure_pct=Decimal("0.60"),
+        ),
+    )
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("20.00")
+
+
+def test_colony_guards_never_block_exit() -> None:
+    result = evaluate_risk(
+        action=TradeAction.SELL,
+        confidence=Decimal("0.10"),
+        context=_context(
+            position_quantity=Decimal("0.25"),
+            colony_starting_net_equity_usd=Decimal("500"),
+            colony_current_net_equity_usd=Decimal("400"),
+            colony_total_exposure_usd=Decimal("450"),
+            colony_max_daily_loss_pct=Decimal("0.05"),
+            colony_max_total_exposure_pct=Decimal("0.50"),
+        ),
+    )
+    assert result.approved is True
+    assert result.approved_action == TradeAction.CLOSE

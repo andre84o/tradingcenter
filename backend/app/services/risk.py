@@ -22,6 +22,11 @@ class RiskContext:
     event_risk: Decimal = ZERO
     critic_risk_level: str = "low"
     critic_block_entry: bool = False
+    colony_starting_net_equity_usd: Decimal = ZERO
+    colony_current_net_equity_usd: Decimal = ZERO
+    colony_total_exposure_usd: Decimal = ZERO
+    colony_max_daily_loss_pct: Decimal = ZERO
+    colony_max_total_exposure_pct: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -135,6 +140,33 @@ def evaluate_risk(
             take_profit_price_usd=None,
         )
 
+    colony_start = max(
+        ZERO,
+        context.colony_starting_net_equity_usd,
+    )
+    colony_current = max(
+        ZERO,
+        context.colony_current_net_equity_usd,
+    )
+    colony_daily_loss = max(
+        ZERO,
+        colony_start - colony_current,
+    )
+    colony_daily_loss_pct = (
+        ZERO
+        if colony_start <= ZERO
+        else colony_daily_loss / colony_start
+    )
+    max_colony_daily_loss = max(
+        ZERO,
+        context.colony_max_daily_loss_pct,
+    )
+    if (
+        max_colony_daily_loss > ZERO
+        and colony_daily_loss_pct >= max_colony_daily_loss
+    ):
+        return reject("colony_daily_loss_guard")
+
     if context.critic_block_entry:
         return reject("critic_entry_block")
 
@@ -234,6 +266,27 @@ def evaluate_risk(
 
     if approved_notional < min_notional:
         return reject("insufficient_risk_capacity")
+
+    max_colony_exposure = max(
+        ZERO,
+        context.colony_max_total_exposure_pct,
+    )
+    if max_colony_exposure > ZERO:
+        current_exposure = max(
+            ZERO,
+            context.colony_total_exposure_usd,
+        )
+        allowed_exposure = (
+            colony_current * max_colony_exposure
+        )
+        projected_exposure = (
+            current_exposure + approved_notional
+        )
+        if (
+            colony_current <= ZERO
+            or projected_exposure > allowed_exposure
+        ):
+            return reject("colony_total_exposure_guard")
 
     stop_loss_price = (
         context.market_price_usd * (ONE - stop_loss_pct)
