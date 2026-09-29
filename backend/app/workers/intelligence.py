@@ -28,6 +28,7 @@ async def run_once() -> None:
         f"disagreements={gate.get('deepseek_macro_disagreements', [])} "
         f"critic_called={gate.get('critic_called', False)} "
         f"openai_called={gate.get('openai_synthesis_called', False)} "
+        f"kill_switches={gate.get('kill_switches', {})} "
         f"estimated_ai_cost_usd={result['estimated_ai_cost_usd']}",
         flush=True,
     )
@@ -39,7 +40,11 @@ async def run_forever() -> None:
     print(
         "[intelligence] started "
         f"symbols={','.join(settings.market_data_symbol_list)} "
-        f"poll_seconds={settings.intelligence_poll_seconds}",
+        f"poll_seconds={settings.intelligence_poll_seconds} "
+        f"quant_enabled={settings.deepseek_quant_enabled} "
+        f"macro_enabled={settings.claude_macro_enabled} "
+        f"critic_enabled={settings.claude_critic_enabled} "
+        f"synthesis_enabled={settings.openai_synthesis_enabled}",
         flush=True,
     )
 
