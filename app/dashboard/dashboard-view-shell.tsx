@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type DashboardView = "overview" | "research" | "agents";
 
@@ -10,14 +11,23 @@ export function DashboardViewShell({
   agents,
   headerLeft,
   headerRight,
+  initialView = "overview",
 }: {
   children: ReactNode;
   research: ReactNode;
   agents: ReactNode;
   headerLeft: ReactNode;
   headerRight: ReactNode;
+  initialView?: DashboardView;
 }) {
-  const [activeView, setActiveView] = useState<DashboardView>("overview");
+  const router = useRouter();
+  const [activeView, setActiveView] = useState<DashboardView>(initialView);
+
+  function navigate(view: DashboardView) {
+    setActiveView(view);
+    const url = view === "overview" ? "/dashboard" : `/dashboard?view=${view}`;
+    router.replace(url, { scroll: false });
+  }
 
   return (
     <>
@@ -32,7 +42,7 @@ export function DashboardViewShell({
         >
           <button
             type="button"
-            onClick={() => setActiveView("overview")}
+            onClick={() => navigate("overview")}
             aria-pressed={activeView === "overview"}
             className={
               "rounded-lg px-3.5 py-1.5 text-xs font-medium transition " +
@@ -46,7 +56,7 @@ export function DashboardViewShell({
 
           <button
             type="button"
-            onClick={() => setActiveView("research")}
+            onClick={() => navigate("research")}
             aria-pressed={activeView === "research"}
             className={
               "rounded-lg px-3.5 py-1.5 text-xs font-medium transition " +
@@ -60,7 +70,7 @@ export function DashboardViewShell({
 
           <button
             type="button"
-            onClick={() => setActiveView("agents")}
+            onClick={() => navigate("agents")}
             aria-pressed={activeView === "agents"}
             className={
               "rounded-lg px-3.5 py-1.5 text-xs font-medium transition " +

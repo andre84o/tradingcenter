@@ -139,7 +139,18 @@ function timeframeLabel(intervalMinutes: number) {
   return `${intervalMinutes}m`;
 }
 
-export default async function DashboardPage() {
+const VALID_VIEWS = ["overview", "research", "agents"] as const;
+type DashboardView = (typeof VALID_VIEWS)[number];
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string }>;
+}) {
+  const { view } = await searchParams;
+  const initialView: DashboardView = VALID_VIEWS.includes(view as DashboardView)
+    ? (view as DashboardView)
+    : "overview";
   const supabase = await createClient();
   const { data: claimsData } = await supabase.auth.getClaims();
 
@@ -188,6 +199,7 @@ export default async function DashboardPage() {
 
       <div className="relative z-10 mx-auto max-w-7xl px-5 py-6 sm:px-2 sm:py-8">
         <DashboardViewShell
+          initialView={initialView}
           research={<ResearchLearningSection apiUrl={apiUrl ?? ""} />}
           agents={<AgentsSection />}
           headerLeft={
