@@ -81,7 +81,8 @@ function ratioPct(
   value: string | number | null | undefined,
   digits = 1,
 ) {
-  return pct(Number(value ?? 0) * 100, digits);
+  if (value === null || value === undefined) return "—";
+  return pct(Number(value) * 100, digits);
 }
 
 function horizonLabel(minutes: number) {
@@ -400,7 +401,12 @@ export function PaperMonitoringSection({
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {shadowRows.map((row) => {
-                const edge = Number(row.edge_vs_best_naive_pp ?? 0);
+                const hasEdge =
+                  row.edge_vs_best_naive_pp !== null
+                  && row.edge_vs_best_naive_pp !== undefined;
+                const edge = hasEdge
+                  ? Number(row.edge_vs_best_naive_pp)
+                  : 0;
                 return (
                   <tr
                     key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}`}
@@ -436,16 +442,20 @@ export function PaperMonitoringSection({
                       className={
                         "py-3 font-semibold "
                         + (
-                          edge > 0
+                          hasEdge && edge > 0
                             ? "text-emerald-200"
-                            : edge < 0
+                            : hasEdge && edge < 0
                               ? "text-rose-200"
                               : "text-slate-300"
                         )
                       }
                     >
-                      {edge > 0 ? "+" : ""}
-                      {pct(edge)}
+                      {hasEdge ? (
+                        <>
+                          {edge > 0 ? "+" : ""}
+                          {pct(edge)}
+                        </>
+                      ) : "—"}
                     </td>
                   </tr>
                 );
