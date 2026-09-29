@@ -378,6 +378,10 @@ async def run_once() -> None:
         return
 
     run_id = str(intelligence_run["id"])
+    final_decisions = intelligence_run.get("final_decisions") or {}
+    ai_budget_paused = bool(
+        final_decisions.get("ai_budget_paused")
+    )
     active_count = max(1, len(agents))
     shared_cost = _d(
         intelligence_run.get("total_ai_cost_usd")
@@ -443,8 +447,11 @@ async def run_once() -> None:
                         signal.snapshot.get("critic_risk_level")
                         or "low"
                     ),
-                    critic_block_entry=bool(
-                        signal.snapshot.get("critic_block_entry")
+                    critic_block_entry=(
+                        bool(
+                            signal.snapshot.get("critic_block_entry")
+                        )
+                        or ai_budget_paused
                     ),
                 )
                 approval = evaluate_risk(
@@ -497,6 +504,7 @@ async def run_once() -> None:
                         "critic_block_entry": (
                             context.critic_block_entry
                         ),
+                        "ai_budget_paused": ai_budget_paused,
                     },
                 )
 
@@ -556,6 +564,7 @@ async def run_once() -> None:
         f"rejected={rejected} "
         f"protective_exits={protective_closed} "
         f"deaths={deaths} births={births} "
+        f"ai_budget_paused={ai_budget_paused} "
         f"shared_ai_cost_usd={shared_cost}",
         flush=True,
     )

@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.ai.budget import AIBudgetBlockedError
 from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
 from app.services.repository_factory import create_intelligence_repository
@@ -238,6 +239,38 @@ def normalize_news_output(
             else {}
         ),
         "events": events,
+    }
+
+
+def _budget_pause_decisions(
+    *,
+    settings: Settings,
+    symbols: list[str],
+    error: Exception,
+) -> dict[str, Any]:
+    decision_engine = (
+        "python_agent_strategy_v2"
+        if settings.python_chief_trader_enabled
+        else "legacy_ai_chief_v1"
+    )
+    return {
+        "decision_engine": decision_engine,
+        "decisions": [
+            {
+                "symbol": symbol,
+                "action": "hold",
+                "confidence": 1.0,
+                "thesis": "AI spend budget is paused; no new exposure.",
+                "risk_note": "Existing positions remain managed by deterministic Python exits.",
+            }
+            for symbol in symbols
+        ],
+        "portfolio_note": (
+            "AI provider calls are paused by the configured spend budget. "
+            "New exposure is blocked while deterministic exits remain active."
+        ),
+        "ai_budget_paused": True,
+        "ai_budget_reason": str(error)[:400],
     }
 
 
@@ -962,6 +995,27 @@ async def run_intelligence_cycle(
             final_decisions=final_decisions,
         )
 
+        return {
+            "run_id": str(run_id),
+            "symbols": symbols,
+            "final_decisions": final_decisions,
+            "estimated_ai_cost_usd": str(total_cost),
+        }
+    except AIBudgetBlockedError as exc:
+        final_decisions = _budget_pause_decisions(
+            settings=settings,
+            symbols=symbols,
+            error=exc,
+        )
+        total_cost = await repo.complete_run(
+            run_id=run_id,
+            final_decisions=final_decisions,
+        )
+        print(
+            "[intelligence] AI budget paused "
+            f"run_id={run_id} reason={exc}",
+            flush=True,
+        )
         return {
             "run_id": str(run_id),
             "symbols": symbols,

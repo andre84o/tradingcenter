@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from app.ai.budget import AIBudgetGuard
 from app.ai.catalog import ModelSpec, estimate_cost_usd, get_model_spec
 from app.config import Settings
 
@@ -123,8 +124,14 @@ async def _post_json(
 
 
 class AIProviderClient:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        budget_guard: AIBudgetGuard | None = None,
+    ) -> None:
         self.settings = settings
+        self.budget_guard = budget_guard or AIBudgetGuard(settings)
 
     async def call(
         self,
@@ -136,6 +143,10 @@ class AIProviderClient:
         max_output_tokens_override: int | None = None,
     ) -> ProviderResult:
         spec = get_model_spec(role)
+        await self.budget_guard.assert_available(
+            provider=spec.provider,
+            role=role,
+        )
 
         if spec.provider == "gemini":
             return await self._call_gemini(spec, system, prompt)
@@ -166,6 +177,10 @@ class AIProviderClient:
         response_schema: dict[str, Any],
     ) -> ProviderResult:
         spec = get_model_spec(role)
+        await self.budget_guard.assert_available(
+            provider=spec.provider,
+            role=role,
+        )
         if spec.provider != "gemini":
             raise ProviderCallError(
                 "Vision calls currently require a Gemini model"

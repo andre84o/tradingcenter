@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     kimi_api_key: str = ""
 
+    ai_hourly_spend_limit_usd: Decimal = Decimal("0")
+    ai_daily_spend_limit_usd: Decimal = Decimal("0")
+
     bea_api_key: str = ""
     bls_api_key: str = ""
     alpha_vantage_api_key: str = ""
@@ -162,6 +165,30 @@ class Settings(BaseSettings):
         if backend == "postgres" and not self.database_url.strip():
             raise ValueError(
                 "DATABASE_URL is required when DATABASE_BACKEND=postgres"
+            )
+
+        if min(
+            self.ai_hourly_spend_limit_usd,
+            self.ai_daily_spend_limit_usd,
+        ) < Decimal("0"):
+            raise ValueError("AI spend limits cannot be negative")
+        ai_budget_enabled = (
+            self.ai_hourly_spend_limit_usd > Decimal("0")
+            or self.ai_daily_spend_limit_usd > Decimal("0")
+        )
+        if ai_budget_enabled and backend != "postgres":
+            raise ValueError(
+                "AI spend limits require DATABASE_BACKEND=postgres"
+            )
+        if (
+            self.ai_hourly_spend_limit_usd > Decimal("0")
+            and self.ai_daily_spend_limit_usd > Decimal("0")
+            and self.ai_hourly_spend_limit_usd
+            > self.ai_daily_spend_limit_usd
+        ):
+            raise ValueError(
+                "AI_HOURLY_SPEND_LIMIT_USD cannot exceed "
+                "AI_DAILY_SPEND_LIMIT_USD"
             )
 
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
