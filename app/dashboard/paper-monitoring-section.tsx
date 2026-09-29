@@ -59,7 +59,7 @@ export type PaperMonitoring = {
       age_seconds: number | null;
     }
   >;
-  worker_health: Array<{
+  worker_health?: Array<{
     unit: string;
     status: string;
     active_state?: string;
@@ -271,7 +271,7 @@ export function PaperMonitoringSection({
           </span>
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {monitoring.worker_health.map((worker) => (
+          {(monitoring.worker_health ?? []).map((worker) => (
             <div key={worker.unit} className="environment-row">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium capitalize text-white">
