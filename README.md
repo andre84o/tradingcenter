@@ -400,17 +400,17 @@ AI_DAILY_SPEND_LIMIT_USD=5.00
 
 The hourly/daily limits are global AI-spend guards backed by `public.ai_usage`; they are not OpenAI-only limits.
 
-A post-deploy Intelligence cycle verified the intended gate:
+After this change is deployed, a healthy no-conflict Intelligence cycle should show the separate roles explicitly:
 
 ~~~text
 decision_engine=python_agent_strategy_v2
 reused macro cache provider=anthropic model=claude-sonnet-5 age_window_seconds=10800
 disagreements=[]
-claude_called=False
+critic_called=False
 openai_called=False
 ~~~
 
-After the Claude Macro deployment, equivalent no-conflict cycles use fresh DeepSeek Quant, reuse only a matching Claude Sonnet 5 Macro cache, skip the separate Claude Critic when DeepSeek/Claude Macro agree, skip OpenAI synthesis, and leave BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
+In that path, the cycle uses fresh DeepSeek Quant, reuses only a matching Claude Sonnet 5 Macro cache, skips the separate Claude Critic when DeepSeek/Claude Macro agree, skips OpenAI synthesis, and leaves BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
 
 ### Market-event/news deployment status
 
@@ -759,7 +759,7 @@ The enabled Python-chief lifecycle is:
 
 `Market Data -> Python Quant/Event Risk -> DeepSeek Quant (15m) -> Claude Sonnet 5 Macro (3h cache) -> deterministic agreement gate -> separate Claude Sonnet 5 Critic only on disagreement -> OpenAI synthesis only on conflict/risk -> Python Decision Engine -> Python Risk Guard -> PAPER`.
 
-OpenAI remains explanation-only and is excluded from score, confidence and position sizing. Claude is an adversarial risk authority rather than a directional trader: `block_entry=true` vetoes new BUY entries, while `risk_level=high` reduces approved entry notional using `CRITIC_HIGH_RISK_SIZE_MULTIPLIER` (default 0.50).
+OpenAI remains explanation-only and is excluded from score, confidence and position sizing. Claude Critic is an adversarial risk authority rather than a directional trader: `block_entry=true` vetoes new BUY entries, while `risk_level=high` reduces approved entry notional using `CRITIC_HIGH_RISK_SIZE_MULTIPLIER` (default 0.50).
 
 ### Planned free news/data ingestion sources
 
