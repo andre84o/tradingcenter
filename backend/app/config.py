@@ -126,7 +126,7 @@ class Settings(BaseSettings):
             return self.claude_macro_enabled
         if normalized == "critic":
             return self.claude_critic_enabled
-        if normalized in {"synthesis", "chief_trader"}:
+        if normalized == "synthesis":
             return self.openai_synthesis_enabled
         return True
 
