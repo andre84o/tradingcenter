@@ -22,8 +22,8 @@ TradingCenter is intentionally split into three concerns:
                               v
                         AI ANALYSTS
              DeepSeek Quant every 15 minutes
-             Kimi Macro cached for 3 hours
-             Claude Critic only on disagreement
+             Claude Sonnet 5 Macro cached for 3 hours
+             Claude Sonnet 5 Critic only on disagreement
              OpenAI synthesis only on conflict/risk
              OpenAI decision weight = 0
                               |
@@ -205,22 +205,29 @@ Gemini
 DeepSeek
   quantitative interpretation of deterministic measurements
 
-Kimi
-  macro and cross-asset interpretation
+Claude Sonnet 5 — Macro Agent
+  macro and cross-asset interpretation only
+  separate persisted role/output/cost/shadow metrics
 
-Claude
-  independent critic; emits risk_level / block_entry warnings only
+Claude Sonnet 5 — Critic Agent
+  independent adversarial risk review
+  emits risk_level / block_entry warnings only
+  separate persisted role/output/cost/shadow metrics
+
+Kimi
+  no longer the PAPER Macro Agent
+  retained for optional Research Learning review and historical shadow comparison
 
 OpenAI
   synthesis / explanation only
   cannot create or alter BUY / SELL / HOLD
 ~~~
 
-The deterministic Quant worker runs every 60 seconds. DeepSeek Quant interpretation follows the 15-minute Intelligence cadence. Kimi Macro is refreshed every 3 hours by default (`MACRO_ANALYSIS_CACHE_SECONDS=10800`) and its latest real provider output is reused between refreshes. Python calls Claude only when DeepSeek direction and Kimi macro regime disagree. OpenAI synthesis is conditional on that conflict/risk path and has no decision authority.
+The deterministic Quant worker runs every 60 seconds. DeepSeek Quant interpretation follows the 15-minute Intelligence cadence. Claude Sonnet 5 Macro is refreshed every 3 hours by default (`MACRO_ANALYSIS_CACHE_SECONDS=10800`), and only cache produced by the active Claude Macro provider/model may be reused. Python calls the separate Claude Sonnet 5 Critic only when DeepSeek direction and Claude Macro regime disagree. OpenAI synthesis is conditional on that conflict/risk path and has no decision authority.
 
 Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control.
 
-In Python-chief mode, AI output is advisory. Kimi provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude may only reduce risk through structured flags. OpenAI is not part of the trade score and its synthesis call is fail-soft. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
+In Python-chief mode, AI output is advisory. Claude Macro provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude Critic is a separate agent role and may only reduce risk through structured flags. OpenAI is not part of the trade score and its synthesis call is fail-soft. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
 
 ## Agent strategy
 
@@ -435,7 +442,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - live dashboard repository;
 - deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
 - deterministic point-in-time Market Regime Engine v2 with local/macro directional consensus, normalized volatility compression/expansion state and metadata-only propagation into PAPER decisions, AI context and backtest trade audits;
-- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context, entry-cycle AI-cost metadata and per-model AI shadow outcomes for DeepSeek Quant, Kimi Macro and actually-called Claude Critic outputs;
+- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context, entry-cycle AI-cost metadata and per-model AI shadow outcomes for DeepSeek Quant, active Claude Sonnet 5 Macro, historical Kimi Macro and actually-called Claude Sonnet 5 Critic outputs;
 - automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
 
 ### Latest entry-research status
@@ -509,7 +516,7 @@ Immediate next work:
 2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
 3. Run the already implemented **research-only `trend-pullback-v1`** through isolated smoke tests, then the 2019-2026 walk-forward/benchmark framework with cache `require` mode. Do not change its initial parameters before the first benchmark pass.
 4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
-5. Keep LLM trading influence in shadow/evaluation mode before increasing its weight. `ai_shadow_outcomes` now persists DeepSeek/Kimi/Claude forward scoring; accumulate samples and compare accuracy/value with actual model cost.
+5. Keep LLM trading influence in shadow/evaluation mode before increasing its weight. `ai_shadow_outcomes` now persists DeepSeek/Claude-Macro/Claude-Critic forward scoring while retaining historical Kimi Macro rows for comparison; accumulate samples and compare accuracy/value with actual model cost.
 6. Global AI hourly/daily spend limits are implemented and active on the PAPER VPS. Add provider-specific kill switches as the remaining AI-cost hardening item.
 7. Colony-wide maximum daily loss / total-exposure controls are implemented and active on the PAPER VPS; verify their behavior during longer PAPER burn-in.
 8. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
@@ -596,7 +603,7 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 - keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
 - keep correlated symbols/regimes from being counted as independent evidence;
 - add richer aggregate trade-audit comparison views and experiment persistence;
-- forward-return labels for persisted PAPER decisions and LLM shadow outputs are implemented in the local learning engine; accumulate enough DeepSeek/Kimi/Claude samples before giving LLMs more trading authority;
+- forward-return labels for persisted PAPER decisions and LLM shadow outputs are implemented in the local learning engine; accumulate enough DeepSeek/Claude-Macro/Claude-Critic samples before giving LLMs more trading authority, using historical Kimi Macro as a before/after comparator;
 - add actual AI-cost reporting from ai_usage beside trading-equity results;
 - add funding/open-interest/basis/liquidation history only after the deterministic trend-pullback baseline is measurable;
 - later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;
