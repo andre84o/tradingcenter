@@ -1,0 +1,12 @@
+[Unit]
+Description=Run TradingCenter Core Worker Watchdog
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+Unit=tradingcenter-worker-watchdog.service
+
+[Install]
+WantedBy=timers.target
