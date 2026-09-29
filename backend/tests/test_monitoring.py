@@ -1,0 +1,200 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from app.config import Settings
+from app.services.monitoring import build_paper_monitoring_snapshot
+
+
+class FakeColonyRepository:
+    async def get_colony_risk_net_equity(self, *, risk_date):
+        return Decimal("480")
+
+    async def get_or_create_colony_daily_baseline(
+        self,
+        *,
+        risk_date,
+        starting_net_equity_usd,
+    ):
+        assert starting_net_equity_usd == Decimal("480")
+        return Decimal("500")
+
+    async def get_colony_total_exposure_usd(self, *, exchange):
+        assert exchange == "kraken"
+        return Decimal("240")
+
+
+class FakeIntelligenceRepository:
+    async def get_latest_completed_run(self):
+        now = datetime.now(timezone.utc)
+        return {
+            "id": "run-1",
+            "completed_at": now - timedelta(minutes=5),
+            "outputs": [
+                {
+                    "role": "quant",
+                    "provider": "deepseek",
+                    "model": "deepseek-flash",
+                    "reused_cache": False,
+                    "estimated_cost_usd": Decimal("0.001"),
+                    "created_at": now - timedelta(minutes=5),
+                },
+                {
+                    "role": "macro",
+                    "provider": "anthropic",
+                    "model": "claude-sonnet-5",
+                    "reused_cache": True,
+                    "estimated_cost_usd": Decimal("0"),
+                    "created_at": now - timedelta(minutes=5),
+                },
+                {
+                    "role": "critic",
+                    "provider": "python",
+                    "model": "agreement-gate-v1",
+                    "reused_cache": False,
+                    "estimated_cost_usd": Decimal("0"),
+                    "created_at": now - timedelta(minutes=5),
+                },
+            ],
+        }
+
+
+class FakeBudgetSnapshot:
+    enabled = True
+    hourly_spend_usd = Decimal("0.25")
+    daily_spend_usd = Decimal("1.50")
+    hourly_limit_usd = Decimal("1")
+    daily_limit_usd = Decimal("5")
+
+    def exceeded_reason(self):
+        return None
+
+
+class FakeBudgetGuard:
+    def __init__(self, settings):
+        self.settings = settings
+
+    async def snapshot(self):
+        return FakeBudgetSnapshot()
+
+
+class FakeLearningRepository:
+    def __init__(self, *, database_url):
+        assert database_url == "postgresql://test"
+
+    async def get_ai_shadow_summary(self):
+        now = datetime.now(timezone.utc)
+        return [
+            {
+                "role": "macro",
+                "provider": "anthropic",
+                "model": "claude-sonnet-5",
+                "horizon_minutes": 60,
+                "samples": 20,
+                "scored_samples": 20,
+                "accuracy": Decimal("0.55"),
+                "best_naive_strategy": "always_flat",
+                "best_naive_accuracy": Decimal("0.50"),
+                "edge_vs_best_naive_pp": Decimal("5"),
+                "latest_labeled_at": now - timedelta(minutes=2),
+            }
+        ]
+
+
+def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.monitoring.create_colony_repository",
+        lambda settings: FakeColonyRepository(),
+    )
+    monkeypatch.setattr(
+        "app.services.monitoring.create_intelligence_repository",
+        lambda settings: FakeIntelligenceRepository(),
+    )
+    monkeypatch.setattr(
+        "app.services.monitoring.AIBudgetGuard",
+        FakeBudgetGuard,
+    )
+    monkeypatch.setattr(
+        "app.services.monitoring.PostgresLearningRepository",
+        FakeLearningRepository,
+    )
+
+    now = datetime.now(timezone.utc)
+    overview = {
+        "latest_quant": [
+            {
+                "calculated_at": (
+                    now - timedelta(seconds=30)
+                ).isoformat()
+            }
+        ],
+        "recent_decisions": [
+            {
+                "created_at": (
+                    now - timedelta(minutes=5)
+                ).isoformat()
+            }
+        ],
+    }
+    settings = Settings(
+        database_backend="postgres",
+        database_url="postgresql://test",
+        market_data_provider="kraken",
+        colony_max_daily_loss_pct=Decimal("0.10"),
+        colony_max_total_exposure_pct=Decimal("0.60"),
+        ai_hourly_spend_limit_usd=Decimal("1"),
+        ai_daily_spend_limit_usd=Decimal("5"),
+        quant_poll_seconds=60,
+        intelligence_poll_seconds=900,
+    )
+
+    snapshot = asyncio.run(
+        build_paper_monitoring_snapshot(
+            settings=settings,
+            overview=overview,
+        )
+    )
+
+    risk = snapshot["risk"]
+    assert risk["available"] is True
+    assert risk["starting_net_equity_usd"] == "500"
+    assert risk["current_net_equity_usd"] == "480"
+    assert risk["daily_pnl_usd"] == "-20"
+    assert risk["daily_loss_pct"] == "4.00"
+    assert risk["daily_loss_limit_usd"] == "50.00"
+    assert risk["daily_loss_utilization_pct"] == "40.0"
+    assert risk["total_exposure_usd"] == "240"
+    assert risk["exposure_pct"] == "50.0"
+    assert risk["exposure_limit_usd"] == "288.00"
+    assert float(risk["exposure_utilization_pct"]) == pytest.approx(
+        83.3333333333
+    )
+
+    budget = snapshot["ai_budget"]
+    assert budget["hourly_spend_usd"] == "0.25"
+    assert budget["daily_spend_usd"] == "1.50"
+    assert budget["blocked_reason"] is None
+
+    agents = {
+        row["role"]: row
+        for row in snapshot["ai_agents"]
+    }
+    assert agents["quant"]["provider"] == "deepseek"
+    assert agents["macro"]["provider"] == "anthropic"
+    assert agents["macro"]["model"] == "claude-sonnet-5"
+    assert agents["macro"]["reused_cache"] is True
+    assert agents["critic"]["provider"] == "python"
+
+    shadow = snapshot["shadow_summary"][0]
+    assert shadow["edge_vs_best_naive_pp"] == "5"
+    assert snapshot["freshness"]["quant"]["status"] == "healthy"
+    assert (
+        snapshot["freshness"]["intelligence"]["status"]
+        == "healthy"
+    )
+    assert (
+        snapshot["freshness"]["learning_labels"]["status"]
+        == "observed"
+    )

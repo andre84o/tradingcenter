@@ -758,6 +758,8 @@ class PostgresLearningRepository:
                                 ) as reused_accuracy,
                                 avg(forward_return_pct)
                                     as mean_forward_return_pct,
+                                max(labeled_at)
+                                    as latest_labeled_at,
                                 count(*) filter (
                                     where future_direction = 'up'
                                 ) as future_up_samples,

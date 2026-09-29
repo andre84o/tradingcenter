@@ -5,6 +5,10 @@ import { createClient } from "@/lib/supabase/server";
 import { DashboardViewShell } from "./dashboard-view-shell";
 import { ResearchLearningSection } from "./research-learning-section";
 import { AgentsSection } from "./agents-section";
+import {
+  PaperMonitoringSection,
+  type PaperMonitoring,
+} from "./paper-monitoring-section";
 
 const modules = [
   {
@@ -14,10 +18,10 @@ const modules = [
     code: "MD",
   },
   {
-    name: "News Intelligence",
-    description: "Grounded Gemini research with hourly news cache",
+    name: "AI Intelligence",
+    description: "DeepSeek Quant with separate Claude Macro and Critic agents",
     status: "Ready",
-    code: "NI",
+    code: "AI",
   },
   {
     name: "Quant Engine",
@@ -115,6 +119,7 @@ type Overview = {
     trade_count: number;
     created_at: string;
   }>;
+  monitoring?: PaperMonitoring;
 };
 
 function money(value: string | number | null | undefined) {
@@ -313,6 +318,8 @@ export default async function DashboardPage({
           </div>
         </section>
 
+        <PaperMonitoringSection monitoring={overview?.monitoring} />
+
         <section className="mt-6">
           <div className="mb-4 flex items-end justify-between gap-4 px-1">
             <div>
@@ -322,7 +329,7 @@ export default async function DashboardPage({
               </h2>
             </div>
             <p className="hidden text-xs text-slate-300 sm:block">
-              Real Supabase state
+              Live PAPER state
             </p>
           </div>
 
