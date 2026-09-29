@@ -148,12 +148,18 @@ export function ResearchLearningSection({
       return;
     }
     const processing =
-      ["queued", "downloading", "transcribing", "detecting_scenes"].includes(
-        activeJob.status,
-      ) ||
+      [
+        "queued",
+        "downloading",
+        "transcribing",
+        "detecting_scenes",
+        "analyzing_visuals",
+      ].includes(activeJob.status) ||
       (
         activeJob.status === "ready_for_analysis" &&
-        ["transcribe", "detect_scenes"].includes(activeJob.stage)
+        ["transcribe", "detect_scenes", "analyze_visuals"].includes(
+          activeJob.stage,
+        )
       );
     if (!processing) {
       return;

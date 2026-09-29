@@ -6,6 +6,8 @@ import socket
 from pathlib import Path
 from uuid import UUID
 
+from app.ai.catalog import get_model_spec
+from app.ai.providers import AIProviderClient
 from app.config import get_settings
 from app.services.research_ingestion import (
     delete_source_workdir,
@@ -22,6 +24,12 @@ from app.services.research_media import (
     extract_trigger_frames,
     transcript_trigger_points,
     transcribe_chunks,
+)
+from app.services.research_vision import (
+    ResearchVisionError,
+    analyze_vision_batch,
+    build_segment_visual_summaries,
+    select_vision_frames,
 )
 from app.services.research_repository import (
     PostgresResearchRepository,
@@ -376,6 +384,228 @@ async def _process_frames(
         return 0
 
 
+async def _process_vision(
+    *,
+    repository: PostgresResearchRepository,
+    settings,
+    worker_id: str,
+) -> int:
+    claimed = await repository.claim_vision_job(
+        worker_id=worker_id,
+        lease_minutes=(
+            settings.research_worker_lease_minutes
+        ),
+    )
+    if claimed is None:
+        return 0
+
+    job = claimed["job"]
+    source = claimed["source"]
+    job_id = UUID(str(job["id"]))
+    source_id = UUID(str(source["id"]))
+    attempt = int(job["attempt_count"])
+
+    try:
+        frames = await repository.get_vision_frames(
+            job_id=job_id
+        )
+        if not frames:
+            raise ResearchVisionError(
+                "Research job has no extracted frames"
+            )
+
+        has_selection = all(
+            isinstance(frame.get("metadata"), dict)
+            and isinstance(
+                frame["metadata"].get(
+                    "vision_selection"
+                ),
+                dict,
+            )
+            for frame in frames
+        )
+
+        if not has_selection:
+            selection = await asyncio.to_thread(
+                select_vision_frames,
+                frames,
+                data_dir=settings.research_data_dir,
+                max_frames=(
+                    settings.research_vision_max_frames
+                ),
+                max_trigger_frames=(
+                    settings.research_vision_max_trigger_frames
+                ),
+                max_scene_frames=(
+                    settings.research_vision_max_scene_frames
+                ),
+                minimum_spacing_seconds=(
+                    settings.research_vision_min_spacing_seconds
+                ),
+            )
+            if not selection.selected:
+                raise ResearchVisionError(
+                    "No usable frames survived vision selection"
+                )
+            await repository.mark_vision_selection(
+                job_id=job_id,
+                decisions=selection.decisions,
+            )
+            frames = await repository.get_vision_frames(
+                job_id=job_id
+            )
+
+        selected = [
+            frame
+            for frame in frames
+            if isinstance(frame.get("metadata"), dict)
+            and isinstance(
+                frame["metadata"].get(
+                    "vision_selection"
+                ),
+                dict,
+            )
+            and bool(
+                frame["metadata"][
+                    "vision_selection"
+                ].get("selected")
+            )
+        ]
+        pending = [
+            frame
+            for frame in selected
+            if frame.get("analyzed_at") is None
+        ]
+        if not selected:
+            raise ResearchVisionError(
+                "Research vision selection contains no frames"
+            )
+
+        transcript_segments = (
+            await repository.get_transcript_segments(
+                job_id=job_id
+            )
+        )
+        providers = AIProviderClient(settings)
+
+        batch_size = (
+            settings.research_vision_batch_size
+        )
+        for offset in range(
+            0,
+            len(pending),
+            batch_size,
+        ):
+            batch = pending[
+                offset:offset + batch_size
+            ]
+            analyses, result = (
+                await analyze_vision_batch(
+                    providers=providers,
+                    frames=batch,
+                    transcript_segments=(
+                        transcript_segments
+                    ),
+                    data_dir=(
+                        settings.research_data_dir
+                    ),
+                )
+            )
+            await repository.save_vision_batch(
+                job_id=job_id,
+                analyses=analyses,
+                provider=result.provider,
+                model=result.model,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                cached_tokens=result.cached_tokens,
+                cost_usd=(
+                    result.estimated_cost_usd
+                ),
+            )
+            print(
+                "[research] vision_batch "
+                f"job_id={job_id} "
+                f"frames={len(batch)} "
+                f"cost_usd={result.estimated_cost_usd}",
+                flush=True,
+            )
+
+        finished_frames = (
+            await repository.get_vision_frames(
+                job_id=job_id
+            )
+        )
+        analyzed_selected = [
+            frame
+            for frame in finished_frames
+            if isinstance(frame.get("metadata"), dict)
+            and isinstance(
+                frame["metadata"].get(
+                    "vision_selection"
+                ),
+                dict,
+            )
+            and bool(
+                frame["metadata"][
+                    "vision_selection"
+                ].get("selected")
+            )
+            and frame.get("analyzed_at") is not None
+        ]
+        if len(analyzed_selected) != len(selected):
+            raise ResearchVisionError(
+                "Not all selected vision frames were analyzed"
+            )
+
+        summaries = (
+            build_segment_visual_summaries(
+                transcript_segments,
+                analyzed_selected,
+            )
+        )
+        model = get_model_spec("vision").model
+        await repository.complete_vision(
+            job_id=job_id,
+            source_id=source_id,
+            segment_summaries=summaries,
+            selected_count=len(selected),
+            analyzed_count=len(
+                analyzed_selected
+            ),
+            skipped_count=(
+                len(finished_frames)
+                - len(selected)
+            ),
+            model=model,
+        )
+        print(
+            "[research] vision_ready "
+            f"job_id={job_id} "
+            f"selected={len(selected)} "
+            f"analyzed={len(analyzed_selected)} "
+            f"segment_summaries={len(summaries)}",
+            flush=True,
+        )
+        return 1
+    except Exception as exc:
+        status = await repository.fail_or_retry_job(
+            job_id=job_id,
+            source_id=source_id,
+            error=f"{type(exc).__name__}: {exc}",
+            retry_delay_seconds=_retry_delay(attempt),
+            retry_status="ready_for_analysis",
+        )
+        print(
+            "[research] vision_error "
+            f"job_id={job_id} "
+            f"status={status} "
+            f"error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 0
+
+
 async def run_research_ingest_cycle() -> dict[str, int]:
     settings = get_settings()
     if not settings.research_learning_enabled:
@@ -383,6 +613,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "ingested": 0,
             "transcribed": 0,
             "framed": 0,
+            "visualized": 0,
             "cleaned": 0,
             "recovered": 0,
         }
@@ -402,6 +633,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
     )
     transcribed = 0
     framed = 0
+    visualized = 0
 
     if not ingested:
         transcribed = await _process_transcription(
@@ -411,6 +643,16 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         )
     if not ingested and not transcribed:
         framed = await _process_frames(
+            repository=repository,
+            settings=settings,
+            worker_id=worker_id,
+        )
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+    ):
+        visualized = await _process_vision(
             repository=repository,
             settings=settings,
             worker_id=worker_id,
@@ -460,6 +702,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "ingested": ingested,
         "transcribed": transcribed,
         "framed": framed,
+        "visualized": visualized,
         "cleaned": cleaned,
         "recovered": recovered,
     }
@@ -485,6 +728,7 @@ async def run_forever() -> None:
                     f"ingested={result['ingested']} "
                     f"transcribed={result['transcribed']} "
                     f"framed={result['framed']} "
+                    f"visualized={result['visualized']} "
                     f"cleaned={result['cleaned']} "
                     f"recovered={result['recovered']}",
                     flush=True,
@@ -492,6 +736,7 @@ async def run_forever() -> None:
         except (
             ResearchRepositoryError,
             ResearchMediaError,
+            ResearchVisionError,
         ) as exc:
             print(
                 f"[research] processing_error={exc}",
@@ -526,6 +771,7 @@ def main() -> None:
             f"ingested={result['ingested']} "
             f"transcribed={result['transcribed']} "
             f"framed={result['framed']} "
+            f"visualized={result['visualized']} "
             f"cleaned={result['cleaned']} "
             f"recovered={result['recovered']}",
             flush=True,

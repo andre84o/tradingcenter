@@ -1,8 +1,10 @@
 import asyncio
+import base64
 from pathlib import Path
 
 import pytest
 
+from app.ai.providers import AIProviderClient
 from app.config import Settings
 from app.services.research_ingestion import (
     ResearchIngestionError,
@@ -15,6 +17,11 @@ from app.services.research_media import (
     expected_periodic_count,
     parse_scene_timestamps,
     transcript_trigger_points,
+)
+from app.services.research_vision import (
+    build_segment_visual_summaries,
+    parse_vision_response,
+    select_vision_frames,
 )
 
 
@@ -229,3 +236,213 @@ def test_transcription_runs_sync_multipart_in_thread(
     assert captured["file_payload"] == b"fake-audio"
     assert captured["data"]["timestamp_granularities[]"] == "segment"
     assert result["segments"][0]["text"] == "test"
+
+
+def test_vision_selection_prioritizes_and_deduplicates(
+    tmp_path: Path,
+) -> None:
+    data_dir = str(tmp_path)
+    frame_dir = tmp_path / "frames" / "source"
+    frame_dir.mkdir(parents=True)
+    payloads = {
+        "trigger.jpg": b"same-image",
+        "scene.jpg": b"scene-image",
+        "periodic-duplicate.jpg": b"same-image",
+        "periodic.jpg": b"periodic-image",
+    }
+    for name, payload in payloads.items():
+        (frame_dir / name).write_bytes(payload)
+
+    frames = [
+        {
+            "id": 1,
+            "frame_kind": "transcript_trigger",
+            "timestamp_seconds": 10,
+            "storage_key": "frames/source/trigger.jpg",
+        },
+        {
+            "id": 2,
+            "frame_kind": "scene",
+            "timestamp_seconds": 10.5,
+            "storage_key": "frames/source/scene.jpg",
+        },
+        {
+            "id": 3,
+            "frame_kind": "periodic",
+            "timestamp_seconds": 20,
+            "storage_key": (
+                "frames/source/periodic-duplicate.jpg"
+            ),
+        },
+        {
+            "id": 4,
+            "frame_kind": "periodic",
+            "timestamp_seconds": 30,
+            "storage_key": "frames/source/periodic.jpg",
+        },
+    ]
+
+    selection = select_vision_frames(
+        frames,
+        data_dir=data_dir,
+        max_frames=3,
+        max_trigger_frames=1,
+        max_scene_frames=1,
+        minimum_spacing_seconds=2,
+    )
+
+    assert [
+        row["id"]
+        for row in selection.selected
+    ] == [1, 4]
+    decisions = {
+        row["frame_id"]: row
+        for row in selection.decisions
+    }
+    assert decisions[2]["reason"] == (
+        "nearby_higher_priority_frame"
+    )
+    assert decisions[3]["reason"] == "exact_duplicate"
+
+
+def test_vision_response_requires_every_frame() -> None:
+    payload = {
+        "frames": [
+            {
+                "frame_id": 10,
+                "relevant": True,
+                "chart_visible": True,
+                "confidence": 0.8,
+                "summary": "Chart with a marked support area.",
+                "timeframe_text": "15m",
+                "symbol_text": "BTCUSD",
+                "market_state": "range",
+                "visible_concepts": ["support"],
+                "indicators": [],
+                "annotations": [],
+                "visible_text": [],
+                "cautions": [],
+            }
+        ]
+    }
+
+    parsed = parse_vision_response(
+        __import__("json").dumps(payload),
+        expected_frame_ids={10},
+    )
+
+    assert parsed[0]["frame_id"] == 10
+    assert parsed[0]["market_state"] == "range"
+
+    with pytest.raises(
+        Exception,
+        match="missing frame ids",
+    ):
+        parse_vision_response(
+            __import__("json").dumps(payload),
+            expected_frame_ids={10, 11},
+        )
+
+
+def test_segment_visual_summary_uses_nearby_frame() -> None:
+    summaries = build_segment_visual_summaries(
+        [
+            {
+                "segment_index": 0,
+                "start_seconds": 10,
+                "end_seconds": 15,
+            }
+        ],
+        [
+            {
+                "id": 99,
+                "timestamp_seconds": 12,
+                "metadata": {
+                    "vision": {
+                        "relevant": True,
+                        "chart_visible": True,
+                        "summary": "Resistance is drawn above price.",
+                    }
+                },
+            }
+        ],
+    )
+
+    assert summaries[0]["vision_frame_ids"] == [99]
+    assert "Resistance" in summaries[0]["visual_summary"]
+
+
+def test_gemini_vision_payload_has_images_and_no_search(
+    monkeypatch,
+) -> None:
+    captured = {}
+
+    async def fake_post_json(
+        *,
+        url,
+        headers,
+        json_body,
+        timeout_seconds=90.0,
+    ):
+        captured["body"] = json_body
+        return {
+            "steps": [
+                {
+                    "type": "model_output",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": '{"frames":[]}',
+                        }
+                    ],
+                }
+            ],
+            "usage": {
+                "total_input_tokens": 100,
+                "total_output_tokens": 20,
+                "total_cached_tokens": 0,
+            },
+            "status": "completed",
+        }
+
+    monkeypatch.setattr(
+        "app.ai.providers._post_json",
+        fake_post_json,
+    )
+    client = AIProviderClient(
+        Settings(gemini_api_key="test-key")
+    )
+
+    result = asyncio.run(
+        client.call_gemini_vision(
+            role="vision",
+            system="Inspect evidence.",
+            prompt="Analyze frame 1.",
+            images=[
+                {
+                    "ref": "frame_id=1",
+                    "data": b"jpeg-bytes",
+                    "mime_type": "image/jpeg",
+                }
+            ],
+            response_schema={
+                "type": "object",
+                "properties": {},
+            },
+        )
+    )
+
+    body = captured["body"]
+    assert "tools" not in body
+    assert body["response_format"]["mime_type"] == (
+        "application/json"
+    )
+    image_item = next(
+        item
+        for item in body["input"]
+        if item["type"] == "image"
+    )
+    assert base64.b64decode(
+        image_item["data"]
+    ) == b"jpeg-bytes"
+    assert result.provider == "gemini"

@@ -14,6 +14,7 @@ class ModelSpec:
 
 MODEL_SPECS: dict[str, ModelSpec] = {
     "news": ModelSpec("news", "gemini", "gemini-3.8-flash", 1600, "low"),
+    "vision": ModelSpec("vision", "gemini", "gemini-3.8-flash", 3200, "low"),
     "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 4096, "low"),
     "macro": ModelSpec("macro", "kimi", "kimi-k3", 1800, "low"),
     "critic": ModelSpec("critic", "anthropic", "claude-sonnet-5", 2400, "low"),

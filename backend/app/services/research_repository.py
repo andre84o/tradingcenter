@@ -523,6 +523,20 @@ class PostgresResearchRepository:
             progress_pct=38,
         )
 
+    async def claim_vision_job(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+    ) -> dict[str, Any] | None:
+        return await self._claim_analysis_stage(
+            worker_id=worker_id,
+            lease_minutes=lease_minutes,
+            stage="analyze_visuals",
+            running_status="analyzing_visuals",
+            progress_pct=58,
+        )
+
     async def save_transcription(
         self,
         *,
@@ -784,6 +798,290 @@ class PostgresResearchRepository:
                 f"Research frame save failed: {exc}"
             ) from exc
 
+    async def get_vision_frames(
+        self,
+        *,
+        job_id: UUID,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            id,
+                            source_id,
+                            job_id,
+                            frame_kind,
+                            frame_index,
+                            timestamp_seconds,
+                            storage_key,
+                            trigger_terms,
+                            scene_score,
+                            analyzed_at,
+                            metadata
+                        from public.research_frames
+                        where job_id = %s
+                        order by timestamp_seconds, id
+                        """,
+                        (job_id,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision frame read failed: {exc}"
+            ) from exc
+
+    async def mark_vision_selection(
+        self,
+        *,
+        job_id: UUID,
+        decisions: list[dict[str, Any]],
+    ) -> None:
+        if not decisions:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        update public.research_frames
+                           set metadata = metadata || %(selection)s,
+                               analyzed_at = case
+                                 when %(selected)s
+                                   then analyzed_at
+                                 else coalesce(analyzed_at, now())
+                               end
+                         where job_id = %(job_id)s
+                           and id = %(frame_id)s
+                        """,
+                        [
+                            {
+                                "job_id": job_id,
+                                "frame_id": int(
+                                    decision["frame_id"]
+                                ),
+                                "selected": bool(
+                                    decision["selected"]
+                                ),
+                                "selection": Jsonb(
+                                    {
+                                        "vision_selection": {
+                                            "selected": bool(
+                                                decision["selected"]
+                                            ),
+                                            "reason": str(
+                                                decision.get("reason")
+                                                or ""
+                                            ),
+                                            "content_sha256": (
+                                                decision.get(
+                                                    "content_sha256"
+                                                )
+                                            ),
+                                        }
+                                    }
+                                ),
+                            }
+                            for decision in decisions
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision selection save failed: {exc}"
+            ) from exc
+
+    async def save_vision_batch(
+        self,
+        *,
+        job_id: UUID,
+        analyses: list[dict[str, Any]],
+        provider: str,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        cached_tokens: int,
+        cost_usd: Any,
+    ) -> None:
+        if not analyses:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        update public.research_frames
+                           set metadata = metadata || %(vision)s,
+                               analyzed_at = now()
+                         where job_id = %(job_id)s
+                           and id = %(frame_id)s
+                        """,
+                        [
+                            {
+                                "job_id": job_id,
+                                "frame_id": int(
+                                    analysis["frame_id"]
+                                ),
+                                "vision": Jsonb(
+                                    {
+                                        "vision": {
+                                            key: value
+                                            for key, value
+                                            in analysis.items()
+                                            if key != "frame_id"
+                                        }
+                                    }
+                                ),
+                            }
+                            for analysis in analyses
+                        ],
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.ai_usage (
+                            research_job_id,
+                            provider,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            cost_usd,
+                            purpose
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            'research_vision'
+                        )
+                        """,
+                        (
+                            job_id,
+                            provider,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            cost_usd,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision batch save failed: {exc}"
+            ) from exc
+
+    async def complete_vision(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        segment_summaries: list[dict[str, Any]],
+        selected_count: int,
+        analyzed_count: int,
+        skipped_count: int,
+        model: str,
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select count(*) as pending
+                        from public.research_frames
+                        where job_id = %s
+                          and metadata
+                              -> 'vision_selection'
+                              ->> 'selected' = 'true'
+                          and analyzed_at is null
+                        """,
+                        (job_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row and int(row["pending"]) > 0:
+                        raise ResearchRepositoryError(
+                            "Research vision still has pending selected frames"
+                        )
+
+                    if segment_summaries:
+                        await cur.executemany(
+                            """
+                            update public.research_segments
+                               set visual_summary = %(visual_summary)s,
+                                   metadata = metadata || %(metadata)s
+                             where job_id = %(job_id)s
+                               and segment_index = %(segment_index)s
+                            """,
+                            [
+                                {
+                                    "job_id": job_id,
+                                    "segment_index": int(
+                                        item["segment_index"]
+                                    ),
+                                    "visual_summary": str(
+                                        item["visual_summary"]
+                                    ),
+                                    "metadata": Jsonb(
+                                        {
+                                            "vision_frame_ids": item.get(
+                                                "vision_frame_ids"
+                                            )
+                                            or []
+                                        }
+                                    ),
+                                }
+                                for item in segment_summaries
+                            ],
+                        )
+
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "vision": {
+                                        "model": model,
+                                        "selected_frames": selected_count,
+                                        "analyzed_frames": analyzed_count,
+                                        "skipped_frames": skipped_count,
+                                        "segments_with_visuals": len(
+                                            segment_summaries
+                                        ),
+                                    }
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'extract_rules',
+                               progress_pct = 70,
+                               attempt_count = 0,
+                               lease_until = null,
+                               worker_id = null,
+                               available_at = now(),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        """,
+                        (job_id,),
+                    )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision completion failed: {exc}"
+            ) from exc
+
     async def fail_or_retry_job(
         self,
         *,
@@ -1014,7 +1312,8 @@ class PostgresResearchRepository:
                          where status in (
                                  'downloading',
                                  'transcribing',
-                                 'detecting_scenes'
+                                 'detecting_scenes',
+                                 'analyzing_visuals'
                                )
                            and lease_until is not null
                            and lease_until < now()
