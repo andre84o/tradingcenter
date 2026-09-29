@@ -30,6 +30,7 @@ from app.services.research_rules import (
     concepts_by_segment,
     normalize_extraction,
     normalize_review,
+    parse_json_payload,
 )
 
 
@@ -655,3 +656,24 @@ def test_rule_catalog_roles_exist() -> None:
     assert get_model_spec(
         "research_rules_critic"
     ).provider == "kimi"
+
+
+
+def test_rule_json_parser_accepts_wrapped_object() -> None:
+    payload = parse_json_payload(
+        "Model note before JSON.\n"
+        '{"source_summary":"ok","concepts":[],"candidates":[]}'
+        "\nTrailing note."
+    )
+
+    assert payload["source_summary"] == "ok"
+
+
+def test_rule_json_parser_rejects_truncated_object() -> None:
+    with pytest.raises(
+        Exception,
+        match="invalid or truncated JSON",
+    ):
+        parse_json_payload(
+            '{"source_summary":"cut off","concepts":['
+        )
