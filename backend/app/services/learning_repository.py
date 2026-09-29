@@ -560,7 +560,10 @@ class PostgresLearningRepository:
                           and (
                             (o.role = 'quant' and o.provider = 'deepseek')
                             or
-                            (o.role = 'macro' and o.provider = 'kimi')
+                            (
+                              o.role = 'macro'
+                              and o.provider in ('kimi', 'anthropic')
+                            )
                             or
                             (o.role = 'critic' and o.provider = 'anthropic')
                           )
