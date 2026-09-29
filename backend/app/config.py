@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     ai_hourly_spend_limit_usd: Decimal = Decimal("0")
     ai_daily_spend_limit_usd: Decimal = Decimal("0")
 
+    deepseek_quant_enabled: bool = True
+    claude_macro_enabled: bool = True
+    claude_critic_enabled: bool = True
+    openai_synthesis_enabled: bool = True
+
     bea_api_key: str = ""
     bls_api_key: str = ""
     alpha_vantage_api_key: str = ""
@@ -112,6 +117,18 @@ class Settings(BaseSettings):
 
     paper_fee_bps: Decimal = Decimal("40")
     paper_slippage_bps: Decimal = Decimal("5")
+
+    def ai_role_enabled(self, role: str) -> bool:
+        normalized = role.strip().lower()
+        if normalized == "quant":
+            return self.deepseek_quant_enabled
+        if normalized == "macro":
+            return self.claude_macro_enabled
+        if normalized == "critic":
+            return self.claude_critic_enabled
+        if normalized in {"synthesis", "chief_trader"}:
+            return self.openai_synthesis_enabled
+        return True
 
     @property
     def market_data_symbol_list(self) -> list[str]:
