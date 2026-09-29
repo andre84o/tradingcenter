@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from app.ai.budget import AIBudgetBlockedError
+from app.ai.catalog import get_model_spec
 from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
 from app.services.repository_factory import create_intelligence_repository
@@ -791,7 +792,7 @@ def neutral_critic_context(
             for symbol in symbols
         },
         "positioning_note": (
-            "Claude critic skipped because DeepSeek Quant and Kimi Macro agree."
+            "Claude Critic skipped because DeepSeek Quant and Claude Macro agree."
         ),
         "critic_skipped": True,
     }
@@ -829,11 +830,18 @@ async def _get_macro_context(
     providers: AIProviderClient,
     repository: Any,
 ) -> dict[str, Any]:
+    macro_spec = get_model_spec("macro")
     cached = await repository.get_fresh_role_output(
         role="macro",
         ttl_seconds=settings.macro_analysis_cache_seconds,
     )
-    if cached is not None and isinstance(cached.get("output"), dict):
+    cache_matches_macro_agent = (
+        cached is not None
+        and str(cached.get("provider") or "") == macro_spec.provider
+        and str(cached.get("model") or "") == macro_spec.model
+        and isinstance(cached.get("output"), dict)
+    )
+    if cache_matches_macro_agent:
         await repository.save_cached_role_output(
             run_id=run_id,
             role="macro",
@@ -841,10 +849,21 @@ async def _get_macro_context(
         )
         print(
             "[intelligence] reused macro cache "
+            f"provider={macro_spec.provider} model={macro_spec.model} "
             f"age_window_seconds={settings.macro_analysis_cache_seconds}",
             flush=True,
         )
         return cached["output"]
+
+    if cached is not None:
+        print(
+            "[intelligence] ignored stale macro cache "
+            f"cached_provider={cached.get('provider')} "
+            f"cached_model={cached.get('model')} "
+            f"active_provider={macro_spec.provider} "
+            f"active_model={macro_spec.model}",
+            flush=True,
+        )
 
     _, macro = await _call_and_store(
         role="macro",
@@ -856,11 +875,13 @@ async def _get_macro_context(
             f"{json.dumps(news, separators=(',', ':'))}\n"
             "Deterministic quant interpretation:\n"
             f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"
-            "Assess macro and cross-asset implications using only this shared "
-            "research. Do not invent unseen news or economic releases. Return "
-            'JSON with "macro_regime" (risk_on|neutral|risk_off), "drivers" '
-            'array, "btc_sensitivity", "eth_sensitivity", and "uncertainties" '
-            "array."
+            "You are the dedicated Macro Agent. Your job is macro regime and "
+            "cross-asset interpretation only. Do not act as the Critic Agent, "
+            "do not veto trades, and do not output block_entry or risk-review "
+            "decisions. Use only this shared research and do not invent unseen "
+            "news or economic releases. Return JSON with "
+            '"macro_regime" (risk_on|neutral|risk_off), "drivers" array, '
+            '"btc_sensitivity", "eth_sensitivity", and "uncertainties" array.'
         ),
     )
     return macro
@@ -990,7 +1011,7 @@ async def run_intelligence_cycle(
             claude_called = True
             critic_instruction = (
                 "Act as an independent critic and adversarial counterparty. "
-                "DeepSeek Quant and Kimi Macro disagree for: "
+                "DeepSeek Quant and Claude Macro disagree for: "
                 + ", ".join(disagreements)
                 + ". Look for contradictions, overconfidence, stale assumptions, "
                 "event risk, weak evidence and reasons not to add exposure. "
@@ -1129,7 +1150,7 @@ async def run_intelligence_cycle(
                 "openai_synthesis_advisory_only": True,
                 "synthesis_available": synthesis_available,
                 "analysis_gate": {
-                    "deepseek_kimi_disagreements": disagreements,
+                    "deepseek_macro_disagreements": disagreements,
                     "claude_called": claude_called,
                     "openai_synthesis_called": openai_synthesis_called,
                 },
