@@ -1,0 +1,12 @@
+[Unit]
+Description=TradingCenter Core Worker Recovery Watchdog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/tradingcenter/app/backend
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.watchdog
+
+[Install]
+WantedBy=multi-user.target

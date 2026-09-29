@@ -13,6 +13,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
 - PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, hourly/daily AI-budget usage, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
+- Core PAPER worker health from systemd for Quant, Intelligence, Learning and Colony, plus an opt-in root-run watchdog timer that retries workers left failed/inactive after normal `Restart=always` recovery.
 - Selectable TradingCenter data backend: the repository default remains Supabase REST, while VPS services can use local PostgreSQL 17 with `DATABASE_BACKEND=postgres` after schema/data verification. Supabase Auth remains separate from the application-data backend.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
@@ -169,7 +170,15 @@ trade_learning_outcomes
 
 The protected endpoint `GET /v1/learning/ai-shadow` exposes per-model/per-horizon sample count, scored accuracy, mean forward return, cache reuse and evaluated call cost for dashboard/reporting use.
 
-The protected `GET /v1/dashboard/overview` response also includes a PAPER monitoring snapshot. Daily loss and exposure reuse the colony guard's persisted daily baseline/current-equity semantics; AI spend uses the same hourly/daily budget ledger. Freshness badges are explicitly database-activity indicators, not systemd worker-process health.
+The protected `GET /v1/dashboard/overview` response also includes a PAPER monitoring snapshot. Daily loss and exposure reuse the colony guard's persisted daily baseline/current-equity semantics; AI spend uses the same hourly/daily budget ledger. Data-freshness badges remain database-derived, while `worker_health` is read directly from systemd using read-only `systemctl show` calls.
+
+Core worker units already use `Restart=always`. For a second recovery layer, install the watchdog timer after deployment:
+
+~~~bash
+bash deploy/setup-worker-watchdog.sh
+~~~
+
+The timer runs every 60 seconds as root, leaves systemd `activating/auto-restart` states alone, and only attempts recovery for the four core PAPER workers when they are left failed/inactive/degraded. The dashboard API itself never receives restart privileges.
 
 The PAPER colony now embeds the full current agent genome inside each ordinary decision's JSON strategy snapshot so future learning remains reproducible even after the agent mutates.
 
