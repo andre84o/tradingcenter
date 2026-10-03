@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { usePanels } from "./panels-context";
+import { providerDotClass } from "./provider-colors";
 
 const COL_TIPS: Record<string, string> = {
   Horizon:  "Hur långt efter AI:ns analys vi kollar om den hade rätt. Exempel: 15 min, 1 timme eller 24 timmar senare.",
@@ -72,12 +73,6 @@ function roleLabel(role: string) {
   return role;
 }
 
-function roleDot(role: string) {
-  if (role === "quant")  return "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]";
-  if (role === "macro")  return "bg-violet-400 shadow-[0_0_5px_2px_rgba(167,139,250,0.4)]";
-  if (role === "critic") return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]";
-  return "bg-slate-500";
-}
 
 export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
   const { active, close } = usePanels();
@@ -145,7 +140,7 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
                   >
                     {/* Agent */}
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${roleDot(row.role)}`} />
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(row.provider)}`} />
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold text-white">{roleLabel(row.role)}</p>
                         <p className="mt-0.5 truncate text-[10px] text-slate-500">{row.provider} · {row.model}</p>

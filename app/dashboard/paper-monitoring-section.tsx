@@ -1,4 +1,5 @@
 import { AccuracyCard } from "./accuracy-card";
+import { providerDotClass } from "./provider-colors";
 
 export type PaperMonitoring = {
   generated_at: string;
@@ -207,15 +208,37 @@ export function PaperMonitoringSection({
         )}
 
         <div className="border-t border-white/[0.05] pt-3 space-y-1">
-          <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">Agents</p>
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">Agents</p>
+            <div className="flex items-center gap-3">
+              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span className="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]" />
+                DeepSeek
+              </span>
+              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span className="h-2 w-2 rounded-full bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.4)]" />
+                Claude
+              </span>
+              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#000000,#ffffff,#000000)] shadow-[0_0_6px_2px_rgba(255,255,255,0.3)]" />
+                OpenAI
+              </span>
+              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#000000,#3b82f6,#ffffff,#3b82f6,#000000)] shadow-[0_0_6px_2px_rgba(59,130,246,0.4)]" />
+                Kimi
+              </span>
+              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.4)]" />
+                Gemini
+              </span>
+            </div>
+          </div>
           {monitoring.ai_agents.map((agent) => (
             <div key={agent.role} className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:bg-white/[0.03] transition-colors">
               <span className={`h-2 w-2 shrink-0 rounded-full ${
                 agent.model === "kill-switch-v1"
                   ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
-                  : agent.reused_cache
-                    ? "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]"
-                    : "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]"
+                  : providerDotClass(agent.provider)
               }`} />
               <span className="w-36 shrink-0 text-xs font-medium text-white">{roleLabel(agent.role)}</span>
               <span className="flex-1 text-[10px] text-slate-400 truncate">{agent.provider} · {agent.model}</span>

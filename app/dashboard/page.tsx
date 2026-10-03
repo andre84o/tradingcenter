@@ -91,6 +91,8 @@ type Overview = {
   recent_decisions: Array<{
     id: string;
     agent_name: string;
+    provider?: string | null;
+    model?: string | null;
     symbol: string;
     action: string;
     confidence: string | null;

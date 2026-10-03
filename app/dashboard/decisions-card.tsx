@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { usePanels } from "./panels-context";
+import { providerDotClass } from "./provider-colors";
 
 const COL_TIPS: Record<string, string> = {
   Market:     "Vilken marknad beslutet gäller, t.ex. BTC/USD eller ETH/USD.",
@@ -33,6 +34,8 @@ function ColTip({ label, align = "left" }: { label: string; align?: "left" | "ri
 type DecisionRow = {
   id: string;
   agent_name: string;
+  provider?: string | null;
+  model?: string | null;
   symbol: string;
   action: string;
   confidence: string | null;
@@ -54,13 +57,6 @@ function scoreBadge(value: string | null) {
   return       { label: s.toFixed(3),             cls: "border-white/[0.08] bg-white/[0.04] text-slate-400" };
 }
 
-function agentDot(name: string) {
-  const n = name.toLowerCase();
-  if (n.includes("quant"))  return "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]";
-  if (n.includes("macro"))  return "bg-violet-400 shadow-[0_0_5px_2px_rgba(167,139,250,0.35)]";
-  if (n.includes("critic")) return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.3)]";
-  return "bg-slate-500";
-}
 
 function timeAgo(isoString: string) {
   const diff = Date.now() - new Date(isoString).getTime();
@@ -105,6 +101,7 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
           </button>
         </div>
 
+
         <div className="flex-1 overflow-auto px-5 py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {decisions.length === 0 ? (
             <p className="text-sm text-slate-400">No decisions available.</p>
@@ -129,10 +126,14 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
                       {/* Agent */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${agentDot(d.agent_name)}`} />
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(d.provider, d.agent_name)}`} />
                           <div className="min-w-0">
                             <p className="truncate text-xs font-semibold text-white">{d.agent_name}</p>
-                            <p className="mt-0.5 truncate text-[10px] text-slate-500">{d.symbol}</p>
+                            <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                              {d.provider && d.model
+                                ? `${d.provider} · ${d.model}`
+                                : d.symbol}
+                            </p>
                           </div>
                         </div>
                       </td>
