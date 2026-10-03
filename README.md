@@ -594,17 +594,21 @@ python scripts/run_walk_forward_benchmark.py \
   --symbol BTC/USD \
   --lineage trend-pullback-v1 \
   --start 2019-01-01 \
-  --end 2026-06-30 \
+  --end 2026-07-01 \
   --train-days 365 \
   --test-days 90 \
   --purge-minutes 1440 \
   --embargo-days 7 \
   --benchmark-interval 240 \
   --benchmark-sma-lookback 20 \
-  --structure-cache-mode require
+  --structure-cache-mode require \
+  --output /tmp/trend-pullback-btc-walk-forward.json \
+  --resume
 ~~~
 
-The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. For `trend-pullback-v1`, the historical runner now uses a lean Quant precompute profile: unused price-action enrichment is skipped, 1m market-structure work is skipped, and in strict `require` mode the 15m/60m/4h/1d structure calculation is not duplicated because those snapshots are overlaid from the already validated persistent cache. Core Quant scores, ATR, volatility, RSI, MACD, momentum and VWAP calculations are unchanged.
+
+Prepared Quant windows are cached under `/tmp/tradingcenter-prepared-cache` by candle fingerprint plus feature profile, so identical reruns can reuse the expensive precompute. Progress is printed for both `quant_precompute` and `strategy_replay`. When `--output` is supplied, each completed window is checkpointed to `<output>.checkpoint`; `--resume` restores those completed windows after an interrupted run, and the checkpoint is removed only after the final report is written successfully. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
