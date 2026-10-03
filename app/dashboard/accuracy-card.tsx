@@ -58,6 +58,7 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
 
       {open && (
         <>
+          <div className="max-h-[400px] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[850px] text-left text-sm">
               <thead className="text-[11px] uppercase tracking-[0.12em] text-slate-400">
@@ -113,6 +114,7 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
                 })}
               </tbody>
             </table>
+          </div>
           </div>
 
           {shadowRows.length === 0 && (
