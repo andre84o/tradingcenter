@@ -221,14 +221,18 @@ async def main() -> None:
         else set()
     )
     skip_market_structure_intervals = (
-        set(strategy_timeframes)
-        & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
-        if (
-            lean_trend_pullback
-            and args.structure_cache_mode == "require"
-        )
+        {1}
+        if lean_trend_pullback
         else set()
     )
+    if (
+        lean_trend_pullback
+        and args.structure_cache_mode == "require"
+    ):
+        skip_market_structure_intervals |= (
+            set(strategy_timeframes)
+            & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+        )
     feature_profile = (
         f"{definition.strategy_type}:"
         f"skip_ms={','.join(str(v) for v in sorted(skip_market_structure_intervals))}:"
