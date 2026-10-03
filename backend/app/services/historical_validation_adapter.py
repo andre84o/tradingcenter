@@ -187,6 +187,27 @@ def normalize_historical_validation_observations(
             strategy_snapshot = _dict(
                 trade.get("entry_strategy_snapshot")
             )
+            entry_timeframe_scores = _dict(
+                trade.get("entry_timeframe_scores")
+            )
+            if (
+                entry_timeframe_scores
+                and "timeframe_scores"
+                not in strategy_snapshot
+            ):
+                strategy_snapshot["timeframe_scores"] = (
+                    entry_timeframe_scores
+                )
+
+            entry_quant_score = trade.get("entry_quant_score")
+            if entry_quant_score is not None:
+                components = _dict(
+                    strategy_snapshot.get("components")
+                )
+                if "quant" not in components:
+                    components["quant"] = entry_quant_score
+                strategy_snapshot["components"] = components
+
             entry_confidence = trade.get("entry_confidence")
             if entry_confidence is None:
                 entry_confidence = strategy_snapshot.get(
