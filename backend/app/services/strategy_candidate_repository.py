@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+
+class StrategyCandidateRepositoryError(RuntimeError):
+    pass
+
+
+class PostgresStrategyCandidateRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError(
+                "DATABASE_URL is required for strategy candidates"
+            )
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(
+        self,
+    ) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def create_post_trade_candidate(
+        self,
+        *,
+        candidate_id: UUID,
+        source_analysis_run_id: UUID,
+        title: str,
+        strategy_type: str | None,
+        lineage: str | None,
+        hypothesis: dict[str, Any],
+        evidence: dict[str, Any],
+        genome: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    # Serialize creation per analysis run so repeated or
+                    # concurrent analyzer invocations cannot fan out duplicate
+                    # post-trade candidates without requiring a schema change.
+                    await cur.execute(
+                        """
+                        select pg_advisory_xact_lock(
+                            hashtextextended(%s, 0)
+                        )
+                        """,
+                        (str(source_analysis_run_id),),
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                          from public.strategy_candidates
+                         where origin_type = 'post_trade'
+                           and evidence->>'source_analysis_run_id' = %s
+                         order by created_at asc, id asc
+                         limit 1
+                        """,
+                        (str(source_analysis_run_id),),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        return dict(existing), False
+
+                    await cur.execute(
+                        """
+                        insert into public.strategy_candidates (
+                            id,
+                            origin_type,
+                            research_source_id,
+                            title,
+                            strategy_type,
+                            lineage,
+                            hypothesis,
+                            genome,
+                            evidence,
+                            status
+                        )
+                        values (
+                            %s,
+                            'post_trade',
+                            null,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            'draft'
+                        )
+                        returning *
+                        """,
+                        (
+                            candidate_id,
+                            title,
+                            strategy_type,
+                            lineage,
+                            Jsonb(hypothesis),
+                            Jsonb(genome or {}),
+                            Jsonb(evidence),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise StrategyCandidateRepositoryError(
+                            "Post-trade strategy candidate insert returned no row"
+                        )
+                    return dict(row), True
+        except StrategyCandidateRepositoryError:
+            raise
+        except Exception as exc:
+            raise StrategyCandidateRepositoryError(
+                f"Post-trade strategy candidate persistence failed: {exc}"
+            ) from exc
