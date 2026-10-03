@@ -25,6 +25,7 @@ from app.domain.learning_analysis import (
     LearningAnalysisFindingsResponse,
     LearningAnalysisListResponse,
     LearningEvidenceQuality,
+    HistoricalValidationPreflightResponse,
 )
 from app.domain.research import (
     ResearchExperimentDetail,
@@ -46,6 +47,10 @@ from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
+from app.services.historical_validation_preflight import (
+    HistoricalValidationPreflightError,
+    run_historical_validation_preflight,
+)
 from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.learning_analysis_repository import (
     LearningAnalysisRepositoryError,
@@ -262,6 +267,36 @@ def _require_learning_analysis_repository():
         raise HTTPException(
             status_code=503,
             detail="Learning analysis database is unavailable",
+        ) from exc
+
+
+@protected_api.get(
+    "/learning/preflight/{experiment_id}",
+    response_model=HistoricalValidationPreflightResponse,
+)
+async def learning_historical_validation_preflight(
+    experiment_id: UUID,
+):
+    research_repository = _require_research_results_repository()
+    learning_repository = _require_learning_analysis_repository()
+    try:
+        return await run_historical_validation_preflight(
+            experiment_id=experiment_id,
+            research_repository=research_repository,
+            learning_repository=learning_repository,
+        )
+    except HistoricalValidationPreflightError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        ) from exc
+    except (
+        ResearchResultsRepositoryError,
+        LearningAnalysisRepositoryError,
+    ) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Historical validation preflight unavailable",
         ) from exc
 
 
