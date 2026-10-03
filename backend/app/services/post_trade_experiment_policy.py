@@ -378,7 +378,6 @@ def build_post_trade_experiment_plans(
             "generation_mode": GENERATION_MODE,
             "experiment_identity": identity,
             "experiment_fingerprint": experiment_fingerprint,
-            "execution_started": False,
         }
 
         plans.append(
