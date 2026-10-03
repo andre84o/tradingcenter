@@ -6,12 +6,19 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from app.config import get_settings
+from app.services.historical_validation_adapter import (
+    run_historical_validation_adapter,
+)
 from app.services.learning_analysis_repository import (
     PostgresLearningAnalysisRepository,
 )
 from app.services.learning_analyzer import analyze_learning_observations
+from app.services.research_results_repository import (
+    PostgresResearchResultsRepository,
+)
 
 
 def _time(value: str | None) -> datetime | None:
@@ -33,9 +40,22 @@ def _load_observations(path: str) -> list[dict[str, Any]]:
         rows = None
     if not isinstance(rows, list):
         raise ValueError(
-            "Historical input must be a JSON list or an object with observations=[]"
+            "Historical input must be a JSON list or an object "
+            "with observations=[]"
         )
     return [dict(item) for item in rows if isinstance(item, dict)]
+
+
+def _write_output(
+    result: dict[str, Any],
+    output: str | None,
+) -> None:
+    if not output:
+        return
+    Path(output).write_text(
+        json.dumps(result, indent=2, default=str) + "\n",
+        encoding="utf-8",
+    )
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -44,9 +64,41 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         database_url=settings.database_url
     )
 
+    if args.source == "historical_validation":
+        if args.input_json:
+            raise ValueError(
+                "--input-json is not accepted with "
+                "--source historical_validation; use "
+                "--research-experiment-id"
+            )
+        if not args.research_experiment_id:
+            raise ValueError(
+                "--research-experiment-id is required with "
+                "--source historical_validation"
+            )
+
+        research_repository = PostgresResearchResultsRepository(
+            database_url=settings.database_url
+        )
+        result = await run_historical_validation_adapter(
+            experiment_id=UUID(args.research_experiment_id),
+            research_repository=research_repository,
+            learning_repository=repository,
+        )
+        _write_output(result, args.output)
+        return result
+
+    if args.research_experiment_id:
+        raise ValueError(
+            "--research-experiment-id is only used with "
+            "--source historical_validation"
+        )
+
     if args.source == "paper":
         if args.input_json:
-            raise ValueError("--input-json is not used with --source paper")
+            raise ValueError(
+                "--input-json is not used with --source paper"
+            )
         observations = await repository.get_paper_observations(
             lineage=args.lineage,
             symbol=args.symbol,
@@ -56,7 +108,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     else:
         if not args.input_json:
             raise ValueError(
-                "--input-json is required for historical_discovery/validation"
+                "--input-json is required for "
+                "historical_discovery"
             )
         observations = _load_observations(args.input_json)
 
@@ -77,21 +130,16 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         },
     )
     result["run_id"] = run_id
-
-    if args.output:
-        Path(args.output).write_text(
-            json.dumps(result, indent=2, default=str) + "\n",
-            encoding="utf-8",
-        )
-
+    _write_output(result, args.output)
     return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Analyze immutable learning outcomes without mutating strategies, "
-            "creating challengers, or changing PAPER authority."
+            "Analyze immutable learning outcomes without mutating "
+            "strategies, creating challengers, or changing PAPER "
+            "authority."
         )
     )
     parser.add_argument(
@@ -108,21 +156,30 @@ def main() -> None:
     parser.add_argument("--start")
     parser.add_argument("--end")
     parser.add_argument("--input-json")
+    parser.add_argument("--research-experiment-id")
     parser.add_argument("--output")
     args = parser.parse_args()
 
     result = asyncio.run(run(args))
     print("=== LEARNING ANALYZER V1 ===")
     print(f"run_id={result['run_id']}")
-    print(f"source={result['data_source']}")
-    print(f"samples={result['sample_size']}")
-    print(f"features_tested={result['features_tested']}")
-    print(f"comparisons={result['comparisons_performed']}")
-    print(f"evidence_quality={result['evidence_quality']}")
     print(
-        "multiple_comparisons_method="
-        f"{result['multiple_comparisons_method']}"
+        "source="
+        f"{result.get('data_source', args.source)}"
     )
+    print(
+        "adapter_status="
+        f"{result.get('adapter_status', 'not_applicable')}"
+    )
+    if "sample_size" in result:
+        print(f"samples={result['sample_size']}")
+        print(f"features_tested={result['features_tested']}")
+        print(f"comparisons={result['comparisons_performed']}")
+        print(f"evidence_quality={result['evidence_quality']}")
+        print(
+            "multiple_comparisons_method="
+            f"{result['multiple_comparisons_method']}"
+        )
 
 
 if __name__ == "__main__":
