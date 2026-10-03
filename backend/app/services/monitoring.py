@@ -228,6 +228,12 @@ async def build_paper_monitoring_snapshot(
         )
         if latest_intelligence is not None:
             latest_by_role: dict[str, dict[str, Any]] = {}
+            final_decisions = latest_intelligence.get("final_decisions") or {}
+            decision_engine = (
+                str(final_decisions.get("decision_engine") or "")
+                if isinstance(final_decisions, dict)
+                else ""
+            )
             for output in latest_intelligence.get("outputs") or []:
                 persisted_role = str(output.get("role") or "")
                 if persisted_role not in {
@@ -238,12 +244,15 @@ async def build_paper_monitoring_snapshot(
                 }:
                     continue
 
-                # OpenAI advisory synthesis is persisted with the legacy
-                # chief_trader role until the database constraint is migrated.
-                # Keep that storage detail out of the dashboard runtime view.
+                # Advisory synthesis is persisted with the legacy chief_trader
+                # database role. Relabel it only for Python-chief runs so old
+                # legacy chief outputs remain distinguishable.
                 dashboard_role = (
                     "synthesis"
-                    if persisted_role == "chief_trader"
+                    if (
+                        persisted_role == "chief_trader"
+                        and decision_engine == "python_agent_strategy_v2"
+                    )
                     else persisted_role
                 )
                 latest_by_role[dashboard_role] = output
