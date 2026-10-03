@@ -200,6 +200,42 @@ hysteresis:
   example: enter trend above 0.70, leave trend below 0.55
 ~~~
 
+### Future local-ML preparation
+
+TradingCenter should prepare for a later transition from selected external AI roles to VPS-hosted local ML models, but it should **not** train or deploy those models before enough clean labeled data exists and the current deterministic strategy foundation is measurable.
+
+Build this in the following order:
+
+1. **Preserve point-in-time features:** every decision used for future ML must retain the exact deterministic feature state available at decision time, including Quant values, market structure, regime metadata and relevant strategy context. Never reconstruct training features from future-adjusted data when an immutable decision-time snapshot is available.
+2. **Version feature semantics:** persist a feature/schema version for ML-relevant snapshots so future training can distinguish changes in indicator formulas, market-structure logic, regime classification or feature normalization.
+3. **Use market outcomes as ground truth:** continue labeling decisions with real forward outcomes, MFE/MAE, barrier-first-hit results, trade outcomes and costs. External AI outputs may be used as comparison signals or optional teacher features, but they are not the training truth.
+4. **Measure whether an AI role has edge first:** use `ai_shadow_outcomes` to determine whether DeepSeek Quant, Claude Macro or Claude Critic contributes measurable value after cost. If a role shows no durable edge, prefer removing it instead of training a local model to imitate it.
+5. **Create an ML dataset builder later:** construct reproducible training rows from immutable point-in-time features joined to forward outcome labels, with symbol, timestamp, horizon, regime, feature version and strategy/genome context preserved.
+6. **Keep chronological validation:** ML training/evaluation must use time-ordered train/validation/test or walk-forward splits with purge/embargo where labels or feature windows can overlap. Random train/test shuffling is not acceptable for market evaluation.
+7. **Add a Model Registry before deployment:** store model family, model version, feature-schema version, training range, symbols, horizons, hyperparameters, dataset hash/reference, validation metrics and artifact location.
+8. **Run every local model in shadow mode first:** local models must generate predictions without trade authority and be compared against deterministic Python, the external AI role being considered for replacement, and realized market outcomes.
+9. **Promote only after evidence:** replace an external AI role only if the VPS-hosted local model matches or improves its out-of-sample value while also improving cost, latency, stability or operational independence.
+10. **Keep external AI for roles where it remains useful:** structured numeric trading inference is the most natural early candidate for local ML. Unstructured research, novel news and unusual macro/geopolitical interpretation may remain external longer.
+
+Target migration flow:
+
+~~~text
+collect immutable decision-time features
+    -> version feature semantics
+    -> accumulate real forward outcomes
+    -> measure external AI shadow edge
+    -> remove role if no useful edge
+       OR
+    -> build reproducible ML dataset
+    -> train VPS-hosted local model
+    -> chronological/purged validation
+    -> local-model shadow evaluation
+    -> compare edge + cost + latency + stability
+    -> replace external AI role only if evidence supports it
+~~~
+
+The long-term target is **deterministic Python + VPS-hosted local ML for repeatable numeric trading tasks**, with external LLM APIs reserved for research or genuinely unstructured information where they still demonstrate value.
+
 ### Learning engine v1
 
 The first self-learning layer is deliberately **observation-only**. It creates training/evaluation data but cannot mutate a genome, promote a challenger, change an entry threshold, or place an order.
