@@ -232,6 +232,10 @@ export default async function DashboardPage({
                 <span className="text-xs text-slate-400">Live</span>
                 <span className="text-xs font-semibold text-violet-200">Locked</span>
               </div>
+              <div className="ml-auto flex items-center gap-2">
+                <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100 !text-[10px]">Paper colony</span>
+                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300 !text-[10px]">{summary.generations} generations</span>
+              </div>
             </>
           }
           headerLeft={
@@ -262,10 +266,6 @@ export default async function DashboardPage({
         >
         <section className="glass-panel glass-panel-strong relative overflow-hidden px-5 py-4">
           <div className="glass-highlight" />
-          <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100">Paper colony</span>
-            <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300">{summary.generations} generations</span>
-          </div>
           <h1 className="text-xl font-semibold tracking-tight text-white">
             Command the colony.{" "}
             <span className="bg-gradient-to-r from-cyan-200 via-sky-300 to-violet-300 bg-clip-text text-transparent">

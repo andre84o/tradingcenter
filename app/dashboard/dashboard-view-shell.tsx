@@ -111,7 +111,7 @@ export function DashboardViewShell({
         {statusBar && (
           <>
             <div className="h-px bg-black/40 shadow-[0_1px_0_rgba(255,255,255,0.06)]" />
-            <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+            <div className="flex w-full items-center gap-2 px-4 py-2.5">
               {statusBar}
             </div>
           </>
