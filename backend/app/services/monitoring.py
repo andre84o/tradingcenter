@@ -203,15 +203,50 @@ async def build_paper_monitoring_snapshot(
 
     ai_budget: dict[str, Any]
     try:
-        budget = await AIBudgetGuard(settings).snapshot()
+        budget_guard = AIBudgetGuard(settings)
+        budget = await budget_guard.snapshot()
+        provider_budgets = (
+            await budget_guard.provider_snapshots()
+        )
         ai_budget = {
             "available": True,
-            "enabled": budget.enabled,
+            "enabled": (
+                budget.enabled
+                or any(item.enabled for item in provider_budgets)
+            ),
             "hourly_spend_usd": budget.hourly_spend_usd,
             "daily_spend_usd": budget.daily_spend_usd,
             "hourly_limit_usd": budget.hourly_limit_usd,
             "daily_limit_usd": budget.daily_limit_usd,
             "blocked_reason": budget.exceeded_reason(),
+            "providers": [
+                {
+                    "provider": item.provider,
+                    "enabled": item.enabled,
+                    "status": item.status,
+                    "hourly_spend_usd": item.hourly_spend_usd,
+                    "daily_spend_usd": item.daily_spend_usd,
+                    "hourly_soft_limit_usd": (
+                        item.hourly_soft_limit_usd
+                    ),
+                    "hourly_hard_limit_usd": (
+                        item.hourly_hard_limit_usd
+                    ),
+                    "daily_soft_limit_usd": (
+                        item.daily_soft_limit_usd
+                    ),
+                    "daily_hard_limit_usd": (
+                        item.daily_hard_limit_usd
+                    ),
+                    "soft_warning_reason": (
+                        item.soft_warning_reason()
+                    ),
+                    "hard_block_reason": (
+                        item.hard_exceeded_reason()
+                    ),
+                }
+                for item in provider_budgets
+            ],
         }
     except (AIBudgetBlockedError, ValueError) as exc:
         ai_budget = {

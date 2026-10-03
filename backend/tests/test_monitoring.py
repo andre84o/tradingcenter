@@ -83,12 +83,58 @@ class FakeBudgetSnapshot:
         return None
 
 
+class FakeProviderBudgetSnapshot:
+    def __init__(
+        self,
+        provider: str,
+        *,
+        status: str,
+        hourly_spend: str,
+        daily_spend: str,
+    ) -> None:
+        self.provider = provider
+        self.enabled = True
+        self.status = status
+        self.hourly_spend_usd = Decimal(hourly_spend)
+        self.daily_spend_usd = Decimal(daily_spend)
+        self.hourly_soft_limit_usd = Decimal("0.40")
+        self.hourly_hard_limit_usd = Decimal("0.50")
+        self.daily_soft_limit_usd = Decimal("1.60")
+        self.daily_hard_limit_usd = Decimal("2.00")
+
+    def soft_warning_reason(self):
+        if self.status == "soft_limit":
+            return "provider soft warning"
+        return None
+
+    def hard_exceeded_reason(self):
+        if self.status == "hard_limit":
+            return "provider hard block"
+        return None
+
+
 class FakeBudgetGuard:
     def __init__(self, settings):
         self.settings = settings
 
     async def snapshot(self):
         return FakeBudgetSnapshot()
+
+    async def provider_snapshots(self):
+        return [
+            FakeProviderBudgetSnapshot(
+                "deepseek",
+                status="ok",
+                hourly_spend="0.08",
+                daily_spend="0.44",
+            ),
+            FakeProviderBudgetSnapshot(
+                "anthropic",
+                status="soft_limit",
+                hourly_spend="0.42",
+                daily_spend="1.60",
+            ),
+        ]
 
 
 class FakeLearningRepository:
@@ -211,6 +257,14 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
     assert budget["hourly_spend_usd"] == "0.25"
     assert budget["daily_spend_usd"] == "1.50"
     assert budget["blocked_reason"] is None
+    assert budget["providers"][0]["provider"] == "deepseek"
+    assert budget["providers"][0]["status"] == "ok"
+    assert budget["providers"][1]["provider"] == "anthropic"
+    assert budget["providers"][1]["status"] == "soft_limit"
+    assert (
+        budget["providers"][1]["soft_warning_reason"]
+        == "provider soft warning"
+    )
 
     agents = {
         row["role"]: row
