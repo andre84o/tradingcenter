@@ -397,7 +397,7 @@ async def _evaluate_window_job(
     strategy_sets = {
         interval: sorted(
             candle_sets[interval],
-            key=lambda item: _date(
+            key=lambda item: parse_utc_datetime(
                 str(item["open_time"])
             ),
         )
