@@ -328,6 +328,33 @@ async def run_historical_validation_adapter(
     windows = await research_repository.get_experiment_windows(
         experiment_id=experiment_id
     )
+    from app.services.historical_validation_preflight import (
+        evaluate_historical_validation_preflight,
+    )
+
+    preflight = evaluate_historical_validation_preflight(
+        experiment=experiment,
+        windows=windows,
+        existing_run_id=None,
+    )
+    if not preflight["can_run"]:
+        blocking_codes = [
+            issue["code"]
+            for issue in preflight["issues"]
+            if issue["severity"] == "blocking"
+        ]
+        print(
+            "learning_adapter "
+            "action=blocked_preflight "
+            f"research_experiment_id={experiment_id} "
+            f"blocking={','.join(blocking_codes)}",
+            flush=True,
+        )
+        raise HistoricalValidationAdapterError(
+            "Historical validation preflight failed: "
+            + ", ".join(blocking_codes)
+        )
+
     normalized = normalize_historical_validation_observations(
         experiment=experiment,
         windows=windows,
@@ -341,6 +368,7 @@ async def run_historical_validation_adapter(
         symbol=experiment.get("symbol"),
     )
     result["research_experiment_id"] = str(experiment_id)
+    result["preflight"] = preflight
     result["normalization"] = {
         key: value
         for key, value in normalized.items()
@@ -354,6 +382,13 @@ async def run_historical_validation_adapter(
                 "research_experiment_id": str(experiment_id),
                 "research_experiment_name": experiment.get("name"),
                 "research_experiment_status": status,
+                "preflight_version": preflight["preflight_version"],
+                "preflight_status": preflight["status"],
+                "preflight_warning_count": sum(
+                    1
+                    for issue in preflight["issues"]
+                    if issue["severity"] == "warning"
+                ),
                 "strategy_version": experiment.get(
                     "strategy_version"
                 ),

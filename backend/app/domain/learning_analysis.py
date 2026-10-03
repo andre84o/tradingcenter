@@ -76,3 +76,65 @@ class LearningAnalysisFinding(BaseModel):
 class LearningAnalysisFindingsResponse(BaseModel):
     run_id: UUID
     findings: list[LearningAnalysisFinding]
+
+
+class HistoricalValidationPreflightStatus(StrEnum):
+    NOT_READY = "NOT_READY"
+    READY_WITH_WARNINGS = "READY_WITH_WARNINGS"
+    READY = "READY"
+
+
+class HistoricalValidationPreflightSeverity(StrEnum):
+    BLOCKING = "blocking"
+    WARNING = "warning"
+    INFO = "info"
+
+
+class HistoricalValidationPreflightCheck(BaseModel):
+    code: str
+    ok: bool
+    severity: HistoricalValidationPreflightSeverity
+    message: str
+
+
+class HistoricalValidationPreflightIssue(BaseModel):
+    code: str
+    severity: HistoricalValidationPreflightSeverity
+    message: str
+    affects: str
+
+
+class HistoricalValidationFeatureCoverage(BaseModel):
+    name: str
+    available: int
+    missing: int
+    total: int
+    coverage_pct: float | None = None
+    severity: HistoricalValidationPreflightSeverity
+    affects: str
+
+
+class HistoricalValidationPreflightMetrics(BaseModel):
+    windows_read: int = 0
+    trade_records_seen: int = 0
+    trade_records_normalized: int = 0
+    trade_records_skipped: int = 0
+    winner_count: int = 0
+    loser_count: int = 0
+    flat_count: int = 0
+
+
+class HistoricalValidationPreflightResponse(BaseModel):
+    preflight_version: str
+    status: HistoricalValidationPreflightStatus
+    can_run: bool
+    research_experiment_id: UUID | None = None
+    research_experiment_status: str
+    existing_run_id: UUID | None = None
+    analyzer_version: str
+    analysis_policy_version: str
+    feature_registry_version: str
+    metrics: HistoricalValidationPreflightMetrics
+    core_checks: list[HistoricalValidationPreflightCheck]
+    issues: list[HistoricalValidationPreflightIssue]
+    feature_coverage: list[HistoricalValidationFeatureCoverage]

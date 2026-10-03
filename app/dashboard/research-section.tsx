@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { LearningAnalysisSection } from "./learning-analysis-section";
 import { ResearchLearningSection } from "./research-learning-section";
 
@@ -593,6 +594,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         ))}
                       </div>
                     </div>
+
+                    <AdapterPreflightCard
+                      apiUrl={apiUrl}
+                      experimentId={detail.id}
+                    />
 
                     {detailTab === "overview" ? (
                       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
