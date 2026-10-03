@@ -38,6 +38,30 @@ class PostgresStrategyCandidateRepository:
         finally:
             await conn.close()
 
+    async def get_candidate(
+        self,
+        *,
+        candidate_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.strategy_candidates
+                         where id = %s
+                         limit 1
+                        """,
+                        (candidate_id,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise StrategyCandidateRepositoryError(
+                f"Strategy candidate lookup failed: {exc}"
+            ) from exc
+
     async def create_post_trade_candidate(
         self,
         *,
