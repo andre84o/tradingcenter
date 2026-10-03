@@ -3,12 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { LearningAnalysisSection } from "./learning-analysis-section";
 import { ResearchLearningSection } from "./research-learning-section";
 
 type ResearchArea =
   | "walk-forward"
   | "experiments"
   | "challengers"
+  | "analysis"
   | "learning";
 
 type DetailTab = "overview" | "windows" | "regimes" | "benchmarks";
@@ -120,6 +122,7 @@ const areaTabs: Array<{ id: ResearchArea; label: string }> = [
   { id: "walk-forward", label: "Walk-forward Runs" },
   { id: "experiments", label: "Strategy Experiments" },
   { id: "challengers", label: "Challenger History" },
+  { id: "analysis", label: "Learning Analysis" },
   { id: "learning", label: "Learning Sources" },
 ];
 
@@ -434,6 +437,8 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
           ))}
         </div>
       </div>
+
+      {area === "analysis" ? <LearningAnalysisSection apiUrl={apiUrl} /> : null}
 
       {area === "learning" ? <ResearchLearningSection apiUrl={apiUrl} /> : null}
 
