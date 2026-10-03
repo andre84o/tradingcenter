@@ -44,6 +44,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Challenger Registry + PAPER Shadow scaffolding: immutable versioned strategy/Challenger definitions, append-only Challenger events with structured rejection reasons, exact Research Experiment links, PAPER Shadow runs/observations/results with database-enforced `execution_authority=false`, append-only Champion transition history for rollback provenance, protected read-only API endpoints and a read-only Challenger History dashboard. No component creates proposals, starts shadow execution, promotes a Challenger, changes PAPER authority or performs rollback automatically.
 - Adapter Preflight v1 read-only quality gate: `NOT_READY`, `READY_WITH_WARNINGS` and `READY` separate structural blockers from non-blocking feature-coverage warnings before Historical Validation. No arbitrary coverage threshold is used in v1, and the preflight cannot mutate strategy, PAPER, Risk Guard, proposals, challengers or promotion state.
 - Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
+- Evidence Policy v1 immutable replication gate: `NOT_ENOUGH_EVIDENCE`, `EVIDENCE_SUPPORTED` and `DATA_QUALITY_BLOCKED` are evaluated from version-compatible Historical Validation analyses. v1 requires a distinct same-symbol replication, cross-symbol confirmation and matching feature direction before support; numeric sample/window/effect/consistency/coverage thresholds are intentionally unset and recorded rather than invented from the first BTC sample. Evaluations are fingerprinted by their complete Learning Analysis evidence set, append-only, exposed read-only at `GET /v1/learning/analyses/{run_id}/evidence-policy`, and have no Proposal, Challenger, PAPER, Risk Guard, Champion, promotion or LIVE authority.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
@@ -149,8 +150,8 @@ Required sequence:
 4. Inspect sample size, winners/losses, independent windows observed, feature coverage, effect sizes, direction consistency, regime summaries and failure modes in the read-only Learning Analysis dashboard.
 5. Keep `descriptive-v1` semantics frozen. In v1, `evidence_quality` remains a conservative `insufficient` / `weak` descriptive guard; do not silently redefine it.
 6. Record mapping/data-quality gaps before designing any action layer.
-7. Only after real BTC results have been reviewed, design and version a separate evidence policy (planned `evidence-policy-v1`). Candidate dimensions include sample size, independent windows, regime coverage, effect size, direction consistency, cross-run replication and later BTC/ETH consistency. Thresholds must be calibrated from observed data rather than invented in advance.
-8. After that policy exists, continue with the separate Strategy Proposal -> evidence/preflight gate -> Challenger flow. Learning Analysis itself remains read-only and never mutates strategy state, PAPER, Risk Guard, Champion or promotion state.
+7. `evidence-policy-v1` is now implemented as an immutable replication gate. It records sample size, windows, feature coverage, effect size, direction consistency, regime coverage and multiple-comparison metadata, but intentionally leaves their numeric thresholds unset in v1. Support requires an independent same-symbol analysis, cross-symbol confirmation and a matching feature direction.
+8. The first BTC analysis must therefore remain `NOT_ENOUGH_EVIDENCE` until compatible replication data exists. Even `EVIDENCE_SUPPORTED` has no action authority. Strategy Proposal -> evidence/preflight gate -> Challenger remains a separate future layer; Learning Analysis and Evidence Policy never mutate strategy state, PAPER, Risk Guard, Champion or promotion state.
 
 Target sequence:
 
@@ -161,7 +162,7 @@ completed research experiment
     -> Learning Analyzer descriptive-v1
     -> read-only Learning Analysis inspection
     -> review real evidence + data gaps
-    -> versioned evidence-policy-v1
+    -> versioned evidence-policy-v1 [SCHEMA/CLI/API/UI BUILT]
     -> Strategy Proposal
     -> evidence/preflight gate
     -> immutable Challenger Registry [SCHEMA/API/UI BUILT]

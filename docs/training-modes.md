@@ -88,6 +88,39 @@ purged walk-forward
 → later regime-controlled activation
 ~~~
 
+### Evidence Policy v1
+
+Evidence Policy is a separate layer after descriptive Learning Analysis. It does not rewrite `descriptive-v1`, and it does not treat one large effect size as sufficient evidence.
+
+The current v1 policy requires:
+
+- Historical Validation provenance tied to a Research Experiment;
+- a distinct same-symbol Learning Analysis replication;
+- a compatible cross-symbol Learning Analysis confirmation;
+- the same comparable feature direction to appear in both contexts.
+
+The policy records, but does not numerically score, sample size, independent windows, effect size, direction consistency, feature coverage, regime coverage and multiple-comparison metadata. Those numeric thresholds are intentionally `null` in v1 so the first 32-trade BTC result cannot silently become the calibration target.
+
+Statuses:
+
+~~~text
+NOT_ENOUGH_EVIDENCE
+EVIDENCE_SUPPORTED
+DATA_QUALITY_BLOCKED
+~~~
+
+Run an immutable evaluation with:
+
+~~~bash
+python scripts/run_evidence_policy.py \
+  --learning-analysis-run-id <learning-analysis-run-uuid> \
+  --output /tmp/evidence-policy.json
+~~~
+
+The evidence-set fingerprint includes the primary run plus every compatible peer run. An unchanged set returns the existing evaluation; later replication data creates a new append-only evaluation.
+
+`EVIDENCE_SUPPORTED` is still observation-only. It cannot create a Strategy Proposal or Challenger, mutate a genome, change PAPER/Risk Guard behavior, promote a Champion or enable LIVE execution.
+
 ### Challenger Registry / PAPER Shadow persistence
 
 The registry layer is now available for later self-learning orchestration:

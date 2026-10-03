@@ -227,6 +227,32 @@ purged walk-forward
 
 Regime analysis is derived from the completed test-window/trade results and remains observational until its later safety-gate stage. This order prevents promotion thresholds from being tuned around incomplete regime samples.
 
+## Evidence Policy v1
+
+The first post-walk-forward evidence layer is implemented as an immutable, read-only replication gate. It consumes persisted `historical_validation` Learning Analysis runs and never mutates their findings.
+
+`evidence-policy-v1` returns one of:
+
+~~~text
+NOT_ENOUGH_EVIDENCE
+EVIDENCE_SUPPORTED
+DATA_QUALITY_BLOCKED
+~~~
+
+The v1 support path is deliberately structural rather than tuned around the first BTC result. Compatible evidence must use the same lineage, strategy version, analyzer version, descriptive analysis policy and feature registry, while coming from distinct Research Experiments. A finding is only structurally supported when its direction is reproduced in at least one independent same-symbol analysis and confirmed in a compatible analysis for another symbol.
+
+Sample size, independent windows, effect size, direction consistency, feature coverage, regime coverage and multiple-comparison metadata are persisted in the evaluation snapshot but **not assigned invented numeric cutoffs in v1**. These dimensions can receive explicit thresholds only in a later version after more real validation data exists.
+
+Each evaluation stores a SHA-256 fingerprint of the complete Learning Analysis evidence set. Re-running against an unchanged evidence set is idempotent; adding a new replication creates a new append-only evaluation instead of overwriting the prior reference point.
+
+The policy has no Strategy Proposal, Challenger creation, PAPER, Risk Guard, Champion, promotion or LIVE authority. `EVIDENCE_SUPPORTED` means only that the v1 replication structure is satisfied.
+
+Protected observability:
+
+~~~text
+GET /v1/learning/analyses/{run_id}/evidence-policy
+~~~
+
 ## Challenger Registry and PAPER Shadow scaffolding
 
 The persistence layer for future champion/challenger evolution is implemented independently from the evidence policy. Existing `strategy_candidates` remain research hypotheses; a Challenger instead references an immutable `strategy_versions` snapshot.
@@ -251,7 +277,7 @@ paper_shadow_runs (execution_authority=false)
 champion_history (append-only transition / rollback provenance)
 ~~~
 
-The dashboard and protected API are read-only. No Strategy Proposal engine, evidence threshold, automatic Challenger approval, PAPER Shadow worker, Champion promotion, rollback worker or trading authority is connected to this registry yet. This keeps structural history stable while future `evidence-policy-v1` is calibrated from actual out-of-sample Learning Analysis results.
+The dashboard and protected API are read-only. Evidence Policy v1 now exists as a separate immutable replication gate, but no Strategy Proposal engine, automatic Challenger approval, PAPER Shadow worker, Champion promotion, rollback worker or trading authority is connected to this registry. Numeric evidence thresholds also remain deliberately unset in v1.
 
 Rejected Challengers use structured reason codes with JSON details instead of a mutable free-text status field. Current status is derived from the latest append-only Challenger event.
 
