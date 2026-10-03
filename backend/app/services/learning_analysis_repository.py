@@ -99,12 +99,53 @@ class PostgresLearningAnalysisRepository:
                 f"Paper learning analysis read failed: {exc}"
             ) from exc
 
-    async def save_analysis_run(
+    async def get_research_analysis_run_id(
+        self,
+        *,
+        research_experiment_id: UUID,
+        analyzer_version: str,
+        analysis_policy_version: str,
+        feature_registry_version: str,
+    ) -> str | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select id
+                          from public.learning_analysis_runs
+                         where research_experiment_id = %s
+                           and analyzer_version = %s
+                           and analysis_policy_version = %s
+                           and feature_registry_version = %s
+                         limit 1
+                        """,
+                        (
+                            research_experiment_id,
+                            analyzer_version,
+                            analysis_policy_version,
+                            feature_registry_version,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return (
+                        str(row["id"])
+                        if row is not None
+                        else None
+                    )
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                "Learning analysis identity lookup failed: "
+                f"{exc}"
+            ) from exc
+
+    async def save_analysis_run_with_status(
         self,
         *,
         result: dict[str, Any],
         config_snapshot: dict[str, Any] | None = None,
-    ) -> str:
+        research_experiment_id: UUID | None = None,
+    ) -> tuple[str, bool]:
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -126,13 +167,21 @@ class PostgresLearningAnalysisRepository:
                             multiple_comparisons_method,
                             evidence_quality,
                             config_snapshot,
-                            result_json
+                            result_json,
+                            research_experiment_id
                         )
                         values (
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s
+                            %s, %s, %s
                         )
+                        on conflict (
+                            research_experiment_id,
+                            analyzer_version,
+                            analysis_policy_version,
+                            feature_registry_version
+                        )
+                        do nothing
                         returning id
                         """,
                         (
@@ -152,56 +201,105 @@ class PostgresLearningAnalysisRepository:
                             result["evidence_quality"],
                             Jsonb(config_snapshot or {}),
                             Jsonb(result),
+                            research_experiment_id,
                         ),
                     )
                     row = await cur.fetchone()
-                    if row is None:
-                        raise LearningAnalysisRepositoryError(
-                            "Learning analysis run insert returned no id"
-                        )
-                    run_id = str(row["id"])
+                    created = row is not None
 
-                    for finding in result.get("feature_findings") or []:
+                    if row is None:
+                        if research_experiment_id is None:
+                            raise LearningAnalysisRepositoryError(
+                                "Learning analysis insert returned no id"
+                            )
                         await cur.execute(
                             """
-                            insert into public.learning_analysis_findings (
-                                run_id,
-                                feature_name,
-                                status,
-                                winner_samples,
-                                loser_samples,
-                                winner_mean,
-                                loser_mean,
-                                effect_size,
-                                direction,
-                                direction_consistency,
-                                partitions_observed,
-                                result_json
-                            )
-                            values (
-                                %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s, %s
-                            )
+                            select id
+                              from public.learning_analysis_runs
+                             where research_experiment_id = %s
+                               and analyzer_version = %s
+                               and analysis_policy_version = %s
+                               and feature_registry_version = %s
+                             limit 1
                             """,
                             (
-                                UUID(run_id),
-                                finding["feature"],
-                                finding["status"],
-                                finding["winner_samples"],
-                                finding["loser_samples"],
-                                finding.get("winner_mean"),
-                                finding.get("loser_mean"),
-                                finding.get("effect_size"),
-                                finding.get("direction"),
-                                finding.get("direction_consistency"),
-                                finding.get("partitions_observed", 0),
-                                Jsonb(finding),
+                                research_experiment_id,
+                                result["analyzer_version"],
+                                result["analysis_policy_version"],
+                                result["feature_registry_version"],
                             ),
                         )
-                    return run_id
+                        row = await cur.fetchone()
+                        if row is None:
+                            raise LearningAnalysisRepositoryError(
+                                "Idempotent learning analysis insert "
+                                "found no existing run"
+                            )
+
+                    run_id = str(row["id"])
+
+                    if created:
+                        for finding in (
+                            result.get("feature_findings") or []
+                        ):
+                            await cur.execute(
+                                """
+                                insert into public.learning_analysis_findings (
+                                    run_id,
+                                    feature_name,
+                                    status,
+                                    winner_samples,
+                                    loser_samples,
+                                    winner_mean,
+                                    loser_mean,
+                                    effect_size,
+                                    direction,
+                                    direction_consistency,
+                                    partitions_observed,
+                                    result_json
+                                )
+                                values (
+                                    %s, %s, %s, %s, %s, %s,
+                                    %s, %s, %s, %s, %s, %s
+                                )
+                                """,
+                                (
+                                    UUID(run_id),
+                                    finding["feature"],
+                                    finding["status"],
+                                    finding["winner_samples"],
+                                    finding["loser_samples"],
+                                    finding.get("winner_mean"),
+                                    finding.get("loser_mean"),
+                                    finding.get("effect_size"),
+                                    finding.get("direction"),
+                                    finding.get(
+                                        "direction_consistency"
+                                    ),
+                                    finding.get(
+                                        "partitions_observed", 0
+                                    ),
+                                    Jsonb(finding),
+                                ),
+                            )
+                    return run_id, created
         except LearningAnalysisRepositoryError:
             raise
         except Exception as exc:
             raise LearningAnalysisRepositoryError(
                 f"Learning analysis write failed: {exc}"
             ) from exc
+
+    async def save_analysis_run(
+        self,
+        *,
+        result: dict[str, Any],
+        config_snapshot: dict[str, Any] | None = None,
+        research_experiment_id: UUID | None = None,
+    ) -> str:
+        run_id, _ = await self.save_analysis_run_with_status(
+            result=result,
+            config_snapshot=config_snapshot,
+            research_experiment_id=research_experiment_id,
+        )
+        return run_id
