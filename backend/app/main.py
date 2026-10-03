@@ -74,6 +74,11 @@ from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
 )
+from app.services.lifecycle import (
+    CLONE_MULTIPLIER,
+    DEATH_MULTIPLIER,
+    DEFAULT_MUTATION_RATE,
+)
 from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
 from app.services.monitoring import build_paper_monitoring_snapshot
 from app.services.paper import PaperTradeError, execute_paper_order
@@ -224,6 +229,13 @@ async def dashboard_overview():
     repository = create_dashboard_repository(settings)
     try:
         overview = await repository.get_overview()
+        overview["evolution_policy"] = {
+            "death_threshold_pct": float(DEATH_MULTIPLIER * 100),
+            "clone_threshold_pct": float(CLONE_MULTIPLIER * 100),
+            "mutation_rate_pct": float(DEFAULT_MUTATION_RATE * 100),
+            "day_max_hold_minutes": settings.day_max_hold_minutes,
+            "swing_max_hold_minutes": settings.swing_max_hold_minutes,
+        }
         overview["monitoring"] = (
             await build_paper_monitoring_snapshot(
                 settings=settings,
