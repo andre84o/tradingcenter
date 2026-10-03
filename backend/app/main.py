@@ -19,6 +19,11 @@ from app.domain.models import (
     UsernameLoginRequest,
     ResearchUrlRequest,
 )
+from app.domain.challenger import (
+    ChallengerDetail,
+    ChallengerListResponse,
+    ChampionHistoryResponse,
+)
 from app.domain.learning_analysis import (
     LearningAnalysisDataSource,
     LearningAnalysisDetail,
@@ -42,6 +47,10 @@ from app.services.auth import (
 )
 from app.services.backtest import run_multitimeframe_backtest
 from app.services.backtest_repository import BacktestRepositoryError
+from app.services.challenger_repository import (
+    ChallengerRepositoryError,
+    PostgresChallengerRepository,
+)
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.equity import lifecycle_snapshot
@@ -398,6 +407,27 @@ async def learning_analysis_findings(run_id: UUID):
     }
 
 
+def _require_challenger_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Challenger Registry requires PostgreSQL",
+        )
+    try:
+        return PostgresChallengerRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Challenger Registry database is unavailable",
+        ) from exc
+
+
 def _require_research_results_repository():
     settings = get_settings()
     if (
@@ -415,6 +445,87 @@ def _require_research_results_repository():
             status_code=503,
             detail="Research results database is unavailable",
         ) from exc
+
+
+@protected_api.get(
+    "/research/challengers",
+    response_model=ChallengerListResponse,
+)
+async def research_challengers(
+    lineage: str | None = None,
+    limit: int = 100,
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+    repository = _require_challenger_repository()
+    try:
+        rows = await repository.list_challengers(
+            lineage=(
+                lineage.strip()
+                if lineage and lineage.strip()
+                else None
+            ),
+            limit=limit,
+        )
+    except ChallengerRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Challenger Registry unavailable",
+        ) from exc
+    return {"challengers": rows}
+
+
+@protected_api.get(
+    "/research/challengers/{challenger_id}",
+    response_model=ChallengerDetail,
+)
+async def research_challenger_detail(
+    challenger_id: UUID,
+):
+    repository = _require_challenger_repository()
+    try:
+        row = await repository.get_challenger(
+            challenger_id=challenger_id
+        )
+    except ChallengerRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Challenger detail unavailable",
+        ) from exc
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Challenger not found",
+        )
+    return row
+
+
+@protected_api.get(
+    "/research/champion-history",
+    response_model=ChampionHistoryResponse,
+)
+async def research_champion_history(
+    limit: int = 100,
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+    repository = _require_challenger_repository()
+    try:
+        rows = await repository.list_champion_history(
+            limit=limit
+        )
+    except ChallengerRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Champion history unavailable",
+        ) from exc
+    return {"history": rows}
 
 
 @protected_api.get(

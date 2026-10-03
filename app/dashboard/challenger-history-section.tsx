@@ -1,0 +1,660 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import { createClient } from "@/lib/supabase/client";
+
+type ChallengerSummary = {
+  id: string;
+  created_at: string;
+  source_kind: string;
+  lineage: string;
+  strategy_version: string;
+  strategy_type: string;
+  parent_champion_version?: string | null;
+  current_status:
+    | "draft"
+    | "validating"
+    | "validated"
+    | "eligible"
+    | "shadow"
+    | "shadow_completed"
+    | "rejected"
+    | "promoted"
+    | "archived";
+  latest_event_at?: string | null;
+  linked_experiment_count: number;
+  shadow_run_count: number;
+};
+
+type ChallengerEvent = {
+  id: number;
+  event_type: string;
+  reason_code?: string | null;
+  reason_details: Record<string, unknown>;
+  source: string;
+  created_at: string;
+};
+
+type ResearchExperiment = {
+  research_experiment_id: string;
+  name: string;
+  experiment_type: string;
+  status: string;
+  symbol: string;
+  strategy_version?: string | null;
+  purpose: string;
+  created_at: string;
+};
+
+type ShadowResult = {
+  evaluator_version: string;
+  champion_metrics: Record<string, unknown>;
+  challenger_metrics: Record<string, unknown>;
+  comparison_metrics: Record<string, unknown>;
+  created_at: string;
+};
+
+type ShadowRun = {
+  id: string;
+  created_at: string;
+  execution_authority: boolean;
+  champion_strategy_version: string;
+  challenger_strategy_version: string;
+  current_status: string;
+  latest_event_at?: string | null;
+  latest_result?: ShadowResult | null;
+};
+
+type ChallengerDetail = ChallengerSummary & {
+  strategy_version_id: string;
+  source_candidate_id?: string | null;
+  source_learning_analysis_run_id?: string | null;
+  config_snapshot: Record<string, unknown>;
+  hypothesis: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+  events: ChallengerEvent[];
+  research_experiments: ResearchExperiment[];
+  paper_shadow_runs: ShadowRun[];
+};
+
+type ChampionHistory = {
+  id: number;
+  action: string;
+  strategy_version: string;
+  lineage: string;
+  previous_champion_version?: string | null;
+  challenger_id?: string | null;
+  reason_code?: string | null;
+  created_at: string;
+};
+
+function dateTime(value?: string | null) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-GB", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(new Date(value));
+}
+
+function shortId(value?: string | null) {
+  return value ? value.slice(0, 8) : "—";
+}
+
+function statusClass(status: string) {
+  if (status === "promoted" || status === "eligible") {
+    return "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200";
+  }
+  if (status === "rejected" || status === "archived") {
+    return "border-rose-300/20 bg-rose-300/[0.08] text-rose-100";
+  }
+  if (status.includes("shadow") || status === "validating") {
+    return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
+  }
+  return "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-100";
+}
+
+function metric(
+  source: Record<string, unknown> | undefined,
+  key: string,
+) {
+  const value = source?.[key];
+  if (value === null || value === undefined || value === "") {
+    return "—";
+  }
+  return String(value);
+}
+
+export function ChallengerHistorySection({
+  apiUrl,
+}: {
+  apiUrl: string;
+}) {
+  const supabase = useMemo(() => createClient(), []);
+  const [challengers, setChallengers] = useState<ChallengerSummary[]>([]);
+  const [history, setHistory] = useState<ChampionHistory[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ChallengerDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function accessToken() {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      throw new Error("Authentication session unavailable");
+    }
+    return session.access_token;
+  }
+
+  async function loadDetail(id: string) {
+    setDetailLoading(true);
+    const token = await accessToken();
+    const response = await fetch(
+      apiUrl + "/v1/research/challengers/" + id,
+      {
+        headers: { Authorization: "Bearer " + token },
+        cache: "no-store",
+      },
+    );
+    if (!response.ok) {
+      throw new Error("Could not load challenger detail");
+    }
+    setDetail((await response.json()) as ChallengerDetail);
+    setDetailLoading(false);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      if (!apiUrl) {
+        throw new Error("Trading API URL is not configured");
+      }
+      const token = await accessToken();
+      const [challengersResponse, historyResponse] = await Promise.all([
+        fetch(apiUrl + "/v1/research/challengers?limit=100", {
+          headers: { Authorization: "Bearer " + token },
+          cache: "no-store",
+        }),
+        fetch(apiUrl + "/v1/research/champion-history?limit=100", {
+          headers: { Authorization: "Bearer " + token },
+          cache: "no-store",
+        }),
+      ]);
+      if (!challengersResponse.ok || !historyResponse.ok) {
+        throw new Error("Could not load challenger registry");
+      }
+      const challengersPayload = (await challengersResponse.json()) as {
+        challengers: ChallengerSummary[];
+      };
+      const historyPayload = (await historyResponse.json()) as {
+        history: ChampionHistory[];
+      };
+      if (cancelled) return;
+
+      const items = challengersPayload.challengers ?? [];
+      setChallengers(items);
+      setHistory(historyPayload.history ?? []);
+      setLoading(false);
+      if (items[0]?.id) {
+        setSelectedId(items[0].id);
+        await loadDetail(items[0].id);
+      }
+    }
+
+    load().catch((reason) => {
+      if (!cancelled) {
+        setLoading(false);
+        setDetailLoading(false);
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "Challenger registry unavailable",
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiUrl, supabase]);
+
+  if (loading) {
+    return (
+      <div className="glass-panel p-6 text-sm text-slate-300">
+        Loading immutable Challenger Registry…
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+        {error}
+      </div>
+    );
+  }
+
+  if (challengers.length === 0) {
+    return (
+      <div className="space-y-4">
+        <div className="glass-panel p-6">
+          <p className="eyebrow">Observation only</p>
+          <h2 className="mt-1 text-xl font-semibold text-white">
+            Challenger History
+          </h2>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
+            The registry infrastructure is ready, but no immutable Challenger
+            has been created yet. Creation, validation, shadow execution and
+            promotion are not triggered from this dashboard.
+          </p>
+          <div className="mt-5 grid gap-2 sm:grid-cols-5">
+            {[
+              "Versioned strategy",
+              "Immutable Challenger",
+              "Historical evidence",
+              "PAPER shadow",
+              "Champion history",
+            ].map((step, index) => (
+              <div
+                key={step}
+                className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4"
+              >
+                <p className="text-[10px] font-semibold tracking-[0.14em] text-cyan-200">
+                  {String(index + 1).padStart(2, "0")}
+                </p>
+                <p className="mt-2 text-sm font-medium text-white">{step}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {history.length > 0 ? (
+          <ChampionHistoryTable history={history} />
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="glass-panel p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="eyebrow">Append-only strategy history</p>
+            <h2 className="mt-1 text-xl font-semibold text-white">
+              Challenger Registry + PAPER Shadow
+            </h2>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-300">
+              Facts and provenance only. This view cannot mutate a strategy,
+              start PAPER execution, promote a Challenger, or perform rollback.
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-100">
+            execution authority: disabled
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[330px_minmax(0,1fr)]">
+        <aside className="glass-panel h-fit p-3">
+          <p className="px-2 pb-3 pt-1 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+            Challengers
+          </p>
+          <div className="space-y-2">
+            {challengers.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSelectedId(item.id);
+                  loadDetail(item.id).catch((reason) => {
+                    setDetailLoading(false);
+                    setError(
+                      reason instanceof Error
+                        ? reason.message
+                        : "Challenger detail unavailable",
+                    );
+                  });
+                }}
+                className={
+                  "w-full rounded-2xl border p-3 text-left transition " +
+                  (selectedId === item.id
+                    ? "border-cyan-300/20 bg-cyan-300/[0.07]"
+                    : "border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.045]")
+                }
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {item.strategy_version}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-300">
+                      {item.lineage}
+                    </p>
+                  </div>
+                  <span
+                    className={
+                      "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
+                      statusClass(item.current_status)
+                    }
+                  >
+                    {item.current_status.replaceAll("_", " ")}
+                  </span>
+                </div>
+                <div className="mt-3 flex justify-between text-[11px] text-slate-400">
+                  <span>{item.linked_experiment_count} experiments</span>
+                  <span>{item.shadow_run_count} shadow runs</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        <div className="min-w-0 space-y-4">
+          {detailLoading || !detail ? (
+            <div className="glass-panel p-6 text-sm text-slate-300">
+              Loading Challenger provenance…
+            </div>
+          ) : (
+            <>
+              <div className="glass-panel p-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={
+                          "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
+                          statusClass(detail.current_status)
+                        }
+                      >
+                        {detail.current_status.replaceAll("_", " ")}
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        {detail.source_kind.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 text-xl font-semibold text-white">
+                      {detail.strategy_version}
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-300">
+                      {detail.lineage} · {detail.strategy_type}
+                    </p>
+                  </div>
+                  <div className="text-right text-xs text-slate-400">
+                    <p>Challenger {shortId(detail.id)}</p>
+                    <p className="mt-1">{dateTime(detail.created_at)}</p>
+                  </div>
+                </div>
+
+                <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <Metric
+                    label="Parent champion"
+                    value={detail.parent_champion_version ?? "none"}
+                  />
+                  <Metric
+                    label="Experiments"
+                    value={detail.linked_experiment_count}
+                  />
+                  <Metric
+                    label="Shadow runs"
+                    value={detail.shadow_run_count}
+                  />
+                  <Metric
+                    label="Latest event"
+                    value={dateTime(detail.latest_event_at)}
+                  />
+                </div>
+              </div>
+
+              <div className="glass-panel overflow-hidden">
+                <Header
+                  eyebrow="Immutable lifecycle"
+                  title="Challenger Events"
+                  body="Status is derived from this append-only event stream. Rejections preserve a structured reason code and details."
+                />
+                <div className="divide-y divide-white/[0.06]">
+                  {detail.events.map((event) => (
+                    <div key={event.id} className="px-5 py-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm font-medium text-white">
+                          {event.event_type.replaceAll("_", " ")}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {dateTime(event.created_at)}
+                        </p>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">
+                        source: {event.source}
+                        {event.reason_code
+                          ? " · reason: " + event.reason_code.replaceAll("_", " ")
+                          : ""}
+                      </p>
+                      {Object.keys(event.reason_details ?? {}).length > 0 ? (
+                        <pre className="mt-3 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-5 text-slate-300">
+                          {JSON.stringify(event.reason_details, null, 2)}
+                        </pre>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="glass-panel overflow-hidden">
+                <Header
+                  eyebrow="Historical provenance"
+                  title="Linked Research Experiments"
+                  body="Evidence is linked to the exact persisted experiment instead of copied into a mutable Challenger record."
+                />
+                {detail.research_experiments.length === 0 ? (
+                  <EmptyText text="No historical experiment is linked yet." />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="min-w-[760px] w-full text-left text-xs">
+                      <thead className="bg-white/[0.025] text-slate-300">
+                        <tr>
+                          {["Experiment", "Purpose", "Symbol", "Status", "Version"].map(
+                            (heading) => (
+                              <th key={heading} className="px-4 py-3 font-medium">
+                                {heading}
+                              </th>
+                            ),
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06] text-slate-100">
+                        {detail.research_experiments.map((row) => (
+                          <tr key={row.research_experiment_id}>
+                            <td className="px-4 py-3 font-medium text-white">
+                              {row.name}
+                            </td>
+                            <td className="px-4 py-3">
+                              {row.purpose.replaceAll("_", " ")}
+                            </td>
+                            <td className="px-4 py-3">{row.symbol}</td>
+                            <td className="px-4 py-3">{row.status}</td>
+                            <td className="px-4 py-3">
+                              {row.strategy_version ?? "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="glass-panel overflow-hidden">
+                <Header
+                  eyebrow="No order authority"
+                  title="PAPER Shadow Runs"
+                  body="Champion and Challenger can be observed on the same market period. The shadow schema enforces execution_authority=false."
+                />
+                {detail.paper_shadow_runs.length === 0 ? (
+                  <EmptyText text="No PAPER Shadow run has been recorded yet." />
+                ) : (
+                  <div className="divide-y divide-white/[0.06]">
+                    {detail.paper_shadow_runs.map((run) => (
+                      <div key={run.id} className="px-5 py-4">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div>
+                            <p className="text-sm font-medium text-white">
+                              {run.champion_strategy_version} vs{" "}
+                              {run.challenger_strategy_version}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              {run.current_status} · execution authority:{" "}
+                              {String(run.execution_authority)}
+                            </p>
+                          </div>
+                          <p className="text-xs text-slate-400">
+                            {dateTime(run.created_at)}
+                          </p>
+                        </div>
+                        {run.latest_result ? (
+                          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                            <Metric
+                              label="Champion return"
+                              value={metric(
+                                run.latest_result.champion_metrics,
+                                "return_pct",
+                              )}
+                            />
+                            <Metric
+                              label="Challenger return"
+                              value={metric(
+                                run.latest_result.challenger_metrics,
+                                "return_pct",
+                              )}
+                            />
+                            <Metric
+                              label="Champion drawdown"
+                              value={metric(
+                                run.latest_result.champion_metrics,
+                                "max_drawdown_pct",
+                              )}
+                            />
+                            <Metric
+                              label="Challenger drawdown"
+                              value={metric(
+                                run.latest_result.challenger_metrics,
+                                "max_drawdown_pct",
+                              )}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <ChampionHistoryTable history={history} />
+    </div>
+  );
+}
+
+function Metric({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | number;
+}) {
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3">
+      <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">
+        {label}
+      </p>
+      <p className="mt-1 break-words text-sm font-semibold text-white">
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function Header({
+  eyebrow,
+  title,
+  body,
+}: {
+  eyebrow: string;
+  title: string;
+  body: string;
+}) {
+  return (
+    <div className="border-b border-white/[0.07] px-5 py-4">
+      <p className="eyebrow">{eyebrow}</p>
+      <h3 className="mt-1 text-lg font-semibold text-white">{title}</h3>
+      <p className="mt-1 text-xs leading-5 text-slate-300">{body}</p>
+    </div>
+  );
+}
+
+function EmptyText({ text }: { text: string }) {
+  return <div className="px-5 py-6 text-sm text-slate-300">{text}</div>;
+}
+
+function ChampionHistoryTable({
+  history,
+}: {
+  history: ChampionHistory[];
+}) {
+  return (
+    <div className="glass-panel overflow-hidden">
+      <Header
+        eyebrow="Rollback provenance"
+        title="Champion History"
+        body="Append-only transitions preserve the previous Champion. This view does not perform promotion or rollback."
+      />
+      {history.length === 0 ? (
+        <EmptyText text="No Champion transition has been recorded yet." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="min-w-[760px] w-full text-left text-xs">
+            <thead className="bg-white/[0.025] text-slate-300">
+              <tr>
+                {["Action", "Champion", "Previous", "Lineage", "Reason", "Time"].map(
+                  (heading) => (
+                    <th key={heading} className="px-4 py-3 font-medium">
+                      {heading}
+                    </th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06] text-slate-100">
+              {history.map((row) => (
+                <tr key={row.id}>
+                  <td className="px-4 py-3">{row.action}</td>
+                  <td className="px-4 py-3 font-medium text-white">
+                    {row.strategy_version}
+                  </td>
+                  <td className="px-4 py-3">
+                    {row.previous_champion_version ?? "—"}
+                  </td>
+                  <td className="px-4 py-3">{row.lineage}</td>
+                  <td className="px-4 py-3">
+                    {row.reason_code?.replaceAll("_", " ") ?? "—"}
+                  </td>
+                  <td className="px-4 py-3">{dateTime(row.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
