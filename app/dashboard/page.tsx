@@ -248,8 +248,8 @@ export default async function DashboardPage({
           }
           headerRight={
             <>
-              <span className="status-pill status-pill-paper">
-                <span className="status-dot status-dot-amber" />
+              <span className="status-pill border-emerald-400/50 text-white" style={{ background: "rgba(34,197,94,0.35)" }}>
+                <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
                 Paper mode
               </span>
               <form action={logout}>
