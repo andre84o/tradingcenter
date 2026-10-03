@@ -41,6 +41,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
+- Challenger Registry + PAPER Shadow scaffolding: immutable versioned strategy/Challenger definitions, append-only Challenger events with structured rejection reasons, exact Research Experiment links, PAPER Shadow runs/observations/results with database-enforced `execution_authority=false`, append-only Champion transition history for rollback provenance, protected read-only API endpoints and a read-only Challenger History dashboard. No component creates proposals, starts shadow execution, promotes a Challenger, changes PAPER authority or performs rollback automatically.
 - Adapter Preflight v1 read-only quality gate: `NOT_READY`, `READY_WITH_WARNINGS` and `READY` separate structural blockers from non-blocking feature-coverage warnings before Historical Validation. No arbitrary coverage threshold is used in v1, and the preflight cannot mutate strategy, PAPER, Risk Guard, proposals, challengers or promotion state.
 - Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
@@ -163,12 +164,43 @@ completed research experiment
     -> versioned evidence-policy-v1
     -> Strategy Proposal
     -> evidence/preflight gate
-    -> Challenger
+    -> immutable Challenger Registry [SCHEMA/API/UI BUILT]
     -> historical challenger validation
-    -> PAPER shadow
+    -> PAPER shadow storage/observability [SCHEMA/API/UI BUILT]
 ~~~
 
 This checkpoint exists specifically to prevent the project from turning descriptive correlations into automatic strategy changes before the evidence policy has been designed from real out-of-sample results.
+
+### Challenger Registry + PAPER Shadow boundary
+
+The structural registry is implemented before evidence-policy thresholds are chosen. It deliberately separates existing `strategy_candidates` (raw research hypotheses) from immutable, versioned Challenger strategy snapshots.
+
+The persisted chain is:
+
+~~~text
+strategy_versions
+    -> challengers
+    -> challenger_events
+    -> challenger_research_experiments
+    -> paper_shadow_runs
+    -> paper_shadow_observations
+    -> paper_shadow_results
+    -> champion_history
+~~~
+
+`challenger_events` is append-only. A rejection requires a structured `reason_code` plus optional JSON details, so future learning can distinguish insufficient evidence, historical/benchmark underperformance, drawdown, regime failures, inconsistent windows, shadow underperformance, data-quality failures and manual rejection.
+
+PAPER Shadow rows are observational only. The database enforces `execution_authority=false`; the current implementation contains no worker that starts a shadow run, no order path for a Challenger, no automatic promotion, no automatic rollback and no strategy mutation.
+
+Protected read-only observability endpoints:
+
+~~~text
+GET /v1/research/challengers
+GET /v1/research/challengers/{challenger_id}
+GET /v1/research/champion-history
+~~~
+
+The dashboard consumes those endpoints under Research -> Challenger History. Write primitives exist only as backend repository infrastructure for later versioned policy/workers; nothing currently invokes them automatically.
 
 ### Planned self-learning agent loop
 

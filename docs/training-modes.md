@@ -88,6 +88,21 @@ purged walk-forward
 → later regime-controlled activation
 ~~~
 
+### Challenger Registry / PAPER Shadow persistence
+
+The registry layer is now available for later self-learning orchestration:
+
+- strategy versions and Challenger definitions are immutable;
+- Challenger lifecycle is append-only through `challenger_events`;
+- `rejected` events require a structured reason code and may store detailed JSON evidence;
+- historical Research Experiments are linked by ID rather than copied into mutable status blobs;
+- PAPER Shadow run definitions are immutable and database-constrained to `execution_authority=false`;
+- shadow observations and evaluator results are append-only facts;
+- Champion transitions are append-only and retain the previous Champion for rollback provenance;
+- protected API/dashboard access is read-only.
+
+This does **not** start Challenger validation or PAPER Shadow automatically. It does not create Strategy Proposals, assign evidence thresholds, promote a Challenger, change PAPER orders, mutate genomes or perform rollback. Those action layers remain blocked until the post-walk-forward Learning Analysis has been reviewed and a versioned evidence policy exists.
+
 ### Current historical limitations
 
 The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m archive preserves Kraken's sparse OHLCVT semantics rather than filling no-trade wall-clock minutes synthetically. A consistency check confirmed that every stored 5m candle has at least one corresponding 1m candle inside its five-minute interval.
