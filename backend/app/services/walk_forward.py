@@ -9,6 +9,7 @@ from typing import Any, Iterable
 from app.domain.models import BacktestMode
 from app.services.backtest import (
     PreparedMultitimeframeBacktest,
+    ProgressCallback,
     prepare_multitimeframe_backtest,
     run_multitimeframe_backtest,
 )
@@ -514,6 +515,9 @@ def evaluate_walk_forward_window(
         dict[int, list[dict[str, Any]]] | None
     ) = None,
     historical_structure_cache_mode: str = "off",
+    progress_callback: ProgressCallback | None = None,
+    skip_market_structure_intervals: set[int] | None = None,
+    skip_price_action_intervals: set[int] | None = None,
 ) -> dict[str, Any]:
     strategy_timeframes = required_timeframes_for_genome(
         genome
@@ -543,6 +547,13 @@ def evaluate_walk_forward_window(
             min_candles=min_candles,
             evaluation_start=window.test_start,
             evaluation_end=window.test_end,
+            progress_callback=progress_callback,
+            skip_market_structure_intervals=(
+                skip_market_structure_intervals
+            ),
+            skip_price_action_intervals=(
+                skip_price_action_intervals
+            ),
         )
 
     structure_cache_stats = None
@@ -570,6 +581,7 @@ def evaluate_walk_forward_window(
         history_candles=history_candles,
         min_candles=min_candles,
         prepared=prepared,
+        progress_callback=progress_callback,
     )
 
     base_candles = candle_sets.get(base_interval_minutes)
