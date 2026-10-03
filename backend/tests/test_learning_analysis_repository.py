@@ -1,0 +1,111 @@
+import asyncio
+import os
+
+import pytest
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+
+from app.services.learning_analysis_repository import (
+    PostgresLearningAnalysisRepository,
+)
+
+
+DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+pytestmark = pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+
+
+def test_learning_analysis_repository_persists_run_and_findings() -> None:
+    asyncio.run(_exercise())
+
+
+async def _exercise() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresLearningAnalysisRepository(
+        database_url=DATABASE_URL
+    )
+    result = {
+        "analyzer_version": "learning-analyzer-v1",
+        "analysis_policy_version": "descriptive-v1",
+        "feature_registry_version": "decision-features-v1",
+        "strategy_version": "ci-v1",
+        "data_source": "historical_validation",
+        "lineage": "ci",
+        "symbol": "BTC/USD",
+        "observation_start": "2026-01-01T00:00:00+00:00",
+        "observation_end": "2026-02-01T00:00:00+00:00",
+        "sample_size": 4,
+        "features_tested": 1,
+        "comparisons_performed": 1,
+        "multiple_comparisons_method": "none_v1",
+        "evidence_quality": "weak",
+        "feature_findings": [
+            {
+                "feature": "entry_strategy_score",
+                "status": "unscored",
+                "winner_samples": 2,
+                "loser_samples": 2,
+                "winner_mean": "0.8",
+                "loser_mean": "0.4",
+                "effect_size": "1.2",
+                "direction": "higher_in_wins",
+                "direction_consistency": "1",
+                "partitions_observed": 2,
+            }
+        ],
+    }
+
+    run_id = await repository.save_analysis_run(
+        result=result,
+        config_snapshot={"test": True},
+    )
+
+    conn = await AsyncConnection.connect(
+        DATABASE_URL,
+        row_factory=dict_row,
+    )
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                select data_source, sample_size, result_json
+                  from public.learning_analysis_runs
+                 where id = %s
+                """,
+                (run_id,),
+            )
+            run_row = await cur.fetchone()
+            assert run_row is not None
+            assert run_row["data_source"] == "historical_validation"
+            assert run_row["sample_size"] == 4
+            assert run_row["result_json"]["features_tested"] == 1
+
+            await cur.execute(
+                """
+                select feature_name, status, direction_consistency
+                  from public.learning_analysis_findings
+                 where run_id = %s
+                """,
+                (run_id,),
+            )
+            finding = await cur.fetchone()
+            assert finding is not None
+            assert finding["feature_name"] == "entry_strategy_score"
+            assert finding["status"] == "unscored"
+        await conn.rollback()
+    finally:
+        await conn.close()
+
+    cleanup = await AsyncConnection.connect(DATABASE_URL)
+    try:
+        async with cleanup.cursor() as cur:
+            await cur.execute(
+                "delete from public.learning_analysis_runs where id = %s",
+                (run_id,),
+            )
+        await cleanup.commit()
+    finally:
+        await cleanup.close()
