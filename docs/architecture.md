@@ -164,6 +164,8 @@ Research experiment history is persisted in PostgreSQL as an observability-only 
 - `public.research_experiment_windows` stores one row per test window, benchmark deltas, retrospective regime metadata, historical-structure cache statistics and the full audit result.
 - `(experiment_id, window_index)` is unique, so checkpoint resume can safely upsert already-known windows instead of duplicating them.
 - `run_walk_forward_benchmark.py` keeps its JSON output/checkpoint behavior and makes zero AI provider calls. PostgreSQL persistence is best-effort and is not part of the strategy calculation path.
+- Walk-forward execution itself lives in `app/services/walk_forward_runner.py`; the CLI and the post-trade experiment orchestrator call the same execution core. Post-trade runs use a frozen genome, frozen execution protocol, strict persistence and a dedicated PostgreSQL session-level advisory lease. Existing `running` rows found without an active owner are logged as recovery states and are never restarted automatically.
+- `scripts/run_post_trade_experiment.py` is a manual research-only entrypoint. It materializes deterministic experiment variants from a `post_trade` candidate and stops after `completed` / `failed` / `interrupted`; it does not start Historical Validation, Evidence Policy, Strategy Version creation, Challenger creation, PAPER Shadow or PAPER/LIVE mutation.
 - Protected `GET /v1/research/experiments*` endpoints expose stable read-only schemas to the Next.js Research dashboard.
 - Challenger History is infrastructure/observation only. It does not perform promotion, PAPER activation, regime routing or production mutation.
 
