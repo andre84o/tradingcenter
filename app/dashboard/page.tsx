@@ -244,6 +244,42 @@ export default async function DashboardPage({
           }
         >
 <section className="mt-4">
+          <div className="glass-panel px-4 py-3">
+            <div className="flex items-center gap-4">
+              <div className="flex shrink-0 items-center gap-3">
+                <p className="eyebrow">Evolution policy</p>
+                <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+              </div>
+              <div className="flex flex-1 justify-center">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[
+                    { label: "Death threshold", value: "50%",  tag: "Net equity"  },
+                    { label: "Clone threshold", value: "300%", tag: "5% mutation" },
+                    { label: "Day max hold",    value: "18h",  tag: "Position"    },
+                    { label: "Swing max hold",  value: "72h",  tag: "Position"    },
+                  ].map((stat) => (
+                    <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
+                      <div className="min-w-0">
+                        <p className="text-[10px] text-slate-400 truncate">{stat.label}</p>
+                        <div className="flex items-baseline gap-1.5">
+                          <p className="text-sm font-semibold text-white">{stat.value}</p>
+                          <p className="text-[10px] text-slate-300">{stat.tag}</p>
+                        </div>
+                      </div>
+                      <span className="ml-auto flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-slate-600 opacity-0 transition-all group-hover:border-white/[0.09] group-hover:text-slate-400 group-hover:opacity-100">
+                        <svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none">
+                          <path d="M7.5 2.5 9.5 4.5l-6 6H1.5v-2l6-6Zm1-1 1 1a.7.7 0 0 1 0 1l-1-1a.7.7 0 0 1 0-1Z" fill="currentColor"/>
+                        </svg>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="mt-4">
           <div className="glass-panel overflow-hidden">
             <div className="grid grid-cols-2 divide-x divide-white/[0.06] sm:grid-cols-4">
               <div className="px-5 py-3">
@@ -401,28 +437,6 @@ export default async function DashboardPage({
         )}
 
 
-        <section className="mt-4">
-          <div className="glass-panel p-4">
-            <div className="mb-3">
-              <p className="eyebrow">Lifecycle controls</p>
-              <h2 className="mt-0.5 text-base font-semibold text-white">Evolution policy</h2>
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {[
-                { label: "Death threshold", value: "50%", tag: "Net equity" },
-                { label: "Clone threshold", value: "300%", tag: "5% mutation" },
-                { label: "Day max hold", value: "18h", tag: "Position" },
-                { label: "Swing max hold", value: "72h", tag: "Position" },
-              ].map((stat) => (
-                <div key={stat.label} className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3">
-                  <p className="text-[11px] text-slate-300">{stat.label}</p>
-                  <p className="mt-1.5 text-xl font-semibold text-white">{stat.value}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-300">{stat.tag}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
         </DashboardViewShell>
       </div>
     </main>
