@@ -48,6 +48,10 @@ def _trade(
         "net_pnl_usd": pnl,
         "holding_minutes": 60,
         "entry_score": score,
+        "entry_market_regime": {
+            "primary_regime": "trend_up",
+            "volatility_state": "low",
+        },
         "entry_strategy_snapshot": {
             "strategy_type": "trend_pullback_v1",
             "quality_score": score,
@@ -150,10 +154,20 @@ def test_normalizer_maps_trade_audit_to_learning_observations() -> None:
     assert winner["strategy_version"] == "trend-pullback-v1"
     assert (
         winner["entry_market_regime"]["primary_regime"]
-        == "bull"
+        == "trend_up"
     )
     assert (
         loser["entry_market_regime"]["volatility_state"]
+        == "low"
+    )
+    assert (
+        winner["validation_window_regime"]["trend_regime"]
+        == "bull"
+    )
+    assert (
+        loser["validation_window_regime"][
+            "volatility_regime"
+        ]
         == "high"
     )
     assert winner["net_return_pct"] == "2.00"
