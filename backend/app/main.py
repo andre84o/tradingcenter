@@ -19,6 +19,13 @@ from app.domain.models import (
     UsernameLoginRequest,
     ResearchUrlRequest,
 )
+from app.domain.research import (
+    ResearchExperimentDetail,
+    ResearchExperimentListResponse,
+    ResearchExperimentStatus,
+    ResearchExperimentType,
+    ResearchExperimentWindowsResponse,
+)
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.auth import (
     AuthenticationError,
@@ -46,6 +53,7 @@ from app.services.repository_factory import (
     create_dashboard_repository,
     create_intelligence_repository,
     create_quant_repository,
+    create_research_results_repository,
 )
 from app.services.quant_repository import QuantRepositoryError
 from app.services.research_ingestion import (
@@ -57,6 +65,9 @@ from app.services.research_ingestion import (
 from app.services.research_repository import (
     PostgresResearchRepository,
     ResearchRepositoryError,
+)
+from app.services.research_results_repository import (
+    ResearchResultsRepositoryError,
 )
 from app.services.strategy_registry import (
     get_research_strategy_genome,
@@ -219,6 +230,133 @@ async def learning_ai_shadow():
         "enabled": settings.learning_enabled,
         "horizons_minutes": settings.learning_horizon_list,
         "summary": summary,
+    }
+
+
+def _require_research_results_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Research results require PostgreSQL",
+        )
+    try:
+        return create_research_results_repository(settings)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research results database is unavailable",
+        ) from exc
+
+
+@protected_api.get(
+    "/research/experiments",
+    response_model=ResearchExperimentListResponse,
+)
+async def research_experiments(
+    lineage: str | None = None,
+    symbol: str | None = None,
+    experiment_type: ResearchExperimentType | None = None,
+    status: ResearchExperimentStatus | None = None,
+    limit: int = 50,
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+
+    repository = _require_research_results_repository()
+    try:
+        rows = await repository.get_experiments(
+            lineage=(
+                lineage.strip()
+                if lineage and lineage.strip()
+                else None
+            ),
+            symbol=(
+                symbol.strip().upper()
+                if symbol and symbol.strip()
+                else None
+            ),
+            experiment_type=(
+                experiment_type.value
+                if experiment_type is not None
+                else None
+            ),
+            status=(
+                status.value
+                if status is not None
+                else None
+            ),
+            limit=limit,
+        )
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research experiments unavailable",
+        ) from exc
+    return {"experiments": rows}
+
+
+@protected_api.get(
+    "/research/experiments/{experiment_id}",
+    response_model=ResearchExperimentDetail,
+)
+async def research_experiment_detail(
+    experiment_id: UUID,
+):
+    repository = _require_research_results_repository()
+    try:
+        row = await repository.get_experiment(
+            experiment_id=experiment_id
+        )
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research experiment unavailable",
+        ) from exc
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Research experiment not found",
+        )
+    return row
+
+
+@protected_api.get(
+    "/research/experiments/{experiment_id}/windows",
+    response_model=ResearchExperimentWindowsResponse,
+)
+async def research_experiment_windows(
+    experiment_id: UUID,
+):
+    repository = _require_research_results_repository()
+    try:
+        experiment = await repository.get_experiment(
+            experiment_id=experiment_id
+        )
+        if experiment is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Research experiment not found",
+            )
+        rows = await repository.get_experiment_windows(
+            experiment_id=experiment_id
+        )
+    except HTTPException:
+        raise
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research experiment windows unavailable",
+        ) from exc
+    return {
+        "experiment_id": experiment_id,
+        "windows": rows,
     }
 
 

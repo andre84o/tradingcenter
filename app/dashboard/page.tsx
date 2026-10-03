@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { logout } from "@/app/actions";
 import { createClient } from "@/lib/supabase/server";
 import { DashboardViewShell } from "./dashboard-view-shell";
-import { ResearchLearningSection } from "./research-learning-section";
+import { ResearchSection } from "./research-section";
 import { AgentsSection } from "./agents-section";
 import {
   PaperMonitoringSection,
@@ -205,7 +205,7 @@ export default async function DashboardPage({
       <div className="relative z-10 mx-auto max-w-7xl px-5 py-6 sm:px-2 sm:py-8">
         <DashboardViewShell
           initialView={initialView}
-          research={<ResearchLearningSection apiUrl={apiUrl ?? ""} />}
+          research={<ResearchSection apiUrl={apiUrl ?? ""} />}
           agents={<AgentsSection />}
           statusBar={
             <>

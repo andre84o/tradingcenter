@@ -106,3 +106,14 @@ def create_dashboard_repository(settings: Settings):
         supabase_url=settings.supabase_url,
         secret_key=settings.supabase_secret_key,
     )
+
+
+def create_research_results_repository(settings: Settings):
+    if settings.database_backend != "postgres":
+        raise ValueError("Research results require PostgreSQL")
+    from app.services.research_results_repository import (
+        PostgresResearchResultsRepository,
+    )
+    return PostgresResearchResultsRepository(
+        database_url=settings.database_url
+    )

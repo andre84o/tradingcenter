@@ -29,7 +29,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Shared AI cost allocation across active agents.
 - Agent death/reproduction lifecycle with deterministic genome mutation.
 - Multi-timeframe historical backtesting with FAITHFUL and RESEARCH modes.
-- Kraken BTC/USD + ETH/USD historical store: 5m/15m/60m/4h/1d from 2019-01-01 through 2026-06-30, plus 1m for H1 2026.
+- Kraken BTC/USD + ETH/USD historical store: 1m/5m/15m/60m/4h/1d from 2019-01-01 through 2026-06-30. The 1m archive is sparse by design because Kraken OHLCVT omits empty no-trade intervals; database consistency has been checked against stored 5m candles.
 - Exact historical evaluation windows, prepared Quant caching and progress output.
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Historical protective-exit replay on every available 1m high/low, with conservative stop-first handling when stop and target are touched in the same candle.
@@ -40,6 +40,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Direct historical market-structure cache adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead protection, cache hit/miss reporting and `off` / `prefer` / `require` modes.
 - Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
+- Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
@@ -108,7 +109,7 @@ local resistance room      >= 0.10%
 
 These thresholds are Q2 discovery hypotheses, not production settings. A promising rule must be frozen before any separate validation window is used.
 
-The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical BTC/USD and ETH/USD candles are now available from 2019-01-01 through 2026-06-30 on 5m/15m/60m/4h/1d, with H1 2026 also available on 1m.
+The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical BTC/USD and ETH/USD candles are now available from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m series is Kraken-sparse rather than a synthetic every-minute grid.
 
 The frozen February/March Q1 ROOM_0.05pct run completed with BASELINE mean return -0.0915% / mean DD 0.1461% / 2 losses, versus ROOM_0.05pct mean return -0.0390% / mean DD 0.0917% / 1 loss. That old ROOM result is retained as diagnostic history only: the run exposed that market-structure distances were tied to each timeframe snapshot close rather than the actual decision/entry price. It must not be treated as validation of the intended distance rule. The persistent historical structure cache therefore stores absolute zones only and rebases support/resistance side and distance against the current decision price when consumed.
 
@@ -125,8 +126,8 @@ The current AI chain also sees heavily overlapping evidence when news discovery 
 This order is intentionally fixed so research does not drift into parameter hunting.
 
 1. **Q1 ROOM_0.05pct validation is complete and archived.** It reduced the measured loss/drawdown on the tiny Q1 sample but produced zero winners, and the run exposed the stale timeframe-close distance problem. Do not retune or promote that rule.
-2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
-3. **Validate the new research-only `trend-pullback-v1` strategy family.** The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
+2. **Historical market-structure dataset is complete.** BTC/USD + ETH/USD 15m/60m/4h/1d absolute support/resistance zones are populated through 2026-06-30 with `pivot-cluster-v1` / 120-candle history. A resume-safe precompute check reported every symbol/timeframe already up to date. Distances are always rebased to the actual decision price.
+3. **Validate the new research-only `trend-pullback-v1` strategy family.** Start with the strict `--structure-cache-mode require` smoke test, then run the full 2019-2026 walk-forward/benchmark pass. The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
 4. **Run the implemented walk-forward/benchmark framework on the expanded history.** Chronological rolling windows, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, paired deltas and retrospective bull/bear/range/high-volatility breakdowns are now implemented. The current v1 keeps strategy parameters frozen and reserves each training partition for future candidate selection rather than tuning on test data.
 5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Claude Macro/Claude Critic/OpenAI-synthesis outputs, retain historical Kimi Macro shadow data for comparison, and evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
@@ -151,6 +152,90 @@ The intended model is **free exploration, strict promotion**:
 10. Each agent receives explicit hourly/daily AI budgets, experiment limits and PAPER risk limits. Learning quality is measured together with the cost of learning, not only gross PnL.
 
 This design separates **learning**, **testing** and **deployment**. Agents are allowed to discover and test new ideas, but no single experiment may silently replace a strategy that has already earned promotion.
+
+### Promotion hardening roadmap
+
+The current challenger gate is already implemented and requires minimum walk-forward windows/trades, positive mean return, outperformance versus buy-and-hold and SMA trend benchmarks, and bounded drawdown. Walk-forward already uses purge and embargo. Automatic PAPER promotion remains disabled.
+
+Before any challenger may replace a champion, strengthen promotion in this order:
+
+1. **Complete the purged/embargoed walk-forward first:** finish the out-of-sample evaluation before tuning the promotion rules around partial results. Walk-forward already collects regime information from the same run; no second market replay is required for regime analysis.
+2. **Check evidence per regime:** aggregate the completed walk-forward results by trend, range, transition and volatility regime and verify that each important regime has enough observations/trades to support a meaningful gate. Do not invent regime thresholds from tiny samples.
+3. **Regime-aware safety gate:** once the samples are sufficient, reject a challenger that hides unacceptable risk or losses in an important regime behind a good aggregate result.
+4. **Walk-forward consistency:** require acceptable performance across a defined share of test windows, not only positive mean performance.
+5. **Larger evidence threshold:** raise the technical v1 minimum-trade requirement only after enough observations exist to calibrate a defensible threshold.
+6. **Risk-adjusted validation:** add Sharpe/Sortino or equivalent risk-adjusted metrics once the sample is large enough for them to be meaningful.
+7. **PAPER shadow stage:** run historically accepted challengers alongside the champion without execution authority and compare forward results, regime behavior and full costs.
+8. **Champion promotion:** only after historical gates and PAPER shadow both pass may a challenger become champion. Keep the previous champion versioned for rollback.
+9. **Regime-controlled activation comes later:** only after a strategy has earned champion status should the system consider activating it selectively by market regime. This must not be used as an early optimization layer.
+10. **Require regime-specific evidence for routing:** before regime-controlled activation, require enough trades per regime, positive out-of-sample edge, acceptable drawdown and consistency across multiple walk-forward windows.
+11. **Keep regime classification deterministic:** Market Regime Engine v2 in Python remains the authority for regime state. LLM outputs may comment on regime context but must not define or switch the active regime.
+12. **Add anti-whipsaw switching protection:** require regime confirmation across a minimum number of closed bars before changing the active strategy, then apply hysteresis with separate enter/exit thresholds so the system does not repeatedly switch near one boundary.
+13. **Version and audit every switch:** persist the detected regime, confirmation state, hysteresis state, previous strategy, new strategy and switch reason so regime routing can be replayed and evaluated independently.
+
+Target flow:
+
+~~~text
+challenger
+    -> historical replay
+    -> complete purged/embargoed walk-forward
+    -> regime breakdown from the same walk-forward results
+    -> verify sample size per regime
+    -> regime-aware safety gate
+    -> consistency + larger evidence gate
+    -> risk-adjusted validation
+    -> PAPER shadow
+    -> champion promotion
+    -> later: regime-controlled activation
+    -> confirmation/debounce + hysteresis
+~~~
+
+Important distinction:
+
+~~~text
+confirmation/debounce:
+  require the new regime to remain stable for N closed bars
+
+hysteresis:
+  use different thresholds for entering and leaving a regime
+  example: enter trend above 0.70, leave trend below 0.55
+~~~
+
+### Future local-ML preparation
+
+TradingCenter should prepare for a later transition from selected external AI roles to VPS-hosted local ML models, but it should **not** train or deploy those models before enough clean labeled data exists and the current deterministic strategy foundation is measurable.
+
+Build this in the following order:
+
+1. **Preserve point-in-time features:** every decision used for future ML must retain the exact deterministic feature state available at decision time, including Quant values, market structure, regime metadata and relevant strategy context. Never reconstruct training features from future-adjusted data when an immutable decision-time snapshot is available.
+2. **Version feature semantics:** persist a feature/schema version for ML-relevant snapshots so future training can distinguish changes in indicator formulas, market-structure logic, regime classification or feature normalization.
+3. **Use market outcomes as ground truth:** continue labeling decisions with real forward outcomes, MFE/MAE, barrier-first-hit results, trade outcomes and costs. External AI outputs may be used as comparison signals or optional teacher features, but they are not the training truth.
+4. **Measure whether an AI role has edge first:** use `ai_shadow_outcomes` to determine whether DeepSeek Quant, Claude Macro or Claude Critic contributes measurable value after cost. If a role shows no durable edge, prefer removing it instead of training a local model to imitate it.
+5. **Create an ML dataset builder later:** construct reproducible training rows from immutable point-in-time features joined to forward outcome labels, with symbol, timestamp, horizon, regime, feature version and strategy/genome context preserved.
+6. **Keep chronological validation:** ML training/evaluation must use time-ordered train/validation/test or walk-forward splits with purge/embargo where labels or feature windows can overlap. Random train/test shuffling is not acceptable for market evaluation.
+7. **Add a Model Registry before deployment:** store model family, model version, feature-schema version, training range, symbols, horizons, hyperparameters, dataset hash/reference, validation metrics and artifact location.
+8. **Run every local model in shadow mode first:** local models must generate predictions without trade authority and be compared against deterministic Python, the external AI role being considered for replacement, and realized market outcomes.
+9. **Promote only after evidence:** replace an external AI role only if the VPS-hosted local model matches or improves its out-of-sample value while also improving cost, latency, stability or operational independence.
+10. **Keep external AI for roles where it remains useful:** structured numeric trading inference is the most natural early candidate for local ML. Unstructured research, novel news and unusual macro/geopolitical interpretation may remain external longer.
+
+Target migration flow:
+
+~~~text
+collect immutable decision-time features
+    -> version feature semantics
+    -> accumulate real forward outcomes
+    -> measure external AI shadow edge
+    -> remove role if no useful edge
+       OR
+    -> build reproducible ML dataset
+    -> train VPS-hosted local model
+    -> chronological/purged validation
+    -> local-model shadow evaluation
+    -> compare edge + cost + latency + stability
+    -> replace external AI role only if evidence supports it
+~~~
+
+The long-term target is **deterministic Python + VPS-hosted local ML for repeatable numeric trading tasks**, with external LLM APIs reserved for research or genuinely unstructured information where they still demonstrate value.
 
 ### Learning engine v1
 
@@ -549,17 +634,43 @@ python scripts/run_walk_forward_benchmark.py \
   --symbol BTC/USD \
   --lineage trend-pullback-v1 \
   --start 2019-01-01 \
-  --end 2026-06-30 \
+  --end 2026-07-01 \
   --train-days 365 \
   --test-days 90 \
   --purge-minutes 1440 \
   --embargo-days 7 \
   --benchmark-interval 240 \
   --benchmark-sma-lookback 20 \
-  --structure-cache-mode require
+  --structure-cache-mode require \
+  --output /tmp/trend-pullback-btc-walk-forward.json \
+  --resume
 ~~~
 
-The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
+The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. For `trend-pullback-v1`, the historical runner now uses a lean Quant precompute profile: unused price-action enrichment is skipped, 1m market-structure work is skipped, and in strict `require` mode the 15m/60m/4h/1d structure calculation is not duplicated because those snapshots are overlaid from the already validated persistent cache. Core Quant scores, ATR, volatility, RSI, MACD, momentum and VWAP calculations are unchanged.
+
+Prepared Quant windows are cached under `/tmp/tradingcenter-prepared-cache` by candle fingerprint plus feature profile, so identical reruns can reuse the expensive precompute. Progress is printed for both `quant_precompute` and `strategy_replay`. When `--output` is supplied, each completed window is checkpointed to `<output>.checkpoint`; `--resume` restores those completed windows after an interrupted run, and the checkpoint is removed only after the final report is written successfully. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
+
+When `DATABASE_BACKEND=postgres`, the same runner also persists a `research_experiments` row plus one idempotent `research_experiment_windows` row per completed test window. The checkpoint carries the `research_experiment_id`, so `--resume` continues the same experiment when possible; window identity is `(experiment_id, window_index)`, preventing duplicate rows. Persistence is best-effort and cannot change strategy evaluation output. A database persistence failure is logged and the deterministic walk-forward continues.
+
+Protected read-only dashboard endpoints:
+
+~~~text
+GET /v1/research/experiments
+GET /v1/research/experiments/{experiment_id}
+GET /v1/research/experiments/{experiment_id}/windows
+~~~
+
+The dashboard Research section reads those records without granting trading authority. `RESEARCH != PAPER != LIVE`: stored research results cannot place orders, mutate genomes or thresholds, activate PAPER strategies, modify Risk Guard/Python Chief behavior, or promote challengers. The promotion sequence remains:
+
+~~~text
+purged walk-forward
+→ regime analysis
+→ regime-aware safety gate
+→ consistency/evidence gates
+→ PAPER shadow
+→ Champion
+→ later regime-controlled activation
+~~~
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 
@@ -967,12 +1078,7 @@ nice -n 10 python scripts/precompute_historical_market_structure.py \
   --intervals 5,15,60,240,1440
 ~~~
 
-This gives the market-structure research several bull, bear, crash, recovery and range regimes without immediately multiplying database size with millions of 1-minute rows. Full 1m history can be added later when intrabar execution replay over those older periods is actually needed:
-
-~~~bash
-nice -n 10 python scripts/import_kraken_full_history.py \
-  --intervals 1,5,15,60,240,1440
-~~~
+The persistent market-structure cache intentionally remains 15m/60m/4h/1d by default; 1m does not need its own persisted structure cache. Full 1m BTC/USD + ETH/USD history for 2019-01-01 through 2026-06-30 has now been imported for short-horizon confirmation, protective-exit replay and path diagnostics. Kraken OHLCVT is sparse, so absent wall-clock minutes are not automatically missing data. A database consistency check confirmed that no stored 5m candle lacks all corresponding 1m candles inside its five-minute interval.
 
 The archive is large (roughly five 2 GB parts), so the downloader refuses to start unless at least 12 GiB is free in the archive directory. It stores its resume state beside the archive and supports `--restart-download` if a corrupted/abandoned download must be discarded.
 
@@ -1106,13 +1212,13 @@ Kraken historical OHLCVT is stored in `public.historical_candles`. Current cover
 
 | Symbol | Timeframe | Rows | Coverage |
 | --- | ---: | ---: | --- |
-| BTC/USD | 1m | 260,478 | 2026-01-01 → 2026-06-30 |
+| BTC/USD | 1m | 3,832,190 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 5m | 787,108 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 15m | 262,576 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 60m | 65,681 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 240m | 16,426 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 1440m | 2,738 | 2019-01-01 → 2026-06-30 |
-| ETH/USD | 1m | 259,115 | 2026-01-01 → 2026-06-30 |
+| ETH/USD | 1m | 3,519,254 | 2019-01-01 → 2026-06-30 |
 | ETH/USD | 5m | 783,552 | 2019-01-01 → 2026-06-30 |
 | ETH/USD | 15m | 262,536 | 2019-01-01 → 2026-06-30 |
 | ETH/USD | 60m | 65,679 | 2019-01-01 → 2026-06-30 |
@@ -1228,6 +1334,7 @@ Each agent starts with a defined birth capital.
 - **Reproduction:** net equity >= 300% of birth capital, with child capital funded from parent paper cash.
 - **Mutation:** child genomes receive deterministic 5% mutations within bounded risk parameters.
 - **Net equity** includes AI/API costs, exchange fees, funding, slippage and direct data costs.
+- **Lifecycle thresholds stay global across lineages for now:** death/reproduction rules must remain comparable while strategy variation lives in the genome. Do not introduce family-specific selection pressure until data justifies it.
 - Exchange withdrawals are never permitted for agent credentials.
 
 ## AI roles

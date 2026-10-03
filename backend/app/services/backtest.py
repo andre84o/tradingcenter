@@ -589,6 +589,8 @@ def prepare_multitimeframe_backtest(
     evaluation_end: datetime | None = None,
     progress_callback: ProgressCallback | None = None,
     progress_every: int = 100,
+    skip_market_structure_intervals: set[int] | None = None,
+    skip_price_action_intervals: set[int] | None = None,
 ) -> PreparedMultitimeframeBacktest:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
@@ -611,6 +613,19 @@ def prepare_multitimeframe_backtest(
         raise ValueError(
             "evaluation_end must be later than evaluation_start"
         )
+
+    skip_market_structure = {
+        int(interval)
+        for interval in (
+            skip_market_structure_intervals or set()
+        )
+    }
+    skip_price_action = {
+        int(interval)
+        for interval in (
+            skip_price_action_intervals or set()
+        )
+    }
 
     ordered_sets = {
         int(interval): _ordered_candles(candles)
@@ -723,6 +738,14 @@ def prepare_multitimeframe_backtest(
                     interval_minutes=interval,
                     min_candles=min_candles,
                     as_of=now,
+                    include_market_structure=(
+                        interval
+                        not in skip_market_structure
+                    ),
+                    include_price_action=(
+                        interval
+                        not in skip_price_action
+                    ),
                 )
                 snapshot_cache[cache_key] = snapshot
                 quant_snapshot_computations += 1

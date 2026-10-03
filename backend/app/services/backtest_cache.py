@@ -22,6 +22,7 @@ def prepared_backtest_fingerprint(
     min_candles: int,
     evaluation_start: datetime,
     evaluation_end: datetime,
+    profile: str = "full",
 ) -> str:
     digest = hashlib.sha256()
     header = {
@@ -33,6 +34,7 @@ def prepared_backtest_fingerprint(
         "min_candles": min_candles,
         "evaluation_start": evaluation_start.isoformat(),
         "evaluation_end": evaluation_end.isoformat(),
+        "profile": profile,
         "timeframes": sorted(candle_sets),
     }
     digest.update(

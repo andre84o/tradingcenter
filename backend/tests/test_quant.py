@@ -80,6 +80,37 @@ def test_quant_snapshot_contains_all_core_indicators() -> None:
     assert snapshot["bias"] in {"bullish", "neutral", "bearish"}
 
 
+def test_quant_snapshot_can_skip_optional_enrichment() -> None:
+    candles = make_candles(count=60)
+
+    full = compute_quant_snapshot(
+        candles=candles,
+        order_book_imbalance=0,
+        exchange="kraken",
+        symbol="BTC/USD",
+        interval_minutes=1,
+        as_of=datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc),
+    )
+    lean = compute_quant_snapshot(
+        candles=candles,
+        order_book_imbalance=0,
+        exchange="kraken",
+        symbol="BTC/USD",
+        interval_minutes=1,
+        as_of=datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc),
+        include_market_structure=False,
+        include_price_action=False,
+    )
+
+    assert lean["score"] == full["score"]
+    assert lean["bias"] == full["bias"]
+    assert lean["atr_14"] == full["atr_14"]
+    assert "market_structure_version" not in lean
+    assert "support_levels" not in lean
+    assert "candle_direction" not in lean
+    assert "structure_direction" not in lean
+
+
 def test_quant_snapshot_excludes_open_candle() -> None:
     candles = make_candles(count=41)
 

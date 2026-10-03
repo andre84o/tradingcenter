@@ -6,7 +6,13 @@ from pydantic import ValidationError
 from app.config import Settings
 from app.services.backtest_repository import SupabaseBacktestRepository
 from app.services.postgres_repositories import PostgresBacktestRepository
-from app.services.repository_factory import create_backtest_repository
+from app.services.research_results_repository import (
+    PostgresResearchResultsRepository,
+)
+from app.services.repository_factory import (
+    create_backtest_repository,
+    create_research_results_repository,
+)
 
 
 def test_database_backend_defaults_to_supabase() -> None:
@@ -63,3 +69,34 @@ def test_local_schema_contains_no_supabase_runtime_roles() -> None:
     assert " anon" not in migration
     assert "create table public.historical_candles" in migration
     assert "create table public.historical_market_structure" in migration
+
+
+
+def test_postgres_backend_uses_research_results_repository() -> None:
+    settings = Settings(
+        database_backend="postgres",
+        database_url=(
+            "postgresql://tradingcenter:secret@127.0.0.1:5432/"
+            "tradingcenter"
+        ),
+    )
+
+    repository = create_research_results_repository(settings)
+
+    assert isinstance(
+        repository,
+        PostgresResearchResultsRepository,
+    )
+
+
+def test_research_results_repository_requires_postgres() -> None:
+    settings = Settings(
+        supabase_url="https://example.supabase.co",
+        supabase_secret_key="secret",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Research results require PostgreSQL",
+    ):
+        create_research_results_repository(settings)

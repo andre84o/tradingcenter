@@ -57,6 +57,8 @@ def compute_quant_snapshot(
     interval_minutes: int,
     min_candles: int = 40,
     as_of: datetime | None = None,
+    include_market_structure: bool = True,
+    include_price_action: bool = True,
 ) -> dict[str, Any]:
     if interval_minutes <= 0:
         raise QuantComputationError("interval_minutes must be positive")
@@ -169,34 +171,43 @@ def compute_quant_snapshot(
     macd_signal = float(macd_signal_series.iloc[-1])
     macd_histogram = float(macd_histogram_series.iloc[-1])
     atr_14 = float(atr_series.iloc[-1])
-    market_structure = compute_market_structure(
-        frame=frame,
-        atr_14=atr_14,
-        interval_minutes=interval_minutes,
+    market_structure = (
+        compute_market_structure(
+            frame=frame,
+            atr_14=atr_14,
+            interval_minutes=interval_minutes,
+        )
+        if include_market_structure
+        else {}
     )
-    price_action = compute_price_action_features(
-        frame=frame,
-        atr_14=atr_14,
-        atr_series=atr_series,
+    price_action = (
+        compute_price_action_features(
+            frame=frame,
+            atr_14=atr_14,
+            atr_series=atr_series,
+        )
+        if include_price_action
+        else {}
     )
-    price_action["range_high"] = resistance_20
-    price_action["range_low"] = support_20
-    has_support = (
-        market_structure.get("nearest_support")
-        is not None
-    )
-    has_resistance = (
-        market_structure.get("nearest_resistance")
-        is not None
-    )
-    if has_support and has_resistance:
-        price_action["support_resistance"] = "both"
-    elif has_support:
-        price_action["support_resistance"] = "support_only"
-    elif has_resistance:
-        price_action["support_resistance"] = "resistance_only"
-    else:
-        price_action["support_resistance"] = "none"
+    if include_price_action:
+        price_action["range_high"] = resistance_20
+        price_action["range_low"] = support_20
+        has_support = (
+            market_structure.get("nearest_support")
+            is not None
+        )
+        has_resistance = (
+            market_structure.get("nearest_resistance")
+            is not None
+        )
+        if has_support and has_resistance:
+            price_action["support_resistance"] = "both"
+        elif has_support:
+            price_action["support_resistance"] = "support_only"
+        elif has_resistance:
+            price_action["support_resistance"] = "resistance_only"
+        else:
+            price_action["support_resistance"] = "none"
 
     rsi_component = _clip((rsi_14 - 50.0) / 20.0)
     macd_component = _clip(
