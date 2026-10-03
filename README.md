@@ -158,27 +158,30 @@ The current challenger gate is already implemented and requires minimum walk-for
 
 Before any challenger may replace a champion, strengthen promotion in this order:
 
-1. **Regime-aware gate:** evaluate trend, range, transition and volatility regimes separately. Reject a challenger that hides severe weakness in an important regime behind a good aggregate result.
-2. **Walk-forward consistency:** require acceptable performance across a defined share of test windows, not only positive mean performance.
-3. **Larger evidence threshold:** raise the technical v1 minimum-trade requirement only after enough observations exist to calibrate a defensible threshold.
-4. **Risk-adjusted validation:** add Sharpe/Sortino or equivalent risk-adjusted metrics once the sample is large enough for them to be meaningful.
-5. **PAPER shadow stage:** run historically accepted challengers alongside the champion without execution authority and compare forward results, regime behavior and full costs.
-6. **Champion promotion:** only after historical gates and PAPER shadow both pass may a challenger become champion. Keep the previous champion versioned for rollback.
-7. **Regime-controlled activation comes later:** only after a strategy has earned champion status should the system consider activating it selectively by market regime. This must not be used as an early optimization layer.
-8. **Require regime-specific evidence:** before regime-controlled activation, require enough trades per regime, positive out-of-sample edge, acceptable drawdown and consistency across multiple walk-forward windows.
-9. **Keep regime classification deterministic:** Market Regime Engine v2 in Python remains the authority for regime state. LLM outputs may comment on regime context but must not define or switch the active regime.
-10. **Add anti-whipsaw switching protection:** require regime confirmation across a minimum number of closed bars before changing the active strategy, then apply hysteresis with separate enter/exit thresholds so the system does not repeatedly switch near one boundary.
-11. **Version and audit every switch:** persist the detected regime, confirmation state, hysteresis state, previous strategy, new strategy and switch reason so regime routing can be replayed and evaluated independently.
+1. **Complete the purged/embargoed walk-forward first:** finish the out-of-sample evaluation before tuning the promotion rules around partial results. Walk-forward already collects regime information from the same run; no second market replay is required for regime analysis.
+2. **Check evidence per regime:** aggregate the completed walk-forward results by trend, range, transition and volatility regime and verify that each important regime has enough observations/trades to support a meaningful gate. Do not invent regime thresholds from tiny samples.
+3. **Regime-aware safety gate:** once the samples are sufficient, reject a challenger that hides unacceptable risk or losses in an important regime behind a good aggregate result.
+4. **Walk-forward consistency:** require acceptable performance across a defined share of test windows, not only positive mean performance.
+5. **Larger evidence threshold:** raise the technical v1 minimum-trade requirement only after enough observations exist to calibrate a defensible threshold.
+6. **Risk-adjusted validation:** add Sharpe/Sortino or equivalent risk-adjusted metrics once the sample is large enough for them to be meaningful.
+7. **PAPER shadow stage:** run historically accepted challengers alongside the champion without execution authority and compare forward results, regime behavior and full costs.
+8. **Champion promotion:** only after historical gates and PAPER shadow both pass may a challenger become champion. Keep the previous champion versioned for rollback.
+9. **Regime-controlled activation comes later:** only after a strategy has earned champion status should the system consider activating it selectively by market regime. This must not be used as an early optimization layer.
+10. **Require regime-specific evidence for routing:** before regime-controlled activation, require enough trades per regime, positive out-of-sample edge, acceptable drawdown and consistency across multiple walk-forward windows.
+11. **Keep regime classification deterministic:** Market Regime Engine v2 in Python remains the authority for regime state. LLM outputs may comment on regime context but must not define or switch the active regime.
+12. **Add anti-whipsaw switching protection:** require regime confirmation across a minimum number of closed bars before changing the active strategy, then apply hysteresis with separate enter/exit thresholds so the system does not repeatedly switch near one boundary.
+13. **Version and audit every switch:** persist the detected regime, confirmation state, hysteresis state, previous strategy, new strategy and switch reason so regime routing can be replayed and evaluated independently.
 
 Target flow:
 
 ~~~text
 challenger
     -> historical replay
-    -> purged/embargoed walk-forward
-    -> regime analysis
+    -> complete purged/embargoed walk-forward
+    -> regime breakdown from the same walk-forward results
+    -> verify sample size per regime
     -> regime-aware safety gate
-    -> consistency + evidence gate
+    -> consistency + larger evidence gate
     -> risk-adjusted validation
     -> PAPER shadow
     -> champion promotion
@@ -1272,6 +1275,7 @@ Each agent starts with a defined birth capital.
 - **Reproduction:** net equity >= 300% of birth capital, with child capital funded from parent paper cash.
 - **Mutation:** child genomes receive deterministic 5% mutations within bounded risk parameters.
 - **Net equity** includes AI/API costs, exchange fees, funding, slippage and direct data costs.
+- **Lifecycle thresholds stay global across lineages for now:** death/reproduction rules must remain comparable while strategy variation lives in the genome. Do not introduce family-specific selection pressure until data justifies it.
 - Exchange withdrawals are never permitted for agent credentials.
 
 ## AI roles
