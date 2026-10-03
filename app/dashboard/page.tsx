@@ -128,6 +128,13 @@ type Overview = {
     created_at: string;
   }>;
   monitoring?: PaperMonitoring;
+  evolution_policy?: {
+    death_threshold_pct: number;
+    clone_threshold_pct: number;
+    mutation_rate_pct: number;
+    day_max_hold_minutes: number;
+    swing_max_hold_minutes: number;
+  };
 };
 
 function money(value: string | number | null | undefined) {
@@ -143,6 +150,13 @@ function money(value: string | number | null | undefined) {
 function pct(value: string | number | null | undefined, digits = 2) {
   const parsed = Number(value ?? 0);
   return `${Number.isFinite(parsed) ? parsed.toFixed(digits) : "0.00"}%`;
+}
+
+function durationFromMinutes(value: number | null | undefined) {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  return value % 60 === 0 ? `${value / 60}h` : `${value}m`;
 }
 
 
@@ -253,10 +267,36 @@ export default async function DashboardPage({
               <div className="flex flex-1 justify-center">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
-                    { label: "Death threshold", value: "50%",  tag: "Net equity"  },
-                    { label: "Clone threshold", value: "300%", tag: "5% mutation" },
-                    { label: "Day max hold",    value: "18h",  tag: "Position"    },
-                    { label: "Swing max hold",  value: "72h",  tag: "Position"    },
+                    {
+                      label: "Death threshold",
+                      value: overview?.evolution_policy
+                        ? pct(overview.evolution_policy.death_threshold_pct, 0)
+                        : "—",
+                      tag: "Net equity",
+                    },
+                    {
+                      label: "Clone threshold",
+                      value: overview?.evolution_policy
+                        ? pct(overview.evolution_policy.clone_threshold_pct, 0)
+                        : "—",
+                      tag: overview?.evolution_policy
+                        ? `${pct(overview.evolution_policy.mutation_rate_pct, 0)} mutation`
+                        : "Mutation",
+                    },
+                    {
+                      label: "Day max hold",
+                      value: durationFromMinutes(
+                        overview?.evolution_policy?.day_max_hold_minutes,
+                      ),
+                      tag: "Position",
+                    },
+                    {
+                      label: "Swing max hold",
+                      value: durationFromMinutes(
+                        overview?.evolution_policy?.swing_max_hold_minutes,
+                      ),
+                      tag: "Position",
+                    },
                   ].map((stat) => (
                     <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
                       <div className="min-w-0">
