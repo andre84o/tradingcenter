@@ -110,7 +110,7 @@ function moduleDot(status: string) {
 
 export function SystemSidebar({ monitoring, intelligenceStatus, generations, modules }: Props) {
   const [open, setOpen] = useState(false);
-  const { open: openPanel } = usePanels();
+  const { open: openPanel, active: activePanel } = usePanels();
 
   const indicators: Indicator[] = [
     { key: "risk",        label: "Risk guard",    detail: "Active — daily loss limit enforced",  dot: "green"  },
@@ -158,7 +158,11 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
         <Tip text="Accuracy vs naive baseline">
           <button
             onClick={() => openPanel("accuracy")}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+            className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
+              activePanel === "accuracy"
+                ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[inset_0_1px_0_rgba(103,232,249,0.35),0_0_14px_rgba(6,182,212,0.35)]"
+                : "border-cyan-400/30 bg-cyan-500/10 text-cyan-400 shadow-[inset_0_1px_0_rgba(103,232,249,0.18),0_2px_6px_rgba(6,182,212,0.14)] hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-300"
+            }`}
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
               <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -169,7 +173,11 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
         <Tip text="Multi-timeframe quant">
           <button
             onClick={() => openPanel("quant")}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+            className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
+              activePanel === "quant"
+                ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[inset_0_1px_0_rgba(52,211,153,0.35),0_0_14px_rgba(16,185,129,0.35)]"
+                : "border-emerald-400/30 bg-emerald-500/10 text-emerald-400 shadow-[inset_0_1px_0_rgba(52,211,153,0.18),0_2px_6px_rgba(16,185,129,0.14)] hover:border-emerald-400/50 hover:bg-emerald-500/20 hover:text-emerald-300"
+            }`}
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
               <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
@@ -182,7 +190,11 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
         <Tip text="Agent decisions">
           <button
             onClick={() => openPanel("decisions")}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+            className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
+              activePanel === "decisions"
+                ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[inset_0_1px_0_rgba(167,139,250,0.35),0_0_14px_rgba(139,92,246,0.35)]"
+                : "border-violet-400/30 bg-violet-500/10 text-violet-400 shadow-[inset_0_1px_0_rgba(167,139,250,0.18),0_2px_6px_rgba(139,92,246,0.14)] hover:border-violet-400/50 hover:bg-violet-500/20 hover:text-violet-300"
+            }`}
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
               <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />

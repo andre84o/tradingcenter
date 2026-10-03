@@ -181,7 +181,7 @@ export function PaperMonitoringSection({
               <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                 <div className="h-full rounded-full bg-amber-300/70" style={{ width: utilizationWidth(risk.daily_loss_utilization_pct) }} />
               </div>
-              <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+              <div className="mt-1 flex justify-between text-[10px] text-slate-400">
                 <span>{pct(risk.daily_loss_pct)} current loss</span>
                 <span>{pct(risk.daily_loss_utilization_pct)} used</span>
               </div>
@@ -194,7 +194,7 @@ export function PaperMonitoringSection({
               <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                 <div className="h-full rounded-full bg-cyan-300/70" style={{ width: utilizationWidth(risk.exposure_utilization_pct) }} />
               </div>
-              <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+              <div className="mt-1 flex justify-between text-[10px] text-slate-400">
                 <span>{pct(risk.exposure_pct)} of net equity</span>
                 <span>{pct(risk.exposure_utilization_pct)} used</span>
               </div>
@@ -207,7 +207,7 @@ export function PaperMonitoringSection({
         )}
 
         <div className="border-t border-white/[0.05] pt-3 space-y-1">
-          <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">Agents</p>
+          <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">Agents</p>
           {monitoring.ai_agents.map((agent) => (
             <div key={agent.role} className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:bg-white/[0.03] transition-colors">
               <span className={`h-2 w-2 shrink-0 rounded-full ${

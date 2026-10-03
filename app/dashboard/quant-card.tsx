@@ -19,10 +19,31 @@ function timeframeLabel(minutes: number) {
   return `${minutes}m`;
 }
 
-function biasColor(bias: string) {
-  if (bias === "UP" || bias === "STRONG_UP") return "text-emerald-300";
-  if (bias === "DOWN" || bias === "STRONG_DOWN") return "text-rose-300";
-  return "text-slate-400";
+function rsiColor(rsi: number) {
+  if (rsi > 70) return "text-rose-300";
+  if (rsi < 30) return "text-emerald-300";
+  return "text-slate-300";
+}
+
+function rsiBarColor(rsi: number) {
+  if (rsi > 70) return "bg-rose-400/70";
+  if (rsi < 30) return "bg-emerald-400/70";
+  return "bg-slate-500/60";
+}
+
+function scoreColor(score: number) {
+  if (score > 0.4)  return "border-emerald-400/[0.25] bg-emerald-500/[0.1] text-emerald-300";
+  if (score < -0.4) return "border-rose-400/[0.25] bg-rose-500/[0.1] text-rose-300";
+  return "border-white/[0.08] bg-white/[0.04] text-slate-400";
+}
+
+function biasBadge(bias: string) {
+  const b = bias.toUpperCase();
+  if (b === "STRONG_UP")   return { label: "Strong UP",   cls: "border-emerald-400/30 bg-emerald-500/[0.14] text-emerald-200" };
+  if (b === "UP")          return { label: "UP",           cls: "border-emerald-400/[0.22] bg-emerald-500/[0.08] text-emerald-300" };
+  if (b === "STRONG_DOWN") return { label: "Strong DOWN",  cls: "border-rose-400/30 bg-rose-500/[0.14] text-rose-200" };
+  if (b === "DOWN")        return { label: "DOWN",         cls: "border-rose-400/[0.22] bg-rose-500/[0.08] text-rose-300" };
+  return { label: bias || "NEUTRAL", cls: "border-white/[0.08] bg-white/[0.04] text-slate-400" };
 }
 
 export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
@@ -39,12 +60,13 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
       )}
 
       <div
-        className={`fixed inset-y-0 right-0 z-50 flex w-[600px] max-w-[90vw] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
+        className={`fixed inset-y-0 right-0 z-50 flex w-[600px] 2xl:w-[740px] 3xl:w-[880px] max-w-[90vw] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/50 to-violet-400/30" />
 
+        {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">
           <div>
             <p className="eyebrow">Multi-timeframe quant</p>
@@ -60,36 +82,77 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
           </button>
         </div>
 
-        <div className="flex-1 overflow-auto px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Content */}
+        <div className="flex-1 overflow-auto px-5 py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {quantRows.length === 0 ? (
             <p className="text-sm text-slate-400">No quant data available.</p>
           ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                <tr>
-                  <th className="pb-3 pr-4 font-medium">Symbol</th>
-                  <th className="pb-3 pr-4 font-medium">TF</th>
-                  <th className="pb-3 pr-4 font-medium">Close</th>
-                  <th className="pb-3 pr-4 font-medium">RSI</th>
-                  <th className="pb-3 pr-4 font-medium">Score</th>
-                  <th className="pb-3 font-medium">Bias</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.05]">
-                {quantRows.map((row) => (
-                  <tr key={`${row.symbol}-${row.interval_minutes}`}>
-                    <td className="py-3 pr-4 font-medium text-white">{row.symbol}</td>
-                    <td className="py-3 pr-4 text-slate-400">{timeframeLabel(row.interval_minutes)}</td>
-                    <td className="py-3 pr-4 font-mono text-slate-300">
+            <div className="overflow-hidden rounded-2xl border border-white/[0.07] [background:linear-gradient(160deg,rgba(255,255,255,0.04)_0%,rgba(255,255,255,0.01)_50%,rgba(14,35,74,0.06)_100%)]">
+
+              {/* Column headers */}
+              <div className="grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                <span>Symbol</span>
+                <span>TF</span>
+                <span>Close</span>
+                <span>RSI</span>
+                <span>Score</span>
+                <span>Bias</span>
+              </div>
+
+              {/* Rows */}
+              {quantRows.map((row, i) => {
+                const rsi   = Number(row.rsi_14);
+                const score = Number(row.score);
+                const bias  = biasBadge(row.bias);
+                const isLast = i === quantRows.length - 1;
+
+                return (
+                  <div
+                    key={`${row.symbol}-${row.interval_minutes}`}
+                    className={`grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}
+                  >
+                    {/* Symbol */}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]" />
+                      <span className="truncate text-xs font-semibold text-white">{row.symbol}</span>
+                    </div>
+
+                    {/* Timeframe */}
+                    <span className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 w-fit">
+                      {timeframeLabel(row.interval_minutes)}
+                    </span>
+
+                    {/* Close price */}
+                    <span className="font-mono text-xs text-slate-200">
                       {Number(row.close_price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </td>
-                    <td className="py-3 pr-4 text-slate-300">{Number(row.rsi_14).toFixed(1)}</td>
-                    <td className="py-3 pr-4 text-slate-300">{Number(row.score).toFixed(3)}</td>
-                    <td className={`py-3 text-xs font-semibold ${biasColor(row.bias)}`}>{row.bias}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </span>
+
+                    {/* RSI + bar */}
+                    <div className="flex items-center gap-2">
+                      <span className={`w-8 shrink-0 text-xs font-semibold tabular-nums ${rsiColor(rsi)}`}>
+                        {rsi.toFixed(1)}
+                      </span>
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                        <div
+                          className={`h-full rounded-full ${rsiBarColor(rsi)}`}
+                          style={{ width: `${Math.min(rsi, 100)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Score */}
+                    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold w-fit ${scoreColor(score)}`}>
+                      {score >= 0 ? "+" : ""}{score.toFixed(2)}
+                    </span>
+
+                    {/* Bias */}
+                    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold w-fit ${bias.cls}`}>
+                      {bias.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

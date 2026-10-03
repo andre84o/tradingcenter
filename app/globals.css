@@ -265,18 +265,12 @@ input {
 .glass-card {
   border-radius: 1.35rem;
   transition:
-    transform 180ms ease,
     border-color 180ms ease,
     background-color 180ms ease,
     box-shadow 180ms ease;
 }
 
-.glass-card.no-lift:hover {
-  transform: none;
-}
-
 .glass-card:hover {
-  transform: translateY(-6px);
   border-color: rgba(125, 211, 252, 0.48);
   background:
     linear-gradient(
