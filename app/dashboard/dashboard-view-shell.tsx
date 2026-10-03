@@ -9,6 +9,7 @@ export function DashboardViewShell({
   children,
   research,
   agents,
+  sidebar,
   headerLeft,
   headerRight,
   statusBar,
@@ -17,6 +18,7 @@ export function DashboardViewShell({
   children: ReactNode;
   research: ReactNode;
   agents: ReactNode;
+  sidebar?: ReactNode;
   headerLeft: ReactNode;
   headerRight: ReactNode;
   statusBar?: ReactNode;
@@ -35,7 +37,7 @@ export function DashboardViewShell({
     <>
       <header className="glass-panel mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
-        <div className="flex items-center gap-3 px-3 py-3 sm:px-4">
+        <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {headerLeft}
           </div>
@@ -118,15 +120,20 @@ export function DashboardViewShell({
         )}
       </header>
 
-      {activeView === "overview" && (
-        <div data-dashboard-view="overview">{children}</div>
-      )}
-      {activeView === "research" && (
-        <div data-dashboard-view="research">{research}</div>
-      )}
-      {activeView === "agents" && (
-        <div data-dashboard-view="agents">{agents}</div>
-      )}
+      <div className="flex min-h-0 flex-1 gap-0">
+        <div className="flex-1 min-w-0 pr-4">
+          {activeView === "overview" && (
+            <div data-dashboard-view="overview">{children}</div>
+          )}
+          {activeView === "research" && (
+            <div data-dashboard-view="research">{research}</div>
+          )}
+          {activeView === "agents" && (
+            <div data-dashboard-view="agents">{agents}</div>
+          )}
+        </div>
+        {sidebar}
+      </div>
     </>
   );
 }

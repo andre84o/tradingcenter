@@ -330,7 +330,7 @@ export function AgentsSection() {
           </p>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5 2xl:grid-cols-6 3xl:grid-cols-8">
           {ARCHETYPES.map((a) => (
             <ArchetypeCard key={a.id} a={a} />
           ))}

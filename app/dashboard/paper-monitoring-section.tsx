@@ -119,67 +119,10 @@ function roleLabel(role: string) {
   return role;
 }
 
-function switchLabel(name: string) {
-  const labels: Record<string, string> = {
-    deepseek_quant_enabled: "DeepSeek Quant",
-    claude_macro_enabled: "Claude Macro",
-    claude_critic_enabled: "Claude Critic",
-    openai_synthesis_enabled: "OpenAI Synthesis",
-  };
-  return labels[name] ?? name;
-}
-
-function freshnessLabel(
-  ageSeconds: number | null,
-) {
-  if (ageSeconds === null) return "No activity";
-  if (ageSeconds < 60) return `${ageSeconds}s ago`;
-  if (ageSeconds < 3600) {
-    return `${Math.floor(ageSeconds / 60)}m ago`;
-  }
-  return `${Math.floor(ageSeconds / 3600)}h ago`;
-}
-
-function freshnessStyle(status: string) {
-  if (status === "healthy") {
-    return "border-emerald-300/20 bg-emerald-400/10 text-emerald-200";
-  }
-  if (status === "delayed") {
-    return "border-amber-300/20 bg-amber-400/10 text-amber-200";
-  }
-  if (status === "stale") {
-    return "border-rose-300/20 bg-rose-400/10 text-rose-200";
-  }
-  return "border-white/10 bg-white/[0.04] text-slate-300";
-}
-
 function utilizationWidth(value: string | undefined) {
   const parsed = Number(value ?? 0);
   if (!Number.isFinite(parsed)) return "0%";
   return `${Math.max(0, Math.min(100, parsed))}%`;
-}
-
-function workerLabel(unit: string) {
-  return unit
-    .replace("tradingcenter-", "")
-    .replace(".service", "")
-    .replaceAll("-", " ");
-}
-
-function workerStatusStyle(status: string) {
-  if (status === "healthy") {
-    return "border-emerald-300/20 bg-emerald-400/10 text-emerald-200";
-  }
-  if (status === "recovering") {
-    return "border-cyan-300/20 bg-cyan-400/10 text-cyan-200";
-  }
-  if (status === "degraded") {
-    return "border-amber-300/20 bg-amber-400/10 text-amber-200";
-  }
-  if (status === "failed") {
-    return "border-rose-300/20 bg-rose-400/10 text-rose-200";
-  }
-  return "border-white/10 bg-white/[0.04] text-slate-300";
 }
 
 export function PaperMonitoringSection({
@@ -291,60 +234,14 @@ export function PaperMonitoringSection({
           )}
         </article>
 
-        <article className="glass-panel p-4">
-          <div className="mb-3">
-            <p className="eyebrow">Pipeline freshness & health</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">Persisted activity</h3>
-          </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-            {Object.entries(monitoring.freshness).map(([name, item]) => (
-              <div key={name} className="environment-row">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium capitalize text-white">{name.replaceAll("_", " ")}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">{freshnessLabel(item.age_seconds)}</p>
-                </div>
-                <span className={`status-pill shrink-0 ${freshnessStyle(item.status)}`}>{item.status}</span>
-              </div>
-            ))}
-            {(monitoring.worker_health ?? []).map((worker) => (
-              <div key={worker.unit} className="environment-row">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium capitalize text-white">{workerLabel(worker.unit)}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">PID {worker.main_pid ?? 0} · restarts {worker.restart_count ?? 0}</p>
-                </div>
-                <span className={`status-pill shrink-0 ${workerStatusStyle(worker.status)}`}>{worker.status}</span>
-              </div>
-            ))}
-          </div>
-        </article>
       </div>
-
-      <article className="glass-panel p-4">
-        <div className="mb-3">
-          <p className="eyebrow">AI kill switches</p>
-          <h3 className="mt-0.5 text-base font-semibold text-white">Provider-role controls</h3>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {Object.entries(monitoring.ai_kill_switches ?? {}).map(([name, enabled]) => (
-            <div key={name} className="environment-row">
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-white">{switchLabel(name)}</p>
-                <p className="mt-0.5 text-[11px] text-slate-400">Kill switch</p>
-              </div>
-              <span className={`status-pill shrink-0 ${enabled ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200" : "border-rose-300/20 bg-rose-400/10 text-rose-200"}`}>
-                {enabled ? "Enabled" : "Disabled"}
-              </span>
-            </div>
-          ))}
-        </div>
-      </article>
 
       <article className="glass-panel p-4">
         <div className="mb-3">
           <p className="eyebrow">AI runtime</p>
           <h3 className="mt-0.5 text-base font-semibold text-white">Latest agent outputs</h3>
         </div>
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-6">
           {monitoring.ai_agents.map((agent) => (
             <div key={agent.role} className="glass-card p-4">
               <div className="flex items-start justify-between gap-3">

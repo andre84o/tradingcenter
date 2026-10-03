@@ -9,6 +9,7 @@ import {
   PaperMonitoringSection,
   type PaperMonitoring,
 } from "./paper-monitoring-section";
+import { SystemSidebar } from "./system-sidebar";
 
 const modules = [
   {
@@ -202,41 +203,17 @@ export default async function DashboardPage({
       <div className="ambient-orb ambient-orb-cyan ambient-orb-dashboard-cyan" />
       <div className="ambient-orb ambient-orb-violet ambient-orb-dashboard-violet" />
 
-      <div className="relative z-10 mx-auto max-w-7xl px-5 py-6 sm:px-2 sm:py-8">
+      <div className="relative z-10 mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6 md:px-8 md:py-8 2xl:max-w-[1600px] 3xl:max-w-[2000px]">
         <DashboardViewShell
           initialView={initialView}
           research={<ResearchSection apiUrl={apiUrl ?? ""} />}
           agents={<AgentsSection />}
-          statusBar={
-            <>
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-300/10 bg-emerald-300/[0.04] px-3 py-1.5">
-                <span className="text-xs text-slate-400">Risk guard</span>
-                <span className="text-xs font-semibold text-emerald-200">Active</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-sky-300/[0.08] bg-sky-400/[0.06] px-3 py-1.5">
-                <span className="text-xs text-slate-400">Intelligence</span>
-                <span className="text-xs font-semibold text-sky-300">{overview?.latest_intelligence?.status ?? "—"}</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-cyan-300/10 bg-cyan-300/[0.04] px-3 py-1.5">
-                <span className="text-xs text-slate-400">Backtest</span>
-                <span className="text-xs font-semibold text-cyan-200">Ready</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-1.5">
-                <span className="text-xs text-slate-400">Paper</span>
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                  <span className="status-dot status-dot-amber" />
-                  Active
-                </span>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-violet-300/10 bg-violet-300/[0.04] px-3 py-1.5">
-                <span className="text-xs text-slate-400">Live</span>
-                <span className="text-xs font-semibold text-violet-200">Locked</span>
-              </div>
-              <div className="ml-auto flex items-center gap-2">
-                <span className="status-pill border-cyan-300/20 bg-cyan-400/10 text-cyan-100 !text-[10px]">Paper colony</span>
-                <span className="status-pill border-white/10 bg-white/[0.04] text-slate-300 !text-[10px]">{summary.generations} generations</span>
-              </div>
-            </>
+          sidebar={
+            <SystemSidebar
+              monitoring={overview?.monitoring}
+              intelligenceStatus={overview?.latest_intelligence?.status}
+              generations={summary.generations}
+            />
           }
           headerLeft={
             <>
@@ -340,7 +317,7 @@ export default async function DashboardPage({
             <p className="text-xs text-slate-400">Live PAPER state</p>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-5">
             {(overview?.agents ?? []).map((agent) => {
               const returnPct =
                 ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
@@ -383,7 +360,7 @@ export default async function DashboardPage({
           )}
         </section>
 
-        <section className="mt-4 grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
+        <section className="mt-4 grid gap-4 xl:grid-cols-[0.9fr_1.1fr] 3xl:grid-cols-[1fr_1fr]">
           <div className="glass-panel p-4">
             <div className="mb-3">
               <p className="eyebrow">Multi-timeframe quant</p>
@@ -450,7 +427,7 @@ export default async function DashboardPage({
               <p className="eyebrow">Historical simulation</p>
               <h2 className="mt-0.5 text-base font-semibold text-white">Recent backtests</h2>
             </div>
-            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {overview!.recent_backtests.map((run) => (
                 <article key={run.id} className="glass-card p-3">
                   <div className="flex items-center justify-between gap-3">
