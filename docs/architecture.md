@@ -192,6 +192,8 @@ Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge 
 
 A `validated` candidate remains `research_only=true`. Validation records evidence for a future challenger decision; it does not permit automatic PAPER or LIVE promotion.
 
+Promotion hardening must use this order: complete the purged/embargoed walk-forward first, derive the regime breakdown from those same test-window/trade results, verify that each important regime has enough observations, and only then apply/calibrate the regime-aware safety gate. After that come cross-window consistency, larger evidence requirements, risk-adjusted validation, PAPER shadow and champion promotion. This order prevents promotion thresholds from being tuned around incomplete regime samples.
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.
@@ -309,6 +311,8 @@ Lifecycle thresholds:
 death        <= 50% of birth capital
 reproduction >= 300% of birth capital
 ~~~
+
+These lifecycle thresholds remain global across agent lineages for the current evaluation phase. Strategy diversity belongs in the genome (weights, thresholds, risk, sizing, exits and timeframe use); family-specific death/reproduction thresholds would introduce different selection pressure and make lineage comparisons harder to interpret before there is evidence to justify that change.
 
 A child is funded from the parent's available paper capital. Reproduction does not create artificial money.
 
