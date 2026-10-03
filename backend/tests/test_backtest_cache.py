@@ -62,6 +62,41 @@ def test_prepared_cache_fingerprint_changes_with_candles() -> None:
     assert original != changed
 
 
+def test_prepared_cache_fingerprint_changes_with_profile() -> None:
+    candles = _candles()
+    common = {
+        "symbol": "BTC/USD",
+        "candle_sets": candles,
+        "base_interval_minutes": 1,
+        "evaluation_interval_minutes": 15,
+        "history_candles": 120,
+        "min_candles": 40,
+        "evaluation_start": datetime(
+            2026,
+            1,
+            1,
+            tzinfo=timezone.utc,
+        ),
+        "evaluation_end": datetime(
+            2026,
+            2,
+            1,
+            tzinfo=timezone.utc,
+        ),
+    }
+
+    full = prepared_backtest_fingerprint(
+        **common,
+        profile="full",
+    )
+    lean = prepared_backtest_fingerprint(
+        **common,
+        profile="trend-pullback-lean",
+    )
+
+    assert full != lean
+
+
 def test_prepared_cache_round_trip(tmp_path) -> None:
     candles = _candles()
     fingerprint = _fingerprint(candles)
