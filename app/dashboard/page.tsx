@@ -310,55 +310,64 @@ export default async function DashboardPage({
         <PaperMonitoringSection monitoring={overview?.monitoring} />
 
         <section className="mt-4">
-          <div className="mb-3 flex items-center justify-between px-1">
-            <div>
-              <p className="eyebrow">Colony state</p>
-              <h2 className="mt-0.5 text-base font-semibold text-white">Agents</h2>
+          <article className="glass-panel p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <p className="eyebrow">Colony state</p>
+                <h3 className="mt-0.5 text-base font-semibold text-white">Agents</h3>
+              </div>
+              <p className="text-xs text-slate-400">Live PAPER state</p>
             </div>
-            <p className="text-xs text-slate-400">Live PAPER state</p>
-          </div>
 
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-5">
+          <div className="grid grid-cols-4 gap-3 sm:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 3xl:grid-cols-12">
             {(overview?.agents ?? []).map((agent) => {
-              const returnPct =
-                ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
+              const ret = ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
+              const statusDot =
+                agent.status === "active"  ? "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]" :
+                agent.status === "dead"    ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]" :
+                                             "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
               return (
-                <article key={agent.id} className="glass-card p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{agent.lineage}</p>
-                      <p className="mt-0.5 text-xs text-slate-400">Gen {agent.generation} · {agent.trading_style}</p>
-                    </div>
-                    <span className="status-pill border-cyan-300/15 bg-cyan-400/[0.08] text-cyan-100">{agent.status}</span>
+                <div
+                  key={agent.id}
+                  className="glass-card no-lift flex flex-col gap-2 p-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className={`h-1.5 w-1.5 rounded-full ${statusDot}`} />
+                    <span className="text-[9px] font-mono text-slate-400">G{agent.generation}</span>
                   </div>
-                  <div className="mt-3 grid grid-cols-4 gap-2 border-t border-white/[0.06] pt-3">
+                  <div>
+                    <p className="text-[10px] font-semibold text-white truncate">{agent.lineage}</p>
+                    <p className={`text-xs font-semibold tabular-nums ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(ret)}</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-2">
                     <div>
-                      <p className="text-[11px] text-slate-300">Equity</p>
-                      <p className="mt-0.5 text-xs font-medium text-white">{money(agent.net_equity_usd)}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">Equity</p>
+                      <p className="text-[9px] font-medium text-slate-300 truncate">{money(agent.net_equity_usd)}</p>
                     </div>
                     <div>
-                      <p className="text-[11px] text-slate-300">Return</p>
-                      <p className="mt-0.5 text-xs font-medium text-white">{pct(returnPct)}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">AI cost</p>
+                      <p className="text-[9px] font-medium text-slate-300 truncate">{money(agent.cumulative_ai_cost_usd)}</p>
                     </div>
                     <div>
-                      <p className="text-[11px] text-slate-300">AI cost</p>
-                      <p className="mt-0.5 text-xs font-medium text-white">{money(agent.cumulative_ai_cost_usd)}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">Children</p>
+                      <p className="text-[9px] font-medium text-slate-300">{agent.reproduction_count}</p>
                     </div>
                     <div>
-                      <p className="text-[11px] text-slate-300">Children</p>
-                      <p className="mt-0.5 text-xs font-medium text-white">{agent.reproduction_count}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">Style</p>
+                      <p className="text-[9px] font-medium text-slate-300 truncate capitalize">{agent.trading_style}</p>
                     </div>
                   </div>
-                </article>
+                </div>
               );
             })}
           </div>
 
           {!overview && (
-            <div className="glass-card mt-3 p-4 text-sm text-slate-400">
+            <div className="mt-3 text-sm text-slate-400">
               Backend data is temporarily unavailable.
             </div>
           )}
+          </article>
         </section>
 
         <section className="mt-4 grid gap-4 xl:grid-cols-[0.9fr_1.1fr] 3xl:grid-cols-[1fr_1fr]">
