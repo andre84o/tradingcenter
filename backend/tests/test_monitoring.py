@@ -57,6 +57,14 @@ class FakeIntelligenceRepository:
                     "estimated_cost_usd": Decimal("0"),
                     "created_at": now - timedelta(minutes=5),
                 },
+                {
+                    "role": "chief_trader",
+                    "provider": "openai",
+                    "model": "gpt-5.6-terra",
+                    "reused_cache": False,
+                    "estimated_cost_usd": Decimal("0.002"),
+                    "created_at": now - timedelta(minutes=5),
+                },
             ],
         }
 
@@ -210,6 +218,8 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
     assert agents["macro"]["model"] == "claude-sonnet-5"
     assert agents["macro"]["reused_cache"] is True
     assert agents["critic"]["provider"] == "python"
+    assert agents["synthesis"]["provider"] == "openai"
+    assert agents["synthesis"]["model"] == "gpt-5.6-terra"
 
     shadow = snapshot["shadow_summary"][0]
     assert shadow["edge_vs_best_naive_pp"] == "5"
