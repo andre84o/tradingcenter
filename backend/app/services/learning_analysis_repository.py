@@ -139,6 +139,141 @@ class PostgresLearningAnalysisRepository:
                 f"{exc}"
             ) from exc
 
+    @staticmethod
+    def _with_result_summary(row: dict[str, Any]) -> dict[str, Any]:
+        result = dict(row)
+        payload = result.get("result_json") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        for key in (
+            "winner_count",
+            "loser_count",
+            "flat_count",
+            "windows_observed",
+        ):
+            try:
+                result[key] = int(payload.get(key) or 0)
+            except (TypeError, ValueError):
+                result[key] = 0
+        return result
+
+    async def get_analysis_runs(
+        self,
+        *,
+        lineage: str | None = None,
+        symbol: str | None = None,
+        data_source: str | None = None,
+        evidence_quality: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        clauses = ["1 = 1"]
+        params: list[Any] = []
+        if lineage:
+            clauses.append("r.lineage = %s")
+            params.append(lineage)
+        if symbol:
+            clauses.append("r.symbol = %s")
+            params.append(symbol)
+        if data_source:
+            clauses.append("r.data_source = %s")
+            params.append(data_source)
+        if evidence_quality:
+            clauses.append("r.evidence_quality = %s")
+            params.append(evidence_quality)
+        params.append(limit)
+
+        query = f"""
+            select
+                r.*,
+                e.name as research_experiment_name,
+                e.status as research_experiment_status
+              from public.learning_analysis_runs r
+              left join public.research_experiments e
+                on e.id = r.research_experiment_id
+             where {" and ".join(clauses)}
+             order by r.created_at desc, r.id desc
+             limit %s
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, tuple(params))
+                    return [
+                        self._with_result_summary(dict(row))
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Learning analysis list read failed: {exc}"
+            ) from exc
+
+    async def get_analysis_run(
+        self,
+        *,
+        run_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            r.*,
+                            e.name as research_experiment_name,
+                            e.status as research_experiment_status
+                          from public.learning_analysis_runs r
+                          left join public.research_experiments e
+                            on e.id = r.research_experiment_id
+                         where r.id = %s
+                         limit 1
+                        """,
+                        (run_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    return self._with_result_summary(dict(row))
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Learning analysis detail read failed: {exc}"
+            ) from exc
+
+    async def get_analysis_findings(
+        self,
+        *,
+        run_id: UUID,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            id,
+                            run_id,
+                            feature_name,
+                            status,
+                            winner_samples,
+                            loser_samples,
+                            winner_mean,
+                            loser_mean,
+                            effect_size,
+                            direction,
+                            direction_consistency,
+                            partitions_observed,
+                            result_json
+                          from public.learning_analysis_findings
+                         where run_id = %s
+                         order by id asc
+                        """,
+                        (run_id,),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Learning analysis findings read failed: {exc}"
+            ) from exc
+
     async def save_analysis_run_with_status(
         self,
         *,

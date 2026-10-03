@@ -1,5 +1,6 @@
 import asyncio
 import os
+from uuid import UUID
 
 import pytest
 from psycopg import AsyncConnection
@@ -38,6 +39,10 @@ async def _exercise() -> None:
         "observation_start": "2026-01-01T00:00:00+00:00",
         "observation_end": "2026-02-01T00:00:00+00:00",
         "sample_size": 4,
+        "winner_count": 2,
+        "loser_count": 2,
+        "flat_count": 0,
+        "windows_observed": 2,
         "features_tested": 1,
         "comparisons_performed": 1,
         "multiple_comparisons_method": "none_v1",
@@ -62,6 +67,31 @@ async def _exercise() -> None:
         result=result,
         config_snapshot={"test": True},
     )
+
+    listed = await repository.get_analysis_runs(
+        lineage="ci",
+        symbol="BTC/USD",
+        data_source="historical_discovery",
+        evidence_quality="weak",
+        limit=10,
+    )
+    listed_row = next(row for row in listed if str(row["id"]) == run_id)
+    assert listed_row["winner_count"] == 2
+    assert listed_row["loser_count"] == 2
+    assert listed_row["windows_observed"] == 2
+
+    detail = await repository.get_analysis_run(
+        run_id=UUID(run_id)
+    )
+    assert detail is not None
+    assert detail["sample_size"] == 4
+    assert detail["evidence_quality"] == "weak"
+
+    findings = await repository.get_analysis_findings(
+        run_id=UUID(run_id)
+    )
+    assert len(findings) == 1
+    assert findings[0]["feature_name"] == "entry_strategy_score"
 
     conn = await AsyncConnection.connect(
         DATABASE_URL,

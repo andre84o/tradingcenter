@@ -19,6 +19,13 @@ from app.domain.models import (
     UsernameLoginRequest,
     ResearchUrlRequest,
 )
+from app.domain.learning_analysis import (
+    LearningAnalysisDataSource,
+    LearningAnalysisDetail,
+    LearningAnalysisFindingsResponse,
+    LearningAnalysisListResponse,
+    LearningEvidenceQuality,
+)
 from app.domain.research import (
     ResearchExperimentDetail,
     ResearchExperimentListResponse,
@@ -40,6 +47,10 @@ from app.services.equity import lifecycle_snapshot
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
 from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.learning_analysis_repository import (
+    LearningAnalysisRepositoryError,
+    PostgresLearningAnalysisRepository,
+)
 from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
@@ -230,6 +241,125 @@ async def learning_ai_shadow():
         "enabled": settings.learning_enabled,
         "horizons_minutes": settings.learning_horizon_list,
         "summary": summary,
+    }
+
+
+def _require_learning_analysis_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Learning analysis requires PostgreSQL",
+        )
+    try:
+        return PostgresLearningAnalysisRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Learning analysis database is unavailable",
+        ) from exc
+
+
+@protected_api.get(
+    "/learning/analyses",
+    response_model=LearningAnalysisListResponse,
+)
+async def learning_analyses(
+    lineage: str | None = None,
+    symbol: str | None = None,
+    data_source: LearningAnalysisDataSource | None = None,
+    evidence_quality: LearningEvidenceQuality | None = None,
+    limit: int = 50,
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+
+    repository = _require_learning_analysis_repository()
+    try:
+        rows = await repository.get_analysis_runs(
+            lineage=(
+                lineage.strip()
+                if lineage and lineage.strip()
+                else None
+            ),
+            symbol=(
+                symbol.strip().upper()
+                if symbol and symbol.strip()
+                else None
+            ),
+            data_source=(
+                data_source.value
+                if data_source is not None
+                else None
+            ),
+            evidence_quality=(
+                evidence_quality.value
+                if evidence_quality is not None
+                else None
+            ),
+            limit=limit,
+        )
+    except LearningAnalysisRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Learning analyses unavailable",
+        ) from exc
+    return {"analyses": rows}
+
+
+@protected_api.get(
+    "/learning/analyses/{run_id}",
+    response_model=LearningAnalysisDetail,
+)
+async def learning_analysis_detail(run_id: UUID):
+    repository = _require_learning_analysis_repository()
+    try:
+        row = await repository.get_analysis_run(run_id=run_id)
+    except LearningAnalysisRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Learning analysis unavailable",
+        ) from exc
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Learning analysis not found",
+        )
+    return row
+
+
+@protected_api.get(
+    "/learning/analyses/{run_id}/findings",
+    response_model=LearningAnalysisFindingsResponse,
+)
+async def learning_analysis_findings(run_id: UUID):
+    repository = _require_learning_analysis_repository()
+    try:
+        row = await repository.get_analysis_run(run_id=run_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Learning analysis not found",
+            )
+        findings = await repository.get_analysis_findings(run_id=run_id)
+    except HTTPException:
+        raise
+    except LearningAnalysisRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Learning analysis findings unavailable",
+        ) from exc
+    return {
+        "run_id": run_id,
+        "findings": findings,
     }
 
 
