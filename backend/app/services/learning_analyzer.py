@@ -1,0 +1,473 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+from math import sqrt
+from statistics import mean, stdev
+from typing import Any, Iterable
+
+ANALYZER_VERSION = "learning-analyzer-v1"
+ANALYSIS_POLICY_VERSION = "descriptive-v1"
+FEATURE_REGISTRY_VERSION = "decision-features-v1"
+MULTIPLE_COMPARISONS_METHOD = "none_v1"
+
+
+@dataclass(frozen=True)
+class FeatureSpec:
+    name: str
+    path: tuple[str, ...]
+
+
+FEATURE_REGISTRY: tuple[FeatureSpec, ...] = (
+    FeatureSpec("entry_strategy_score", ("entry_strategy_score",)),
+    FeatureSpec("entry_confidence", ("entry_confidence",)),
+    FeatureSpec(
+        "quant_component",
+        ("entry_strategy_snapshot", "components", "quant"),
+    ),
+    FeatureSpec(
+        "news_component",
+        ("entry_strategy_snapshot", "components", "news"),
+    ),
+    FeatureSpec(
+        "macro_component",
+        ("entry_strategy_snapshot", "components", "macro"),
+    ),
+    FeatureSpec(
+        "event_risk",
+        ("entry_strategy_snapshot", "event_risk"),
+    ),
+    FeatureSpec(
+        "timeframe_score_1m",
+        ("entry_strategy_snapshot", "timeframe_scores", "1"),
+    ),
+    FeatureSpec(
+        "timeframe_score_5m",
+        ("entry_strategy_snapshot", "timeframe_scores", "5"),
+    ),
+    FeatureSpec(
+        "timeframe_score_15m",
+        ("entry_strategy_snapshot", "timeframe_scores", "15"),
+    ),
+    FeatureSpec(
+        "timeframe_score_60m",
+        ("entry_strategy_snapshot", "timeframe_scores", "60"),
+    ),
+    FeatureSpec(
+        "trend_pullback_quality",
+        ("entry_strategy_snapshot", "quality_score"),
+    ),
+    FeatureSpec(
+        "trend_pullback_htf_240m",
+        ("entry_strategy_snapshot", "higher_timeframe_scores", "240"),
+    ),
+    FeatureSpec(
+        "trend_pullback_htf_1440m",
+        ("entry_strategy_snapshot", "higher_timeframe_scores", "1440"),
+    ),
+    FeatureSpec(
+        "support_15m_strength",
+        ("entry_strategy_snapshot", "supports", "15", "strength"),
+    ),
+    FeatureSpec(
+        "support_15m_distance_pct",
+        ("entry_strategy_snapshot", "supports", "15", "distance_pct"),
+    ),
+    FeatureSpec(
+        "support_60m_strength",
+        ("entry_strategy_snapshot", "supports", "60", "strength"),
+    ),
+    FeatureSpec(
+        "support_60m_distance_pct",
+        ("entry_strategy_snapshot", "supports", "60", "distance_pct"),
+    ),
+    FeatureSpec(
+        "resistance_room_5m_pct",
+        ("entry_strategy_snapshot", "room_to_resistance_pct", "5"),
+    ),
+    FeatureSpec(
+        "resistance_room_15m_pct",
+        ("entry_strategy_snapshot", "room_to_resistance_pct", "15"),
+    ),
+    FeatureSpec(
+        "bounce_confirmation_count",
+        ("entry_strategy_snapshot", "confirmation_count"),
+    ),
+)
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not parsed.is_finite():
+        return None
+    return parsed
+
+
+def _path_value(item: dict[str, Any], path: tuple[str, ...]) -> Any:
+    current: Any = item
+    for key in path:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
+
+
+def _iso_month(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m")
+    raw = str(value)
+    return raw[:7] if len(raw) >= 7 else None
+
+
+def _partition_key(item: dict[str, Any]) -> str | None:
+    for key in ("analysis_partition", "window_index", "window_id"):
+        value = item.get(key)
+        if value is not None:
+            return str(value)
+    return _iso_month(item.get("closed_at"))
+
+
+def _primary_regime(item: dict[str, Any]) -> str:
+    regime = item.get("entry_market_regime") or {}
+    if not isinstance(regime, dict):
+        return "unknown"
+    return str(
+        regime.get("primary_regime")
+        or regime.get("regime")
+        or "unknown"
+    )
+
+
+def _volatility_regime(item: dict[str, Any]) -> str:
+    regime = item.get("entry_market_regime") or {}
+    if not isinstance(regime, dict):
+        return "unknown"
+    return str(regime.get("volatility_state") or "unknown")
+
+
+def _mean_decimal(values: list[Decimal]) -> Decimal | None:
+    if not values:
+        return None
+    return sum(values, Decimal("0")) / Decimal(len(values))
+
+
+def _sample_stdev(values: list[Decimal]) -> Decimal | None:
+    if len(values) < 2:
+        return None
+    return Decimal(str(stdev([float(value) for value in values])))
+
+
+def _effect_size(
+    winner_values: list[Decimal],
+    loser_values: list[Decimal],
+) -> Decimal | None:
+    if len(winner_values) < 2 or len(loser_values) < 2:
+        return None
+    winner_sd = _sample_stdev(winner_values)
+    loser_sd = _sample_stdev(loser_values)
+    if winner_sd is None or loser_sd is None:
+        return None
+    denominator = len(winner_values) + len(loser_values) - 2
+    if denominator <= 0:
+        return None
+    pooled_variance = (
+        Decimal(len(winner_values) - 1) * winner_sd * winner_sd
+        + Decimal(len(loser_values) - 1) * loser_sd * loser_sd
+    ) / Decimal(denominator)
+    if pooled_variance <= 0:
+        return None
+    pooled_sd = Decimal(str(sqrt(float(pooled_variance))))
+    if pooled_sd <= 0:
+        return None
+    winner_mean = _mean_decimal(winner_values)
+    loser_mean = _mean_decimal(loser_values)
+    assert winner_mean is not None and loser_mean is not None
+    return (winner_mean - loser_mean) / pooled_sd
+
+
+def _direction(
+    winner_mean: Decimal | None,
+    loser_mean: Decimal | None,
+) -> str | None:
+    if winner_mean is None or loser_mean is None:
+        return None
+    if winner_mean > loser_mean:
+        return "higher_in_wins"
+    if winner_mean < loser_mean:
+        return "lower_in_wins"
+    return "equal"
+
+
+def _direction_consistency(
+    observations: list[dict[str, Any]],
+    spec: FeatureSpec,
+    global_direction: str | None,
+) -> tuple[Decimal | None, int]:
+    if global_direction not in {"higher_in_wins", "lower_in_wins"}:
+        return None, 0
+
+    grouped: dict[str, dict[str, list[Decimal]]] = {}
+    for item in observations:
+        partition = _partition_key(item)
+        outcome = str(item.get("outcome") or "").lower()
+        value = _decimal(_path_value(item, spec.path))
+        if partition is None or outcome not in {"win", "loss"} or value is None:
+            continue
+        grouped.setdefault(partition, {"win": [], "loss": []})[outcome].append(
+            value
+        )
+
+    comparable = 0
+    matching = 0
+    for cohorts in grouped.values():
+        winner_mean = _mean_decimal(cohorts["win"])
+        loser_mean = _mean_decimal(cohorts["loss"])
+        local_direction = _direction(winner_mean, loser_mean)
+        if local_direction not in {"higher_in_wins", "lower_in_wins"}:
+            continue
+        comparable += 1
+        if local_direction == global_direction:
+            matching += 1
+
+    if comparable == 0:
+        return None, 0
+    return Decimal(matching) / Decimal(comparable), comparable
+
+
+def _metric(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _strategy_version(observations: list[dict[str, Any]]) -> str:
+    versions: set[str] = set()
+    genomes: list[dict[str, Any]] = []
+    for item in observations:
+        explicit = item.get("strategy_version")
+        if explicit:
+            versions.add(str(explicit))
+        genome = item.get("entry_genome") or {}
+        if isinstance(genome, dict) and genome:
+            genomes.append(genome)
+            for key in ("version", "strategy_type", "lineage"):
+                if genome.get(key):
+                    versions.add(str(genome[key]))
+                    break
+    if len(versions) == 1:
+        return next(iter(versions))
+    if len(versions) > 1:
+        return "mixed:" + ",".join(sorted(versions))
+    if genomes:
+        payload = json.dumps(genomes, sort_keys=True, default=str)
+        return "genome-sha256:" + sha256(payload.encode()).hexdigest()[:16]
+    return "unknown"
+
+
+def _regime_summaries(
+    observations: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in observations:
+        key = (_primary_regime(item), _volatility_regime(item))
+        groups.setdefault(key, []).append(item)
+
+    rows: list[dict[str, Any]] = []
+    for (regime, volatility), items in sorted(groups.items()):
+        wins = sum(1 for item in items if item.get("outcome") == "win")
+        losses = sum(1 for item in items if item.get("outcome") == "loss")
+        flats = len(items) - wins - losses
+        returns = [
+            value
+            for item in items
+            if (value := _decimal(item.get("net_return_pct"))) is not None
+        ]
+        mfe = [
+            value
+            for item in items
+            if (value := _decimal(item.get("mfe_pct"))) is not None
+        ]
+        mae = [
+            value
+            for item in items
+            if (value := _decimal(item.get("mae_pct"))) is not None
+        ]
+        rows.append(
+            {
+                "primary_regime": regime,
+                "volatility_state": volatility,
+                "samples": len(items),
+                "wins": wins,
+                "losses": losses,
+                "flats": flats,
+                "win_rate_pct": (
+                    _metric(
+                        Decimal(wins) / Decimal(wins + losses) * Decimal("100")
+                    )
+                    if wins + losses
+                    else None
+                ),
+                "mean_return_pct": _metric(_mean_decimal(returns)),
+                "mean_mfe_pct": _metric(_mean_decimal(mfe)),
+                "mean_mae_pct": _metric(_mean_decimal(mae)),
+            }
+        )
+    return rows
+
+
+def analyze_learning_observations(
+    observations: Iterable[dict[str, Any]],
+    *,
+    data_source: str,
+    lineage: str | None = None,
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    if data_source not in {
+        "historical_discovery",
+        "historical_validation",
+        "paper",
+    }:
+        raise ValueError(f"Unsupported data_source={data_source}")
+
+    rows = [dict(item) for item in observations]
+    wins = [item for item in rows if str(item.get("outcome")).lower() == "win"]
+    losses = [
+        item for item in rows if str(item.get("outcome")).lower() == "loss"
+    ]
+
+    findings: list[dict[str, Any]] = []
+    comparisons_performed = 0
+    for spec in FEATURE_REGISTRY:
+        winner_values = [
+            value
+            for item in wins
+            if (value := _decimal(_path_value(item, spec.path))) is not None
+        ]
+        loser_values = [
+            value
+            for item in losses
+            if (value := _decimal(_path_value(item, spec.path))) is not None
+        ]
+        winner_mean = _mean_decimal(winner_values)
+        loser_mean = _mean_decimal(loser_values)
+        comparable = bool(winner_values and loser_values)
+        if comparable:
+            comparisons_performed += 1
+        direction = _direction(winner_mean, loser_mean)
+        consistency, partitions = _direction_consistency(
+            rows,
+            spec,
+            direction,
+        )
+        finding = {
+            "feature": spec.name,
+            "status": "unscored" if comparable else "no_data",
+            "winner_samples": len(winner_values),
+            "loser_samples": len(loser_values),
+            "winner_mean": _metric(winner_mean),
+            "loser_mean": _metric(loser_mean),
+            "mean_difference": _metric(
+                (
+                    winner_mean - loser_mean
+                    if winner_mean is not None and loser_mean is not None
+                    else None
+                )
+            ),
+            "effect_size": _metric(
+                _effect_size(winner_values, loser_values)
+            ),
+            "direction": direction,
+            "direction_consistency": _metric(consistency),
+            "partitions_observed": partitions,
+        }
+        findings.append(finding)
+
+    regimes = _regime_summaries(rows)
+    failure_modes = [
+        {
+            "type": "negative_regime_performance",
+            **item,
+        }
+        for item in regimes
+        if (
+            (mean_return := _decimal(item.get("mean_return_pct"))) is not None
+            and mean_return < 0
+            and int(item["losses"]) > int(item["wins"])
+        )
+    ]
+
+    partitions = {
+        value
+        for item in rows
+        if (value := _partition_key(item)) is not None
+    }
+    primary_regimes = sorted({_primary_regime(item) for item in rows})
+    volatility_regimes = sorted({_volatility_regime(item) for item in rows})
+
+    observation_times = [
+        item.get("closed_at") or item.get("opened_at")
+        for item in rows
+        if item.get("closed_at") or item.get("opened_at")
+    ]
+    observation_start = min(observation_times, key=str) if observation_times else None
+    observation_end = max(observation_times, key=str) if observation_times else None
+
+    evidence_quality = (
+        "insufficient"
+        if not rows or not wins or not losses or comparisons_performed == 0
+        else "weak"
+    )
+    warnings = [
+        "Feature comparisons are descriptive only in analysis-policy descriptive-v1.",
+        "No multiple-comparisons correction is applied in v1.",
+        "medium/strong evidence is intentionally reserved for later cross-run validation policy.",
+    ]
+
+    return {
+        "analyzer_version": ANALYZER_VERSION,
+        "analysis_policy_version": ANALYSIS_POLICY_VERSION,
+        "feature_registry_version": FEATURE_REGISTRY_VERSION,
+        "strategy_version": _strategy_version(rows),
+        "data_source": data_source,
+        "lineage": lineage,
+        "symbol": symbol,
+        "observation_start": (
+            observation_start.isoformat()
+            if isinstance(observation_start, datetime)
+            else observation_start
+        ),
+        "observation_end": (
+            observation_end.isoformat()
+            if isinstance(observation_end, datetime)
+            else observation_end
+        ),
+        "sample_size": len(rows),
+        "winner_count": len(wins),
+        "loser_count": len(losses),
+        "flat_count": len(rows) - len(wins) - len(losses),
+        "windows_observed": len(partitions),
+        "regimes_observed": primary_regimes,
+        "volatility_regimes_observed": volatility_regimes,
+        "features_tested": len(FEATURE_REGISTRY),
+        "comparisons_performed": comparisons_performed,
+        "features_with_signal": 0,
+        "features_with_strong_signal": 0,
+        "multiple_comparisons_method": MULTIPLE_COMPARISONS_METHOD,
+        "multiple_comparisons_warning": comparisons_performed > 1,
+        "evidence_quality": evidence_quality,
+        "feature_findings": findings,
+        "regime_summaries": regimes,
+        "failure_modes": failure_modes,
+        "positive_patterns": [],
+        "warnings": warnings,
+    }

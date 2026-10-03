@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+
+class LearningAnalysisRepositoryError(RuntimeError):
+    pass
+
+
+class PostgresLearningAnalysisRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError("DATABASE_URL is required for learning analysis")
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def get_paper_observations(
+        self,
+        *,
+        lineage: str | None = None,
+        symbol: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["1 = 1"]
+        params: list[Any] = []
+        if lineage:
+            clauses.append("a.lineage = %s")
+            params.append(lineage)
+        if symbol:
+            clauses.append("t.symbol = %s")
+            params.append(symbol)
+        if start is not None:
+            clauses.append("t.closed_at >= %s")
+            params.append(start)
+        if end is not None:
+            clauses.append("t.closed_at < %s")
+            params.append(end)
+
+        query = f"""
+            select
+                t.id,
+                t.agent_id,
+                a.lineage,
+                t.symbol,
+                t.opened_at,
+                t.closed_at,
+                t.holding_minutes,
+                t.net_return_pct,
+                t.mfe_pct,
+                t.mae_pct,
+                t.outcome,
+                t.entry_market_regime,
+                t.entry_strategy_snapshot,
+                t.entry_genome,
+                d.strategy_score as entry_strategy_score,
+                d.confidence as entry_confidence
+              from public.trade_learning_outcomes t
+              join public.agents a
+                on a.id = t.agent_id
+              left join lateral (
+                    select ad.strategy_score, ad.confidence
+                      from public.agent_decisions ad
+                     where ad.id = any(t.entry_decision_ids)
+                     order by ad.created_at asc, ad.id asc
+                     limit 1
+              ) d on true
+             where {" and ".join(clauses)}
+             order by t.closed_at asc, t.id asc
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, tuple(params))
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Paper learning analysis read failed: {exc}"
+            ) from exc
+
+    async def save_analysis_run(
+        self,
+        *,
+        result: dict[str, Any],
+        config_snapshot: dict[str, Any] | None = None,
+    ) -> str:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.learning_analysis_runs (
+                            analyzer_version,
+                            analysis_policy_version,
+                            feature_registry_version,
+                            strategy_version,
+                            data_source,
+                            lineage,
+                            symbol,
+                            observation_start,
+                            observation_end,
+                            sample_size,
+                            features_tested,
+                            comparisons_performed,
+                            multiple_comparisons_method,
+                            evidence_quality,
+                            config_snapshot,
+                            result_json
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s
+                        )
+                        returning id
+                        """,
+                        (
+                            result["analyzer_version"],
+                            result["analysis_policy_version"],
+                            result["feature_registry_version"],
+                            result["strategy_version"],
+                            result["data_source"],
+                            result.get("lineage"),
+                            result.get("symbol"),
+                            result.get("observation_start"),
+                            result.get("observation_end"),
+                            result["sample_size"],
+                            result["features_tested"],
+                            result["comparisons_performed"],
+                            result["multiple_comparisons_method"],
+                            result["evidence_quality"],
+                            Jsonb(config_snapshot or {}),
+                            Jsonb(result),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise LearningAnalysisRepositoryError(
+                            "Learning analysis run insert returned no id"
+                        )
+                    run_id = str(row["id"])
+
+                    for finding in result.get("feature_findings") or []:
+                        await cur.execute(
+                            """
+                            insert into public.learning_analysis_findings (
+                                run_id,
+                                feature_name,
+                                status,
+                                winner_samples,
+                                loser_samples,
+                                winner_mean,
+                                loser_mean,
+                                effect_size,
+                                direction,
+                                direction_consistency,
+                                partitions_observed,
+                                result_json
+                            )
+                            values (
+                                %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s, %s
+                            )
+                            """,
+                            (
+                                UUID(run_id),
+                                finding["feature"],
+                                finding["status"],
+                                finding["winner_samples"],
+                                finding["loser_samples"],
+                                finding.get("winner_mean"),
+                                finding.get("loser_mean"),
+                                finding.get("effect_size"),
+                                finding.get("direction"),
+                                finding.get("direction_consistency"),
+                                finding.get("partitions_observed", 0),
+                                Jsonb(finding),
+                            ),
+                        )
+                    return run_id
+        except LearningAnalysisRepositoryError:
+            raise
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Learning analysis write failed: {exc}"
+            ) from exc
