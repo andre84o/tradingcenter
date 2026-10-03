@@ -239,7 +239,7 @@ EVIDENCE_SUPPORTED
 DATA_QUALITY_BLOCKED
 ~~~
 
-The v1 support path is deliberately structural rather than tuned around the first BTC result. Compatible evidence must use the same lineage, strategy version, analyzer version, descriptive analysis policy and feature registry, while coming from distinct Research Experiments. A finding is only structurally supported when its direction is reproduced in at least one independent same-symbol analysis and confirmed in a compatible analysis for another symbol.
+The v1 support path is deliberately structural rather than tuned around the first BTC result. Compatible evidence must use the same lineage, strategy version, analyzer version, descriptive analysis policy and feature registry, while coming from distinct Research Experiments. A finding is only structurally supported when its direction is reproduced in at least one independent same-symbol analysis whose Research Experiment evaluation period does **not overlap** the primary period, and confirmed in a compatible analysis for another symbol. Re-running the same BTC history under a new experiment ID therefore cannot manufacture replication.
 
 Sample size, independent windows, effect size, direction consistency, feature coverage, regime coverage and multiple-comparison metadata are persisted in the evaluation snapshot but **not assigned invented numeric cutoffs in v1**. These dimensions can receive explicit thresholds only in a later version after more real validation data exists.
 
@@ -690,7 +690,7 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 ### Phase 2: backtest quality and research tooling
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
-- prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
+- prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; walk-forward windows may run concurrently in separate processes via `--workers N`, while the parent alone owns checkpoint/research persistence; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
 - use the imported 2019-2026 BTC/USD + ETH/USD history to evaluate materially different bull, bear, range and volatility regimes;
 - walk-forward evaluation now has chronological rolling partitions, explicit purge/embargo gaps, fee/slippage-aware buy-and-hold and a lookahead-free SMA-trend baseline;
 - keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;

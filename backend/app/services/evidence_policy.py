@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -70,6 +71,53 @@ def _compatible_run(
     )
 
 
+
+def _time(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _same_symbol_period_is_independent(
+    primary: dict[str, Any],
+    candidate: dict[str, Any],
+) -> bool:
+    primary_start = _time(
+        primary.get("research_evaluation_start")
+    )
+    primary_end = _time(
+        primary.get("research_evaluation_end")
+    )
+    candidate_start = _time(
+        candidate.get("research_evaluation_start")
+    )
+    candidate_end = _time(
+        candidate.get("research_evaluation_end")
+    )
+    if (
+        primary_start is None
+        or primary_end is None
+        or candidate_start is None
+        or candidate_end is None
+    ):
+        return False
+    return (
+        candidate_end <= primary_start
+        or candidate_start >= primary_end
+    )
+
+
 def _evidence_fingerprint(
     *,
     analysis_run_ids: list[str],
@@ -95,6 +143,16 @@ def _analysis_snapshot(row: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
         "symbol": row.get("symbol"),
+        "research_evaluation_start": (
+            _time(row.get("research_evaluation_start")).isoformat()
+            if _time(row.get("research_evaluation_start"))
+            else None
+        ),
+        "research_evaluation_end": (
+            _time(row.get("research_evaluation_end")).isoformat()
+            if _time(row.get("research_evaluation_end"))
+            else None
+        ),
         "sample_size": int(row.get("sample_size") or 0),
         "windows_observed": int(row.get("windows_observed") or 0),
         "comparisons_performed": int(
@@ -143,10 +201,20 @@ async def evaluate_learning_evidence_policy(
     ]
 
     primary_symbol = str(primary.get("symbol") or "")
-    same_symbol_peers = [
+    same_symbol_candidates = [
         row
         for row in peers
         if str(row.get("symbol") or "") == primary_symbol
+    ]
+    same_symbol_peers = [
+        row
+        for row in same_symbol_candidates
+        if _same_symbol_period_is_independent(primary, row)
+    ]
+    overlapping_same_symbol_peers = [
+        row
+        for row in same_symbol_candidates
+        if row not in same_symbol_peers
     ]
     cross_symbol_peers = [
         row
@@ -298,15 +366,30 @@ async def evaluate_learning_evidence_policy(
         )
 
     if not same_symbol_peers:
-        reasons.append(
-            {
-                "code": "same_symbol_replication_missing",
-                "message": (
-                    "No independent same-symbol Learning Analysis "
-                    "replication is available yet."
-                ),
-            }
-        )
+        if overlapping_same_symbol_peers:
+            reasons.append(
+                {
+                    "code": (
+                        "same_symbol_replication_period_overlap"
+                    ),
+                    "message": (
+                        "Same-symbol analyses exist, but their Research "
+                        "Experiment evaluation periods overlap the "
+                        "primary period and are not independent "
+                        "replications in evidence-policy-v1."
+                    ),
+                }
+            )
+        else:
+            reasons.append(
+                {
+                    "code": "same_symbol_replication_missing",
+                    "message": (
+                        "No independent same-symbol Learning Analysis "
+                        "replication is available yet."
+                    ),
+                }
+            )
     if not cross_symbol_peers:
         reasons.append(
             {
@@ -361,6 +444,9 @@ async def evaluate_learning_evidence_policy(
     policy_snapshot = {
         "policy_mode": EVIDENCE_POLICY_MODE,
         "requires_distinct_research_experiment": True,
+        "same_symbol_independence_rule": (
+            "non_overlapping_research_evaluation_period_v1"
+        ),
         "requires_same_symbol_replication": True,
         "requires_cross_symbol_confirmation": True,
         "requires_feature_direction_match": True,
@@ -400,6 +486,11 @@ async def evaluate_learning_evidence_policy(
                     "thresholds are intentionally unset in v1."
                 ),
                 (
+                    "Same-symbol replication requires a non-overlapping "
+                    "Research Experiment evaluation period in v1; a new "
+                    "experiment ID over the same history does not count."
+                ),
+                (
                     "descriptive-v1 multiple-comparison outputs remain "
                     "unadjusted; v1 requires independent replication "
                     "instead of treating one large effect as sufficient."
@@ -413,8 +504,14 @@ async def evaluate_learning_evidence_policy(
             "metrics": {
                 "primary": _analysis_snapshot(primary),
                 "compatible_peer_runs": len(peers),
+                "same_symbol_replication_candidates": len(
+                    same_symbol_candidates
+                ),
                 "same_symbol_replications": len(
                     same_symbol_peers
+                ),
+                "same_symbol_overlap_rejections": len(
+                    overlapping_same_symbol_peers
                 ),
                 "cross_symbol_confirmations": len(
                     cross_symbol_peers

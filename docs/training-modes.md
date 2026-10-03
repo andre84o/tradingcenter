@@ -52,7 +52,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### RESEARCH result persistence
 
-PostgreSQL-backed Research Results persist experiment metadata and individual walk-forward windows so dashboard analysis no longer depends on old `/tmp/*.json` files. Walk-forward checkpoint/resume keeps the same experiment identifier when available and upserts windows by `(experiment_id, window_index)`.
+PostgreSQL-backed Research Results persist experiment metadata and individual walk-forward windows so dashboard analysis no longer depends on old `/tmp/*.json` files. Walk-forward checkpoint/resume keeps the same experiment identifier when available and upserts windows by `(experiment_id, window_index)`. The walk-forward CLI supports process-based `--workers N` parallelism; completed windows are returned to one parent process, sorted by window index, checkpointed atomically and persisted into the same Research Experiment. On the current 4-vCPU VPS, `--workers 3` is the operational default for heavy runs so one vCPU remains available for PostgreSQL/API/other services.
 
 This persistence is observation-only. It does not change strategy parameters, Market Regime definitions, Risk Guard, Python Chief, PAPER execution, agent scoring, challenger promotion or LIVE authority. The runner remains provider-free with zero AI API calls.
 
@@ -95,7 +95,7 @@ Evidence Policy is a separate layer after descriptive Learning Analysis. It does
 The current v1 policy requires:
 
 - Historical Validation provenance tied to a Research Experiment;
-- a distinct same-symbol Learning Analysis replication;
+- a distinct same-symbol Learning Analysis replication whose Research Experiment evaluation period does not overlap the primary period;
 - a compatible cross-symbol Learning Analysis confirmation;
 - the same comparable feature direction to appear in both contexts.
 
@@ -117,7 +117,7 @@ python scripts/run_evidence_policy.py \
   --output /tmp/evidence-policy.json
 ~~~
 
-The evidence-set fingerprint includes the primary run plus every compatible peer run. An unchanged set returns the existing evaluation; later replication data creates a new append-only evaluation.
+The evidence-set fingerprint includes the primary run plus every compatible peer run. An unchanged set returns the existing evaluation; later replication data creates a new append-only evaluation. A new experiment ID over the same or overlapping same-symbol historical period is retained as provenance but rejected as an independent same-symbol replication in v1.
 
 `EVIDENCE_SUPPORTED` is still observation-only. It cannot create a Strategy Proposal or Challenger, mutate a genome, change PAPER/Risk Guard behavior, promote a Champion or enable LIVE execution.
 
