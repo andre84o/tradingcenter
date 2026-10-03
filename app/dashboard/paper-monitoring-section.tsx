@@ -116,6 +116,8 @@ function roleLabel(role: string) {
   if (role === "quant") return "DeepSeek Quant";
   if (role === "macro") return "Macro Agent";
   if (role === "critic") return "Critic Agent";
+  if (role === "synthesis") return "OpenAI Synthesis";
+  if (role === "chief_trader") return "OpenAI Chief (legacy)";
   return role;
 }
 

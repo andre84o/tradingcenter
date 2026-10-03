@@ -41,6 +41,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
+- Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
@@ -133,6 +134,38 @@ This order is intentionally fixed so research does not drift into parameter hunt
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
 7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
 8. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier and model maker/limit non-fills/partial fills rather than assuming every limit order fills.
+
+### Post-walk-forward learning-analysis checkpoint
+
+When the current full BTC/USD `trend-pullback-v1` 2019-2026 walk-forward experiment is `completed`, do **not** change strategy rules or evidence thresholds first. Use the persisted experiment as the first full Historical Validation input and inspect the resulting Learning Analyzer output.
+
+Required sequence:
+
+1. Run the Historical Validation Adapter against the completed research experiment.
+2. Confirm a new immutable `learning_analysis_runs` row and its `learning_analysis_findings`.
+3. Inspect sample size, winners/losses, independent windows observed, feature coverage, effect sizes, direction consistency, regime summaries and failure modes in the read-only Learning Analysis dashboard.
+4. Keep `descriptive-v1` semantics frozen. In v1, `evidence_quality` remains a conservative `insufficient` / `weak` descriptive guard; do not silently redefine it.
+5. Record mapping/data-quality gaps before designing any action layer.
+6. Only after real BTC results have been reviewed, design and version a separate evidence policy (planned `evidence-policy-v1`). Candidate dimensions include sample size, independent windows, regime coverage, effect size, direction consistency, cross-run replication and later BTC/ETH consistency. Thresholds must be calibrated from observed data rather than invented in advance.
+7. After that policy exists, continue with the separate Strategy Proposal -> evidence/preflight gate -> Challenger flow. Learning Analysis itself remains read-only and never mutates strategy state, PAPER, Risk Guard, Champion or promotion state.
+
+Target sequence:
+
+~~~text
+completed research experiment
+    -> Historical Validation Adapter
+    -> Learning Analyzer descriptive-v1
+    -> read-only Learning Analysis inspection
+    -> review real evidence + data gaps
+    -> versioned evidence-policy-v1
+    -> Strategy Proposal
+    -> evidence/preflight gate
+    -> Challenger
+    -> historical challenger validation
+    -> PAPER shadow
+~~~
+
+This checkpoint exists specifically to prevent the project from turning descriptive correlations into automatic strategy changes before the evidence policy has been designed from real out-of-sample results.
 
 ### Planned self-learning agent loop
 
