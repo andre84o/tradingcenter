@@ -1,9 +1,7 @@
 from decimal import Decimal
 
 from app.domain.models import AgentStatus, LifecycleRequest, LifecycleSnapshot
-
-DEATH_MULTIPLIER = Decimal("0.50")
-CLONE_MULTIPLIER = Decimal("3.00")
+from app.services.lifecycle import CLONE_MULTIPLIER, DEATH_MULTIPLIER
 
 
 def lifecycle_snapshot(payload: LifecycleRequest) -> LifecycleSnapshot:
