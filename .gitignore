@@ -6,6 +6,7 @@ node_modules/
 .next/
 out/
 dist/
+tsconfig.tsbuildinfo
 coverage/
 *.log
 .DS_Store
