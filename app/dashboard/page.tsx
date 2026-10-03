@@ -13,6 +13,7 @@ import {
 import { SystemSidebar } from "./system-sidebar";
 import { QuantCard } from "./quant-card";
 import { DecisionsCard } from "./decisions-card";
+import { BacktestSection } from "./backtest-section";
 
 const modules = [
   {
@@ -452,28 +453,7 @@ export default async function DashboardPage({
         <DecisionsCard decisions={overview?.recent_decisions ?? []} />
 
         {(overview?.recent_backtests?.length ?? 0) > 0 && (
-          <section className="mt-4 glass-panel p-4">
-            <div className="mb-3">
-              <p className="eyebrow">Historical simulation</p>
-              <h2 className="mt-0.5 text-base font-semibold text-white">Recent backtests</h2>
-            </div>
-            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {overview!.recent_backtests.map((run) => (
-                <article key={run.id} className="glass-card p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-white">{run.lineage}</p>
-                      <p className="mt-0.5 text-xs text-slate-400">{run.symbol} · {run.interval_minutes}m · {run.trade_count} trades</p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="text-sm font-semibold text-white">{pct(run.return_pct)}</p>
-                      <p className="mt-0.5 text-xs text-slate-400">DD {pct(run.max_drawdown_pct)}</p>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
+          <BacktestSection runs={overview!.recent_backtests} />
         )}
 
 
