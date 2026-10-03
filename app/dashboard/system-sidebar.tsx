@@ -124,9 +124,9 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
   const switches  = Object.entries(monitoring?.ai_kill_switches ?? {});
 
   return (
-    <aside className={`flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-56 2xl:w-64" : "w-10"}`}>
+    <aside className={`sticky top-0 flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-56 2xl:w-64" : "w-10"}`}>
       {/* icon strip */}
-      <div className="flex w-10 shrink-0 flex-col items-center gap-3 py-4">
+      <div className="flex w-10 shrink-0 flex-col items-center gap-3 overflow-y-auto py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {!open && indicators.map((ind) => (
           <Tip key={ind.key} text={`${ind.label} — ${ind.detail}`}>
             <button
@@ -144,7 +144,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
               onClick={() => setOpen((v) => !v)}
               className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
             >
-              <svg viewBox="0 0 16 16" className={`h-3 w-3 transition-transform duration-200 ${open ? "rotate-180" : ""}`} fill="none">
+              <svg viewBox="0 0 16 16" className={`h-3 w-3 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
                 <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
@@ -154,7 +154,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
 
       {/* expanded panel */}
       {open && (
-        <div className="flex-1 overflow-y-auto border-l border-white/[0.04] px-3 py-4 space-y-5">
+        <div className="border-l border-white/[0.04] px-3 py-4 space-y-5">
           <Section title="System">
             {indicators.map((ind) => (
               <div key={ind.key} className="flex items-center gap-2">
