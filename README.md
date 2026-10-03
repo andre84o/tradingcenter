@@ -29,7 +29,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Shared AI cost allocation across active agents.
 - Agent death/reproduction lifecycle with deterministic genome mutation.
 - Multi-timeframe historical backtesting with FAITHFUL and RESEARCH modes.
-- Kraken BTC/USD + ETH/USD historical store: 5m/15m/60m/4h/1d from 2019-01-01 through 2026-06-30, plus 1m for H1 2026.
+- Kraken BTC/USD + ETH/USD historical store: 1m/5m/15m/60m/4h/1d from 2019-01-01 through 2026-06-30. The 1m archive is sparse by design because Kraken OHLCVT omits empty no-trade intervals; database consistency has been checked against stored 5m candles.
 - Exact historical evaluation windows, prepared Quant caching and progress output.
 - Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
 - Historical protective-exit replay on every available 1m high/low, with conservative stop-first handling when stop and target are touched in the same candle.
@@ -108,7 +108,7 @@ local resistance room      >= 0.10%
 
 These thresholds are Q2 discovery hypotheses, not production settings. A promising rule must be frozen before any separate validation window is used.
 
-The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical BTC/USD and ETH/USD candles are now available from 2019-01-01 through 2026-06-30 on 5m/15m/60m/4h/1d, with H1 2026 also available on 1m.
+The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical BTC/USD and ETH/USD candles are now available from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m series is Kraken-sparse rather than a synthetic every-minute grid.
 
 The frozen February/March Q1 ROOM_0.05pct run completed with BASELINE mean return -0.0915% / mean DD 0.1461% / 2 losses, versus ROOM_0.05pct mean return -0.0390% / mean DD 0.0917% / 1 loss. That old ROOM result is retained as diagnostic history only: the run exposed that market-structure distances were tied to each timeframe snapshot close rather than the actual decision/entry price. It must not be treated as validation of the intended distance rule. The persistent historical structure cache therefore stores absolute zones only and rebases support/resistance side and distance against the current decision price when consumed.
 
@@ -125,8 +125,8 @@ The current AI chain also sees heavily overlapping evidence when news discovery 
 This order is intentionally fixed so research does not drift into parameter hunting.
 
 1. **Q1 ROOM_0.05pct validation is complete and archived.** It reduced the measured loss/drawdown on the tiny Q1 sample but produced zero winners, and the run exposed the stale timeframe-close distance problem. Do not retune or promote that rule.
-2. **Finish the persistent historical market-structure dataset.** BTC/USD + ETH/USD candles from 2019-01-01 through 2026-06-30 are already imported. Precompute 15m/60m/4h/1d absolute support/resistance zones into `public.historical_market_structure`, verify final coverage, and always rebase distances to the actual decision price.
-3. **Validate the new research-only `trend-pullback-v1` strategy family.** The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
+2. **Historical market-structure dataset is complete.** BTC/USD + ETH/USD 15m/60m/4h/1d absolute support/resistance zones are populated through 2026-06-30 with `pivot-cluster-v1` / 120-candle history. A resume-safe precompute check reported every symbol/timeframe already up to date. Distances are always rebased to the actual decision price.
+3. **Validate the new research-only `trend-pullback-v1` strategy family.** Start with the strict `--structure-cache-mode require` smoke test, then run the full 2019-2026 walk-forward/benchmark pass. The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
 4. **Run the implemented walk-forward/benchmark framework on the expanded history.** Chronological rolling windows, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, paired deltas and retrospective bull/bear/range/high-volatility breakdowns are now implemented. The current v1 keeps strategy parameters frozen and reserves each training partition for future candidate selection rather than tuning on test data.
 5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Claude Macro/Claude Critic/OpenAI-synthesis outputs, retain historical Kimi Macro shadow data for comparison, and evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
 6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
@@ -967,12 +967,7 @@ nice -n 10 python scripts/precompute_historical_market_structure.py \
   --intervals 5,15,60,240,1440
 ~~~
 
-This gives the market-structure research several bull, bear, crash, recovery and range regimes without immediately multiplying database size with millions of 1-minute rows. Full 1m history can be added later when intrabar execution replay over those older periods is actually needed:
-
-~~~bash
-nice -n 10 python scripts/import_kraken_full_history.py \
-  --intervals 1,5,15,60,240,1440
-~~~
+The persistent market-structure cache intentionally remains 15m/60m/4h/1d by default; 1m does not need its own persisted structure cache. Full 1m BTC/USD + ETH/USD history for 2019-01-01 through 2026-06-30 has now been imported for short-horizon confirmation, protective-exit replay and path diagnostics. Kraken OHLCVT is sparse, so absent wall-clock minutes are not automatically missing data. A database consistency check confirmed that no stored 5m candle lacks all corresponding 1m candles inside its five-minute interval.
 
 The archive is large (roughly five 2 GB parts), so the downloader refuses to start unless at least 12 GiB is free in the archive directory. It stores its resume state beside the archive and supports `--restart-download` if a corrupted/abandoned download must be discarded.
 
@@ -1106,13 +1101,13 @@ Kraken historical OHLCVT is stored in `public.historical_candles`. Current cover
 
 | Symbol | Timeframe | Rows | Coverage |
 | --- | ---: | ---: | --- |
-| BTC/USD | 1m | 260,478 | 2026-01-01 → 2026-06-30 |
+| BTC/USD | 1m | 3,832,190 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 5m | 787,108 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 15m | 262,576 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 60m | 65,681 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 240m | 16,426 | 2019-01-01 → 2026-06-30 |
 | BTC/USD | 1440m | 2,738 | 2019-01-01 → 2026-06-30 |
-| ETH/USD | 1m | 259,115 | 2026-01-01 → 2026-06-30 |
+| ETH/USD | 1m | 3,519,254 | 2019-01-01 → 2026-06-30 |
 | ETH/USD | 5m | 783,552 | 2019-01-01 → 2026-06-30 |
 | ETH/USD | 15m | 262,536 | 2019-01-01 → 2026-06-30 |
 | ETH/USD | 60m | 65,679 | 2019-01-01 → 2026-06-30 |
