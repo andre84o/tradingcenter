@@ -19,6 +19,8 @@ def _run(
     run_id: UUID,
     symbol: str,
     experiment_id: str,
+    evaluation_start: str = "2019-01-01T00:00:00+00:00",
+    evaluation_end: str = "2022-01-01T00:00:00+00:00",
 ) -> dict:
     return {
         "id": run_id,
@@ -35,6 +37,8 @@ def _run(
         "multiple_comparisons_method": "none_v1",
         "evidence_quality": "weak",
         "research_experiment_id": experiment_id,
+        "research_evaluation_start": evaluation_start,
+        "research_evaluation_end": evaluation_end,
         "result_json": {
             "regimes_observed": ["transition", "trend_up"],
             "volatility_regimes_observed": [
@@ -135,6 +139,8 @@ def test_same_symbol_replication_alone_is_not_enough() -> None:
         run_id=BTC_REPLICATION_ID,
         symbol="BTC/USD",
         experiment_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        evaluation_start="2022-01-01T00:00:00+00:00",
+        evaluation_end="2025-01-01T00:00:00+00:00",
     )
     result = asyncio.run(
         evaluate_learning_evidence_policy(
@@ -165,6 +171,8 @@ def test_replication_and_cross_symbol_direction_can_support() -> None:
         run_id=BTC_REPLICATION_ID,
         symbol="BTC/USD",
         experiment_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        evaluation_start="2022-01-01T00:00:00+00:00",
+        evaluation_end="2025-01-01T00:00:00+00:00",
     )
     eth_peer = _run(
         run_id=ETH_ID,
@@ -191,11 +199,47 @@ def test_replication_and_cross_symbol_direction_can_support() -> None:
     assert result["policy_snapshot"]["paper_authority"] is False
 
 
+def test_overlapping_same_symbol_period_is_not_replication() -> None:
+    btc_peer = _run(
+        run_id=BTC_REPLICATION_ID,
+        symbol="BTC/USD",
+        experiment_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        evaluation_start="2020-01-01T00:00:00+00:00",
+        evaluation_end="2023-01-01T00:00:00+00:00",
+    )
+    eth_peer = _run(
+        run_id=ETH_ID,
+        symbol="ETH/USD",
+        experiment_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    )
+    result = asyncio.run(
+        evaluate_learning_evidence_policy(
+            learning_analysis_run_id=PRIMARY_ID,
+            learning_repository=_LearningRepository(
+                peers=[btc_peer, eth_peer]
+            ),
+        )
+    )
+
+    assert result["status"] == "NOT_ENOUGH_EVIDENCE"
+    metrics = result["result_json"]["metrics"]
+    assert metrics["same_symbol_replication_candidates"] == 1
+    assert metrics["same_symbol_replications"] == 0
+    assert metrics["same_symbol_overlap_rejections"] == 1
+    codes = {
+        item["code"]
+        for item in result["result_json"]["reasons"]
+    }
+    assert "same_symbol_replication_period_overlap" in codes
+
+
 def test_cross_symbol_opposite_direction_does_not_support() -> None:
     btc_peer = _run(
         run_id=BTC_REPLICATION_ID,
         symbol="BTC/USD",
         experiment_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        evaluation_start="2022-01-01T00:00:00+00:00",
+        evaluation_end="2025-01-01T00:00:00+00:00",
     )
     eth_peer = _run(
         run_id=ETH_ID,

@@ -186,7 +186,9 @@ class PostgresLearningAnalysisRepository:
             select
                 r.*,
                 e.name as research_experiment_name,
-                e.status as research_experiment_status
+                e.status as research_experiment_status,
+                e.evaluation_start as research_evaluation_start,
+                e.evaluation_end as research_evaluation_end
               from public.learning_analysis_runs r
               left join public.research_experiments e
                 on e.id = r.research_experiment_id
@@ -220,7 +222,9 @@ class PostgresLearningAnalysisRepository:
                         select
                             r.*,
                             e.name as research_experiment_name,
-                            e.status as research_experiment_status
+                            e.status as research_experiment_status,
+                            e.evaluation_start as research_evaluation_start,
+                            e.evaluation_end as research_evaluation_end
                           from public.learning_analysis_runs r
                           left join public.research_experiments e
                             on e.id = r.research_experiment_id
