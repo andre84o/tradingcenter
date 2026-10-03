@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useAccuracy } from "./accuracy-context";
+import { useState } from "react";
+import { usePanels } from "./panels-context";
 
 const COL_TIPS: Record<string, string> = {
   Horizon:  "Hur långt efter AI:ns analys vi kollar om den hade rätt. Exempel: 15 min, 1 timme eller 24 timmar senare.",
@@ -73,27 +73,23 @@ function roleLabel(role: string) {
 }
 
 export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
-  const { open, setOpen } = useAccuracy();
-
-  useEffect(() => {
-    document.body.style.overflow = open ? "hidden" : "";
-    return () => { document.body.style.overflow = ""; };
-  }, [open]);
+  const { active, open, close } = usePanels();
+  const isOpen = active === "accuracy";
 
   return (
     <>
       {/* Backdrop */}
-      {open && (
+      {isOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px]"
-          onClick={() => setOpen(false)}
+          onClick={close}
         />
       )}
 
       {/* Side panel */}
       <div
         className={`fixed inset-y-0 right-0 z-50 flex w-[700px] max-w-[90vw] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
-          open ? "translate-x-0" : "translate-x-full"
+          isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
         {/* Top highlight line matching glass-panel */}
@@ -106,7 +102,7 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
             <h3 className="mt-0.5 text-base font-semibold text-white">Accuracy versus naive baseline</h3>
           </div>
           <button
-            onClick={() => setOpen(false)}
+            onClick={close}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">

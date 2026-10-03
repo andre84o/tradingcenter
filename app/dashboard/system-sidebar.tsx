@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { PaperMonitoring } from "./paper-monitoring-section";
-import { useAccuracy } from "./accuracy-context";
+import { usePanels } from "./panels-context";
 
 type Module = {
   name: string;
@@ -110,7 +110,7 @@ function moduleDot(status: string) {
 
 export function SystemSidebar({ monitoring, intelligenceStatus, generations, modules }: Props) {
   const [open, setOpen] = useState(false);
-  const { setOpen: openAccuracy } = useAccuracy();
+  const { open: openPanel } = usePanels();
 
   const indicators: Indicator[] = [
     { key: "risk",        label: "Risk guard",    detail: "Active — daily loss limit enforced",  dot: "green"  },
@@ -157,11 +157,36 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
 
         <Tip text="Accuracy vs naive baseline">
           <button
-            onClick={() => openAccuracy(true)}
+            onClick={() => openPanel("accuracy")}
             className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
               <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </Tip>
+
+        <Tip text="Multi-timeframe quant">
+          <button
+            onClick={() => openPanel("quant")}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+              <rect x="6.75" y="5" width="2.5" height="8" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+              <rect x="11.5" y="3" width="2.5" height="10" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </button>
+        </Tip>
+
+        <Tip text="Agent decisions">
+          <button
+            onClick={() => openPanel("decisions")}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <path d="M12 10l2 2-2 2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
         </Tip>

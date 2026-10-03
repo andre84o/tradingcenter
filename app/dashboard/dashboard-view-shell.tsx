@@ -2,7 +2,7 @@
 
 import { type ReactNode, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AccuracyProvider } from "./accuracy-context";
+import { PanelsProvider } from "./panels-context";
 
 type DashboardView = "overview" | "research" | "agents";
 
@@ -35,7 +35,7 @@ export function DashboardViewShell({
   }
 
   return (
-    <AccuracyProvider>
+    <PanelsProvider>
       <header className="glass-panel mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
         <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
@@ -135,6 +135,6 @@ export function DashboardViewShell({
         </div>
         {sidebar}
       </div>
-    </AccuracyProvider>
+    </PanelsProvider>
   );
 }

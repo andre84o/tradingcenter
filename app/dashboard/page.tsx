@@ -10,6 +10,8 @@ import {
   type PaperMonitoring,
 } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
+import { QuantCard } from "./quant-card";
+import { DecisionsCard } from "./decisions-card";
 
 const modules = [
   {
@@ -138,12 +140,6 @@ function pct(value: string | number | null | undefined, digits = 2) {
   return `${Number.isFinite(parsed) ? parsed.toFixed(digits) : "0.00"}%`;
 }
 
-function timeframeLabel(intervalMinutes: number) {
-  if (intervalMinutes === 1440) return "1d";
-  if (intervalMinutes === 240) return "4h";
-  if (intervalMinutes === 60) return "1h";
-  return `${intervalMinutes}m`;
-}
 
 const VALID_VIEWS = ["overview", "research", "agents"] as const;
 type DashboardView = (typeof VALID_VIEWS)[number];
@@ -370,66 +366,8 @@ export default async function DashboardPage({
           </article>
         </section>
 
-        <section className="mt-4 grid gap-4 xl:grid-cols-[0.9fr_1.1fr] 3xl:grid-cols-[1fr_1fr]">
-          <div className="glass-panel p-4">
-            <div className="mb-3">
-              <p className="eyebrow">Multi-timeframe quant</p>
-              <h2 className="mt-0.5 text-base font-semibold text-white">Latest market state</h2>
-            </div>
-            <div className="max-h-[228px] space-y-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {(overview?.latest_quant ?? []).map((row) => (
-                <div key={`${row.symbol}-${row.interval_minutes}`} className="environment-row">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-white">
-                      {row.symbol} · {timeframeLabel(row.interval_minutes)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-300">
-                      RSI {Number(row.rsi_14).toFixed(1)} · score {Number(row.score).toFixed(3)}
-                    </p>
-                  </div>
-                  <span className="text-xs font-medium text-cyan-200">
-                    {row.bias}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="glass-panel overflow-hidden p-4">
-            <div className="mb-3">
-              <p className="eyebrow">Agent decisions</p>
-              <h2 className="mt-0.5 text-base font-semibold text-white">Latest signals</h2>
-            </div>
-            <div className="max-h-[268px] overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <table className="w-full min-w-[620px] text-left text-sm">
-                <thead className="sticky top-0 text-[11px] uppercase tracking-[0.12em] text-slate-300">
-                  <tr>
-                    <th className="pb-3 pr-4 font-medium">Agent</th>
-                    <th className="pb-3 pr-4 font-medium">Market</th>
-                    <th className="pb-3 pr-4 font-medium">Action</th>
-                    <th className="pb-3 pr-4 font-medium">Score</th>
-                    <th className="pb-3 font-medium">Confidence</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06]">
-                  {(overview?.recent_decisions ?? []).map((decision) => (
-                    <tr key={decision.id}>
-                      <td className="py-3 pr-4 text-slate-300">{decision.agent_name}</td>
-                      <td className="py-3 pr-4 text-white">{decision.symbol}</td>
-                      <td className="py-3 pr-4 uppercase text-cyan-200">{decision.action}</td>
-                      <td className="py-3 pr-4 text-slate-400">
-                        {Number(decision.strategy_score ?? 0).toFixed(3)}
-                      </td>
-                      <td className="py-3 text-slate-400">
-                        {pct(Number(decision.confidence ?? 0) * 100, 0)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
+        <QuantCard quantRows={overview?.latest_quant ?? []} />
+        <DecisionsCard decisions={overview?.recent_decisions ?? []} />
 
         {(overview?.recent_backtests?.length ?? 0) > 0 && (
           <section className="mt-4 glass-panel p-4">
