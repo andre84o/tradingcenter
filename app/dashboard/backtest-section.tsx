@@ -33,7 +33,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
         <p className="eyebrow">Historical simulation</p>
         <h2 className="mt-0.5 text-base font-semibold text-white">Recent backtests</h2>
       </div>
-      <div className="overflow-hidden rounded-2xl border border-white/[0.07]">
+      <div className="overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-300">
