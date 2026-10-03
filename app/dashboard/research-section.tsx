@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { AdapterPreflightCard } from "./adapter-preflight-card";
+import { ChallengerHistorySection } from "./challenger-history-section";
 import { LearningAnalysisSection } from "./learning-analysis-section";
 import { ResearchLearningSection } from "./research-learning-section";
 
@@ -444,36 +445,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       {area === "learning" ? <ResearchLearningSection apiUrl={apiUrl} /> : null}
 
       {area === "challengers" ? (
-        <div className="glass-panel p-6">
-          <p className="eyebrow">Observation only</p>
-          <h2 className="mt-1 text-xl font-semibold text-white">Challenger History</h2>
-          <div className="mt-5 grid gap-2 sm:grid-cols-5">
-            {[
-              "Candidate",
-              "Historical validation",
-              "Walk-forward",
-              "PAPER shadow",
-              "Champion decision",
-            ].map((step, index) => (
-              <div
-                key={step}
-                className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4"
-              >
-                <p className="text-[10px] font-semibold tracking-[0.14em] text-cyan-200">
-                  {String(index + 1).padStart(2, "0")}
-                </p>
-                <p className="mt-2 text-sm font-medium text-white">{step}</p>
-              </div>
-            ))}
-          </div>
-          <div className="mt-5 rounded-2xl border border-white/[0.08] bg-black/20 p-5">
-            <p className="text-sm font-medium text-white">No challenger history recorded yet</p>
-            <p className="mt-1 text-sm text-slate-300">
-              This view is intentionally read-only. It does not promote candidates, route regimes,
-              activate PAPER strategies, or change champion state.
-            </p>
-          </div>
-        </div>
+        <ChallengerHistorySection apiUrl={apiUrl} />
       ) : null}
 
       {(area === "walk-forward" || area === "experiments") && (

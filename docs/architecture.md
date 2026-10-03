@@ -227,6 +227,34 @@ purged walk-forward
 
 Regime analysis is derived from the completed test-window/trade results and remains observational until its later safety-gate stage. This order prevents promotion thresholds from being tuned around incomplete regime samples.
 
+## Challenger Registry and PAPER Shadow scaffolding
+
+The persistence layer for future champion/challenger evolution is implemented independently from the evidence policy. Existing `strategy_candidates` remain research hypotheses; a Challenger instead references an immutable `strategy_versions` snapshot.
+
+~~~text
+strategy_versions (immutable)
+        |
+        v
+challengers (immutable definition)
+        |
+        +--> challenger_events (append-only lifecycle + rejection reasons)
+        +--> challenger_research_experiments (exact validation provenance)
+        |
+        v
+paper_shadow_runs (execution_authority=false)
+        |
+        +--> paper_shadow_events
+        +--> paper_shadow_observations
+        +--> paper_shadow_results
+        |
+        v
+champion_history (append-only transition / rollback provenance)
+~~~
+
+The dashboard and protected API are read-only. No Strategy Proposal engine, evidence threshold, automatic Challenger approval, PAPER Shadow worker, Champion promotion, rollback worker or trading authority is connected to this registry yet. This keeps structural history stable while future `evidence-policy-v1` is calibrated from actual out-of-sample Learning Analysis results.
+
+Rejected Challengers use structured reason codes with JSON details instead of a mutable free-text status field. Current status is derived from the latest append-only Challenger event.
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.
