@@ -32,7 +32,7 @@ async def _exercise() -> None:
         "analysis_policy_version": "descriptive-v1",
         "feature_registry_version": "decision-features-v1",
         "strategy_version": "ci-v1",
-        "data_source": "historical_validation",
+        "data_source": "historical_discovery",
         "lineage": "ci",
         "symbol": "BTC/USD",
         "observation_start": "2026-01-01T00:00:00+00:00",
@@ -79,7 +79,7 @@ async def _exercise() -> None:
             )
             run_row = await cur.fetchone()
             assert run_row is not None
-            assert run_row["data_source"] == "historical_validation"
+            assert run_row["data_source"] == "historical_discovery"
             assert run_row["sample_size"] == 4
             assert run_row["result_json"]["features_tested"] == 1
 

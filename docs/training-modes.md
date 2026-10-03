@@ -56,6 +56,26 @@ PostgreSQL-backed Research Results persist experiment metadata and individual wa
 
 This persistence is observation-only. It does not change strategy parameters, Market Regime definitions, Risk Guard, Python Chief, PAPER execution, agent scoring, challenger promotion or LIVE authority. The runner remains provider-free with zero AI API calls.
 
+Completed Research Results can be passed directly into Learning Analyzer through the Historical Validation Adapter. The adapter reads `research_experiment_windows.result.strategy.trade_audit`, normalizes each trade into the same observation schema used by Learning Analyzer, and writes an immutable `historical_validation` analysis linked back to its source experiment.
+
+The adapter has deliberately strict boundaries:
+
+- only `completed` research experiments are accepted;
+- `historical_validation` runs must carry a `research_experiment_id`;
+- one analysis is allowed per research experiment + analyzer version + policy version + feature-registry version;
+- rerunning the same identity returns the existing run instead of overwriting it;
+- retrospective window regimes stay diagnostic metadata and are never substituted for decision-time entry regimes;
+- no strategy mutation, challenger creation, promotion, PAPER activation or AI provider call occurs.
+
+Run a completed experiment through the adapter with:
+
+~~~bash
+python scripts/run_learning_analyzer.py \
+  --source historical_validation \
+  --research-experiment-id <experiment-uuid> \
+  --output /tmp/historical-validation-analysis.json
+~~~
+
 The research/promotion order remains:
 
 ~~~text
