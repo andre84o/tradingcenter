@@ -24,6 +24,7 @@ from app.domain.challenger import (
     ChallengerListResponse,
     ChampionHistoryResponse,
 )
+from app.domain.evidence_policy import EvidencePolicyEvaluation
 from app.domain.learning_analysis import (
     LearningAnalysisDataSource,
     LearningAnalysisDetail,
@@ -54,6 +55,10 @@ from app.services.challenger_repository import (
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.equity import lifecycle_snapshot
+from app.services.evidence_policy_repository import (
+    EvidencePolicyRepositoryError,
+    PostgresEvidencePolicyRepository,
+)
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
 from app.services.historical_validation_preflight import (
@@ -103,7 +108,7 @@ from app.services.strategy_registry import (
 
 app = FastAPI(
     title="TradingCenter API",
-    version="0.12.0",
+    version="0.13.0",
     description="Backend for market analysis, colony accounting and trade execution.",
 )
 
@@ -279,6 +284,27 @@ def _require_learning_analysis_repository():
         ) from exc
 
 
+def _require_evidence_policy_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Evidence policy requires PostgreSQL",
+        )
+    try:
+        return PostgresEvidencePolicyRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Evidence policy database is unavailable",
+        ) from exc
+
+
 @protected_api.get(
     "/learning/preflight/{experiment_id}",
     response_model=HistoricalValidationPreflightResponse,
@@ -405,6 +431,29 @@ async def learning_analysis_findings(run_id: UUID):
         "run_id": run_id,
         "findings": findings,
     }
+
+
+@protected_api.get(
+    "/learning/analyses/{run_id}/evidence-policy",
+    response_model=EvidencePolicyEvaluation,
+)
+async def learning_analysis_evidence_policy(run_id: UUID):
+    repository = _require_evidence_policy_repository()
+    try:
+        row = await repository.get_latest_evaluation(
+            learning_analysis_run_id=run_id
+        )
+    except EvidencePolicyRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Evidence policy evaluation unavailable",
+        ) from exc
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Evidence policy evaluation not found",
+        )
+    return row
 
 
 def _require_challenger_repository():
