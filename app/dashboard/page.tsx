@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { DashboardViewShell } from "./dashboard-view-shell";
 import { ResearchSection } from "./research-section";
 import { AgentsSection } from "./agents-section";
+import { providerDotClass } from "./provider-colors";
 import {
   PaperMonitoringSection,
   type PaperMonitoring,
@@ -81,6 +82,8 @@ type Overview = {
     parent_id: string | null;
     generation: number;
     lineage: string;
+    provider?: string | null;
+    model?: string | null;
     net_equity_usd: string;
     birth_capital_usd: string;
     status: string;
@@ -320,10 +323,11 @@ export default async function DashboardPage({
           <div className="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
             {(overview?.agents ?? []).map((agent) => {
               const ret = ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
-              const statusDot =
-                agent.status === "active"  ? "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]" :
-                agent.status === "dead"    ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]" :
-                                             "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
+              const statusDot = agent.provider
+                ? providerDotClass(agent.provider, agent.lineage)
+                : agent.status === "active"  ? "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]"
+                : agent.status === "dead"    ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
+                :                              "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
               return (
                 <div
                   key={agent.id}

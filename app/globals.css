@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "./dashboard/provider-colors.ts";
 
 @theme {
   --breakpoint-3xl: 1920px;

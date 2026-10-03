@@ -162,7 +162,7 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
                       </td>
 
                       {/* When */}
-                      <td className="px-4 py-3 text-[11px] text-slate-600">
+                      <td suppressHydrationWarning className="px-4 py-3 text-[11px] text-slate-600">
                         {timeAgo(d.created_at)}
                       </td>
                     </tr>

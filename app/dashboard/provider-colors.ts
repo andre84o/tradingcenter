@@ -13,6 +13,8 @@ export function providerDotClass(provider?: string | null, fallbackName?: string
     return "[background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.45)]";
   if (p.includes("grok") || p.includes("xai"))
     return "bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.45)]";
+  if (p.includes("python"))
+    return "bg-fuchsia-400 shadow-[0_0_5px_2px_rgba(232,121,249,0.45)]";
 
   // hash-based fallback for unknown providers
   const base = (fallbackName ?? "x").split("·")[0].trim();

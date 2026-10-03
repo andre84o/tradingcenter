@@ -267,6 +267,10 @@ export function PaperMonitoringSection({
                 <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.4)]" />
                 Gemini
               </span>
+              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span className="h-2 w-2 rounded-full bg-fuchsia-400 shadow-[0_0_5px_2px_rgba(232,121,249,0.4)]" />
+                Python
+              </span>
             </div>
           </div>
           {monitoring.ai_agents.map((agent) => (
