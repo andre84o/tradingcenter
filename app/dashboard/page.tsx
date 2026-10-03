@@ -264,17 +264,7 @@ export default async function DashboardPage({
             </>
           }
         >
-        <section className="glass-panel glass-panel-strong relative overflow-hidden px-5 py-4">
-          <div className="glass-highlight" />
-          <h1 className="text-xl font-semibold tracking-tight text-white">
-            Command the colony.{" "}
-            <span className="bg-gradient-to-r from-cyan-200 via-sky-300 to-violet-300 bg-clip-text text-transparent">
-              Measure what survives.
-            </span>
-          </h1>
-        </section>
-
-        <section className="mt-4">
+<section className="mt-4">
           <div className="glass-panel overflow-hidden">
             <div className="grid grid-cols-2 divide-x divide-white/[0.06] sm:grid-cols-4">
               <div className="px-5 py-3">
