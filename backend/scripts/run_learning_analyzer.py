@@ -16,8 +16,14 @@ from app.services.learning_analysis_repository import (
     PostgresLearningAnalysisRepository,
 )
 from app.services.learning_analyzer import analyze_learning_observations
+from app.services.post_trade_candidate import (
+    create_post_trade_candidate_from_analysis,
+)
 from app.services.research_results_repository import (
     PostgresResearchResultsRepository,
+)
+from app.services.strategy_candidate_repository import (
+    PostgresStrategyCandidateRepository,
 )
 
 
@@ -130,6 +136,19 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         },
     )
     result["run_id"] = run_id
+
+    if args.source == "paper":
+        candidate_repository = PostgresStrategyCandidateRepository(
+            database_url=settings.database_url
+        )
+        result["post_trade_candidate"] = (
+            await create_post_trade_candidate_from_analysis(
+                analysis=result,
+                analysis_run_id=UUID(run_id),
+                repository=candidate_repository,
+            )
+        )
+
     _write_output(result, args.output)
     return result
 
@@ -180,6 +199,17 @@ def main() -> None:
             "multiple_comparisons_method="
             f"{result['multiple_comparisons_method']}"
         )
+    if "post_trade_candidate" in result:
+        candidate = result["post_trade_candidate"]
+        print(
+            "post_trade_candidate_status="
+            f"{candidate.get('status')}"
+        )
+        if candidate.get("candidate_id"):
+            print(
+                "post_trade_candidate_id="
+                f"{candidate['candidate_id']}"
+            )
 
 
 if __name__ == "__main__":
