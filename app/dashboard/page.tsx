@@ -319,7 +319,7 @@ export default async function DashboardPage({
               <p className="text-xs text-slate-400">Live PAPER state</p>
             </div>
 
-          <div className="grid grid-cols-4 gap-3 sm:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 3xl:grid-cols-12">
+          <div className="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
             {(overview?.agents ?? []).map((agent) => {
               const ret = ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
               const statusDot =
@@ -329,7 +329,7 @@ export default async function DashboardPage({
               return (
                 <div
                   key={agent.id}
-                  className="glass-card no-lift flex flex-col gap-2 p-3"
+                  className="flex w-28 shrink-0 flex-col gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-3"
                 >
                   <div className="flex items-center justify-between">
                     <span className={`h-1.5 w-1.5 rounded-full ${statusDot}`} />
