@@ -81,6 +81,41 @@ type Finding = {
   result_json?: Record<string, unknown>;
 };
 
+type EvidencePolicyStatus =
+  | "NOT_ENOUGH_EVIDENCE"
+  | "EVIDENCE_SUPPORTED"
+  | "DATA_QUALITY_BLOCKED";
+
+type EvidencePolicyReason = {
+  code: string;
+  message: string;
+};
+
+type EvidencePolicyEvaluation = {
+  id: string;
+  created_at: string;
+  learning_analysis_run_id: string;
+  evidence_policy_version: string;
+  evidence_set_fingerprint: string;
+  status: EvidencePolicyStatus;
+  lineage?: string | null;
+  strategy_version?: string | null;
+  primary_symbol?: string | null;
+  analysis_run_ids: string[];
+  policy_snapshot?: Record<string, unknown>;
+  result_json?: {
+    reasons?: EvidencePolicyReason[];
+    warnings?: string[];
+    supported_features?: string[];
+    metrics?: {
+      compatible_peer_runs?: number;
+      same_symbol_replications?: number;
+      cross_symbol_confirmations?: number;
+      supported_feature_count?: number;
+    };
+  };
+};
+
 function numeric(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -138,6 +173,16 @@ function evidenceClass(value: EvidenceQuality) {
   return "border-slate-300/15 bg-slate-300/[0.06] text-slate-200";
 }
 
+function policyStatusClass(value: EvidencePolicyStatus) {
+  if (value === "EVIDENCE_SUPPORTED") {
+    return "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200";
+  }
+  if (value === "DATA_QUALITY_BLOCKED") {
+    return "border-rose-300/20 bg-rose-300/[0.08] text-rose-200";
+  }
+  return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
+}
+
 function sourceLabel(value: DataSource) {
   return value.replaceAll("_", " ");
 }
@@ -192,6 +237,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AnalysisDetail | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [policyEvaluation, setPolicyEvaluation] = useState<EvidencePolicyEvaluation | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
@@ -237,7 +283,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     setDetailLoading(true);
     setError("");
     const token = await accessToken();
-    const [detailResponse, findingsResponse] = await Promise.all([
+    const [detailResponse, findingsResponse, policyResponse] = await Promise.all([
       fetch(`${apiUrl}/v1/learning/analyses/${runId}`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -246,16 +292,28 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       }),
+      fetch(`${apiUrl}/v1/learning/analyses/${runId}/evidence-policy`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      }),
     ]);
     if (!detailResponse.ok || !findingsResponse.ok) {
       throw new Error("Could not load learning analysis details");
+    }
+    if (!policyResponse.ok && policyResponse.status !== 404) {
+      throw new Error("Could not load evidence policy evaluation");
     }
     const nextDetail = (await detailResponse.json()) as AnalysisDetail;
     const nextFindings = (await findingsResponse.json()) as {
       findings: Finding[];
     };
+    const nextPolicy =
+      policyResponse.status === 404
+        ? null
+        : ((await policyResponse.json()) as EvidencePolicyEvaluation);
     setDetail(nextDetail);
     setFindings(nextFindings.findings ?? []);
+    setPolicyEvaluation(nextPolicy);
     setDetailLoading(false);
   }
 
@@ -308,6 +366,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     if (!nextId) {
       setDetail(null);
       setFindings([]);
+      setPolicyEvaluation(null);
       return;
     }
     loadDetail(nextId).catch((reason) => {
@@ -319,6 +378,8 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   const regimes = detail?.result_json?.regime_summaries ?? [];
   const failureModes = detail?.result_json?.failure_modes ?? [];
   const warnings = detail?.result_json?.warnings ?? [];
+  const policyReasons = policyEvaluation?.result_json?.reasons ?? [];
+  const policyMetrics = policyEvaluation?.result_json?.metrics;
 
   return (
     <div className="space-y-5">
@@ -551,6 +612,82 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       Experiment ID: {detail.research_experiment_id}
                     </p>
                   ) : null}
+                </div>
+
+                <div className="glass-panel p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <p className="eyebrow">Evidence Policy</p>
+                      <h3 className="mt-1 text-lg font-semibold text-white">
+                        Replication gate
+                      </h3>
+                      <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-300">
+                        evidence-policy-v1 requires independent same-symbol replication and
+                        cross-symbol confirmation before descriptive findings can be marked
+                        supported. Numeric thresholds remain intentionally unset in v1.
+                      </p>
+                    </div>
+                    {policyEvaluation ? (
+                      <span
+                        className={
+                          "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
+                          policyStatusClass(policyEvaluation.status)
+                        }
+                      >
+                        {policyEvaluation.status.replaceAll("_", " ")}
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-slate-300/15 bg-slate-300/[0.06] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-300">
+                        Not evaluated
+                      </span>
+                    )}
+                  </div>
+
+                  {!policyEvaluation ? (
+                    <div className="mt-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 text-sm text-slate-300">
+                      No immutable evidence-policy evaluation has been saved for this Learning Analysis yet.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                        <Metric
+                          label="Same-symbol replications"
+                          value={policyMetrics?.same_symbol_replications ?? 0}
+                        />
+                        <Metric
+                          label="Cross-symbol confirmations"
+                          value={policyMetrics?.cross_symbol_confirmations ?? 0}
+                        />
+                        <Metric
+                          label="Supported features"
+                          value={policyMetrics?.supported_feature_count ?? 0}
+                        />
+                      </div>
+
+                      {policyReasons.length > 0 ? (
+                        <div className="mt-4 space-y-2">
+                          {policyReasons.map((reason) => (
+                            <div
+                              key={reason.code}
+                              className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2"
+                            >
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-400">
+                                {reason.code.replaceAll("_", " ")}
+                              </p>
+                              <p className="mt-1 text-xs leading-5 text-slate-200">
+                                {reason.message}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      <p className="mt-4 text-[11px] leading-5 text-slate-400">
+                        This evaluation is observation-only. It has no Strategy Proposal,
+                        Challenger, PAPER, Risk Guard, Champion, promotion or LIVE authority.
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 <div className="glass-panel overflow-hidden">
