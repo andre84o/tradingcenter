@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { PaperMonitoring } from "./paper-monitoring-section";
+import { useAccuracy } from "./accuracy-context";
 
 type Module = {
   name: string;
@@ -109,6 +110,7 @@ function moduleDot(status: string) {
 
 export function SystemSidebar({ monitoring, intelligenceStatus, generations, modules }: Props) {
   const [open, setOpen] = useState(false);
+  const { setOpen: openAccuracy } = useAccuracy();
 
   const indicators: Indicator[] = [
     { key: "risk",        label: "Risk guard",    detail: "Active — daily loss limit enforced",  dot: "green"  },
@@ -126,7 +128,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
   return (
     <aside className={`sticky top-0 flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-56 2xl:w-64" : "w-10"}`}>
       {/* icon strip */}
-      <div className="flex w-10 shrink-0 flex-col items-center gap-3 overflow-y-auto py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex w-10 shrink-0 flex-col items-center gap-3 py-4">
         {!open && indicators.map((ind) => (
           <Tip key={ind.key} text={`${ind.label} — ${ind.detail}`}>
             <button
@@ -150,6 +152,19 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
             </button>
           </Tip>
         </div>
+
+        <div className="mx-2 my-1 border-t border-white/[0.06]" />
+
+        <Tip text="Accuracy vs naive baseline">
+          <button
+            onClick={() => openAccuracy(true)}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </Tip>
       </div>
 
       {/* expanded panel */}
