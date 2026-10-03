@@ -213,6 +213,7 @@ export default async function DashboardPage({
               monitoring={overview?.monitoring}
               intelligenceStatus={overview?.latest_intelligence?.status}
               generations={summary.generations}
+              modules={modules}
             />
           }
           headerLeft={
@@ -446,29 +447,6 @@ export default async function DashboardPage({
           </section>
         )}
 
-        <section className="mt-4">
-          <div className="mb-3 flex items-center justify-between px-1">
-            <div>
-              <p className="eyebrow">System architecture</p>
-              <h2 className="mt-0.5 text-base font-semibold text-white">Core modules</h2>
-            </div>
-            <p className="text-xs text-slate-400">{modules.length} modules</p>
-          </div>
-          <div className="glass-panel p-2">
-            {modules.map((module) => (
-              <div key={module.name} className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-white/[0.03]">
-                <span className="module-code shrink-0">{module.code}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-white">{module.name}</p>
-                  <p className="mt-0.5 text-xs text-slate-400">{module.description}</p>
-                </div>
-                <span className={"status-pill shrink-0 " + statusStyles[module.status]}>
-                  {module.status}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
 
         <section className="mt-4">
           <div className="glass-panel p-4">

@@ -159,7 +159,7 @@ export function PaperMonitoringSection({
   return (
     <section className="mt-4 space-y-4">
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div>
         <article className="glass-panel p-4">
           <div className="mb-3 flex items-center justify-between gap-4">
             <div>
@@ -172,7 +172,7 @@ export function PaperMonitoringSection({
           </div>
 
           {risk.available ? (
-            <div className="space-y-6">
+            <div className="grid grid-cols-2 gap-4">
               <div>
                 <div className="mb-2 flex items-center justify-between gap-4 text-sm">
                   <span className="text-slate-300">Daily loss</span>

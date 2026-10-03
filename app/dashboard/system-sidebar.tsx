@@ -3,10 +3,18 @@
 import { useState } from "react";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 
+type Module = {
+  name: string;
+  description: string;
+  status: string;
+  code: string;
+};
+
 type Props = {
   monitoring: PaperMonitoring | null | undefined;
   intelligenceStatus: string | null | undefined;
   generations: number;
+  modules: readonly Module[];
 };
 
 type Indicator = {
@@ -93,7 +101,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-export function SystemSidebar({ monitoring, intelligenceStatus, generations }: Props) {
+function moduleDot(status: string) {
+  if (status === "Ready")    return "green";
+  if (status === "Building") return "cyan";
+  return "violet";
+}
+
+export function SystemSidebar({ monitoring, intelligenceStatus, generations, modules }: Props) {
   const [open, setOpen] = useState(false);
 
   const indicators: Indicator[] = [
@@ -182,6 +196,20 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations }: P
                 <div key={name} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${enabled ? dotColor.green : dotColor.red}`} />
                   <p className="text-xs text-slate-300 truncate">{switchLabel(name)}</p>
+                </div>
+              ))}
+            </Section>
+          )}
+
+          {modules.length > 0 && (
+            <Section title="Modules">
+              {modules.map((m) => (
+                <div key={m.code} className="flex items-center gap-2">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[moduleDot(m.status)]}`} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-slate-300 truncate">{m.name}</p>
+                  </div>
+                  <span className="text-[9px] shrink-0 font-mono text-slate-600">{m.code}</span>
                 </div>
               ))}
             </Section>
