@@ -1,14 +1,26 @@
 import argparse
 import asyncio
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 from app.config import get_settings
 from app.services.repository_factory import create_historical_data_repository
 from app.services.repository_factory import create_backtest_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.backtest import (
+    prepare_multitimeframe_backtest,
+)
+from app.services.backtest_cache import (
+    load_prepared_backtest_cache,
+    prepared_backtest_fingerprint,
+    prepared_cache_path,
+    save_prepared_backtest_cache,
+)
 from app.services.backtest_repository import (
     SupabaseBacktestRepository,
 )
@@ -50,6 +62,28 @@ def _resolve_genome(lineage: str) -> dict:
     if research is not None:
         return research
     raise SystemExit(f"Unknown lineage: {lineage}")
+
+
+def _write_json_atomic(
+    path: Path,
+    payload: dict[str, Any],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(
+                payload,
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 async def main() -> None:
@@ -111,6 +145,26 @@ async def main() -> None:
         default="",
         help="Optional JSON output path.",
     )
+    parser.add_argument(
+        "--prepared-cache-dir",
+        default="/tmp/tradingcenter-prepared-cache",
+        help=(
+            "Directory for reusable prepared Quant window caches."
+        ),
+    )
+    parser.add_argument(
+        "--rebuild-prepared-cache",
+        action="store_true",
+        help="Ignore and rebuild prepared Quant window caches.",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=(
+            "Resume completed windows from <output>.checkpoint. "
+            "Requires --output."
+        ),
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -155,6 +209,82 @@ async def main() -> None:
         settings.intelligence_poll_seconds // 60,
     )
 
+    if args.resume and not args.output:
+        raise SystemExit("--resume requires --output")
+
+    lean_trend_pullback = (
+        definition.strategy_type == "trend_pullback_v1"
+    )
+    skip_price_action_intervals = (
+        set(strategy_timeframes)
+        if lean_trend_pullback
+        else set()
+    )
+    skip_market_structure_intervals = (
+        set(strategy_timeframes)
+        & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+        if (
+            lean_trend_pullback
+            and args.structure_cache_mode == "require"
+        )
+        else set()
+    )
+    feature_profile = (
+        f"{definition.strategy_type}:"
+        f"skip_ms={','.join(str(v) for v in sorted(skip_market_structure_intervals))}:"
+        f"skip_pa={','.join(str(v) for v in sorted(skip_price_action_intervals))}"
+    )
+    prepared_cache_dir = Path(args.prepared_cache_dir)
+
+    run_config = {
+        "symbol": symbol,
+        "lineage": args.lineage,
+        "strategy_type": definition.strategy_type,
+        "evaluation_start": evaluation_start.isoformat(),
+        "evaluation_end": evaluation_end.isoformat(),
+        "train_days": args.train_days,
+        "test_days": args.test_days,
+        "purge_minutes": args.purge_minutes,
+        "embargo_days": args.embargo_days,
+        "benchmark_interval": args.benchmark_interval,
+        "benchmark_sma_lookback": args.benchmark_sma_lookback,
+        "structure_cache_mode": args.structure_cache_mode,
+        "feature_profile": feature_profile,
+        "max_windows": args.max_windows,
+    }
+
+    checkpoint_path = (
+        Path(f"{args.output}.checkpoint")
+        if args.output
+        else None
+    )
+    results: list[dict] = []
+    if (
+        args.resume
+        and checkpoint_path is not None
+        and checkpoint_path.exists()
+    ):
+        checkpoint = json.loads(
+            checkpoint_path.read_text(encoding="utf-8")
+        )
+        if checkpoint.get("run") != run_config:
+            raise SystemExit(
+                "Checkpoint configuration does not match this run"
+            )
+        stored_results = checkpoint.get("results") or []
+        if not isinstance(stored_results, list):
+            raise SystemExit("Checkpoint results are invalid")
+        results = [
+            item
+            for item in stored_results
+            if isinstance(item, dict)
+        ]
+        print(
+            f"resume_checkpoint={checkpoint_path} "
+            f"completed_windows={len(results)}",
+            flush=True,
+        )
+
     print(
         "AI provider calls=0 "
         "(deterministic walk-forward evaluation only)",
@@ -171,8 +301,21 @@ async def main() -> None:
         flush=True,
     )
 
-    results: list[dict] = []
+    completed_window_indexes = {
+        int(item.get("window", {}).get("index"))
+        for item in results
+        if isinstance(item.get("window"), dict)
+        and item.get("window", {}).get("index") is not None
+    }
+
     for window in windows:
+        if window.index in completed_window_indexes:
+            print(
+                f"window={window.index} checkpoint=hit",
+                flush=True,
+            )
+            continue
+
         print(
             f"window={window.index} "
             f"test={window.test_start.isoformat()} -> "
@@ -248,6 +391,97 @@ async def main() -> None:
                     flush=True,
                 )
 
+        strategy_sets = {
+            interval: sorted(
+                candle_sets[interval],
+                key=lambda item: _date(
+                    str(item["open_time"])
+                ),
+            )
+            for interval in strategy_timeframes
+        }
+        fingerprint = prepared_backtest_fingerprint(
+            symbol=symbol,
+            candle_sets=strategy_sets,
+            base_interval_minutes=1,
+            evaluation_interval_minutes=evaluation_interval,
+            history_candles=settings.quant_history_candles,
+            min_candles=settings.quant_min_candles,
+            evaluation_start=window.test_start,
+            evaluation_end=window.test_end,
+            profile=feature_profile,
+        )
+        cache_path = prepared_cache_path(
+            cache_dir=prepared_cache_dir,
+            symbol=symbol,
+            fingerprint=fingerprint,
+        )
+
+        prepared = None
+        if not args.rebuild_prepared_cache:
+            prepared = load_prepared_backtest_cache(
+                path=cache_path,
+                fingerprint=fingerprint,
+                ordered_sets=strategy_sets,
+            )
+        if prepared is not None:
+            print(
+                f"  quant_cache=hit path={cache_path} "
+                f"points={len(prepared.evaluation_points)}",
+                flush=True,
+            )
+        else:
+            print(
+                "  quant_cache="
+                f"{'rebuild' if args.rebuild_prepared_cache else 'miss'} "
+                f"profile={feature_profile}",
+                flush=True,
+            )
+
+            def progress(update: dict[str, Any]) -> None:
+                print(
+                    f"  {update['phase']} "
+                    f"{update['completed']}/{update['total']} "
+                    f"({update['percent']}%)",
+                    flush=True,
+                )
+
+            prepared = prepare_multitimeframe_backtest(
+                candle_sets=strategy_sets,
+                symbol=symbol,
+                base_interval_minutes=1,
+                evaluation_interval_minutes=evaluation_interval,
+                history_candles=settings.quant_history_candles,
+                min_candles=settings.quant_min_candles,
+                evaluation_start=window.test_start,
+                evaluation_end=window.test_end,
+                progress_callback=progress,
+                progress_every=250,
+                skip_market_structure_intervals=(
+                    skip_market_structure_intervals
+                ),
+                skip_price_action_intervals=(
+                    skip_price_action_intervals
+                ),
+            )
+            save_prepared_backtest_cache(
+                path=cache_path,
+                fingerprint=fingerprint,
+                prepared=prepared,
+            )
+            print(
+                f"  quant_cache=saved path={cache_path}",
+                flush=True,
+            )
+
+        def progress(update: dict[str, Any]) -> None:
+            print(
+                f"  {update['phase']} "
+                f"{update['completed']}/{update['total']} "
+                f"({update['percent']}%)",
+                flush=True,
+            )
+
         result = evaluate_walk_forward_window(
             window=window,
             candle_sets=candle_sets,
@@ -267,14 +501,35 @@ async def main() -> None:
             benchmark_sma_lookback=(
                 args.benchmark_sma_lookback
             ),
+            prepared=prepared,
             historical_structure_rows=(
                 historical_structure_rows
             ),
             historical_structure_cache_mode=(
                 args.structure_cache_mode
             ),
+            progress_callback=progress,
+            skip_market_structure_intervals=(
+                skip_market_structure_intervals
+            ),
+            skip_price_action_intervals=(
+                skip_price_action_intervals
+            ),
         )
         results.append(result)
+
+        if checkpoint_path is not None:
+            _write_json_atomic(
+                checkpoint_path,
+                {
+                    "run": run_config,
+                    "results": results,
+                },
+            )
+            print(
+                f"  checkpoint={checkpoint_path}",
+                flush=True,
+            )
 
         print(
             "  strategy_return="
@@ -335,14 +590,18 @@ async def main() -> None:
     )
 
     if args.output:
-        with open(
-            args.output,
-            "w",
-            encoding="utf-8",
-        ) as handle:
-            handle.write(rendered)
-            handle.write("\n")
+        output_path = Path(args.output)
+        _write_json_atomic(output_path, report)
         print(f"output={args.output}", flush=True)
+        if (
+            checkpoint_path is not None
+            and checkpoint_path.exists()
+        ):
+            checkpoint_path.unlink()
+            print(
+                f"checkpoint_complete={checkpoint_path}",
+                flush=True,
+            )
     else:
         print(rendered)
 
