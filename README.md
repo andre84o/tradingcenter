@@ -152,6 +152,32 @@ The intended model is **free exploration, strict promotion**:
 
 This design separates **learning**, **testing** and **deployment**. Agents are allowed to discover and test new ideas, but no single experiment may silently replace a strategy that has already earned promotion.
 
+### Promotion hardening roadmap
+
+The current challenger gate is already implemented and requires minimum walk-forward windows/trades, positive mean return, outperformance versus buy-and-hold and SMA trend benchmarks, and bounded drawdown. Walk-forward already uses purge and embargo. Automatic PAPER promotion remains disabled.
+
+Before any challenger may replace a champion, strengthen promotion in this order:
+
+1. **Regime-aware gate:** evaluate trend, range, transition and volatility regimes separately. Reject a challenger that hides severe weakness in an important regime behind a good aggregate result.
+2. **Walk-forward consistency:** require acceptable performance across a defined share of test windows, not only positive mean performance.
+3. **Larger evidence threshold:** raise the technical v1 minimum-trade requirement only after enough observations exist to calibrate a defensible threshold.
+4. **Risk-adjusted validation:** add Sharpe/Sortino or equivalent risk-adjusted metrics once the sample is large enough for them to be meaningful.
+5. **PAPER shadow stage:** run historically accepted challengers alongside the champion without execution authority and compare forward results, regime behavior and full costs.
+6. **Champion promotion:** only after historical gates and PAPER shadow both pass may a challenger become champion. Keep the previous champion versioned for rollback.
+
+Target flow:
+
+~~~text
+challenger
+    -> historical replay
+    -> purged/embargoed walk-forward
+    -> regime-aware gate
+    -> consistency + evidence gate
+    -> risk-adjusted validation
+    -> PAPER shadow
+    -> champion promotion
+~~~
+
 ### Learning engine v1
 
 The first self-learning layer is deliberately **observation-only**. It creates training/evaluation data but cannot mutate a genome, promote a challenger, change an entry threshold, or place an order.
