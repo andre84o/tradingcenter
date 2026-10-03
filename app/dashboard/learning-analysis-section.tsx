@@ -96,12 +96,12 @@ function fixed(value: string | number | null | undefined, digits = 2) {
 
 function pct(value: string | number | null | undefined) {
   const parsed = numeric(value);
-  return parsed === null ? "—" : \`\${parsed.toFixed(2)}%\`;
+  return parsed === null ? "—" : `${parsed.toFixed(2)}%`;
 }
 
 function consistency(value: string | number | null | undefined) {
   const parsed = numeric(value);
-  return parsed === null ? "—" : \`\${(parsed * 100).toFixed(0)}%\`;
+  return parsed === null ? "—" : `${(parsed * 100).toFixed(0)}%`;
 }
 
 function dateTime(value: string | null | undefined) {
@@ -122,7 +122,7 @@ function shortId(value: string | null | undefined) {
   if (!value) {
     return "—";
   }
-  return \`\${value.slice(0, 8)}…\`;
+  return `${value.slice(0, 8)}…`;
 }
 
 function evidenceClass(value: EvidenceQuality) {
@@ -219,8 +219,8 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     setLoading(true);
     setError("");
     const token = await accessToken();
-    const response = await fetch(\`\${apiUrl}/v1/learning/analyses?limit=100\`, {
-      headers: { Authorization: \`Bearer \${token}\` },
+    const response = await fetch(`${apiUrl}/v1/learning/analyses?limit=100`, {
+      headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
     if (!response.ok) {
@@ -238,12 +238,12 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     setError("");
     const token = await accessToken();
     const [detailResponse, findingsResponse] = await Promise.all([
-      fetch(\`\${apiUrl}/v1/learning/analyses/\${runId}\`, {
-        headers: { Authorization: \`Bearer \${token}\` },
+      fetch(`${apiUrl}/v1/learning/analyses/${runId}`, {
+        headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       }),
-      fetch(\`\${apiUrl}/v1/learning/analyses/\${runId}/findings\`, {
-        headers: { Authorization: \`Bearer \${token}\` },
+      fetch(`${apiUrl}/v1/learning/analyses/${runId}/findings`, {
+        headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       }),
     ]);
@@ -497,14 +497,14 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   <Metric label="Samples" value={detail.sample_size} />
                   <Metric
                     label="Wins / losses"
-                    value={\`\${detail.winner_count} / \${detail.loser_count}\`}
-                    hint={detail.flat_count ? \`\${detail.flat_count} flat\` : undefined}
+                    value={`${detail.winner_count} / ${detail.loser_count}`}
+                    hint={detail.flat_count ? `${detail.flat_count} flat` : undefined}
                   />
                   <Metric label="Windows observed" value={detail.windows_observed} />
                   <Metric
                     label="Feature comparisons"
                     value={detail.comparisons_performed}
-                    hint={\`\${detail.features_tested} registered features\`}
+                    hint={`${detail.features_tested} registered features`}
                   />
                 </div>
 
@@ -577,7 +577,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         </thead>
                         <tbody className="divide-y divide-white/[0.06] text-slate-100">
                           {failureModes.map((row, index) => (
-                            <tr key={\`\${row.primary_regime ?? "unknown"}:\${row.volatility_state ?? "unknown"}:\${index}\`}>
+                            <tr key={`${row.primary_regime ?? "unknown"}:${row.volatility_state ?? "unknown"}:${index}`}>
                               <td className="px-4 py-3 font-medium text-white">{row.primary_regime ?? "unknown"}</td>
                               <td className="px-4 py-3">{row.volatility_state ?? "unknown"}</td>
                               <td className="px-4 py-3">{row.samples ?? 0}</td>
@@ -619,7 +619,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         </thead>
                         <tbody className="divide-y divide-white/[0.06] text-slate-100">
                           {regimes.map((row, index) => (
-                            <tr key={\`\${row.primary_regime ?? "unknown"}:\${row.volatility_state ?? "unknown"}:\${index}\`}>
+                            <tr key={`${row.primary_regime ?? "unknown"}:${row.volatility_state ?? "unknown"}:${index}`}>
                               <td className="px-4 py-3 font-medium text-white">{row.primary_regime ?? "unknown"}</td>
                               <td className="px-4 py-3">{row.volatility_state ?? "unknown"}</td>
                               <td className="px-4 py-3">{row.samples ?? 0}</td>
