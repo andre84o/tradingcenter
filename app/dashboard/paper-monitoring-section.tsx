@@ -148,7 +148,6 @@ export function PaperMonitoringSection({
 
   const risk = monitoring.risk;
   const budget = monitoring.ai_budget;
-  const dailyPnl = Number(risk.daily_pnl_usd ?? 0);
   const shadowRows = monitoring.shadow_summary.filter(
     (row) =>
       [15, 60, 1440].includes(row.horizon_minutes)
@@ -161,133 +160,82 @@ export function PaperMonitoringSection({
   return (
     <section className="mt-4 space-y-4">
 
-      <div>
-        <article className="glass-panel p-4">
-          <div className="mb-3 flex items-center justify-between gap-4">
-            <div>
-              <p className="eyebrow">Risk guard</p>
-              <h3 className="mt-0.5 text-base font-semibold text-white">Colony limits</h3>
-            </div>
-            <span className="status-pill border-emerald-300/20 bg-emerald-400/10 text-emerald-200">
-              Enforced
-            </span>
+      <article className="glass-panel p-4 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="eyebrow">Risk guard · AI runtime</p>
+            <h3 className="mt-0.5 text-base font-semibold text-white">Colony limits &amp; agent outputs</h3>
           </div>
+          <span className="status-pill border-emerald-300/20 bg-emerald-400/10 text-emerald-200">
+            Enforced
+          </span>
+        </div>
 
-          {risk.available ? (
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-4 text-sm">
-                  <span className="text-slate-300">Daily loss</span>
-                  <strong className="text-white">
-                    {money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}
-                  </strong>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-white/[0.06]">
-                  <div
-                    className="h-full rounded-full bg-amber-300/70"
-                    style={{
-                      width: utilizationWidth(
-                        risk.daily_loss_utilization_pct,
-                      ),
-                    }}
-                  />
-                </div>
-                <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
-                  <span>
-                    {pct(risk.daily_loss_pct)} current loss
-                  </span>
-                  <span>
-                    {pct(risk.daily_loss_limit_pct)} max · {pct(risk.daily_loss_utilization_pct)} used
-                  </span>
-                </div>
+        {risk.available ? (
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="text-slate-400">Daily loss</span>
+                <span className="font-medium text-white">{money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}</span>
               </div>
-
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-4 text-sm">
-                  <span className="text-slate-300">Total exposure</span>
-                  <strong className="text-white">
-                    {money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}
-                  </strong>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-white/[0.06]">
-                  <div
-                    className="h-full rounded-full bg-cyan-300/70"
-                    style={{
-                      width: utilizationWidth(
-                        risk.exposure_utilization_pct,
-                      ),
-                    }}
-                  />
-                </div>
-                <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
-                  <span>
-                    {pct(risk.exposure_pct)} of net equity
-                  </span>
-                  <span>
-                    {pct(risk.exposure_limit_pct)} max · {pct(risk.exposure_utilization_pct)} used
-                  </span>
-                </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                <div className="h-full rounded-full bg-amber-300/70" style={{ width: utilizationWidth(risk.daily_loss_utilization_pct) }} />
+              </div>
+              <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+                <span>{pct(risk.daily_loss_pct)} current loss</span>
+                <span>{pct(risk.daily_loss_utilization_pct)} used</span>
               </div>
             </div>
-          ) : (
-            <p className="text-sm text-rose-200">
-              Risk telemetry unavailable: {risk.error ?? "unknown error"}
-            </p>
-          )}
-        </article>
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="text-slate-400">Total exposure</span>
+                <span className="font-medium text-white">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                <div className="h-full rounded-full bg-cyan-300/70" style={{ width: utilizationWidth(risk.exposure_utilization_pct) }} />
+              </div>
+              <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+                <span>{pct(risk.exposure_pct)} of net equity</span>
+                <span>{pct(risk.exposure_utilization_pct)} used</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-rose-200">
+            Risk telemetry unavailable: {risk.error ?? "unknown error"}
+          </p>
+        )}
 
-      </div>
-
-      <article className="glass-panel p-4">
-        <div className="mb-3">
-          <p className="eyebrow">AI runtime</p>
-          <h3 className="mt-0.5 text-base font-semibold text-white">Latest agent outputs</h3>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-6">
+        <div className="border-t border-white/[0.05] pt-3 space-y-1">
+          <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">Agents</p>
           {monitoring.ai_agents.map((agent) => (
-            <div key={agent.role} className="glass-card p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-sm font-semibold text-white">
-                    {roleLabel(agent.role)}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {agent.provider} · {agent.model}
-                  </p>
-                </div>
-                <span
-                  className={
-                    agent.model === "kill-switch-v1"
-                      ? "status-pill border-rose-300/20 bg-rose-400/10 text-rose-200"
-                      : "metric-tag"
-                  }
-                >
-                  {agent.model === "kill-switch-v1"
-                    ? "Disabled"
-                    : agent.reused_cache
-                      ? "Cached"
-                      : "Fresh"}
-                </span>
-              </div>
-              <div className="mt-5 flex items-end justify-between">
-                <div>
-                  <p className="text-xs text-slate-400">Call cost</p>
-                  <p className="mt-1 text-sm font-medium text-white">
-                    {money(agent.estimated_cost_usd)}
-                  </p>
-                </div>
-                <p className="text-xs text-slate-400">
-                  {agent.role}
-                </p>
-              </div>
+            <div key={agent.role} className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:bg-white/[0.03] transition-colors">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${
+                agent.model === "kill-switch-v1"
+                  ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
+                  : agent.reused_cache
+                    ? "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]"
+                    : "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]"
+              }`} />
+              <span className="w-36 shrink-0 text-xs font-medium text-white">{roleLabel(agent.role)}</span>
+              <span className="flex-1 text-[10px] text-slate-400 truncate">{agent.provider} · {agent.model}</span>
+              <span className={`text-[10px] font-medium ${
+                agent.model === "kill-switch-v1" ? "text-rose-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300"
+              }`}>
+                {agent.model === "kill-switch-v1" ? "Disabled" : agent.reused_cache ? "Cached" : "Fresh"}
+              </span>
+              <span className="w-16 text-right text-[11px] font-mono text-slate-300">{money(agent.estimated_cost_usd)}</span>
             </div>
           ))}
         </div>
-        {budget.blocked_reason && (
-          <p className="mt-4 rounded-xl border border-rose-300/15 bg-rose-400/[0.06] p-3 text-sm text-rose-200">
-            AI budget guard: {budget.blocked_reason}
-          </p>
-        )}
+
+        <div className="flex items-center gap-4 border-t border-white/[0.05] pt-3 text-[11px] text-slate-500">
+          <span>Hourly <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
+          <span>Daily <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
+          {budget.blocked_reason && (
+            <span className="ml-auto text-rose-300">{budget.blocked_reason}</span>
+          )}
+        </div>
       </article>
 
       <AccuracyCard shadowRows={shadowRows} />

@@ -6,7 +6,7 @@
 
 :root {
   color-scheme: dark;
-  background: #050914;
+  background: #04060c;
   color: #f8fafc;
 }
 
@@ -18,18 +18,18 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: #050914;
+  background: #04060c;
 }
 
 body {
   min-height: 100vh;
   color: #f8fafc;
   background:
-    radial-gradient(circle at 8% 4%, rgba(0, 229, 255, 0.18), transparent 26rem),
-    radial-gradient(ellipse at 0% 58%, rgba(109, 40, 217, 0.28), transparent 38rem),
-    radial-gradient(circle at 92% 8%, rgba(124, 58, 237, 0.22), transparent 30rem),
-    radial-gradient(circle at 50% 48%, rgba(37, 99, 235, 0.09), transparent 38rem),
-    linear-gradient(180deg, #020611 0%, #040b18 42%, #030615 100%);
+    radial-gradient(circle at 8% 4%, rgba(0, 229, 255, 0.04), transparent 26rem),
+    radial-gradient(ellipse at 0% 58%, rgba(109, 40, 217, 0.05), transparent 38rem),
+    radial-gradient(circle at 92% 8%, rgba(124, 58, 237, 0.04), transparent 30rem),
+    radial-gradient(circle at 50% 48%, rgba(37, 99, 235, 0.02), transparent 38rem),
+    linear-gradient(180deg, #03050a 0%, #04060c 42%, #03050a 100%);
   background-attachment: fixed;
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
