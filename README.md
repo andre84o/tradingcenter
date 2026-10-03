@@ -41,6 +41,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
+- Adapter Preflight v1 read-only quality gate: `NOT_READY`, `READY_WITH_WARNINGS` and `READY` separate structural blockers from non-blocking feature-coverage warnings before Historical Validation. No arbitrary coverage threshold is used in v1, and the preflight cannot mutate strategy, PAPER, Risk Guard, proposals, challengers or promotion state.
 - Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
@@ -141,18 +142,20 @@ When the current full BTC/USD `trend-pullback-v1` 2019-2026 walk-forward experim
 
 Required sequence:
 
-1. Run the Historical Validation Adapter against the completed research experiment.
-2. Confirm a new immutable `learning_analysis_runs` row and its `learning_analysis_findings`.
-3. Inspect sample size, winners/losses, independent windows observed, feature coverage, effect sizes, direction consistency, regime summaries and failure modes in the read-only Learning Analysis dashboard.
-4. Keep `descriptive-v1` semantics frozen. In v1, `evidence_quality` remains a conservative `insufficient` / `weak` descriptive guard; do not silently redefine it.
-5. Record mapping/data-quality gaps before designing any action layer.
-6. Only after real BTC results have been reviewed, design and version a separate evidence policy (planned `evidence-policy-v1`). Candidate dimensions include sample size, independent windows, regime coverage, effect size, direction consistency, cross-run replication and later BTC/ETH consistency. Thresholds must be calibrated from observed data rather than invented in advance.
-7. After that policy exists, continue with the separate Strategy Proposal -> evidence/preflight gate -> Challenger flow. Learning Analysis itself remains read-only and never mutates strategy state, PAPER, Risk Guard, Champion or promotion state.
+1. Run Adapter Preflight v1 against the completed research experiment. Only structural integrity failures block; incomplete individual feature coverage is reported as a warning without invented percentage thresholds.
+2. If Preflight returns `READY` or `READY_WITH_WARNINGS`, run the Historical Validation Adapter against the completed research experiment.
+3. Confirm a new immutable `learning_analysis_runs` row and its `learning_analysis_findings`.
+4. Inspect sample size, winners/losses, independent windows observed, feature coverage, effect sizes, direction consistency, regime summaries and failure modes in the read-only Learning Analysis dashboard.
+5. Keep `descriptive-v1` semantics frozen. In v1, `evidence_quality` remains a conservative `insufficient` / `weak` descriptive guard; do not silently redefine it.
+6. Record mapping/data-quality gaps before designing any action layer.
+7. Only after real BTC results have been reviewed, design and version a separate evidence policy (planned `evidence-policy-v1`). Candidate dimensions include sample size, independent windows, regime coverage, effect size, direction consistency, cross-run replication and later BTC/ETH consistency. Thresholds must be calibrated from observed data rather than invented in advance.
+8. After that policy exists, continue with the separate Strategy Proposal -> evidence/preflight gate -> Challenger flow. Learning Analysis itself remains read-only and never mutates strategy state, PAPER, Risk Guard, Champion or promotion state.
 
 Target sequence:
 
 ~~~text
 completed research experiment
+    -> Adapter Preflight v1
     -> Historical Validation Adapter
     -> Learning Analyzer descriptive-v1
     -> read-only Learning Analysis inspection
