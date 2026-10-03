@@ -77,23 +77,16 @@ def _outcome(trade: dict[str, Any]) -> str | None:
 
 def _entry_market_regime(
     trade: dict[str, Any],
-    window: dict[str, Any],
 ) -> dict[str, Any]:
     regime = _dict(trade.get("entry_market_regime"))
-    window_regime = _dict(window.get("regime_metadata"))
-
     primary = (
         regime.get("primary_regime")
         or regime.get("regime")
         or regime.get("trend_regime")
-        or window.get("trend_regime")
-        or window_regime.get("trend_regime")
     )
     volatility = (
         regime.get("volatility_state")
         or regime.get("volatility_regime")
-        or window.get("volatility_regime")
-        or window_regime.get("volatility_regime")
     )
 
     normalized = dict(regime)
@@ -102,6 +95,31 @@ def _entry_market_regime(
     if volatility is not None:
         normalized["volatility_state"] = str(volatility)
     return normalized
+
+
+def _validation_window_regime(
+    window: dict[str, Any],
+) -> dict[str, Any]:
+    metadata = _dict(window.get("regime_metadata"))
+    result_regime = _dict(
+        _dict(window.get("result")).get("regime")
+    )
+    return {
+        "trend_regime": (
+            window.get("trend_regime")
+            or metadata.get("trend_regime")
+            or result_regime.get("trend_regime")
+        ),
+        "volatility_regime": (
+            window.get("volatility_regime")
+            or metadata.get("volatility_regime")
+            or result_regime.get("volatility_regime")
+        ),
+        "retrospective_only": bool(
+            metadata.get("retrospective_only")
+            or result_regime.get("retrospective_only")
+        ),
+    }
 
 
 def normalize_historical_validation_observations(
@@ -207,7 +225,10 @@ def normalize_historical_validation_observations(
                     ),
                     "entry_confidence": entry_confidence,
                     "entry_market_regime": (
-                        _entry_market_regime(trade, window)
+                        _entry_market_regime(trade)
+                    ),
+                    "validation_window_regime": (
+                        _validation_window_regime(window)
                     ),
                     "entry_strategy_snapshot": (
                         strategy_snapshot
