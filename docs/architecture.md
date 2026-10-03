@@ -584,7 +584,7 @@ Immediate next work:
 3. Run the already implemented **research-only `trend-pullback-v1`** strict smoke test with cache `require`, then the 2019-2026 walk-forward/benchmark framework with the same strict cache mode. Do not change its initial parameters before the first benchmark pass.
 4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
 5. Keep LLM trading influence in shadow/evaluation mode before increasing its weight. `ai_shadow_outcomes` now persists DeepSeek/Claude-Macro/Claude-Critic forward scoring while retaining historical Kimi Macro rows for comparison; accumulate samples and compare accuracy/value with actual model cost.
-6. Global AI hourly/daily spend limits are implemented and active on the PAPER VPS. Add provider-specific kill switches as the remaining AI-cost hardening item.
+6. Global AI hourly/daily spend limits and provider-specific soft/hard spend guards are implemented. Soft provider limits are observability-only; hard provider limits isolate that provider call. Keep role-scoped kill switches as the explicit manual ON/OFF control.
 7. Colony-wide maximum daily loss / total-exposure controls are implemented and active on the PAPER VPS; verify their behavior during longer PAPER burn-in.
 8. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
 9. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
@@ -717,7 +717,7 @@ The framework reports per-window results, compound/mean returns, positive-window
 
 Run the autonomous colony continuously on live data only after the deterministic strategy experiments are understood.
 
-Before unattended PAPER operation, add a hard AI spend budget with at least hourly/daily limits and an automatic stop for new Intelligence provider calls when the configured budget is exhausted. Backtests must remain provider-free.
+Before unattended PAPER operation, enforce global and provider-specific AI spend budgets. Global hourly/daily hard caps remain the final aggregate stop. Provider hourly/daily soft limits warn only; provider hard limits isolate new calls to that provider and PAPER Intelligence falls back locally without changing deterministic exits. Backtests remain provider-free.
 
 Measure:
 
@@ -748,7 +748,7 @@ Before real-money trading:
 - database/RLS review;
 - exchange reconciliation;
 - emergency stop;
-- role-scoped AI provider kill switches are implemented; extend only if future providers require additional controls;
+- role-scoped AI provider kill switches are implemented; provider-specific hourly/daily soft+hard spend guards are also implemented. Soft limits are observability-only and must not alter role priority or trading behavior; hard limits isolate/block only the affected provider call with fail-soft PAPER behavior. Any future adaptive prioritization must be a separate versioned policy;
 - maximum daily loss;
 - maximum total exposure;
 - duplicate-order protection;

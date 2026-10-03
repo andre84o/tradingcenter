@@ -28,6 +28,19 @@ export type PaperMonitoring = {
     hourly_limit_usd?: string;
     daily_limit_usd?: string;
     blocked_reason?: string | null;
+    providers?: Array<{
+      provider: string;
+      enabled: boolean;
+      status: "disabled" | "ok" | "soft_limit" | "hard_limit";
+      hourly_spend_usd: string;
+      daily_spend_usd: string;
+      hourly_soft_limit_usd: string;
+      hourly_hard_limit_usd: string;
+      daily_soft_limit_usd: string;
+      daily_hard_limit_usd: string;
+      soft_warning_reason?: string | null;
+      hard_block_reason?: string | null;
+    }>;
     error?: string;
   };
   ai_kill_switches?: {
@@ -120,6 +133,29 @@ function roleLabel(role: string) {
   if (role === "synthesis") return "OpenAI Synthesis";
   if (role === "chief_trader") return "OpenAI Chief (legacy)";
   return role;
+}
+
+function providerLabel(provider: string) {
+  if (provider === "anthropic") return "Claude";
+  if (provider === "deepseek") return "DeepSeek";
+  if (provider === "openai") return "OpenAI";
+  if (provider === "gemini") return "Gemini";
+  if (provider === "kimi") return "Kimi";
+  return provider;
+}
+
+function providerStatusClass(status: string) {
+  if (status === "hard_limit") return "text-rose-300";
+  if (status === "soft_limit") return "text-amber-300";
+  if (status === "ok") return "text-emerald-300";
+  return "text-slate-500";
+}
+
+function providerStatusLabel(status: string) {
+  if (status === "hard_limit") return "HARD LIMIT";
+  if (status === "soft_limit") return "SOFT LIMIT";
+  if (status === "ok") return "OK";
+  return "DISABLED";
 }
 
 function utilizationWidth(value: string | undefined) {
@@ -238,26 +274,51 @@ export function PaperMonitoringSection({
               <span className={`h-2 w-2 shrink-0 rounded-full ${
                 agent.model === "kill-switch-v1"
                   ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
-                  : providerDotClass(agent.provider)
+                  : agent.model === "budget-guard-v1"
+                    ? "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]"
+                    : providerDotClass(agent.provider)
               }`} />
               <span className="w-36 shrink-0 text-xs font-medium text-white">{roleLabel(agent.role)}</span>
               <span className="flex-1 text-[10px] text-slate-400 truncate">{agent.provider} · {agent.model}</span>
               <span className={`text-[10px] font-medium ${
-                agent.model === "kill-switch-v1" ? "text-rose-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300"
+                agent.model === "kill-switch-v1" ? "text-rose-300" : agent.model === "budget-guard-v1" ? "text-amber-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300"
               }`}>
-                {agent.model === "kill-switch-v1" ? "Disabled" : agent.reused_cache ? "Cached" : "Fresh"}
+                {agent.model === "kill-switch-v1" ? "Disabled" : agent.model === "budget-guard-v1" ? "Budget blocked" : agent.reused_cache ? "Cached" : "Fresh"}
               </span>
               <span className="w-16 text-right text-[11px] font-mono text-slate-300">{money(agent.estimated_cost_usd)}</span>
             </div>
           ))}
         </div>
 
-        <div className="flex items-center gap-4 border-t border-white/[0.05] pt-3 text-[11px] text-slate-500">
-          <span>Hourly <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
-          <span>Daily <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
-          {budget.blocked_reason && (
-            <span className="ml-auto text-rose-300">{budget.blocked_reason}</span>
-          )}
+        <div className="border-t border-white/[0.05] pt-3">
+          <div className="flex items-center gap-4 text-[11px] text-slate-500">
+            <span>Global hour <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
+            <span>Global day <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
+            {budget.blocked_reason && (
+              <span className="ml-auto text-rose-300">{budget.blocked_reason}</span>
+            )}
+          </div>
+
+          {(budget.providers ?? []).some((item) => item.enabled) ? (
+            <div className="mt-3 space-y-1">
+              <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                Provider budgets · soft warns only · hard blocks provider calls
+              </p>
+              {(budget.providers ?? [])
+                .filter((item) => item.enabled)
+                .map((item) => (
+                  <div
+                    key={item.provider}
+                    className="grid gap-1 rounded-xl px-3 py-2 text-[10px] sm:grid-cols-[90px_1fr_1fr_90px]"
+                  >
+                    <span className="font-medium text-white">{providerLabel(item.provider)}</span>
+                    <span className="text-slate-400">Hour {money(item.hourly_spend_usd)} · warn {money(item.hourly_soft_limit_usd)} · stop {money(item.hourly_hard_limit_usd)}</span>
+                    <span className="text-slate-400">Day {money(item.daily_spend_usd)} · warn {money(item.daily_soft_limit_usd)} · stop {money(item.daily_hard_limit_usd)}</span>
+                    <span className={"text-right font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
+                  </div>
+                ))}
+            </div>
+          ) : null}
         </div>
       </article>
 

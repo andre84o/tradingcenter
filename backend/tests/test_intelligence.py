@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.ai.budget import AIProviderBudgetExceededError
 from app.ai.catalog import estimate_cost_usd, get_model_spec
 from app.ai.providers import (
     AIProviderClient,
@@ -1028,3 +1029,50 @@ def test_compact_quant_analysis_context_removes_redundant_payload() -> None:
     assert len(btc["timeframes"]["15"]["support_levels"]) == 2
     assert len(btc["timeframes"]["15"]["resistance_levels"]) == 2
     assert btc["timeframes"]["240"]["support_levels"][0]["strength"] == 95
+
+
+
+def test_macro_provider_budget_hard_limit_falls_back_without_failing() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved = []
+
+        async def get_fresh_role_output(self, *, role, ttl_seconds):
+            return None
+
+        async def save_output(
+            self,
+            *,
+            run_id,
+            result,
+            parsed_output,
+        ):
+            self.saved.append(
+                (result.provider, result.model, parsed_output)
+            )
+
+    class BudgetBlockedProviders:
+        async def call(self, *, role, **kwargs):
+            assert role == "macro"
+            raise AIProviderBudgetExceededError(
+                provider="anthropic",
+                reason="hourly provider AI spend hard limit reached",
+            )
+
+    repository = FakeRepository()
+    macro = asyncio.run(
+        _get_macro_context(
+            settings=Settings(),
+            run_id=uuid4(),
+            news=neutral_news_context(),
+            quant_analysis={"symbols": {}},
+            providers=BudgetBlockedProviders(),
+            repository=repository,
+        )
+    )
+
+    assert macro["macro_regime"] == "neutral"
+    assert macro["provider_budget_blocked"] is True
+    assert macro["agent_disabled"] is True
+    assert repository.saved[0][0] == "python"
+    assert repository.saved[0][1] == "budget-guard-v1"

@@ -1,3 +1,4 @@
+from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
@@ -111,4 +112,59 @@ def test_learning_rejects_duplicate_horizons() -> None:
     ):
         Settings(
             learning_horizons_minutes="15,15,60",
+        )
+
+
+
+def test_provider_budget_limits_are_explicit_and_shared_by_provider() -> None:
+    settings = Settings(
+        database_backend="postgres",
+        database_url="postgresql://test",
+        ai_anthropic_hourly_soft_limit_usd="0.40",
+        ai_anthropic_hourly_hard_limit_usd="0.50",
+        ai_anthropic_daily_soft_limit_usd="1.60",
+        ai_anthropic_daily_hard_limit_usd="2.00",
+    )
+
+    assert settings.ai_provider_budget_limits("anthropic") == {
+        "hourly_soft": Decimal("0.40"),
+        "hourly_hard": Decimal("0.50"),
+        "daily_soft": Decimal("1.60"),
+        "daily_hard": Decimal("2.00"),
+    }
+
+
+def test_provider_soft_limit_cannot_exceed_hard_limit() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="soft limit cannot exceed hard limit",
+    ):
+        Settings(
+            database_backend="postgres",
+            database_url="postgresql://test",
+            ai_deepseek_hourly_soft_limit_usd="0.60",
+            ai_deepseek_hourly_hard_limit_usd="0.50",
+        )
+
+
+def test_provider_soft_limit_requires_hard_limit() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="soft limit requires a hard limit",
+    ):
+        Settings(
+            database_backend="postgres",
+            database_url="postgresql://test",
+            ai_openai_daily_soft_limit_usd="0.40",
+        )
+
+
+def test_provider_budget_requires_postgres() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="AI provider spend limits require",
+    ):
+        Settings(
+            ai_openai_hourly_soft_limit_usd="0.08",
+            ai_openai_hourly_hard_limit_usd="0.10",
         )

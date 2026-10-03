@@ -148,6 +148,16 @@ Shared Intelligence and caching reduce duplicate cost. The repository now also c
 - fail-closed behavior when an enabled budget cannot be verified;
 - explicit Intelligence logging when the budget pauses AI work.
 
+Provider-specific spend guards add a second layer above the same `public.ai_usage` ledger:
+
+- DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi have independent hourly/daily soft and hard limits;
+- Anthropic spend combines Claude Macro + Claude Critic because they share the same provider;
+- soft-limit crossings are warnings/observability only and do not alter provider priority, role selection, BUY/SELL/HOLD, Risk Guard or execution;
+- hard-limit crossings reject only new calls to the affected provider;
+- PAPER Intelligence persists an auditable local `python/budget-guard-v1` fallback for blocked Quant/Macro/Critic calls, while optional synthesis is skipped and legacy AI-chief mode falls back to HOLD;
+- the existing global hard budget remains separate and can still pause new AI-driven exposure;
+- future adaptive role/provider prioritization must be implemented as a separate versioned policy instead of changing soft-limit semantics.
+
 PAPER now also has role-scoped provider kill switches:
 
 ~~~env
