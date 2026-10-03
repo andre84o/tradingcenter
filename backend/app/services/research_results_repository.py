@@ -1,0 +1,520 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+
+class ResearchResultsRepositoryError(RuntimeError):
+    pass
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _profit_factor(strategy: dict[str, Any]) -> Decimal | None:
+    audit = strategy.get("trade_audit")
+    if not isinstance(audit, list):
+        return _decimal(strategy.get("profit_factor"))
+
+    pnl_values = [
+        value
+        for item in audit
+        if isinstance(item, dict)
+        for value in [_decimal(item.get("net_pnl_usd"))]
+        if value is not None
+    ]
+    gross_profit = sum(
+        (value for value in pnl_values if value > 0),
+        Decimal("0"),
+    )
+    gross_loss = abs(
+        sum(
+            (value for value in pnl_values if value < 0),
+            Decimal("0"),
+        )
+    )
+    if gross_loss <= 0:
+        return None
+    return gross_profit / gross_loss
+
+
+def window_record_from_result(
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    window = result.get("window") or {}
+    strategy = result.get("strategy") or {}
+    benchmarks = result.get("benchmarks") or {}
+    buy_hold = benchmarks.get("buy_and_hold") or {}
+    sma = benchmarks.get("sma_trend") or {}
+    regime = result.get("regime") or {}
+    cache = result.get("historical_structure_cache") or {}
+
+    strategy_return = _decimal(strategy.get("return_pct"))
+    buy_hold_return = _decimal(buy_hold.get("return_pct"))
+    sma_return = _decimal(sma.get("return_pct"))
+    wins = int(strategy.get("wins") or 0)
+    losses = int(strategy.get("losses") or 0)
+    completed = wins + losses
+
+    return {
+        "window_index": int(window["index"]),
+        "train_start": window["train_start"],
+        "train_end": window["train_end"],
+        "test_start": window["test_start"],
+        "test_end": window["test_end"],
+        "embargo_end": window["embargo_end"],
+        "strategy_return_pct": strategy_return,
+        "max_drawdown_pct": _decimal(
+            strategy.get("max_drawdown_pct")
+        ),
+        "trade_count": int(strategy.get("trade_count") or 0),
+        "wins": wins,
+        "losses": losses,
+        "win_rate_pct": (
+            Decimal(wins) / Decimal(completed) * Decimal("100")
+            if completed > 0
+            else None
+        ),
+        "profit_factor": _profit_factor(strategy),
+        "buy_hold_return_pct": buy_hold_return,
+        "buy_hold_max_drawdown_pct": _decimal(
+            buy_hold.get("max_drawdown_pct")
+        ),
+        "sma_return_pct": sma_return,
+        "sma_max_drawdown_pct": _decimal(
+            sma.get("max_drawdown_pct")
+        ),
+        "strategy_minus_buy_hold_pct": (
+            strategy_return - buy_hold_return
+            if strategy_return is not None
+            and buy_hold_return is not None
+            else None
+        ),
+        "strategy_minus_sma_pct": (
+            strategy_return - sma_return
+            if strategy_return is not None
+            and sma_return is not None
+            else None
+        ),
+        "trend_regime": regime.get("trend_regime"),
+        "volatility_regime": regime.get("volatility_regime"),
+        "realized_bar_volatility_pct": _decimal(
+            regime.get("realized_bar_volatility_pct")
+        ),
+        "historical_structure_cache": _json_safe(cache),
+        "regime_metadata": _json_safe(regime),
+        "result": _json_safe(result),
+    }
+
+
+class PostgresResearchResultsRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError(
+                "DATABASE_URL is required for research results"
+            )
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(
+        self,
+    ) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def create_experiment(
+        self,
+        *,
+        name: str,
+        experiment_type: str,
+        symbol: str,
+        lineage: str,
+        strategy_type: str,
+        mode: str,
+        evaluation_start: datetime,
+        evaluation_end: datetime,
+        train_days: int | None = None,
+        test_days: int | None = None,
+        purge_minutes: int | None = None,
+        embargo_days: int | None = None,
+        benchmark_interval_minutes: int | None = None,
+        benchmark_sma_lookback: int | None = None,
+        structure_cache_mode: str | None = None,
+        strategy_version: str | None = None,
+        config_snapshot: dict[str, Any] | None = None,
+        candidate_id: UUID | None = None,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_experiments (
+                            candidate_id,
+                            name,
+                            experiment_type,
+                            status,
+                            symbol,
+                            lineage,
+                            strategy_type,
+                            mode,
+                            evaluation_start,
+                            evaluation_end,
+                            train_days,
+                            test_days,
+                            purge_minutes,
+                            embargo_days,
+                            benchmark_interval_minutes,
+                            benchmark_sma_lookback,
+                            structure_cache_mode,
+                            strategy_version,
+                            config_snapshot
+                        )
+                        values (
+                            %s, %s, %s, 'running',
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        returning *
+                        """,
+                        (
+                            candidate_id,
+                            name,
+                            experiment_type,
+                            symbol,
+                            lineage,
+                            strategy_type,
+                            mode,
+                            evaluation_start,
+                            evaluation_end,
+                            train_days,
+                            test_days,
+                            purge_minutes,
+                            embargo_days,
+                            benchmark_interval_minutes,
+                            benchmark_sma_lookback,
+                            structure_cache_mode,
+                            strategy_version,
+                            Jsonb(_json_safe(config_snapshot or {})),
+                        ),
+                    )
+                    return dict(await cur.fetchone())
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Research experiment creation failed: {exc}"
+            ) from exc
+
+    async def mark_experiment_status(
+        self,
+        *,
+        experiment_id: UUID,
+        status: str,
+        summary: dict[str, Any] | None = None,
+        error_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        if status not in {
+            "running",
+            "completed",
+            "failed",
+            "interrupted",
+        }:
+            raise ValueError(f"Unsupported research status: {status}")
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_experiments
+                           set status = %s,
+                               started_at = coalesce(started_at, now()),
+                               completed_at = case
+                                 when %s = 'running' then null
+                                 else now()
+                               end,
+                               summary = case
+                                 when %s then %s
+                                 else summary
+                               end,
+                               error_metadata = case
+                                 when %s then %s
+                                 else error_metadata
+                               end,
+                               updated_at = now()
+                         where id = %s
+                        returning *
+                        """,
+                        (
+                            status,
+                            status,
+                            summary is not None,
+                            Jsonb(_json_safe(summary or {})),
+                            error_metadata is not None,
+                            Jsonb(_json_safe(error_metadata or {})),
+                            experiment_id,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Research experiment status update failed: {exc}"
+            ) from exc
+
+    async def upsert_window(
+        self,
+        *,
+        experiment_id: UUID,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        row = window_record_from_result(result)
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_experiment_windows (
+                            experiment_id,
+                            window_index,
+                            train_start,
+                            train_end,
+                            test_start,
+                            test_end,
+                            embargo_end,
+                            strategy_return_pct,
+                            max_drawdown_pct,
+                            trade_count,
+                            wins,
+                            losses,
+                            win_rate_pct,
+                            profit_factor,
+                            buy_hold_return_pct,
+                            buy_hold_max_drawdown_pct,
+                            sma_return_pct,
+                            sma_max_drawdown_pct,
+                            strategy_minus_buy_hold_pct,
+                            strategy_minus_sma_pct,
+                            trend_regime,
+                            volatility_regime,
+                            realized_bar_volatility_pct,
+                            historical_structure_cache,
+                            regime_metadata,
+                            result
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (experiment_id, window_index)
+                        do update set
+                            train_start = excluded.train_start,
+                            train_end = excluded.train_end,
+                            test_start = excluded.test_start,
+                            test_end = excluded.test_end,
+                            embargo_end = excluded.embargo_end,
+                            strategy_return_pct = excluded.strategy_return_pct,
+                            max_drawdown_pct = excluded.max_drawdown_pct,
+                            trade_count = excluded.trade_count,
+                            wins = excluded.wins,
+                            losses = excluded.losses,
+                            win_rate_pct = excluded.win_rate_pct,
+                            profit_factor = excluded.profit_factor,
+                            buy_hold_return_pct = excluded.buy_hold_return_pct,
+                            buy_hold_max_drawdown_pct = excluded.buy_hold_max_drawdown_pct,
+                            sma_return_pct = excluded.sma_return_pct,
+                            sma_max_drawdown_pct = excluded.sma_max_drawdown_pct,
+                            strategy_minus_buy_hold_pct = excluded.strategy_minus_buy_hold_pct,
+                            strategy_minus_sma_pct = excluded.strategy_minus_sma_pct,
+                            trend_regime = excluded.trend_regime,
+                            volatility_regime = excluded.volatility_regime,
+                            realized_bar_volatility_pct = excluded.realized_bar_volatility_pct,
+                            historical_structure_cache = excluded.historical_structure_cache,
+                            regime_metadata = excluded.regime_metadata,
+                            result = excluded.result,
+                            updated_at = now()
+                        returning *
+                        """,
+                        (
+                            experiment_id,
+                            row["window_index"],
+                            row["train_start"],
+                            row["train_end"],
+                            row["test_start"],
+                            row["test_end"],
+                            row["embargo_end"],
+                            row["strategy_return_pct"],
+                            row["max_drawdown_pct"],
+                            row["trade_count"],
+                            row["wins"],
+                            row["losses"],
+                            row["win_rate_pct"],
+                            row["profit_factor"],
+                            row["buy_hold_return_pct"],
+                            row["buy_hold_max_drawdown_pct"],
+                            row["sma_return_pct"],
+                            row["sma_max_drawdown_pct"],
+                            row["strategy_minus_buy_hold_pct"],
+                            row["strategy_minus_sma_pct"],
+                            row["trend_regime"],
+                            row["volatility_regime"],
+                            row["realized_bar_volatility_pct"],
+                            Jsonb(row["historical_structure_cache"]),
+                            Jsonb(row["regime_metadata"]),
+                            Jsonb(row["result"]),
+                        ),
+                    )
+                    return dict(await cur.fetchone())
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Research window persistence failed: {exc}"
+            ) from exc
+
+    async def get_experiments(
+        self,
+        *,
+        lineage: str | None = None,
+        symbol: str | None = None,
+        experiment_type: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        clauses = ["true"]
+        params: list[Any] = []
+        for column, value in (
+            ("e.lineage", lineage),
+            ("e.symbol", symbol),
+            ("e.experiment_type", experiment_type),
+            ("e.status", status),
+        ):
+            if value is not None:
+                clauses.append(f"{column} = %s")
+                params.append(value)
+        params.append(limit)
+
+        query = f"""
+            select
+              e.*,
+              coalesce(w.window_count, 0)::integer as window_count
+            from public.research_experiments e
+            left join lateral (
+              select count(*) as window_count
+              from public.research_experiment_windows rw
+              where rw.experiment_id = e.id
+            ) w on true
+            where {" and ".join(clauses)}
+            order by e.created_at desc
+            limit %s
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, tuple(params))
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Research experiment listing failed: {exc}"
+            ) from exc
+
+    async def get_experiment(
+        self,
+        *,
+        experiment_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          e.*,
+                          coalesce(w.window_count, 0)::integer
+                            as window_count
+                        from public.research_experiments e
+                        left join lateral (
+                          select count(*) as window_count
+                          from public.research_experiment_windows rw
+                          where rw.experiment_id = e.id
+                        ) w on true
+                        where e.id = %s
+                        """,
+                        (experiment_id,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Research experiment read failed: {exc}"
+            ) from exc
+
+    async def get_experiment_windows(
+        self,
+        *,
+        experiment_id: UUID,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_experiment_windows
+                        where experiment_id = %s
+                        order by window_index
+                        """,
+                        (experiment_id,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Research experiment windows read failed: {exc}"
+            ) from exc

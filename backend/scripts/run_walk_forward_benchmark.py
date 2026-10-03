@@ -6,10 +6,12 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from app.config import get_settings
 from app.services.repository_factory import create_historical_data_repository
 from app.services.repository_factory import create_backtest_repository
+from app.services.repository_factory import create_research_results_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.backtest import (
@@ -32,6 +34,9 @@ from app.services.historical_structure_cache import (
 )
 from app.services.market_structure import (
     MARKET_STRUCTURE_VERSION,
+)
+from app.services.research_results_repository import (
+    ResearchResultsRepositoryError,
 )
 from app.services.strategy_registry import (
     get_research_strategy_genome,
@@ -84,6 +89,57 @@ def _write_json_atomic(
     finally:
         if temporary.exists():
             temporary.unlink()
+
+
+async def _mark_research_experiment(
+    repository: Any,
+    experiment_id: UUID | None,
+    *,
+    status: str,
+    summary: dict[str, Any] | None = None,
+    error: BaseException | None = None,
+) -> None:
+    if repository is None or experiment_id is None:
+        return
+    error_metadata = None
+    if error is not None:
+        error_metadata = {
+            "type": type(error).__name__,
+            "message": str(error)[:2000],
+        }
+    try:
+        await repository.mark_experiment_status(
+            experiment_id=experiment_id,
+            status=status,
+            summary=summary,
+            error_metadata=error_metadata,
+        )
+    except (ResearchResultsRepositoryError, ValueError) as exc:
+        print(
+            "research_persistence_warning="
+            f"status:{type(exc).__name__}:{exc}",
+            flush=True,
+        )
+
+
+async def _persist_research_window(
+    repository: Any,
+    experiment_id: UUID | None,
+    result: dict[str, Any],
+) -> None:
+    if repository is None or experiment_id is None:
+        return
+    try:
+        await repository.upsert_window(
+            experiment_id=experiment_id,
+            result=result,
+        )
+    except (ResearchResultsRepositoryError, ValueError) as exc:
+        print(
+            "research_persistence_warning="
+            f"window:{type(exc).__name__}:{exc}",
+            flush=True,
+        )
 
 
 async def main() -> None:
@@ -289,6 +345,138 @@ async def main() -> None:
             flush=True,
         )
 
+    research_repository = None
+    research_experiment_id: UUID | None = None
+    if (
+        settings.database_backend.strip().lower() == "postgres"
+        and settings.database_url
+    ):
+        try:
+            research_repository = (
+                create_research_results_repository(settings)
+            )
+            checkpoint_experiment_id = (
+                checkpoint.get("research_experiment_id")
+                if args.resume
+                and "checkpoint" in locals()
+                and isinstance(checkpoint, dict)
+                else None
+            )
+            if checkpoint_experiment_id:
+                try:
+                    research_experiment_id = UUID(
+                        str(checkpoint_experiment_id)
+                    )
+                    existing_experiment = (
+                        await research_repository.get_experiment(
+                            experiment_id=research_experiment_id
+                        )
+                    )
+                    if existing_experiment is None:
+                        research_experiment_id = None
+                except (ValueError, ResearchResultsRepositoryError):
+                    research_experiment_id = None
+
+            if research_experiment_id is None:
+                experiment = (
+                    await research_repository.create_experiment(
+                        name=(
+                            f"{args.lineage} walk-forward "
+                            f"{evaluation_start.date()} to "
+                            f"{evaluation_end.date()}"
+                        ),
+                        experiment_type="walk_forward",
+                        symbol=symbol,
+                        lineage=args.lineage,
+                        strategy_type=definition.strategy_type,
+                        mode=mode.value,
+                        evaluation_start=evaluation_start,
+                        evaluation_end=evaluation_end,
+                        train_days=args.train_days,
+                        test_days=args.test_days,
+                        purge_minutes=args.purge_minutes,
+                        embargo_days=args.embargo_days,
+                        benchmark_interval_minutes=(
+                            args.benchmark_interval
+                        ),
+                        benchmark_sma_lookback=(
+                            args.benchmark_sma_lookback
+                        ),
+                        structure_cache_mode=(
+                            args.structure_cache_mode
+                        ),
+                        strategy_version=args.lineage,
+                        config_snapshot={
+                            "run": run_config,
+                            "genome": genome,
+                            "feature_profile": feature_profile,
+                            "evaluation_interval_minutes": (
+                                evaluation_interval
+                            ),
+                            "fee_bps": str(settings.paper_fee_bps),
+                            "slippage_bps": str(
+                                settings.paper_slippage_bps
+                            ),
+                            "market_structure_version": (
+                                MARKET_STRUCTURE_VERSION
+                            ),
+                            "ai_provider_calls": 0,
+                        },
+                    )
+                )
+                research_experiment_id = UUID(
+                    str(experiment["id"])
+                )
+
+            await _mark_research_experiment(
+                research_repository,
+                research_experiment_id,
+                status="running",
+                summary=summarize_walk_forward(results),
+            )
+            for stored_result in (
+                summarize_walk_forward(results).get("windows")
+                or []
+            ):
+                await _persist_research_window(
+                    research_repository,
+                    research_experiment_id,
+                    stored_result,
+                )
+            print(
+                "research_experiment_id="
+                f"{research_experiment_id}",
+                flush=True,
+            )
+        except (ResearchResultsRepositoryError, ValueError) as exc:
+            research_repository = None
+            research_experiment_id = None
+            print(
+                "research_persistence_warning="
+                f"startup:{type(exc).__name__}:{exc}",
+                flush=True,
+            )
+    else:
+        print(
+            "research_persistence=disabled "
+            "reason=postgres_required",
+            flush=True,
+        )
+
+    if checkpoint_path is not None:
+        _write_json_atomic(
+            checkpoint_path,
+            {
+                "run": run_config,
+                "research_experiment_id": (
+                    str(research_experiment_id)
+                    if research_experiment_id is not None
+                    else None
+                ),
+                "results": results,
+            },
+        )
+
     print(
         "AI provider calls=0 "
         "(deterministic walk-forward evaluation only)",
@@ -312,136 +500,173 @@ async def main() -> None:
         and item.get("window", {}).get("index") is not None
     }
 
-    for window in windows:
-        if window.index in completed_window_indexes:
+    try:
+        for window in windows:
+            if window.index in completed_window_indexes:
+                print(
+                    f"window={window.index} checkpoint=hit",
+                    flush=True,
+                )
+                continue
+    
             print(
-                f"window={window.index} checkpoint=hit",
+                f"window={window.index} "
+                f"test={window.test_start.isoformat()} -> "
+                f"{window.test_end.isoformat()}",
                 flush=True,
             )
-            continue
-
-        print(
-            f"window={window.index} "
-            f"test={window.test_start.isoformat()} -> "
-            f"{window.test_end.isoformat()}",
-            flush=True,
-        )
-
-        candle_sets: dict[int, list[dict]] = {}
-        load_starts: dict[int, datetime] = {}
-        for interval in fetch_timeframes:
-            warmup_bars = max(
-                settings.quant_history_candles,
-                (
-                    args.benchmark_sma_lookback + 5
-                    if interval == args.benchmark_interval
-                    else 0
-                ),
-            )
-            load_start = (
-                window.test_start
-                - timedelta(
-                    minutes=interval * (warmup_bars + 2)
+    
+            candle_sets: dict[int, list[dict]] = {}
+            load_starts: dict[int, datetime] = {}
+            for interval in fetch_timeframes:
+                warmup_bars = max(
+                    settings.quant_history_candles,
+                    (
+                        args.benchmark_sma_lookback + 5
+                        if interval == args.benchmark_interval
+                        else 0
+                    ),
                 )
-            )
-            load_starts[interval] = load_start
-            rows = await repository.get_historical_candles_between(
-                exchange=settings.market_data_provider.lower(),
-                symbol=symbol,
-                interval_minutes=interval,
-                start=load_start,
-                end=window.test_end,
-            )
-            if not rows:
-                raise SystemExit(
-                    f"No {interval}m historical candles for "
-                    f"window {window.index}"
+                load_start = (
+                    window.test_start
+                    - timedelta(
+                        minutes=interval * (warmup_bars + 2)
+                    )
                 )
-            candle_sets[interval] = rows
-            print(
-                f"  loaded {interval}m={len(rows)}",
-                flush=True,
-            )
-
-        historical_structure_rows: dict[
-            int, list[dict]
-        ] = {}
-        if args.structure_cache_mode != "off":
-            cache_intervals = sorted(
-                strategy_timeframes
-                & set(
-                    DEFAULT_HISTORICAL_STRUCTURE_INTERVALS
-                )
-            )
-            for interval in cache_intervals:
-                rows = await structure_repository.get_market_structure_between(
+                load_starts[interval] = load_start
+                rows = await repository.get_historical_candles_between(
                     exchange=settings.market_data_provider.lower(),
                     symbol=symbol,
                     interval_minutes=interval,
-                    start=load_starts[interval],
+                    start=load_start,
                     end=window.test_end,
-                    market_structure_version=(
-                        MARKET_STRUCTURE_VERSION
-                    ),
-                    history_candles=(
-                        settings.quant_history_candles
-                    ),
                 )
-                historical_structure_rows[
-                    interval
-                ] = rows
+                if not rows:
+                    raise SystemExit(
+                        f"No {interval}m historical candles for "
+                        f"window {window.index}"
+                    )
+                candle_sets[interval] = rows
                 print(
-                    f"  structure_cache {interval}m={len(rows)}",
+                    f"  loaded {interval}m={len(rows)}",
                     flush=True,
                 )
-
-        strategy_sets = {
-            interval: sorted(
-                candle_sets[interval],
-                key=lambda item: _date(
-                    str(item["open_time"])
-                ),
+    
+            historical_structure_rows: dict[
+                int, list[dict]
+            ] = {}
+            if args.structure_cache_mode != "off":
+                cache_intervals = sorted(
+                    strategy_timeframes
+                    & set(
+                        DEFAULT_HISTORICAL_STRUCTURE_INTERVALS
+                    )
+                )
+                for interval in cache_intervals:
+                    rows = await structure_repository.get_market_structure_between(
+                        exchange=settings.market_data_provider.lower(),
+                        symbol=symbol,
+                        interval_minutes=interval,
+                        start=load_starts[interval],
+                        end=window.test_end,
+                        market_structure_version=(
+                            MARKET_STRUCTURE_VERSION
+                        ),
+                        history_candles=(
+                            settings.quant_history_candles
+                        ),
+                    )
+                    historical_structure_rows[
+                        interval
+                    ] = rows
+                    print(
+                        f"  structure_cache {interval}m={len(rows)}",
+                        flush=True,
+                    )
+    
+            strategy_sets = {
+                interval: sorted(
+                    candle_sets[interval],
+                    key=lambda item: _date(
+                        str(item["open_time"])
+                    ),
+                )
+                for interval in strategy_timeframes
+            }
+            fingerprint = prepared_backtest_fingerprint(
+                symbol=symbol,
+                candle_sets=strategy_sets,
+                base_interval_minutes=1,
+                evaluation_interval_minutes=evaluation_interval,
+                history_candles=settings.quant_history_candles,
+                min_candles=settings.quant_min_candles,
+                evaluation_start=window.test_start,
+                evaluation_end=window.test_end,
+                profile=feature_profile,
             )
-            for interval in strategy_timeframes
-        }
-        fingerprint = prepared_backtest_fingerprint(
-            symbol=symbol,
-            candle_sets=strategy_sets,
-            base_interval_minutes=1,
-            evaluation_interval_minutes=evaluation_interval,
-            history_candles=settings.quant_history_candles,
-            min_candles=settings.quant_min_candles,
-            evaluation_start=window.test_start,
-            evaluation_end=window.test_end,
-            profile=feature_profile,
-        )
-        cache_path = prepared_cache_path(
-            cache_dir=prepared_cache_dir,
-            symbol=symbol,
-            fingerprint=fingerprint,
-        )
-
-        prepared = None
-        if not args.rebuild_prepared_cache:
-            prepared = load_prepared_backtest_cache(
-                path=cache_path,
+            cache_path = prepared_cache_path(
+                cache_dir=prepared_cache_dir,
+                symbol=symbol,
                 fingerprint=fingerprint,
-                ordered_sets=strategy_sets,
             )
-        if prepared is not None:
-            print(
-                f"  quant_cache=hit path={cache_path} "
-                f"points={len(prepared.evaluation_points)}",
-                flush=True,
-            )
-        else:
-            print(
-                "  quant_cache="
-                f"{'rebuild' if args.rebuild_prepared_cache else 'miss'} "
-                f"profile={feature_profile}",
-                flush=True,
-            )
-
+    
+            prepared = None
+            if not args.rebuild_prepared_cache:
+                prepared = load_prepared_backtest_cache(
+                    path=cache_path,
+                    fingerprint=fingerprint,
+                    ordered_sets=strategy_sets,
+                )
+            if prepared is not None:
+                print(
+                    f"  quant_cache=hit path={cache_path} "
+                    f"points={len(prepared.evaluation_points)}",
+                    flush=True,
+                )
+            else:
+                print(
+                    "  quant_cache="
+                    f"{'rebuild' if args.rebuild_prepared_cache else 'miss'} "
+                    f"profile={feature_profile}",
+                    flush=True,
+                )
+    
+                def progress(update: dict[str, Any]) -> None:
+                    print(
+                        f"  {update['phase']} "
+                        f"{update['completed']}/{update['total']} "
+                        f"({update['percent']}%)",
+                        flush=True,
+                    )
+    
+                prepared = prepare_multitimeframe_backtest(
+                    candle_sets=strategy_sets,
+                    symbol=symbol,
+                    base_interval_minutes=1,
+                    evaluation_interval_minutes=evaluation_interval,
+                    history_candles=settings.quant_history_candles,
+                    min_candles=settings.quant_min_candles,
+                    evaluation_start=window.test_start,
+                    evaluation_end=window.test_end,
+                    progress_callback=progress,
+                    progress_every=250,
+                    skip_market_structure_intervals=(
+                        skip_market_structure_intervals
+                    ),
+                    skip_price_action_intervals=(
+                        skip_price_action_intervals
+                    ),
+                )
+                save_prepared_backtest_cache(
+                    path=cache_path,
+                    fingerprint=fingerprint,
+                    prepared=prepared,
+                )
+                print(
+                    f"  quant_cache=saved path={cache_path}",
+                    flush=True,
+                )
+    
             def progress(update: dict[str, Any]) -> None:
                 print(
                     f"  {update['phase']} "
@@ -449,18 +674,34 @@ async def main() -> None:
                     f"({update['percent']}%)",
                     flush=True,
                 )
-
-            prepared = prepare_multitimeframe_backtest(
-                candle_sets=strategy_sets,
+    
+            result = evaluate_walk_forward_window(
+                window=window,
+                candle_sets=candle_sets,
+                genome=genome,
                 symbol=symbol,
                 base_interval_minutes=1,
+                initial_capital_usd=Decimal("100"),
+                fee_bps=settings.paper_fee_bps,
+                slippage_bps=settings.paper_slippage_bps,
+                mode=mode,
                 evaluation_interval_minutes=evaluation_interval,
                 history_candles=settings.quant_history_candles,
                 min_candles=settings.quant_min_candles,
-                evaluation_start=window.test_start,
-                evaluation_end=window.test_end,
+                benchmark_interval_minutes=(
+                    args.benchmark_interval
+                ),
+                benchmark_sma_lookback=(
+                    args.benchmark_sma_lookback
+                ),
+                prepared=prepared,
+                historical_structure_rows=(
+                    historical_structure_rows
+                ),
+                historical_structure_cache_mode=(
+                    args.structure_cache_mode
+                ),
                 progress_callback=progress,
-                progress_every=250,
                 skip_market_structure_intervals=(
                     skip_market_structure_intervals
                 ),
@@ -468,84 +709,67 @@ async def main() -> None:
                     skip_price_action_intervals
                 ),
             )
-            save_prepared_backtest_cache(
-                path=cache_path,
-                fingerprint=fingerprint,
-                prepared=prepared,
+            results.append(result)
+            await _persist_research_window(
+                research_repository,
+                research_experiment_id,
+                result,
             )
+            await _mark_research_experiment(
+                research_repository,
+                research_experiment_id,
+                status="running",
+                summary=summarize_walk_forward(results),
+            )
+    
+            if checkpoint_path is not None:
+                _write_json_atomic(
+                    checkpoint_path,
+                    {
+                        "run": run_config,
+                        "research_experiment_id": (
+                            str(research_experiment_id)
+                            if research_experiment_id is not None
+                            else None
+                        ),
+                        "results": results,
+                    },
+                )
+                print(
+                    f"  checkpoint={checkpoint_path}",
+                    flush=True,
+                )
+    
             print(
-                f"  quant_cache=saved path={cache_path}",
+                "  strategy_return="
+                f"{result['strategy']['return_pct']}% "
+                "buy_hold="
+                f"{result['benchmarks']['buy_and_hold']['return_pct']}% "
+                "sma="
+                f"{result['benchmarks']['sma_trend']['return_pct']}% "
+                "regime="
+                f"{result['regime']['trend_regime']}",
                 flush=True,
             )
-
-        def progress(update: dict[str, Any]) -> None:
-            print(
-                f"  {update['phase']} "
-                f"{update['completed']}/{update['total']} "
-                f"({update['percent']}%)",
-                flush=True,
-            )
-
-        result = evaluate_walk_forward_window(
-            window=window,
-            candle_sets=candle_sets,
-            genome=genome,
-            symbol=symbol,
-            base_interval_minutes=1,
-            initial_capital_usd=Decimal("100"),
-            fee_bps=settings.paper_fee_bps,
-            slippage_bps=settings.paper_slippage_bps,
-            mode=mode,
-            evaluation_interval_minutes=evaluation_interval,
-            history_candles=settings.quant_history_candles,
-            min_candles=settings.quant_min_candles,
-            benchmark_interval_minutes=(
-                args.benchmark_interval
-            ),
-            benchmark_sma_lookback=(
-                args.benchmark_sma_lookback
-            ),
-            prepared=prepared,
-            historical_structure_rows=(
-                historical_structure_rows
-            ),
-            historical_structure_cache_mode=(
-                args.structure_cache_mode
-            ),
-            progress_callback=progress,
-            skip_market_structure_intervals=(
-                skip_market_structure_intervals
-            ),
-            skip_price_action_intervals=(
-                skip_price_action_intervals
-            ),
+    
+    except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+        await _mark_research_experiment(
+            research_repository,
+            research_experiment_id,
+            status="interrupted",
+            summary=summarize_walk_forward(results),
+            error=exc,
         )
-        results.append(result)
-
-        if checkpoint_path is not None:
-            _write_json_atomic(
-                checkpoint_path,
-                {
-                    "run": run_config,
-                    "results": results,
-                },
-            )
-            print(
-                f"  checkpoint={checkpoint_path}",
-                flush=True,
-            )
-
-        print(
-            "  strategy_return="
-            f"{result['strategy']['return_pct']}% "
-            "buy_hold="
-            f"{result['benchmarks']['buy_and_hold']['return_pct']}% "
-            "sma="
-            f"{result['benchmarks']['sma_trend']['return_pct']}% "
-            "regime="
-            f"{result['regime']['trend_regime']}",
-            flush=True,
+        raise
+    except BaseException as exc:
+        await _mark_research_experiment(
+            research_repository,
+            research_experiment_id,
+            status="failed",
+            summary=summarize_walk_forward(results),
+            error=exc,
         )
+        raise
 
     report = {
         "symbol": symbol,
@@ -570,44 +794,67 @@ async def main() -> None:
         "summary": summarize_walk_forward(results),
     }
 
+    for labeled_result in report["summary"].get("windows", []):
+        await _persist_research_window(
+            research_repository,
+            research_experiment_id,
+            labeled_result,
+        )
     rendered = json.dumps(
         report,
         indent=2,
         sort_keys=True,
     )
-    print("\n=== WALK-FORWARD SUMMARY ===")
-    summary = report["summary"]
-    print(
-        f"windows={summary['window_count']} "
-        "strategy_compound_return="
-        f"{summary['strategy']['compound_return_pct']}% "
-        "buy_hold_compound_return="
-        f"{summary['buy_and_hold']['compound_return_pct']}% "
-        "sma_compound_return="
-        f"{summary['sma_trend']['compound_return_pct']}%"
-    )
-    print(
-        "strategy_minus_buy_hold_mean="
-        f"{summary['paired_deltas']['strategy_minus_buy_and_hold_mean_pct']}% "
-        "strategy_minus_sma_mean="
-        f"{summary['paired_deltas']['strategy_minus_sma_trend_mean_pct']}%"
-    )
+    try:
+        print("\n=== WALK-FORWARD SUMMARY ===")
+        summary = report["summary"]
+        print(
+            f"windows={summary['window_count']} "
+            "strategy_compound_return="
+            f"{summary['strategy']['compound_return_pct']}% "
+            "buy_hold_compound_return="
+            f"{summary['buy_and_hold']['compound_return_pct']}% "
+            "sma_compound_return="
+            f"{summary['sma_trend']['compound_return_pct']}%"
+        )
+        print(
+            "strategy_minus_buy_hold_mean="
+            f"{summary['paired_deltas']['strategy_minus_buy_and_hold_mean_pct']}% "
+            "strategy_minus_sma_mean="
+            f"{summary['paired_deltas']['strategy_minus_sma_trend_mean_pct']}%"
+        )
 
-    if args.output:
-        output_path = Path(args.output)
-        _write_json_atomic(output_path, report)
-        print(f"output={args.output}", flush=True)
-        if (
-            checkpoint_path is not None
-            and checkpoint_path.exists()
-        ):
-            checkpoint_path.unlink()
-            print(
-                f"checkpoint_complete={checkpoint_path}",
-                flush=True,
-            )
-    else:
-        print(rendered)
+        if args.output:
+            output_path = Path(args.output)
+            _write_json_atomic(output_path, report)
+            print(f"output={args.output}", flush=True)
+            if (
+                checkpoint_path is not None
+                and checkpoint_path.exists()
+            ):
+                checkpoint_path.unlink()
+                print(
+                    f"checkpoint_complete={checkpoint_path}",
+                    flush=True,
+                )
+        else:
+            print(rendered)
+    except BaseException as exc:
+        await _mark_research_experiment(
+            research_repository,
+            research_experiment_id,
+            status="failed",
+            summary=report["summary"],
+            error=exc,
+        )
+        raise
+
+    await _mark_research_experiment(
+        research_repository,
+        research_experiment_id,
+        status="completed",
+        summary=report["summary"],
+    )
 
 
 if __name__ == "__main__":

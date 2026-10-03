@@ -40,6 +40,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Direct historical market-structure cache adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead protection, cache hit/miss reporting and `off` / `prefer` / `require` modes.
 - Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
+- Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
 - Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
 - Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
@@ -648,6 +649,28 @@ python scripts/run_walk_forward_benchmark.py \
 The runner fetches each test window with only the historical warm-up required for deterministic features, instead of loading the entire 1m dataset into memory at once. It also fetches only matching persistent structure rows for cache-eligible timeframes and reports eligible snapshots, hits, misses, fallbacks, invalid rows and per-timeframe hit rates. For `trend-pullback-v1`, the historical runner now uses a lean Quant precompute profile: unused price-action enrichment is skipped, 1m market-structure work is skipped, and in strict `require` mode the 15m/60m/4h/1d structure calculation is not duplicated because those snapshots are overlaid from the already validated persistent cache. Core Quant scores, ATR, volatility, RSI, MACD, momentum and VWAP calculations are unchanged.
 
 Prepared Quant windows are cached under `/tmp/tradingcenter-prepared-cache` by candle fingerprint plus feature profile, so identical reruns can reuse the expensive precompute. Progress is printed for both `quant_precompute` and `strategy_replay`. When `--output` is supplied, each completed window is checkpointed to `<output>.checkpoint`; `--resume` restores those completed windows after an interrupted run, and the checkpoint is removed only after the final report is written successfully. It makes zero AI provider calls. Broad `--structure-cache-mode require` runs should be used only after the required cache coverage has been verified.
+
+When `DATABASE_BACKEND=postgres`, the same runner also persists a `research_experiments` row plus one idempotent `research_experiment_windows` row per completed test window. The checkpoint carries the `research_experiment_id`, so `--resume` continues the same experiment when possible; window identity is `(experiment_id, window_index)`, preventing duplicate rows. Persistence is best-effort and cannot change strategy evaluation output. A database persistence failure is logged and the deterministic walk-forward continues.
+
+Protected read-only dashboard endpoints:
+
+~~~text
+GET /v1/research/experiments
+GET /v1/research/experiments/{experiment_id}
+GET /v1/research/experiments/{experiment_id}/windows
+~~~
+
+The dashboard Research section reads those records without granting trading authority. `RESEARCH != PAPER != LIVE`: stored research results cannot place orders, mutate genomes or thresholds, activate PAPER strategies, modify Risk Guard/Python Chief behavior, or promote challengers. The promotion sequence remains:
+
+~~~text
+purged walk-forward
+→ regime analysis
+→ regime-aware safety gate
+→ consistency/evidence gates
+→ PAPER shadow
+→ Champion
+→ later regime-controlled activation
+~~~
 
 The old Q2/Q1 diagnostics remain available for reproducibility:
 

@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class ResearchExperimentStatus(StrEnum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
+class ResearchExperimentType(StrEnum):
+    WALK_FORWARD = "walk_forward"
+    HISTORICAL_BACKTEST = "historical_backtest"
+    STRATEGY_EXPERIMENT = "strategy_experiment"
+
+
+class ResearchExperimentListItem(BaseModel):
+    id: UUID
+    candidate_id: UUID | None = None
+    name: str
+    experiment_type: ResearchExperimentType
+    status: ResearchExperimentStatus
+    symbol: str
+    lineage: str
+    strategy_type: str
+    mode: str
+    evaluation_start: datetime
+    evaluation_end: datetime
+    strategy_version: str | None = None
+    window_count: int = 0
+    summary: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class ResearchExperimentListResponse(BaseModel):
+    experiments: list[ResearchExperimentListItem]
+
+
+class ResearchExperimentDetail(ResearchExperimentListItem):
+    train_days: int | None = None
+    test_days: int | None = None
+    purge_minutes: int | None = None
+    embargo_days: int | None = None
+    benchmark_interval_minutes: int | None = None
+    benchmark_sma_lookback: int | None = None
+    structure_cache_mode: str | None = None
+    config_snapshot: dict[str, Any] = Field(default_factory=dict)
+    error_metadata: dict[str, Any] = Field(default_factory=dict)
+    started_at: datetime
+    updated_at: datetime
+
+
+class ResearchExperimentWindow(BaseModel):
+    id: int
+    experiment_id: UUID
+    window_index: int
+    train_start: datetime
+    train_end: datetime
+    test_start: datetime
+    test_end: datetime
+    embargo_end: datetime
+    strategy_return_pct: Decimal | None = None
+    max_drawdown_pct: Decimal | None = None
+    trade_count: int
+    wins: int
+    losses: int
+    win_rate_pct: Decimal | None = None
+    profit_factor: Decimal | None = None
+    buy_hold_return_pct: Decimal | None = None
+    buy_hold_max_drawdown_pct: Decimal | None = None
+    sma_return_pct: Decimal | None = None
+    sma_max_drawdown_pct: Decimal | None = None
+    strategy_minus_buy_hold_pct: Decimal | None = None
+    strategy_minus_sma_pct: Decimal | None = None
+    trend_regime: str | None = None
+    volatility_regime: str | None = None
+    realized_bar_volatility_pct: Decimal | None = None
+    historical_structure_cache: dict[str, Any] = Field(default_factory=dict)
+    regime_metadata: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResearchExperimentWindowsResponse(BaseModel):
+    experiment_id: UUID
+    windows: list[ResearchExperimentWindow]

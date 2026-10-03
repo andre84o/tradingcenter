@@ -50,6 +50,24 @@ RESEARCH normalizes the multi-timeframe Quant signal and is intended for determi
 
 RESEARCH results must not be described as full AI-agent performance.
 
+### RESEARCH result persistence
+
+PostgreSQL-backed Research Results persist experiment metadata and individual walk-forward windows so dashboard analysis no longer depends on old `/tmp/*.json` files. Walk-forward checkpoint/resume keeps the same experiment identifier when available and upserts windows by `(experiment_id, window_index)`.
+
+This persistence is observation-only. It does not change strategy parameters, Market Regime definitions, Risk Guard, Python Chief, PAPER execution, agent scoring, challenger promotion or LIVE authority. The runner remains provider-free with zero AI API calls.
+
+The research/promotion order remains:
+
+~~~text
+purged walk-forward
+→ regime analysis
+→ regime-aware safety gate
+→ consistency/evidence gates
+→ PAPER shadow
+→ Champion
+→ later regime-controlled activation
+~~~
+
 ### Current historical limitations
 
 The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m archive preserves Kraken's sparse OHLCVT semantics rather than filling no-trade wall-clock minutes synthetically. A consistency check confirmed that every stored 5m candle has at least one corresponding 1m candle inside its five-minute interval.

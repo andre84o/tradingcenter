@@ -156,6 +156,27 @@ The legacy 20-candle extrema remain available, but they are no longer the only m
 Historical structure is also persisted separately in `public.historical_market_structure`. The cache stores absolute zone prices/widths, strength, touches, reaction/volume metadata and the structure algorithm version, but not `distance_pct`. Distances and support/resistance side must be rebased against the actual decision price when consumed. This keeps historical structure reusable and prevents stale timeframe-close distances from being treated as entry-price distances.
 
 
+## Research Results persistence
+
+Research experiment history is persisted in PostgreSQL as an observability-only subsystem:
+
+- `public.research_experiments` stores run identity, immutable configuration snapshots, lifecycle status and aggregate summaries.
+- `public.research_experiment_windows` stores one row per test window, benchmark deltas, retrospective regime metadata, historical-structure cache statistics and the full audit result.
+- `(experiment_id, window_index)` is unique, so checkpoint resume can safely upsert already-known windows instead of duplicating them.
+- `run_walk_forward_benchmark.py` keeps its JSON output/checkpoint behavior and makes zero AI provider calls. PostgreSQL persistence is best-effort and is not part of the strategy calculation path.
+- Protected `GET /v1/research/experiments*` endpoints expose stable read-only schemas to the Next.js Research dashboard.
+- Challenger History is infrastructure/observation only. It does not perform promotion, PAPER activation, regime routing or production mutation.
+
+The Research dashboard separates Walk-forward Runs, Strategy Experiments, Challenger History and the existing Research Learning source pipeline. Walk-forward details provide Overview, Windows, Regimes and Benchmarks without presenting research controls as execution controls.
+
+The authority boundary remains explicit:
+
+~~~text
+RESEARCH != PAPER != LIVE
+~~~
+
+Research persistence cannot place orders, alter strategy thresholds/genomes, change Risk Guard or Python Chief behavior, activate a PAPER strategy, or promote a challenger.
+
 ## Research candidate validation
 
 Research-video hypotheses cannot move directly into PAPER. After rule extraction and deterministic feature normalization, every `research_rule_spec_v1` candidate follows a provider-free validation path:
@@ -192,7 +213,19 @@ Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge 
 
 A `validated` candidate remains `research_only=true`. Validation records evidence for a future challenger decision; it does not permit automatic PAPER or LIVE promotion.
 
-Promotion hardening must use this order: complete the purged/embargoed walk-forward first, derive the regime breakdown from those same test-window/trade results, verify that each important regime has enough observations, and only then apply/calibrate the regime-aware safety gate. After that come cross-window consistency, larger evidence requirements, risk-adjusted validation, PAPER shadow and champion promotion. This order prevents promotion thresholds from being tuned around incomplete regime samples.
+Promotion hardening remains locked to this order:
+
+~~~text
+purged walk-forward
+→ regime analysis
+→ regime-aware safety gate
+→ consistency/evidence gates
+→ PAPER shadow
+→ Champion
+→ later regime-controlled activation
+~~~
+
+Regime analysis is derived from the completed test-window/trade results and remains observational until its later safety-gate stage. This order prevents promotion thresholds from being tuned around incomplete regime samples.
 
 ## Shared AI Intelligence
 
