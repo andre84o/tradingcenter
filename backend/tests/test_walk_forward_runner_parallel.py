@@ -1,5 +1,8 @@
+import inspect
+
 import pytest
 
+import scripts.run_walk_forward_benchmark as runner
 from scripts.run_walk_forward_benchmark import (
     _sort_results_by_window,
     _validate_worker_count,
@@ -48,3 +51,14 @@ def test_parallel_results_are_sorted_for_deterministic_summary() -> None:
         row["window"]["index"]
         for row in results
     ] == [1, 2, 3]
+
+
+def test_worker_count_is_initialized_in_main_not_child_worker() -> None:
+    main_source = inspect.getsource(runner.main)
+    worker_source = inspect.getsource(runner._evaluate_window_job)
+
+    assert (
+        "worker_count = _validate_worker_count(args.workers)"
+        in main_source
+    )
+    assert "args.workers" not in worker_source

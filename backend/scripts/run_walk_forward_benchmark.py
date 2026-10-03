@@ -177,7 +177,6 @@ def _sort_results_by_window(
 async def _evaluate_window_job(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    worker_count = _validate_worker_count(args.workers)
     settings = get_settings()
     window = payload["window"]
     symbol = str(payload["symbol"])
@@ -523,6 +522,7 @@ async def main() -> None:
     )
     args = parser.parse_args()
 
+    worker_count = _validate_worker_count(args.workers)
     settings = get_settings()
     symbol = args.symbol.strip().upper()
     genome = _resolve_genome(args.lineage)
