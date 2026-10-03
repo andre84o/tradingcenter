@@ -6,6 +6,7 @@ import pytest
 from app.ai.budget import (
     AIBudgetExceededError,
     AIBudgetGuard,
+    AIProviderBudgetExceededError,
 )
 from app.config import Settings
 from app.domain.models import TradeAction
@@ -134,3 +135,91 @@ def test_budget_entry_block_never_blocks_exit() -> None:
     assert buy.reason == "critic_entry_block"
     assert sell.approved is True
     assert sell.approved_action == TradeAction.CLOSE
+
+
+
+def test_provider_soft_limit_warns_without_blocking() -> None:
+    async def global_reader():
+        return Decimal("0.50"), Decimal("3.00")
+
+    async def provider_reader(provider: str):
+        assert provider == "deepseek"
+        return Decimal("0.40"), Decimal("0.80")
+
+    guard = AIBudgetGuard(
+        _postgres_settings(
+            ai_deepseek_hourly_soft_limit_usd=Decimal("0.40"),
+            ai_deepseek_hourly_hard_limit_usd=Decimal("0.50"),
+            ai_deepseek_daily_soft_limit_usd=Decimal("0.80"),
+            ai_deepseek_daily_hard_limit_usd=Decimal("1.00"),
+        ),
+        spend_reader=global_reader,
+        provider_spend_reader=provider_reader,
+    )
+
+    snapshot = asyncio.run(
+        guard.assert_available(
+            provider="deepseek",
+            role="quant",
+        )
+    )
+    provider = asyncio.run(
+        guard.provider_snapshot("deepseek")
+    )
+
+    assert snapshot.hourly_spend_usd == Decimal("0.50")
+    assert provider.status == "soft_limit"
+    assert provider.soft_warning_reason() is not None
+    assert provider.hard_exceeded_reason() is None
+
+
+def test_provider_hard_limit_blocks_before_global_budget() -> None:
+    async def global_reader():
+        raise AssertionError(
+            "provider hard limit must block before global budget read"
+        )
+
+    async def provider_reader(provider: str):
+        assert provider == "anthropic"
+        return Decimal("0.50"), Decimal("1.20")
+
+    guard = AIBudgetGuard(
+        _postgres_settings(
+            ai_anthropic_hourly_soft_limit_usd=Decimal("0.40"),
+            ai_anthropic_hourly_hard_limit_usd=Decimal("0.50"),
+            ai_anthropic_daily_soft_limit_usd=Decimal("1.60"),
+            ai_anthropic_daily_hard_limit_usd=Decimal("2.00"),
+        ),
+        spend_reader=global_reader,
+        provider_spend_reader=provider_reader,
+    )
+
+    with pytest.raises(
+        AIProviderBudgetExceededError,
+        match="provider=anthropic",
+    ):
+        asyncio.run(
+            guard.assert_available(
+                provider="anthropic",
+                role="macro",
+            )
+        )
+
+
+def test_provider_budget_disabled_does_not_read_provider_spend() -> None:
+    async def fail_provider_reader(provider: str):
+        raise AssertionError(
+            "disabled provider budget must not query provider spend"
+        )
+
+    guard = AIBudgetGuard(
+        _postgres_settings(),
+        provider_spend_reader=fail_provider_reader,
+    )
+
+    provider = asyncio.run(
+        guard.provider_snapshot("openai")
+    )
+
+    assert provider.enabled is False
+    assert provider.status == "disabled"

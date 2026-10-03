@@ -30,6 +30,31 @@ class Settings(BaseSettings):
     ai_hourly_spend_limit_usd: Decimal = Decimal("0")
     ai_daily_spend_limit_usd: Decimal = Decimal("0")
 
+    ai_deepseek_hourly_soft_limit_usd: Decimal = Decimal("0")
+    ai_deepseek_hourly_hard_limit_usd: Decimal = Decimal("0")
+    ai_deepseek_daily_soft_limit_usd: Decimal = Decimal("0")
+    ai_deepseek_daily_hard_limit_usd: Decimal = Decimal("0")
+
+    ai_anthropic_hourly_soft_limit_usd: Decimal = Decimal("0")
+    ai_anthropic_hourly_hard_limit_usd: Decimal = Decimal("0")
+    ai_anthropic_daily_soft_limit_usd: Decimal = Decimal("0")
+    ai_anthropic_daily_hard_limit_usd: Decimal = Decimal("0")
+
+    ai_openai_hourly_soft_limit_usd: Decimal = Decimal("0")
+    ai_openai_hourly_hard_limit_usd: Decimal = Decimal("0")
+    ai_openai_daily_soft_limit_usd: Decimal = Decimal("0")
+    ai_openai_daily_hard_limit_usd: Decimal = Decimal("0")
+
+    ai_gemini_hourly_soft_limit_usd: Decimal = Decimal("0")
+    ai_gemini_hourly_hard_limit_usd: Decimal = Decimal("0")
+    ai_gemini_daily_soft_limit_usd: Decimal = Decimal("0")
+    ai_gemini_daily_hard_limit_usd: Decimal = Decimal("0")
+
+    ai_kimi_hourly_soft_limit_usd: Decimal = Decimal("0")
+    ai_kimi_hourly_hard_limit_usd: Decimal = Decimal("0")
+    ai_kimi_daily_soft_limit_usd: Decimal = Decimal("0")
+    ai_kimi_daily_hard_limit_usd: Decimal = Decimal("0")
+
     deepseek_quant_enabled: bool = True
     claude_macro_enabled: bool = True
     claude_critic_enabled: bool = True
@@ -117,6 +142,43 @@ class Settings(BaseSettings):
 
     paper_fee_bps: Decimal = Decimal("40")
     paper_slippage_bps: Decimal = Decimal("5")
+
+    def ai_provider_budget_limits(
+        self,
+        provider: str,
+    ) -> dict[str, Decimal]:
+        normalized = provider.strip().lower()
+        if normalized not in {
+            "deepseek",
+            "anthropic",
+            "openai",
+            "gemini",
+            "kimi",
+        }:
+            return {
+                "hourly_soft": Decimal("0"),
+                "hourly_hard": Decimal("0"),
+                "daily_soft": Decimal("0"),
+                "daily_hard": Decimal("0"),
+            }
+        return {
+            "hourly_soft": getattr(
+                self,
+                f"ai_{normalized}_hourly_soft_limit_usd",
+            ),
+            "hourly_hard": getattr(
+                self,
+                f"ai_{normalized}_hourly_hard_limit_usd",
+            ),
+            "daily_soft": getattr(
+                self,
+                f"ai_{normalized}_daily_soft_limit_usd",
+            ),
+            "daily_hard": getattr(
+                self,
+                f"ai_{normalized}_daily_hard_limit_usd",
+            ),
+        }
 
     def ai_role_enabled(self, role: str) -> bool:
         normalized = role.strip().lower()
@@ -220,6 +282,65 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AI_HOURLY_SPEND_LIMIT_USD cannot exceed "
                 "AI_DAILY_SPEND_LIMIT_USD"
+            )
+
+        provider_budget_enabled = False
+        for provider in (
+            "deepseek",
+            "anthropic",
+            "openai",
+            "gemini",
+            "kimi",
+        ):
+            limits = self.ai_provider_budget_limits(provider)
+            values = list(limits.values())
+            if min(values) < Decimal("0"):
+                raise ValueError(
+                    "AI provider spend limits cannot be negative: "
+                    f"{provider}"
+                )
+            if any(value > Decimal("0") for value in values):
+                provider_budget_enabled = True
+            for window in ("hourly", "daily"):
+                soft = limits[f"{window}_soft"]
+                hard = limits[f"{window}_hard"]
+                if soft > Decimal("0") and hard <= Decimal("0"):
+                    raise ValueError(
+                        f"AI {provider} {window} soft limit requires "
+                        "a hard limit"
+                    )
+                if (
+                    soft > Decimal("0")
+                    and hard > Decimal("0")
+                    and soft > hard
+                ):
+                    raise ValueError(
+                        f"AI {provider} {window} soft limit cannot "
+                        "exceed hard limit"
+                    )
+            if (
+                limits["hourly_hard"] > Decimal("0")
+                and limits["daily_hard"] > Decimal("0")
+                and limits["hourly_hard"] > limits["daily_hard"]
+            ):
+                raise ValueError(
+                    f"AI {provider} hourly hard limit cannot exceed "
+                    "daily hard limit"
+                )
+            if (
+                limits["hourly_soft"] > Decimal("0")
+                and limits["daily_soft"] > Decimal("0")
+                and limits["hourly_soft"] > limits["daily_soft"]
+            ):
+                raise ValueError(
+                    f"AI {provider} hourly soft limit cannot exceed "
+                    "daily soft limit"
+                )
+
+        if provider_budget_enabled and backend != "postgres":
+            raise ValueError(
+                "AI provider spend limits require "
+                "DATABASE_BACKEND=postgres"
             )
 
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:

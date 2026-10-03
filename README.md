@@ -12,7 +12,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
-- PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, hourly/daily AI-budget usage, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
+- PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, global plus provider-specific hourly/daily AI-budget usage, provider soft/hard budget status, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
 - Core PAPER worker health from systemd for Quant, Intelligence, Learning and Colony, plus an opt-in root-run watchdog timer that retries workers left failed/inactive after normal `Restart=always` recovery.
 - Selectable TradingCenter data backend: the repository default remains Supabase REST, while VPS services can use local PostgreSQL 17 with `DATABASE_BACKEND=postgres` after schema/data verification. Supabase Auth remains separate from the application-data backend.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
@@ -21,7 +21,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, stores net trade outcomes with entry regime/genome context, and shadow-scores DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic outputs against later market returns. Historical Kimi Macro rows remain available for before/after comparison. It is disabled by default and cannot alter strategy behavior.
 - Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer, `research_rule_spec_v1` adapter, logical-contradiction gate, automatic historical preflight, 2019-2026 walk-forward evaluation, buy-and-hold/SMA benchmarks and challenger-eligibility gate are implemented. Candidates remain research-only and cannot enter PAPER automatically.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
-- Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis. Disabled roles fail soft to deterministic/neutral Python outputs, remain visible in the dashboard, record zero provider cost, and cannot be called through the provider client.
+- Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
 - Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
 - Five generation-0 PAPER agents with distinct genomes.
@@ -554,7 +554,7 @@ Transcription cost is written to the existing `ai_usage` ledger through `researc
 - ATR/target-exit tuning stays frozen unless entry quality improves enough to justify reopening exit design.
 - Do not tune `ROOM_0.05pct` on Q1 after viewing its result.
 - Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
-- Keep hard hourly/daily AI spend limits active during unattended PAPER evaluation. A provider-specific kill switch is still pending.
+- Keep global plus provider-specific AI spend limits active during unattended PAPER evaluation. Provider soft limits are warning-only; provider hard limits isolate the affected provider while role kill switches remain the explicit manual ON/OFF control.
 
 ### Python-chief deployment status
 
@@ -586,6 +586,29 @@ AI_DAILY_SPEND_LIMIT_USD=5.00
 ~~~
 
 The hourly/daily limits are global AI-spend guards backed by `public.ai_usage`; they are not OpenAI-only limits.
+
+Provider-specific spend guards are a second isolation layer and use the same `ai_usage` ledger. Each provider can have separate hourly/daily **soft** and **hard** limits. Anthropic is one provider budget shared by Claude Macro + Claude Critic.
+
+~~~env
+AI_DEEPSEEK_HOURLY_SOFT_LIMIT_USD=0
+AI_DEEPSEEK_HOURLY_HARD_LIMIT_USD=0
+AI_DEEPSEEK_DAILY_SOFT_LIMIT_USD=0
+AI_DEEPSEEK_DAILY_HARD_LIMIT_USD=0
+
+AI_ANTHROPIC_HOURLY_SOFT_LIMIT_USD=0
+AI_ANTHROPIC_HOURLY_HARD_LIMIT_USD=0
+AI_ANTHROPIC_DAILY_SOFT_LIMIT_USD=0
+AI_ANTHROPIC_DAILY_HARD_LIMIT_USD=0
+
+AI_OPENAI_HOURLY_SOFT_LIMIT_USD=0
+AI_OPENAI_HOURLY_HARD_LIMIT_USD=0
+AI_OPENAI_DAILY_SOFT_LIMIT_USD=0
+AI_OPENAI_DAILY_HARD_LIMIT_USD=0
+~~~
+
+Gemini and Kimi expose the same four provider-budget variables for Research/news calls. Zero disables that provider's budget.
+
+**Design lock for future work:** provider soft limits are **observability-only in v1**. Crossing a soft limit records/shows a warning but must not skip a role, lower role priority, alter BUY/SELL/HOLD, change Risk Guard behavior, or throttle provider calls. Any future adaptive provider/role prioritization must be implemented as a separate, explicitly versioned policy rather than silently changing soft-limit semantics. Provider **hard** limits block only new calls to that provider and PAPER Intelligence uses auditable `python/budget-guard-v1` fail-soft outputs; the existing global hard budget still pauses new AI-driven exposure as before.
 
 After this change is deployed, a healthy no-conflict Intelligence cycle should show the separate roles explicitly:
 

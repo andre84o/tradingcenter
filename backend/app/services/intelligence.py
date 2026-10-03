@@ -1,10 +1,13 @@
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 from uuid import UUID
 
-from app.ai.budget import AIBudgetBlockedError
+from app.ai.budget import (
+    AIBudgetBlockedError,
+    AIProviderBudgetExceededError,
+)
 from app.ai.catalog import get_model_spec
 from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
@@ -545,7 +548,10 @@ async def _call_and_store(
     run_id: UUID,
     providers: AIProviderClient,
     repository: Any,
-) -> tuple[ProviderResult, dict[str, Any]]:
+    provider_budget_fallback: (
+        Callable[[str], dict[str, Any]] | None
+    ) = None,
+) -> tuple[ProviderResult | None, dict[str, Any]]:
     last_error: IntelligenceError | None = None
     current_prompt = prompt
 
@@ -563,12 +569,25 @@ async def _call_and_store(
                 flush=True,
             )
 
-        result = await providers.call(
-            role=role,
-            system=SYSTEM_INSTRUCTION,
-            prompt=current_prompt,
-            **provider_overrides,
-        )
+        try:
+            result = await providers.call(
+                role=role,
+                system=SYSTEM_INSTRUCTION,
+                prompt=current_prompt,
+                **provider_overrides,
+            )
+        except AIProviderBudgetExceededError as exc:
+            if provider_budget_fallback is None:
+                raise
+            parsed = provider_budget_fallback(str(exc))
+            parsed = await _save_budget_blocked_role_output(
+                run_id=run_id,
+                role=role,
+                parsed_output=parsed,
+                repository=repository,
+                reason=str(exc),
+            )
+            return None, parsed
 
         await repository.record_usage(
             run_id=run_id,
@@ -712,6 +731,14 @@ async def _get_news_context(
         run_id=run_id,
         providers=providers,
         repository=repository,
+        provider_budget_fallback=lambda reason: {
+            **neutral_news_context(),
+            "summary": (
+                "Gemini provider budget hard limit reached; "
+                "news AI fallback is neutral."
+            ),
+            "provider_budget_reason": reason,
+        },
         prompt=(
             f"Current UTC time: {now}\n"
             f"Symbols: {json.dumps(symbols)}\n\n"
@@ -730,6 +757,9 @@ async def _get_news_context(
             "relative to prior expectations."
         ),
     )
+    if news_result is None:
+        return raw_news
+
     news = normalize_news_output(
         raw_news,
         symbols=symbols,
@@ -875,6 +905,46 @@ async def _save_disabled_role_output(
     return parsed_output
 
 
+async def _save_budget_blocked_role_output(
+    *,
+    run_id: UUID,
+    role: str,
+    parsed_output: dict[str, Any],
+    repository: Any,
+    reason: str,
+) -> dict[str, Any]:
+    persisted_role = get_model_spec(role).role
+    payload = {
+        **parsed_output,
+        "provider_budget_blocked": True,
+        "provider_budget_reason": reason[:400],
+    }
+    result = ProviderResult(
+        role=persisted_role,
+        provider="python",
+        model="budget-guard-v1",
+        text=json.dumps(payload, separators=(",", ":")),
+        input_tokens=0,
+        output_tokens=0,
+        cached_tokens=0,
+        search_queries=0,
+        source_urls=[],
+        estimated_cost_usd=Decimal("0"),
+        finish_reason="budget_guard",
+    )
+    await repository.save_output(
+        run_id=run_id,
+        result=result,
+        parsed_output=payload,
+    )
+    print(
+        "[intelligence] provider budget hard limit fallback "
+        f"role={role} reason={reason}",
+        flush=True,
+    )
+    return payload
+
+
 def critic_has_flags(
     critic: dict[str, Any],
     *,
@@ -957,6 +1027,12 @@ async def _get_macro_context(
         run_id=run_id,
         providers=providers,
         repository=repository,
+        provider_budget_fallback=lambda reason: neutral_macro_context(
+            reason=(
+                "Claude Macro provider budget hard limit reached; "
+                + reason
+            )
+        ),
         prompt=(
             "News context (Gemini research may be disabled):\n"
             f"{json.dumps(news, separators=(',', ':'))}\n"
@@ -1047,6 +1123,13 @@ async def run_intelligence_cycle(
                 run_id=run_id,
                 providers=ai,
                 repository=repo,
+                provider_budget_fallback=lambda reason: neutral_quant_analysis(
+                    symbols,
+                    reason=(
+                        "DeepSeek Quant provider budget hard limit reached; "
+                        + reason
+                    ),
+                ),
                 prompt=(
                     "Deterministic quant analysis context:\n"
                     f"{json.dumps(quant_analysis_context, separators=(',', ':'))}\n\n"
@@ -1072,13 +1155,14 @@ async def run_intelligence_cycle(
                     "characters."
                 ),
             )
-            print(
-                "[intelligence] quant completed "
-                f"input_tokens={quant_result.input_tokens} "
-                f"output_tokens={quant_result.output_tokens} "
-                f"finish_reason={quant_result.finish_reason or 'unknown'}",
-                flush=True,
-            )
+            if quant_result is not None:
+                print(
+                    "[intelligence] quant completed "
+                    f"input_tokens={quant_result.input_tokens} "
+                    f"output_tokens={quant_result.output_tokens} "
+                    f"finish_reason={quant_result.finish_reason or 'unknown'}",
+                    flush=True,
+                )
         else:
             quant_reason = (
                 "DeepSeek Quant disabled by DEEPSEEK_QUANT_ENABLED=false; "
@@ -1107,6 +1191,8 @@ async def run_intelligence_cycle(
         gate_inputs_enabled = (
             settings.deepseek_quant_enabled
             and settings.claude_macro_enabled
+            and not bool(quant_analysis.get("agent_disabled"))
+            and not bool(macro.get("agent_disabled"))
         )
         disagreements = (
             quant_macro_disagreements(
@@ -1155,6 +1241,13 @@ async def run_intelligence_cycle(
                 run_id=run_id,
                 providers=ai,
                 repository=repo,
+                provider_budget_fallback=lambda reason: neutral_critic_context(
+                    symbols,
+                    reason=(
+                        "Claude Critic provider budget hard limit reached; "
+                        + reason
+                    ),
+                ),
                 prompt=(
                     "Quant context:\n"
                     f"{json.dumps(quant_context, separators=(',', ':'))}\n"
@@ -1202,6 +1295,13 @@ async def run_intelligence_cycle(
                 run_id=run_id,
                 providers=ai,
                 repository=repo,
+                provider_budget_fallback=lambda reason: neutral_critic_context(
+                    symbols,
+                    reason=(
+                        "Claude Critic provider budget hard limit reached; "
+                        + reason
+                    ),
+                ),
                 prompt=(
                     "Quant context:\n"
                     f"{json.dumps(quant_context, separators=(',', ':'))}\n"
@@ -1228,11 +1328,19 @@ async def run_intelligence_cycle(
             if needs_synthesis and settings.openai_synthesis_enabled:
                 openai_synthesis_called = True
                 try:
-                    _, synthesis = await _call_and_store(
+                    synthesis_result, synthesis = await _call_and_store(
                         role="synthesis",
                         run_id=run_id,
                         providers=ai,
                         repository=repo,
+                        provider_budget_fallback=lambda reason: {
+                            "provider_budget_blocked": True,
+                            "provider_budget_reason": reason,
+                            "market_summary": (
+                                "OpenAI synthesis skipped because its "
+                                "provider budget hard limit was reached."
+                            ),
+                        },
                         prompt=(
                             f"Current UTC time: {now}\n"
                             "Deterministic market context:\n"
@@ -1257,7 +1365,10 @@ async def run_intelligence_cycle(
                             "include an action field."
                         ),
                     )
-                    synthesis_available = bool(synthesis)
+                    synthesis_available = (
+                        synthesis_result is not None
+                        and bool(synthesis)
+                    )
                 except AIBudgetBlockedError:
                     raise
                 except Exception as exc:
@@ -1305,6 +1416,25 @@ async def run_intelligence_cycle(
                 run_id=run_id,
                 providers=ai,
                 repository=repo,
+                provider_budget_fallback=lambda reason: {
+                    "decisions": [
+                        {
+                            "symbol": symbol,
+                            "action": "hold",
+                            "confidence": 1.0,
+                            "thesis": (
+                                "OpenAI provider budget hard limit reached; "
+                                "no new exposure."
+                            ),
+                            "risk_note": reason,
+                        }
+                        for symbol in symbols
+                    ],
+                    "portfolio_note": (
+                        "Legacy AI chief is budget-blocked. "
+                        "Deterministic exits remain active."
+                    ),
+                },
                 prompt=(
                     f"Current UTC time: {now}\n"
                     "Deterministic market context:\n"
