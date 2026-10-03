@@ -52,7 +52,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### Current historical limitations
 
-The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 5m/15m/60m/4h/1d, plus 1m for H1 2026. This removes the old Q1/Q2-only limitation for market-structure and higher-timeframe strategy research.
+The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m archive preserves Kraken's sparse OHLCVT semantics rather than filling no-trade wall-clock minutes synthetically. A consistency check confirmed that every stored 5m candle has at least one corresponding 1m candle inside its five-minute interval.
 
 `public.historical_market_structure` persists absolute support/resistance zones for reusable point-in-time research. Distances are intentionally not stored because a distance calculated from a timeframe candle close can become stale relative to the actual decision price. The historical/cache adapter now matches the exact snapshot source candle, validates structure version/history length, checks close-time availability and rebases levels against the actual decision price. `prefer` mode falls back to candle-computed point-in-time structure; `require` mode fails on any eligible cache miss; `off` disables the overlay.
 
@@ -61,7 +61,7 @@ Historical Kraken OHLCVT still does not provide the live order-book snapshots or
 - uses order-book imbalance = 0 when historical order-book state is unavailable;
 - uses the marked OHLC-derived VWAP proxy;
 - does not reconstruct old News/Macro/Chief outputs;
-- keeps 1m pre-2026 execution replay out of scope until that history is explicitly imported.
+- uses the imported 1m history for short-horizon confirmation and protective-exit/path replay; no synthetic candles are inserted for Kraken intervals with no recorded 1m candle.
 
 ## PAPER
 
@@ -175,7 +175,7 @@ Current evidence:
 - momentum-day has not established a durable profitable edge;
 - the February/March Q1 ROOM_0.05pct run reduced measured mean loss/drawdown from -0.0915% / 0.1461% to -0.0390% / 0.0917%, but only one losing trade survived;
 - that Q1 run also exposed a market-structure reference-price flaw: stored timeframe-relative distances were not equivalent to distance from the actual decision/entry price;
-- full 2019-2026 BTC/USD + ETH/USD 5m+ history is now available for broader regime testing;
+- full 2019-2026 BTC/USD + ETH/USD 1m+ history is now available for broader regime and execution-path testing;
 - historical structure caching now stores absolute levels so future distance rules can be rebased correctly.
 
 None of those findings is sufficient to promote a production entry or exit rule. ROOM_0.05pct is archived and must not be retuned on Q1; because its old distance semantics used timeframe snapshot closes, it is not considered validation of the intended entry-price-relative rule.
@@ -184,9 +184,9 @@ None of those findings is sufficient to promote a production entry or exit rule.
 
 The Q1 ROOM experiment is complete and archived. The next stages are intentionally ordered:
 
-1. Finish/verify final 2019-2026 historical market-structure cache coverage on 15m/60m/4h/1d. The cache-backed research adapter is implemented and supports `off`, fallback-safe `prefer`, and strict `require` modes.
+1. Historical market-structure cache coverage is complete and resume-verified for BTC/USD + ETH/USD on 15m/60m/4h/1d through 2026-06-30. The cache-backed research adapter supports `off`, fallback-safe `prefer`, and strict `require` modes.
 2. The separate deterministic `trend-pullback-v1` lineage is implemented in the strategy registry and hard-blocked from PAPER.
-3. The provider-free walk-forward/benchmark framework is implemented. After final cache coverage is verified, run `trend-pullback-v1` with `--structure-cache-mode require` across chronological test windows and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
+3. Run the strict `trend-pullback-v1` smoke test with `--structure-cache-mode require`, then run the provider-free 2019-2026 walk-forward/benchmark framework and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
 4. DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic are evaluated in observation-only shadow mode against later market returns and model cost. Historical Kimi Macro rows remain available as a before/after comparator. Accumulate enough samples before changing AI authority. OpenAI synthesis remains explanation-only and is not direction-scored.
 5. Global hourly/daily AI spend budgets and role-scoped provider kill switches are implemented. Keep disabled-role behavior fail-soft and auditable during PAPER burn-in.
 6. Colony-wide maximum daily loss and total-exposure controls are implemented and active on the PAPER VPS; verify them during longer unattended PAPER burn-in.
