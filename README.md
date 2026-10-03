@@ -130,47 +130,78 @@ The current AI chain also sees heavily overlapping evidence when news discovery 
 This order is intentionally fixed so research does not drift into parameter hunting.
 
 1. **Q1 ROOM_0.05pct validation is complete and archived.** It reduced the measured loss/drawdown on the tiny Q1 sample but produced zero winners, and the run exposed the stale timeframe-close distance problem. Do not retune or promote that rule.
-2. **Historical market-structure dataset is complete.** BTC/USD + ETH/USD 15m/60m/4h/1d absolute support/resistance zones are populated through 2026-06-30 with `pivot-cluster-v1` / 120-candle history. A resume-safe precompute check reported every symbol/timeframe already up to date. Distances are always rebased to the actual decision price.
-3. **Validate the new research-only `trend-pullback-v1` strategy family.** Start with the strict `--structure-cache-mode require` smoke test, then run the full 2019-2026 walk-forward/benchmark pass. The deterministic implementation now exists separately from `momentum-day`: 4h/1d trend permission, 15m/60m pullback into strong support, 5m/15m room to resistance, and 1m/5m bounce/reversal confirmation. It is hard-blocked from PAPER and may run only in RESEARCH backtests until independent validation.
-4. **Run the implemented walk-forward/benchmark framework on the expanded history.** Chronological rolling windows, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, paired deltas and retrospective bull/bear/range/high-volatility breakdowns are now implemented. The current v1 keeps strategy parameters frozen and reserves each training partition for future candidate selection rather than tuning on test data.
-5. **Move LLM trading influence into shadow/evaluation mode before increasing it.** Keep logging Quant/DeepSeek/Claude Macro/Claude Critic/OpenAI-synthesis outputs, retain historical Kimi Macro shadow data for comparison, and evaluate forward predictive value and real `ai_usage` cost independently from deterministic strategy performance.
-6. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
-7. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Existing first-hit labels can later become a triple-barrier-style target (+R / -R / timeout). Require hundreds/thousands of labeled candidates and purged walk-forward validation.
-8. **Revisit execution costs after a strategy edge exists before costs.** Measure actual Kraken fee tier and model maker/limit non-fills/partial fills rather than assuming every limit order fills.
+2. **Historical market-structure data is complete for the current research range.** BTC/USD + ETH/USD 15m/60m/4h/1d absolute support/resistance zones are populated through 2026-06-30 with `pivot-cluster-v1` / 120-candle history. Distances are always rebased to the actual decision price.
+3. **The first full BTC/USD `trend-pullback-v1` walk-forward is complete.** The immutable 2019-2026 Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763` contains 24 completed OOS windows. Strategy compound return was -1.24103035%, versus 446.57994702% buy-and-hold and -99.26681130% SMA. Treat this as a frozen baseline, not a tuning target.
+4. **The first BTC Historical Validation + Learning Analysis checkpoint is complete.** Learning Analysis run `68e03ba3-41df-40c6-a708-9c1440ec2bc9` contains 32 completed trade observations (13 winners / 19 losers across 17 observed windows). Its findings are descriptive hypotheses only.
+5. **Evidence Policy v1 is active and correctly blocks promotion.** Evaluation `bb6ef28e-deb0-4665-920f-b5a647587109` returned `NOT_ENOUGH_EVIDENCE` with zero independent same-symbol replications, zero cross-symbol confirmations and zero supported features. A new experiment ID over the same or overlapping BTC period does not count as replication.
+6. **ETH/USD cross-symbol validation is the active research run.** Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741` runs the same frozen 2019-2026 `trend-pullback-v1` walk-forward with strict structure-cache mode and three process workers. It remains provider-free with zero AI calls.
+7. **Same-symbol replication must use genuinely new BTC evidence.** Because the first BTC baseline already spans the currently imported 2019-2026 range, another independent BTC replication requires a non-overlapping period, such as later post-2026 data (or separately imported earlier history). Re-running the same years cannot satisfy the gate.
+8. **Keep LLM trading influence in shadow/evaluation mode before increasing it.** Continue evaluating DeepSeek Quant, Claude Macro, Claude Critic and explanation-only OpenAI synthesis independently from deterministic strategy performance and real `ai_usage` cost.
+9. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
+10. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Require hundreds/thousands of labeled candidates and purged walk-forward validation before training or promotion decisions.
 
 ### Post-walk-forward learning-analysis checkpoint
 
-When the current full BTC/USD `trend-pullback-v1` 2019-2026 walk-forward experiment is `completed`, do **not** change strategy rules or evidence thresholds first. Use the persisted experiment as the first full Historical Validation input and inspect the resulting Learning Analyzer output.
+The first BTC/USD checkpoint is now complete. The project must preserve that result as an immutable reference instead of tuning strategy rules or evidence thresholds around it.
 
-Required sequence:
+Current reference chain:
 
-1. Run Adapter Preflight v1 against the completed research experiment. Only structural integrity failures block; incomplete individual feature coverage is reported as a warning without invented percentage thresholds.
-2. If Preflight returns `READY` or `READY_WITH_WARNINGS`, run the Historical Validation Adapter against the completed research experiment.
-3. Confirm a new immutable `learning_analysis_runs` row and its `learning_analysis_findings`.
-4. Inspect sample size, winners/losses, independent windows observed, feature coverage, effect sizes, direction consistency, regime summaries and failure modes in the read-only Learning Analysis dashboard.
-5. Keep `descriptive-v1` semantics frozen. In v1, `evidence_quality` remains a conservative `insufficient` / `weak` descriptive guard; do not silently redefine it.
-6. Record mapping/data-quality gaps before designing any action layer.
-7. `evidence-policy-v1` is now implemented as an immutable replication gate. It records sample size, windows, feature coverage, effect size, direction consistency, regime coverage and multiple-comparison metadata, but intentionally leaves their numeric thresholds unset in v1. Support requires an independent same-symbol analysis, cross-symbol confirmation and a matching feature direction.
-8. The first BTC analysis must therefore remain `NOT_ENOUGH_EVIDENCE` until compatible replication data exists. Even `EVIDENCE_SUPPORTED` has no action authority. Strategy Proposal -> evidence/preflight gate -> Challenger remains a separate future layer; Learning Analysis and Evidence Policy never mutate strategy state, PAPER, Risk Guard, Champion or promotion state.
+~~~text
+BTC Research Experiment
+349a9748-d71e-4cfb-b2a8-453af68e6763
+    ↓
+Historical Validation / Learning Analysis
+68e03ba3-41df-40c6-a708-9c1440ec2bc9
+    ↓
+Evidence Policy v1
+bb6ef28e-deb0-4665-920f-b5a647587109
+    ↓
+NOT_ENOUGH_EVIDENCE
+~~~
+
+Observed BTC checkpoint:
+
+~~~text
+walk-forward windows       24
+learning samples           32
+winners / losers           13 / 19
+windows observed           17
+evidence quality           weak
+same-symbol replications   0
+cross-symbol confirmations 0
+supported features         0
+~~~
+
+The next evidence sequence is deliberately mechanical:
+
+1. Finish the immutable ETH/USD 2019-2026 cross-symbol Research Experiment without changing `trend-pullback-v1` parameters.
+2. Run Adapter Preflight v1 against the completed ETH experiment.
+3. Run the Historical Validation Adapter and `descriptive-v1` Learning Analyzer with the same analyzer/policy/feature-registry identity used for BTC.
+4. Re-run `evidence-policy-v1` for the BTC reference. ETH may provide cross-symbol confirmation when feature direction matches.
+5. Do **not** manufacture a BTC replication by repeating 2019-2026. Same-symbol replication requires a non-overlapping Research Experiment evaluation period.
+6. Keep Strategy Proposal, Challenger creation, PAPER Shadow execution and Champion promotion blocked until the evidence policy is legitimately satisfied.
 
 Target sequence:
 
 ~~~text
-completed research experiment
-    -> Adapter Preflight v1
-    -> Historical Validation Adapter
-    -> Learning Analyzer descriptive-v1
-    -> read-only Learning Analysis inspection
-    -> review real evidence + data gaps
-    -> versioned evidence-policy-v1 [SCHEMA/CLI/API/UI BUILT]
-    -> Strategy Proposal
-    -> evidence/preflight gate
-    -> immutable Challenger Registry [SCHEMA/API/UI BUILT]
-    -> historical challenger validation
-    -> PAPER shadow storage/observability [SCHEMA/API/UI BUILT]
+BTC reference [COMPLETE]
+    + ETH cross-symbol validation [RUNNING]
+    + future non-overlapping BTC replication
+        ↓
+versioned evidence-policy-v1
+        ↓
+Strategy Proposal
+        ↓
+evidence/preflight gate
+        ↓
+immutable Challenger Registry [SCHEMA/API/UI BUILT]
+        ↓
+historical challenger validation
+        ↓
+PAPER shadow storage/observability [SCHEMA/API/UI BUILT]
 ~~~
 
-This checkpoint exists specifically to prevent the project from turning descriptive correlations into automatic strategy changes before the evidence policy has been designed from real out-of-sample results.
+This checkpoint prevents descriptive correlations from becoming automatic trading rules simply because the same historical data was processed twice.
 
 ### Challenger Registry + PAPER Shadow boundary
 
@@ -684,7 +715,7 @@ python scripts/run_historical_backtest.py \
 
 The initial `trend-pullback-v1` parameters are deliberately simple research hypotheses, not production thresholds. Entry hierarchy is mandatory: both 4h/1d must grant trend permission; at least one strong 15m/60m support must be close to the decision price; both 5m/15m need sufficient resistance room; and the 1m/5m bounce requires confirmations on both short timeframes. Every absolute level is reclassified as support or resistance against the actual decision price and its distance is recalculated there; stale timeframe-side labels and stored `distance_pct` are never trusted. The strategy remains hard-blocked from PAPER.
 
-Historical and walk-forward runners can now consume `public.historical_market_structure` directly. Cached rows are matched **exactly** to each prepared Quant snapshot's `source_candle_open_time`, validated against the expected market-structure version/history length, then rebased to the actual decision price. `--structure-cache-mode prefer` uses cache hits and falls back to the already point-in-time candle-computed structure on misses; `require` fails on any eligible cache miss; `off` disables the overlay. The walk-forward CLI also supports `--workers N`; CPU-bound windows then run in separate processes while one parent process owns checkpointing and Research Experiment persistence. Worker count is operational only and does not change windows, strategy logic or evidence semantics. On the current 4-vCPU VPS, use `--workers 3` to leave capacity for PostgreSQL/API work. This adapter does not alter Quant scores and never uses a prior stale cache row as a substitute for the exact source candle.
+Historical and walk-forward runners can now consume `public.historical_market_structure` directly. Cached rows are matched **exactly** to each prepared Quant snapshot's `source_candle_open_time`, validated against the expected market-structure version/history length, then rebased to the actual decision price. `--structure-cache-mode prefer` uses cache hits and falls back to the already point-in-time candle-computed structure on misses; `require` fails on any eligible cache miss; `off` disables the overlay. The walk-forward CLI supports `--workers N`; CPU-bound windows run in separate processes while one lightweight parent process owns checkpointing and Research Experiment persistence. Worker count is operational only and does not change windows, strategy logic or evidence semantics. The current 4-vCPU / 8-GB VPS has been verified with `--workers 3`: three child workers each saturate roughly one CPU core while the parent remains near idle, leaving one vCPU available for PostgreSQL/API work. During the ETH run, worker RSS was roughly 450-470 MB each, so memory remained comfortably below host capacity. Interleaved log lines such as `window=1`, `window=2`, `window=3` indicate the three windows currently being processed; when one completes, that worker advances to the next pending window. This adapter does not alter Quant scores and never uses a prior stale cache row as a substitute for the exact source candle.
 
 ### Point-in-time market regime metadata
 

@@ -52,7 +52,7 @@ RESEARCH results must not be described as full AI-agent performance.
 
 ### RESEARCH result persistence
 
-PostgreSQL-backed Research Results persist experiment metadata and individual walk-forward windows so dashboard analysis no longer depends on old `/tmp/*.json` files. Walk-forward checkpoint/resume keeps the same experiment identifier when available and upserts windows by `(experiment_id, window_index)`. The walk-forward CLI supports process-based `--workers N` parallelism; completed windows are returned to one parent process, sorted by window index, checkpointed atomically and persisted into the same Research Experiment. On the current 4-vCPU VPS, `--workers 3` is the operational default for heavy runs so one vCPU remains available for PostgreSQL/API/other services.
+PostgreSQL-backed Research Results persist experiment metadata and individual walk-forward windows so dashboard analysis no longer depends on old `/tmp/*.json` files. Walk-forward checkpoint/resume keeps the same experiment identifier when available and upserts windows by `(experiment_id, window_index)`. The walk-forward CLI supports process-based `--workers N` parallelism; completed windows are returned to one parent process, sorted by window index, checkpointed atomically and persisted into the same Research Experiment. On the current 4-vCPU / 8-GB VPS, `--workers 3` is the verified operational default for heavy runs: the three child processes each consume roughly one CPU core while the parent remains lightweight, leaving one vCPU available for PostgreSQL/API/other services. The current ETH validation observed roughly 450-470 MB RSS per worker. A low CPU percentage on the parent PID is therefore expected and is not evidence that the run is idle. Logs are intentionally interleaved; `window=N` identifies which OOS window produced each progress line.
 
 This persistence is observation-only. It does not change strategy parameters, Market Regime definitions, Risk Guard, Python Chief, PAPER execution, agent scoring, challenger promotion or LIVE authority. The runner remains provider-free with zero AI API calls.
 
@@ -67,10 +67,11 @@ The adapter has deliberately strict boundaries:
 - retrospective window regimes stay diagnostic metadata and are never substituted for decision-time entry regimes;
 - no strategy mutation, challenger creation, promotion, PAPER activation or AI provider call occurs.
 
-Run a completed experiment through the adapter with:
+Run a completed experiment through the adapter with the project virtualenv interpreter on the VPS:
 
 ~~~bash
-python scripts/run_learning_analyzer.py \
+/opt/tradingcenter/app/backend/.venv/bin/python \
+  scripts/run_learning_analyzer.py \
   --source historical_validation \
   --research-experiment-id <experiment-uuid> \
   --output /tmp/historical-validation-analysis.json
@@ -278,16 +279,16 @@ None of those findings is sufficient to promote a production entry or exit rule.
 
 ### Research sequence after ROOM_0.05pct
 
-The Q1 ROOM experiment is complete and archived. The next stages are intentionally ordered:
+The early ROOM experiment is archived. The active deterministic validation sequence is now:
 
-1. Historical market-structure cache coverage is complete and resume-verified for BTC/USD + ETH/USD on 15m/60m/4h/1d through 2026-06-30. The cache-backed research adapter supports `off`, fallback-safe `prefer`, and strict `require` modes.
-2. The separate deterministic `trend-pullback-v1` lineage is implemented in the strategy registry and hard-blocked from PAPER.
-3. Run the strict `trend-pullback-v1` smoke test with `--structure-cache-mode require`, then run the provider-free 2019-2026 walk-forward/benchmark framework and compare it with fee/slippage-aware buy-and-hold and the lookahead-free SMA trend baseline. Keep the initial v1 parameters frozen for the first benchmark pass.
-4. DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic are evaluated in observation-only shadow mode against later market returns and model cost. Historical Kimi Macro rows remain available as a before/after comparator. Accumulate enough samples before changing AI authority. OpenAI synthesis remains explanation-only and is not direction-scored.
-5. Global hourly/daily AI spend budgets and role-scoped provider kill switches are implemented. Keep disabled-role behavior fail-soft and auditable during PAPER burn-in.
-6. Colony-wide maximum daily loss and total-exposure controls are implemented and active on the PAPER VPS; verify them during longer unattended PAPER burn-in.
-7. Add orthogonal derivatives/microstructure features only after the deterministic strategy baseline exists.
-8. Train ML meta-labelers or run large offline genome evolution only after hundreds/thousands of labeled trade candidates exist.
+1. Historical market-structure cache coverage is complete and resume-verified for BTC/USD + ETH/USD on 15m/60m/4h/1d through 2026-06-30.
+2. The research-only `trend-pullback-v1` lineage is implemented and hard-blocked from PAPER.
+3. BTC/USD 2019-2026 purged walk-forward is complete: 24 OOS windows in Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763`.
+4. BTC Historical Validation and `descriptive-v1` Learning Analysis are complete: run `68e03ba3-41df-40c6-a708-9c1440ec2bc9`, 32 samples, 13 winners, 19 losers, 17 observed windows.
+5. BTC Evidence Policy evaluation `bb6ef28e-deb0-4665-920f-b5a647587109` is `NOT_ENOUGH_EVIDENCE` because independent same-symbol replication and cross-symbol confirmation are still absent.
+6. ETH/USD 2019-2026 is the active cross-symbol walk-forward under Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741`, using the same frozen strategy semantics, strict structure-cache mode and three process workers.
+7. After ETH completes, run the same Preflight -> Historical Validation -> Learning Analysis chain and then reevaluate the BTC Evidence Policy against the expanded evidence set.
+8. A same-symbol BTC replication must use a non-overlapping evaluation period. The current imported BTC baseline already spans 2019-2026, so a genuine replication requires later data (or separately imported earlier history), not another pass over the same years.
+9. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
 
-The current momentum-day Quant score should therefore be treated as a research baseline. RSI, MACD histogram, momentum and price-vs-VWAP are correlated recent-price-strength measurements; order-book imbalance is the distinct fifth component. Improvement from run-up/support/resistance gates is evidence that entry location matters, not proof that the underlying momentum family has a durable edge.
-
+No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.

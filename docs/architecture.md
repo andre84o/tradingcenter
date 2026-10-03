@@ -605,15 +605,16 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. `public.historical_market_structure` is populated and resume-verified as up to date for BTC/USD + ETH/USD on 15m/60m/4h/1d through 2026-06-30 using `pivot-cluster-v1` and 120-candle history.
-2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
-3. Run the already implemented **research-only `trend-pullback-v1`** strict smoke test with cache `require`, then the 2019-2026 walk-forward/benchmark framework with the same strict cache mode. Do not change its initial parameters before the first benchmark pass.
-4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
-5. Keep LLM trading influence in shadow/evaluation mode before increasing its weight. `ai_shadow_outcomes` now persists DeepSeek/Claude-Macro/Claude-Critic forward scoring while retaining historical Kimi Macro rows for comparison; accumulate samples and compare accuracy/value with actual model cost.
-6. Global AI hourly/daily spend limits and provider-specific soft/hard spend guards are implemented. Soft provider limits are observability-only; hard provider limits isolate that provider call. Keep role-scoped kill switches as the explicit manual ON/OFF control.
-7. Colony-wide maximum daily loss / total-exposure controls are implemented and active on the PAPER VPS; verify their behavior during longer PAPER burn-in.
-8. Add orthogonal derivatives/microstructure data only after a deterministic pullback baseline is measurable.
-9. Delay ML/meta-labeling and large offline genome evolution until hundreds/thousands of labeled candidates exist.
+1. Preserve the completed BTC/USD 2019-2026 `trend-pullback-v1` walk-forward as immutable baseline evidence: Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763`, 24 OOS windows.
+2. Preserve BTC Learning Analysis run `68e03ba3-41df-40c6-a708-9c1440ec2bc9` as the first descriptive reference: 32 trade observations, 13 winners / 19 losers, 17 observed windows.
+3. Keep Evidence Policy evaluation `bb6ef28e-deb0-4665-920f-b5a647587109` blocked at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence appears. A duplicate or overlapping BTC period cannot count as replication.
+4. Finish the active ETH/USD 2019-2026 cross-symbol walk-forward in Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741`. The runner uses strict historical structure cache semantics and three process workers on the 4-vCPU VPS.
+5. After ETH completion, run Adapter Preflight, Historical Validation and the same versioned Learning Analyzer identity, then reevaluate Evidence Policy.
+6. Accumulate a future non-overlapping BTC evaluation period before claiming same-symbol replication. Current imported BTC history is already consumed by the 2019-2026 reference run.
+7. Keep LLM trading influence in shadow/evaluation mode. Continue forward-scoring DeepSeek/Claude outputs and measuring actual model cost without increasing deterministic decision authority.
+8. Add orthogonal derivatives/microstructure data only after the deterministic pullback baseline is measurable, and delay ML/meta-labeling / large offline genome evolution until hundreds or thousands of labeled candidates exist.
+
+Operationally, `--workers 3` is the verified heavy-run setting on the current 4-vCPU / 8-GB host. Three spawned child processes carry the CPU load; the orchestration parent remains low-CPU and owns persistence/checkpointing.
 
 The February/March 2026 ROOM_0.05pct validator is retained only for reproducibility:
 
@@ -690,7 +691,7 @@ Because the first execution scope is long spot only, v1 emits BUY only after eve
 ### Phase 2: backtest quality and research tooling
 
 - persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
-- prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; walk-forward windows may run concurrently in separate processes via `--workers N`, while the parent alone owns checkpoint/research persistence; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
+- prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; walk-forward windows may run concurrently in separate processes via `--workers N`, while the parent alone owns checkpoint/research persistence; `--workers 3` is verified on the current 4-vCPU / 8-GB host and the low-CPU parent PID is expected because spawned children perform the CPU-bound work; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
 - use the imported 2019-2026 BTC/USD + ETH/USD history to evaluate materially different bull, bear, range and volatility regimes;
 - walk-forward evaluation now has chronological rolling partitions, explicit purge/embargo gaps, fee/slippage-aware buy-and-hold and a lookahead-free SMA-trend baseline;
 - keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
