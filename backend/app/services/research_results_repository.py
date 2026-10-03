@@ -246,6 +246,137 @@ class PostgresResearchResultsRepository:
                 f"Research experiment creation failed: {exc}"
             ) from exc
 
+    async def create_idempotent_experiment(
+        self,
+        *,
+        plan: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        candidate_id = UUID(str(plan["candidate_id"]))
+        fingerprint = str(
+            plan.get("experiment_fingerprint") or ""
+        ).strip()
+        config_snapshot = plan.get("config_snapshot")
+        if not fingerprint:
+            raise ValueError(
+                "experiment_fingerprint is required"
+            )
+        if not isinstance(config_snapshot, dict):
+            raise ValueError(
+                "config_snapshot is required"
+            )
+        if (
+            str(
+                config_snapshot.get(
+                    "experiment_fingerprint"
+                )
+                or ""
+            )
+            != fingerprint
+        ):
+            raise ValueError(
+                "Experiment fingerprint does not match config snapshot"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select pg_advisory_xact_lock(
+                            hashtextextended(%s, 0)
+                        )
+                        """,
+                        (fingerprint,),
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                          from public.research_experiments
+                         where candidate_id = %s
+                           and config_snapshot
+                               ->>'experiment_fingerprint' = %s
+                         order by created_at asc, id asc
+                         limit 1
+                        """,
+                        (
+                            candidate_id,
+                            fingerprint,
+                        ),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        return dict(existing), False
+
+                    await cur.execute(
+                        """
+                        insert into public.research_experiments (
+                            candidate_id,
+                            name,
+                            experiment_type,
+                            status,
+                            symbol,
+                            lineage,
+                            strategy_type,
+                            mode,
+                            evaluation_start,
+                            evaluation_end,
+                            train_days,
+                            test_days,
+                            purge_minutes,
+                            embargo_days,
+                            benchmark_interval_minutes,
+                            benchmark_sma_lookback,
+                            structure_cache_mode,
+                            strategy_version,
+                            config_snapshot
+                        )
+                        values (
+                            %s, %s, %s, 'running',
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        returning *
+                        """,
+                        (
+                            candidate_id,
+                            plan["name"],
+                            plan["experiment_type"],
+                            plan["symbol"],
+                            plan["lineage"],
+                            plan["strategy_type"],
+                            plan["mode"],
+                            plan["evaluation_start"],
+                            plan["evaluation_end"],
+                            plan.get("train_days"),
+                            plan.get("test_days"),
+                            plan.get("purge_minutes"),
+                            plan.get("embargo_days"),
+                            plan.get(
+                                "benchmark_interval_minutes"
+                            ),
+                            plan.get(
+                                "benchmark_sma_lookback"
+                            ),
+                            plan.get("structure_cache_mode"),
+                            plan.get("strategy_version"),
+                            Jsonb(_json_safe(config_snapshot)),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchResultsRepositoryError(
+                            "Idempotent research experiment insert "
+                            "returned no row"
+                        )
+                    return dict(row), True
+        except ResearchResultsRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                "Idempotent research experiment creation failed: "
+                f"{exc}"
+            ) from exc
+
     async def mark_experiment_status(
         self,
         *,
