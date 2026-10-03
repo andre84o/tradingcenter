@@ -378,7 +378,7 @@ Current Kraken coverage:
 
 ~~~text
 BTC/USD
-  1m:   2026-01-01 → 2026-06-30   260,478 rows
+  1m:   2019-01-01 → 2026-06-30   3,832,190 rows
   5m:   2019-01-01 → 2026-06-30   787,108 rows
   15m:  2019-01-01 → 2026-06-30   262,576 rows
   60m:  2019-01-01 → 2026-06-30    65,681 rows
@@ -386,7 +386,7 @@ BTC/USD
   1d:   2019-01-01 → 2026-06-30     2,738 rows
 
 ETH/USD
-  1m:   2026-01-01 → 2026-06-30   259,115 rows
+  1m:   2019-01-01 → 2026-06-30   3,519,254 rows
   5m:   2019-01-01 → 2026-06-30   783,552 rows
   15m:  2019-01-01 → 2026-06-30   262,536 rows
   60m:  2019-01-01 → 2026-06-30    65,679 rows
@@ -394,7 +394,7 @@ ETH/USD
   1d:   2019-01-01 → 2026-06-30     2,738 rows
 ~~~
 
-The 2019-2026 5m+ archive provides substantially broader regime coverage than the earlier Q1/Q2-only research store. Full 1m history before 2026 is intentionally not imported yet because current structure precomputation does not require it.
+The 2019-2026 archive now includes 1m/5m/15m/60m/4h/1d for BTC/USD and ETH/USD. The 1m series is Kraken-sparse rather than a synthetic every-minute grid and is used for short-horizon confirmation, protective-exit replay and path diagnostics. A consistency query confirmed that every stored 5m candle has at least one corresponding 1m candle within its five-minute interval.
 
 A separate `public.historical_market_structure` cache stores deterministic absolute support/resistance zones. The default precompute scope is 15m/60m/4h/1d with 120 closed candles of point-in-time context. The cache is resume-safe and versioned by algorithm/history length. It deliberately does not persist `distance_pct`; support/resistance side and distance are recalculated against the actual decision price.
 
@@ -435,7 +435,7 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - out-of-sample directional hypothesis validation that compares Q1 winner/loser feature direction with the Q2 exploratory profile without threshold fitting;
 - score diagnostics;
 - separate historical research store;
-- full Kraken BTC/USD + ETH/USD 5m/15m/60m/4h/1d history from 2019-01-01 through 2026-06-30, plus H1 2026 1m history;
+- full Kraken BTC/USD + ETH/USD 1m/5m/15m/60m/4h/1d history from 2019-01-01 through 2026-06-30, with Kraken-sparse 1m semantics explicitly preserved;
 - persistent historical market-structure cache schema and resume-safe precompute tooling;
 - cache-backed historical research adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead checks and strict/fallback modes;
 - separate research-only `trend-pullback-v1` strategy registry entry, hard-blocked from PAPER;
@@ -514,9 +514,9 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Finish and verify final population of `public.historical_market_structure` for BTC/USD + ETH/USD on 15m/60m/4h/1d from 2019 through 2026. The cache adapter is already implemented; final coverage should be checked with strict `require` mode before broad research runs.
+1. `public.historical_market_structure` is populated and resume-verified as up to date for BTC/USD + ETH/USD on 15m/60m/4h/1d through 2026-06-30 using `pivot-cluster-v1` and 120-candle history.
 2. Treat the completed February/March ROOM_0.05pct run as archived diagnostic evidence, not a promotable validation. It reduced measured loss/drawdown on a one-trade surviving sample but exposed the stale timeframe-close distance problem.
-3. Run the already implemented **research-only `trend-pullback-v1`** through isolated smoke tests, then the 2019-2026 walk-forward/benchmark framework with cache `require` mode. Do not change its initial parameters before the first benchmark pass.
+3. Run the already implemented **research-only `trend-pullback-v1`** strict smoke test with cache `require`, then the 2019-2026 walk-forward/benchmark framework with the same strict cache mode. Do not change its initial parameters before the first benchmark pass.
 4. Compare trend-pullback with fee/slippage-aware buy-and-hold and the lookahead-free SMA baseline across materially different bull, bear, range and volatility windows.
 5. Keep LLM trading influence in shadow/evaluation mode before increasing its weight. `ai_shadow_outcomes` now persists DeepSeek/Claude-Macro/Claude-Critic forward scoring while retaining historical Kimi Macro rows for comparison; accumulate samples and compare accuracy/value with actual model cost.
 6. Global AI hourly/daily spend limits are implemented and active on the PAPER VPS. Add provider-specific kill switches as the remaining AI-cost hardening item.
