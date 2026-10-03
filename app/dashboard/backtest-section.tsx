@@ -36,7 +36,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
       <div className="overflow-hidden rounded-2xl border border-white/[0.07]">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-300">
               <th className="px-4 py-2.5 font-semibold">Lineage</th>
               <th className="px-4 py-2.5 font-semibold">Symbol</th>
               <th className="px-4 py-2.5 font-semibold">TF</th>
@@ -52,7 +52,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
                 key={run.id}
                 className={`transition-colors hover:bg-white/[0.03] ${i < runs.length - 1 ? "border-b border-white/[0.04]" : ""}`}
               >
-                <td className="px-4 py-2.5 text-xs font-medium text-white truncate max-w-[160px]">{run.lineage}</td>
+                <td className="px-4 py-2.5 text-xs font-semibold" style={{ color: "#ffffff" }}>{run.lineage}</td>
                 <td className="px-4 py-2.5 text-[11px] text-slate-400">{run.symbol}</td>
                 <td className="px-4 py-2.5 text-[11px] text-slate-400">{run.interval_minutes}m</td>
                 <td className={`px-4 py-2.5 text-[11px] font-semibold tabular-nums ${Number(run.return_pct) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
