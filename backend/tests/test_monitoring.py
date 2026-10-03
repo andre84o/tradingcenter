@@ -32,6 +32,9 @@ class FakeIntelligenceRepository:
         return {
             "id": "run-1",
             "completed_at": now - timedelta(minutes=5),
+            "final_decisions": {
+                "decision_engine": "python_agent_strategy_v2",
+            },
             "outputs": [
                 {
                     "role": "quant",
