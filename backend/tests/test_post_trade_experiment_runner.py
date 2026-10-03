@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 from pathlib import Path
 from uuid import UUID
@@ -34,25 +35,29 @@ def test_walk_forward_worker_uses_frozen_genome() -> None:
     assert 'execution_protocol["history_candles"]' in source
 
 
-@pytest.mark.asyncio
-async def test_strict_persistence_raises() -> None:
-    with pytest.raises(ValueError, match="db write failed"):
+def test_strict_persistence_raises() -> None:
+    async def exercise() -> None:
+        with pytest.raises(ValueError, match="db write failed"):
+            await persist_research_window(
+                _FailingRepository(),
+                UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+                {"window": {"index": 1}},
+                strict_persistence=True,
+            )
+
+    asyncio.run(exercise())
+
+
+def test_best_effort_persistence_keeps_cli_behavior() -> None:
+    async def exercise() -> None:
         await persist_research_window(
             _FailingRepository(),
             UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
             {"window": {"index": 1}},
-            strict_persistence=True,
+            strict_persistence=False,
         )
 
-
-@pytest.mark.asyncio
-async def test_best_effort_persistence_keeps_cli_behavior() -> None:
-    await persist_research_window(
-        _FailingRepository(),
-        UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-        {"window": {"index": 1}},
-        strict_persistence=False,
-    )
+    asyncio.run(exercise())
 
 
 def test_cli_is_thin_and_does_not_duplicate_execution_engine() -> None:
