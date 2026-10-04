@@ -114,23 +114,24 @@ function ShellInner({
           </nav>
 
           <div className="flex flex-1 justify-end items-center gap-2">
-            <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-white/[0.03] p-0.5">
+            <div className="inline-flex items-center rounded-full border border-white/[0.16] bg-white/[0.045] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md">
               <button
                 onClick={() => setLang("sv")}
                 title="Svenska"
-                className={"rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest transition-all " +
+                className={"rounded-full px-2.5 py-[0.35rem] text-[0.65rem] font-[650] uppercase tracking-[0.05em] transition-all " +
                   (lang === "sv"
-                    ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                    ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]"
                     : "text-slate-500 hover:text-slate-300")}
               >
                 SV
               </button>
+              <span className="h-3 w-px bg-white/[0.12]" />
               <button
                 onClick={() => setLang("en")}
                 title="English"
-                className={"rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest transition-all " +
+                className={"rounded-full px-2.5 py-[0.35rem] text-[0.65rem] font-[650] uppercase tracking-[0.05em] transition-all " +
                   (lang === "en"
-                    ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                    ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]"
                     : "text-slate-500 hover:text-slate-300")}
               >
                 EN
