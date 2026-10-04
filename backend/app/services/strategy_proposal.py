@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
+from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
@@ -62,6 +63,8 @@ class PostgresStrategyProposalService:
 
     async def create_next_validated_candidate(
         self,
+        *,
+        candidate_id: UUID | None = None,
     ) -> dict[str, Any] | None:
         """Create at most one immutable Strategy Version + Challenger.
 
@@ -73,8 +76,13 @@ class PostgresStrategyProposalService:
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
+                    candidate_filter = (
+                        "and id = %s"
+                        if candidate_id is not None
+                        else ""
+                    )
                     await cur.execute(
-                        """
+                        f"""
                         select *
                           from public.strategy_candidates
                          where origin_type = 'research_source'
@@ -88,10 +96,16 @@ class PostgresStrategyProposalService:
                                  )::boolean,
                                  false
                                ) = true
+                           {candidate_filter}
                          order by created_at asc, id asc
                          for update skip locked
                          limit 1
-                        """
+                        """,
+                        (
+                            (candidate_id,)
+                            if candidate_id is not None
+                            else ()
+                        ),
                     )
                     row = await cur.fetchone()
                     if row is None:
