@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -27,6 +29,98 @@ ValidationProgressCallback = Callable[
 
 class ResearchValidationError(RuntimeError):
     pass
+
+
+async def _run_preflight_with_progress(
+    *,
+    runner: Callable[..., dict[str, Any]],
+    runner_kwargs: dict[str, Any],
+    progress_callback: ValidationProgressCallback | None,
+    progress_context: dict[str, Any],
+    overall_start: float,
+    overall_span: float,
+) -> dict[str, Any]:
+    if progress_callback is None:
+        return await asyncio.to_thread(
+            runner,
+            **runner_kwargs,
+        )
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict[str, Any] | None] = (
+        asyncio.Queue()
+    )
+
+    def sync_progress(detail: dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            detail,
+        )
+
+    async def consume_progress() -> None:
+        last_key: tuple[str, int] | None = None
+        while True:
+            detail = await queue.get()
+            if detail is None:
+                return
+            engine_phase = str(
+                detail.get("phase") or "running"
+            )
+            engine_percent = float(
+                detail.get("percent") or 0.0
+            )
+            bucket = int(engine_percent // 10) * 10
+            key = (engine_phase, bucket)
+            if key == last_key:
+                continue
+            last_key = key
+
+            if engine_phase == "quant_precompute":
+                engine_fraction = (
+                    max(0.0, min(100.0, engine_percent))
+                    / 200.0
+                )
+            elif engine_phase == "strategy_replay":
+                engine_fraction = 0.5 + (
+                    max(0.0, min(100.0, engine_percent))
+                    / 200.0
+                )
+            else:
+                engine_fraction = (
+                    max(0.0, min(100.0, engine_percent))
+                    / 100.0
+                )
+
+            await progress_callback(
+                {
+                    **progress_context,
+                    "engine_phase": engine_phase,
+                    "engine_percent": engine_percent,
+                    "fraction": min(
+                        1.0,
+                        overall_start
+                        + overall_span * engine_fraction,
+                    ),
+                }
+            )
+
+    consumer = asyncio.create_task(
+        consume_progress()
+    )
+    try:
+        result = await asyncio.to_thread(
+            runner,
+            progress_callback=sync_progress,
+            **runner_kwargs,
+        )
+    finally:
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            None,
+        )
+        await consumer
+
+    return result
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -691,23 +785,37 @@ async def validate_strategy_candidate(
             settings=settings,
         )
 
-        preflight = run_multitimeframe_backtest(
-            candle_sets=strategy_candles,
-            genome=genome,
-            symbol=symbol,
-            base_interval_minutes=base_interval,
-            initial_capital_usd=Decimal("100"),
-            fee_bps=settings.paper_fee_bps,
-            slippage_bps=settings.paper_slippage_bps,
-            mode=BacktestMode.RESEARCH,
-            evaluation_interval_minutes=max(
-                1,
-                settings.intelligence_poll_seconds // 60,
-            ),
-            history_candles=settings.quant_history_candles,
-            min_candles=settings.quant_min_candles,
-            evaluation_start=preflight_start,
-            evaluation_end=history_end,
+        preflight = await _run_preflight_with_progress(
+            runner=run_multitimeframe_backtest,
+            runner_kwargs={
+                "candle_sets": strategy_candles,
+                "genome": genome,
+                "symbol": symbol,
+                "base_interval_minutes": base_interval,
+                "initial_capital_usd": Decimal("100"),
+                "fee_bps": settings.paper_fee_bps,
+                "slippage_bps": settings.paper_slippage_bps,
+                "mode": BacktestMode.RESEARCH,
+                "evaluation_interval_minutes": max(
+                    1,
+                    settings.intelligence_poll_seconds // 60,
+                ),
+                "history_candles": settings.quant_history_candles,
+                "min_candles": settings.quant_min_candles,
+                "evaluation_start": preflight_start,
+                "evaluation_end": history_end,
+            },
+            progress_callback=progress_callback,
+            progress_context={
+                "phase": "historical_preflight",
+                "symbol": symbol,
+                "symbol_index": symbol_index,
+                "symbol_total": symbol_total,
+                "window_total": len(windows),
+                "window_status": "running",
+            },
+            overall_start=completed_units / total_units,
+            overall_span=1 / total_units,
         )
         backtest_id = await backtest_repository.save_run(
             agent_id=None,
@@ -756,7 +864,8 @@ async def validate_strategy_candidate(
                 benchmark_interval=benchmark_interval,
             )
             window_results.append(
-                evaluate_walk_forward_window(
+                await asyncio.to_thread(
+                    evaluate_walk_forward_window,
                     window=window,
                     candle_sets=candle_sets,
                     genome=genome,

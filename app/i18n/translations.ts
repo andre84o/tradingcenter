@@ -423,6 +423,8 @@ export const translations = {
       validationSymbol: "Marknad",
       validationWindow: "Fönster",
       validationCandidate: "Kandidat",
+      validationQuant: "Quant-förberäkning",
+      validationReplay: "Strategireplay",
     },
 
     paperMonitoring: {
@@ -1116,6 +1118,8 @@ export const translations = {
       validationSymbol: "Market",
       validationWindow: "Window",
       validationCandidate: "Candidate",
+      validationQuant: "Quant precompute",
+      validationReplay: "Strategy replay",
     },
 
     paperMonitoring: {

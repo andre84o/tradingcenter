@@ -60,6 +60,8 @@ type ResearchJob = {
     window_index?: number;
     window_total?: number;
     window_status?: string;
+    engine_phase?: string;
+    engine_percent?: number;
     candidate_id?: string;
     candidate_index?: number;
     candidate_total?: number;
@@ -683,6 +685,20 @@ export function ResearchLearningSection({
                         </span>
                       </span>
                     )}
+                  {activeJob.progress_detail.engine_phase && (
+                    <span>
+                      {activeJob.progress_detail.engine_phase === "quant_precompute"
+                        ? t.learningSource.validationQuant
+                        : activeJob.progress_detail.engine_phase === "strategy_replay"
+                          ? t.learningSource.validationReplay
+                          : activeJob.progress_detail.engine_phase}
+                      {activeJob.progress_detail.engine_percent != null && (
+                        <span className="ml-1 font-medium tabular-nums text-slate-100">
+                          {Math.round(activeJob.progress_detail.engine_percent)}%
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </div>
               )}
             </div>

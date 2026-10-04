@@ -2,6 +2,7 @@ import asyncio
 
 from app.config import Settings
 from app.services.research_validation import (
+    _run_preflight_with_progress,
     challenger_eligibility,
     validate_strategy_candidate,
 )
@@ -241,3 +242,53 @@ def test_candidate_with_contradiction_is_rejected_even_with_feature_gap() -> Non
 
     assert status == "rejected"
     assert summary["rejection_reason"] == "contradictory_entry_rules"
+
+
+
+def test_preflight_progress_maps_engine_progress() -> None:
+    events: list[dict] = []
+
+    def runner(*, progress_callback):
+        progress_callback(
+            {
+                "phase": "quant_precompute",
+                "completed": 50,
+                "total": 100,
+                "percent": 50.0,
+            }
+        )
+        progress_callback(
+            {
+                "phase": "strategy_replay",
+                "completed": 50,
+                "total": 100,
+                "percent": 50.0,
+            }
+        )
+        return {"ok": True}
+
+    async def capture(detail: dict) -> None:
+        events.append(detail)
+
+    result = asyncio.run(
+        _run_preflight_with_progress(
+            runner=runner,
+            runner_kwargs={},
+            progress_callback=capture,
+            progress_context={
+                "phase": "historical_preflight",
+                "symbol": "BTC/USD",
+            },
+            overall_start=0.25,
+            overall_span=0.20,
+        )
+    )
+
+    assert result == {"ok": True}
+    assert [event["engine_phase"] for event in events] == [
+        "quant_precompute",
+        "strategy_replay",
+    ]
+    assert events[0]["fraction"] == pytest.approx(0.30)
+    assert events[1]["fraction"] == pytest.approx(0.40)
+    assert events[1]["engine_percent"] == 50.0

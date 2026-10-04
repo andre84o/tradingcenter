@@ -397,3 +397,61 @@ async def _exercise_worker_restart_recovery() -> None:
                     """,
                     (source_id,),
                 )
+
+
+def test_validation_progress_detail_is_persisted() -> None:
+    asyncio.run(_exercise_validation_progress_detail())
+
+
+async def _exercise_validation_progress_detail() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+
+    created = await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="progress.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="progress",
+    )
+    try:
+        await repository.update_validation_job_progress(
+            job_id=created["job"]["id"],
+            status="backtesting",
+            progress_pct=87,
+            progress_detail={
+                "phase": "walk_forward",
+                "symbol": "BTC/USD",
+                "window_index": 7,
+                "window_total": 24,
+            },
+        )
+
+        job = await repository.get_job(
+            owner_user_id=owner_id,
+            job_id=created["job"]["id"],
+        )
+        assert job is not None
+        assert job["progress_pct"] == 87
+        assert job["progress_detail"] == {
+            "phase": "walk_forward",
+            "symbol": "BTC/USD",
+            "window_index": 7,
+            "window_total": 24,
+        }
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
