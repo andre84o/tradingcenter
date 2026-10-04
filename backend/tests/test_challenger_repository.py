@@ -133,6 +133,7 @@ async def _exercise_registry() -> None:
     assert detail["linked_experiment_count"] == 1
     assert detail["shadow_run_count"] == 1
     assert detail["paper_shadow_runs"][0]["execution_authority"] is False
+    assert detail["paper_shadow_runs"][0]["observation_count"] == 1
     assert (
         detail["paper_shadow_runs"][0]["latest_result"][
             "comparison_metrics"

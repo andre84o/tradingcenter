@@ -83,9 +83,29 @@ class PaperShadowRun(BaseModel):
     challenger_strategy_version: str
     current_status: str
     latest_event_at: datetime | None = None
+    observation_count: int = 0
     config_snapshot: dict[str, Any] = Field(default_factory=dict)
     provenance: dict[str, Any] = Field(default_factory=dict)
     latest_result: PaperShadowResult | None = None
+
+
+class PromotionGateDecision(BaseModel):
+    id: int
+    paper_shadow_run_id: UUID
+    shadow_result_id: int
+    challenger_id: UUID
+    champion_strategy_version_id: UUID
+    challenger_strategy_version_id: UUID
+    policy_version: str
+    policy_fingerprint: str
+    evidence_fingerprint: str
+    decision: str
+    reason_code: str
+    execution_authority: bool
+    policy_snapshot: dict[str, Any] = Field(default_factory=dict)
+    metrics_snapshot: dict[str, Any] = Field(default_factory=dict)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
 
 
 class ChallengerDetail(ChallengerListItem):
@@ -101,6 +121,9 @@ class ChallengerDetail(ChallengerListItem):
         default_factory=list
     )
     paper_shadow_runs: list[PaperShadowRun] = Field(default_factory=list)
+    promotion_gate_decisions: list[PromotionGateDecision] = Field(
+        default_factory=list
+    )
 
 
 class ChampionHistoryItem(BaseModel):

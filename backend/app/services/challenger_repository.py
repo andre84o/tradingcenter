@@ -640,6 +640,8 @@ class PostgresChallengerRepository:
                           psv.version as champion_strategy_version,
                           {_SHADOW_STATUS_SQL} as current_status,
                           pse.created_at as latest_event_at,
+                          coalesce(obs.observation_count, 0)
+                            as observation_count,
                           case
                             when latest_result.id is null then null
                             else jsonb_build_object(
@@ -674,6 +676,11 @@ class PostgresChallengerRepository:
                           order by pe.created_at desc, pe.id desc
                           limit 1
                         ) pse on true
+                        left join lateral (
+                          select count(*)::int as observation_count
+                          from public.paper_shadow_observations pso
+                          where pso.paper_shadow_run_id = psr.id
+                        ) obs on true
                         left join lateral (
                           select pr.*
                           from public.paper_shadow_results pr
