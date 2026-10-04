@@ -762,7 +762,21 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               <button
                 key={item}
                 type="button"
-                onClick={() => setMode(item)}
+                onClick={() => {
+                  if (
+                    item === "live" &&
+                    Math.ceil(rangeMinutes / timeframe) > MAX_LIVE_CANDLES
+                  ) {
+                    setTimeframe(
+                      TIMEFRAMES.find(
+                        (candidate) =>
+                          Math.ceil(rangeMinutes / candidate) <=
+                          MAX_LIVE_CANDLES,
+                      ) ?? 60,
+                    );
+                  }
+                  setMode(item);
+                }}
                 className={
                   "rounded-lg px-3 py-1.5 text-xs font-medium transition " +
                   (mode === item
