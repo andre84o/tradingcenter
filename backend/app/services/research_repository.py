@@ -2450,6 +2450,91 @@ class PostgresResearchRepository:
                 f"Research cleanup update failed: {exc}"
             ) from exc
 
+    async def release_worker_leases(
+        self,
+        *,
+        worker_id: str,
+    ) -> int:
+        """Recover in-flight jobs left by a stopped worker instance.
+
+        The Research Learning system currently runs one systemd worker per
+        host. A normal systemd restart stops the old process before starting
+        the replacement, so any active lease owned by this host-level worker
+        identity is orphaned and can be reclaimed immediately instead of
+        waiting for the long media/backtest lease to expire.
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = case
+                                 when status = 'downloading'
+                                   then 'queued'
+                                 else 'ready_for_analysis'
+                               end,
+                               available_at = now(),
+                               lease_until = null,
+                               worker_id = null,
+                               updated_at = now(),
+                               error = coalesce(
+                                 error,
+                                 'worker restarted during active job'
+                               )
+                         where worker_id = %s
+                           and status in (
+                                 'downloading',
+                                 'transcribing',
+                                 'detecting_scenes',
+                                 'analyzing_visuals',
+                                 'extracting_rules',
+                                 'backtesting',
+                                 'validating'
+                               )
+                        returning id, source_id, status, stage
+                        """,
+                        (worker_id,),
+                    )
+                    rows = await cur.fetchall()
+                    for row in rows:
+                        recovered_source_status = (
+                            "queued"
+                            if row["status"] == "queued"
+                            else "ready_for_analysis"
+                        )
+                        await cur.execute(
+                            """
+                            update public.research_sources
+                               set status = %s,
+                                   updated_at = now()
+                             where id = %s
+                            """,
+                            (
+                                recovered_source_status,
+                                row["source_id"],
+                            ),
+                        )
+                        if row["stage"] == "backtest_candidates":
+                            await cur.execute(
+                                """
+                                update public.strategy_candidates
+                                   set status = 'queued_backtest',
+                                       updated_at = now()
+                                 where research_source_id = %s
+                                   and status in (
+                                       'backtesting',
+                                       'walk_forward'
+                                   )
+                                """,
+                                (row["source_id"],),
+                            )
+                    return len(rows)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research worker restart recovery failed: {exc}"
+            ) from exc
+
     async def release_expired_leases(self) -> int:
         try:
             async with self._connection() as conn:
