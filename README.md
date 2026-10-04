@@ -107,7 +107,7 @@ Entry Counterfactual Research v1 is implemented and has been run against the cur
 
 All 30 frozen resistance variants completed with passing monotonicity checks and were classified `RULE_CANNOT_BE_RELIABLY_EVALUATED` because the eligible sample contained no winners. Strength-aware resistance remains diagnostically interesting, but no production threshold, candidate, PAPER mutation, Risk Guard change or historical validation authority follows from this result.
 
-The current step is **Entry Baseline Exclusion Audit v1**. It inspects the 13 baseline-unverifiable episodes separately without changing counterfactual eligibility. The audit reports included/excluded winner-loss-flat composition, baseline verification reasons, and exclusion rates by symbol, calendar period and recorded regime. It deliberately does not invent missing baseline-version identifiers or reconstruct absent regime metadata.
+Entry Baseline Exclusion Audit v1 is complete. All 24 completed momentum-day PAPER episodes are losses: 11 baseline-match and 13 baseline-unverifiable. Every unverifiable episode is explained by missing persisted entry_genome, all are concentrated before the late-September instrumentation cutover, and symbol exclusion rates are nearly identical. Repository history confirms that Market Regime v2 metadata was added on 2026-09-28 and full agent_genome persistence in ordinary PAPER decision snapshots was added with the Post-Trade Learning Engine on 2026-09-29. This is therefore treated as a historical persistence/instrumentation gap rather than hidden winner-selection bias.
 
 ### Learning order
 
@@ -118,8 +118,8 @@ The order is intentionally fixed:
 3. **Exit historical adapter:** implemented and parked.
 4. **Entry Failure Analyzer v1.1:** complete.
 5. **Entry Counterfactual Research v1:** complete; current PAPER evidence is insufficient because the eligible sample has no winners.
-6. **Entry Baseline Exclusion Audit v1:** current diagnostic step; inspect the 13 `BASELINE_UNVERIFIABLE` episodes without changing rule-test eligibility.
-7. **Learning Decision Layer:** parked until the exclusion audit has been reviewed.
+6. **Entry Baseline Exclusion Audit v1:** complete; the 13 exclusions are historical persistence gaps (`missing_entry_genome`), not hidden winners.
+7. **Learning Decision Layer:** next; it must be able to return `INSUFFICIENT_DATA` when entry evidence lacks winners.
 8. **STOP and review the complete learning loop.**
 9. Only then resume selected large historical walk-forward validation.
 
