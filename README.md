@@ -101,122 +101,13 @@ The strongest current entry hypothesis is `resistance_room_filter`. It is **diag
 
 `MOMENTUM_EXHAUSTION` was testable on all 14 entry-loss episodes and fired zero times. `LATE_ENTRY` was testable on all 14 and fired once. They are not current research priorities.
 
-### Next: Entry Counterfactual Research v1
+### Entry Counterfactual Research v1 result and current audit
 
-The next implementation is a research-only counterfactual evaluator for the resistance-room hypothesis. It must operate on **all completed, comparable `momentum-day` PAPER entry episodes from the same baseline semantics with known outcomes**, not only the six diagnosed losses.
+Entry Counterfactual Research v1 is implemented and has been run against the current comparable `momentum-day` PAPER universe. The run contained 24 completed episodes with known outcomes, but 13 were excluded as `BASELINE_UNVERIFIABLE`; 11 remained eligible and all 11 were losers. Resistance context coverage was 100% inside that eligible subset.
 
-Universe reporting must include:
+All 30 frozen resistance variants completed with passing monotonicity checks and were classified `RULE_CANNOT_BE_RELIABLY_EVALUATED` because the eligible sample contained no winners. Strength-aware resistance remains diagnostically interesting, but no production threshold, candidate, PAPER mutation, Risk Guard change or historical validation authority follows from this result.
 
-~~~text
-eligible_entry_universe
-trades_with_resistance_context
-excluded_missing_context
-context_coverage_rate
-
-winner_sample_size
-loser_sample_size
-flat_sample_size
-
-coverage_by_symbol
-coverage_by_calendar_period
-coverage_by_regime   # when regime is available
-~~~
-
-Coverage bias is part of the evidence. If market-structure snapshots exist mainly in a later calendar period, the evaluator must report that instead of implying the covered sample is representative of the full universe.
-
-Each covered entry must retain the point-in-time resistance that actually controls the rule:
-
-~~~text
-resistance_timeframe
-resistance_room_pct
-resistance_strength
-~~~
-
-Every frozen rule result begins with a deterministic `variant_id`, for example `distance_only:X=0.15` or `strength_aware:X=0.15:Y=40`, so coverage and outcome metrics always refer to one exact rule.
-
-The frozen v1 grid is intentionally small and must be defined before results are inspected:
-
-~~~text
-distance X:
-  0.05%
-  0.10%
-  0.15%
-  0.25%
-  0.50%
-  0.85%
-
-strength Y:
-  20
-  40
-  60
-  80
-
-6 distance-only variants
-24 strength-aware variants
-30 total variants
-~~~
-
-Rule families:
-
-~~~text
-distance_only:
-  block if resistance_room < X
-
-strength_aware:
-  block if resistance_room < X
-           AND resistance_strength >= Y
-~~~
-
-Every variant reports its own coverage and exclusion counts plus accepted/blocked outcomes:
-
-~~~text
-coverage_rate
-excluded_missing_context
-
-accepted_entries
-blocked_entries
-
-accepted_winners
-blocked_winners
-accepted_losers
-blocked_losers
-accepted_flats
-blocked_flats
-
-loss_avoidance_rate
-false_positive_block_rate
-
-mean_net_return_accepted
-median_net_return_accepted
-mean_net_return_blocked
-median_net_return_blocked
-~~~
-
-Undefined denominators remain undefined. If `winner_sample_size = 0`, then `false_positive_block_rate = null` with an explicit `insufficient_winner_sample` reason; it must never be reported as 0%.
-
-The evaluator must hard-check monotonicity where the rule definition requires it:
-
-~~~text
-distance-only:
-blocked(X=0.05) <= blocked(0.10) <= ... <= blocked(0.85)
-
-same X, strength-aware:
-blocked(Y>=20) >= blocked(Y>=40) >= blocked(Y>=60) >= blocked(Y>=80)
-~~~
-
-A monotonicity violation invalidates the experiment as an implementation error.
-
-Rule-level evidence uses the same epistemic discipline as trade-level diagnosis:
-
-~~~text
-RULE_TESTED_BENEFICIAL
-RULE_TESTED_NOT_BENEFICIAL
-RULE_CANNOT_BE_RELIABLY_EVALUATED
-~~~
-
-A superficially better mean return is not enough for `RULE_TESTED_BENEFICIAL` when the necessary winner/loser sample needed to estimate trade-offs is absent.
-
-The evaluator may **observe, apply frozen research rules, compare and classify evidence**. It may not select a production threshold, create/promote a candidate, mutate PAPER, alter Risk Guard, start a large historical walk-forward or enable LIVE.
+The current step is **Entry Baseline Exclusion Audit v1**. It inspects the 13 baseline-unverifiable episodes separately without changing counterfactual eligibility. The audit reports included/excluded winner-loss-flat composition, baseline verification reasons, and exclusion rates by symbol, calendar period and recorded regime. It deliberately does not invent missing baseline-version identifiers or reconstruct absent regime metadata.
 
 ### Learning order
 
@@ -225,11 +116,12 @@ The order is intentionally fixed:
 1. **Exit failure diagnosis:** complete.
 2. **Exit counterfactual replay:** complete.
 3. **Exit historical adapter:** implemented and parked.
-4. **Entry Failure Analyzer v1.1:** complete, including per-family testability and missing-data semantics.
-5. **Entry Counterfactual Research v1:** next.
-6. **Learning Decision Layer:** after counterfactual entry research; combine evidence into `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`.
-7. **STOP and review the complete learning loop.**
-8. Only then resume selected large historical walk-forward validation for hypotheses produced by the completed loop.
+4. **Entry Failure Analyzer v1.1:** complete.
+5. **Entry Counterfactual Research v1:** complete; current PAPER evidence is insufficient because the eligible sample has no winners.
+6. **Entry Baseline Exclusion Audit v1:** current diagnostic step; inspect the 13 `BASELINE_UNVERIFIABLE` episodes without changing rule-test eligibility.
+7. **Learning Decision Layer:** parked until the exclusion audit has been reviewed.
+8. **STOP and review the complete learning loop.**
+9. Only then resume selected large historical walk-forward validation.
 
 No learning stage may silently create trading authority.
 
