@@ -213,7 +213,7 @@ The contradiction gate is deterministic Python. It detects impossible ALL-entry 
 
 Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge and a 7-day embargo. A candidate is challenger-eligible only if the configured minimum evidence gate passes: at least four walk-forward windows, at least ten completed trades, positive mean out-of-sample return, positive mean delta versus both benchmarks and worst maximum drawdown no greater than 20%.
 
-A `validated` candidate remains `research_only=true`. Validation records evidence for a future challenger decision; it does not permit automatic PAPER or LIVE promotion.
+A `validated` candidate remains `research_only=true`. The Research worker may now materialize that exact validated snapshot as an immutable `strategy_versions` row and an eligible Challenger. The bridge freezes the genome, validation summary and source evidence behind a SHA-256 evidence fingerprint, then moves the mutable candidate status to `challenger`. It still does not permit PAPER or LIVE promotion.
 
 Promotion hardening remains locked to this order:
 
@@ -279,7 +279,7 @@ paper_shadow_runs (execution_authority=false)
 champion_history (append-only transition / rollback provenance)
 ~~~
 
-The dashboard and protected API are read-only. Evidence Policy v1 now exists as a separate immutable replication gate, but no Strategy Proposal engine, automatic Challenger approval, PAPER Shadow worker, Champion promotion, rollback worker or trading authority is connected to this registry. Numeric evidence thresholds also remain deliberately unset in v1.
+The dashboard and protected API remain read-only. A narrow Strategy Proposal bridge now runs inside the Research worker for `research_source` candidates that are already `validated` and have `challenger_eligibility.eligible=true`. It creates exactly one immutable Strategy Version and Challenger per source candidate, records `created`, `validation_passed` and `marked_eligible` events, and persists the exact candidate evidence plus validation snapshot with a SHA-256 fingerprint. Database uniqueness constraints make the bridge idempotent. No PAPER Shadow worker, Champion promotion, rollback worker or trading authority is connected to this bridge; `execution_authority=false` and `paper_promotion_allowed=false` remain explicit provenance. Numeric Evidence Policy thresholds also remain deliberately unset in v1.
 
 Rejected Challengers use structured reason codes with JSON details instead of a mutable free-text status field. Current status is derived from the latest append-only Challenger event.
 
