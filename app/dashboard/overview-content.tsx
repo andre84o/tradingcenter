@@ -67,7 +67,7 @@ export function HeaderRight() {
         {t.overview.paperMode}
       </span>
       <form action={logout}>
-        <button type="submit" className="secondary-button">{t.overview.signOut}</button>
+        <button type="submit" className="status-pill cursor-pointer hover:text-white transition-colors">{t.overview.signOut}</button>
       </form>
     </>
   );
