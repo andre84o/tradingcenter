@@ -16,6 +16,9 @@ from app.services.repository_factory import (
 )
 from app.services.lifecycle import lifecycle_state, mutate_genome
 from app.services.paper import execute_paper_order
+from app.services.paper_protective_execution import (
+    execute_paper_protective_exit,
+)
 from app.services.risk import RiskContext, evaluate_risk
 
 
@@ -220,102 +223,42 @@ async def _process_protective_exits(
     agents: list[dict[str, Any]],
     exchange: str,
 ) -> int:
+    settings = get_settings()
+
+    if (
+        settings.realtime_execution_enabled
+        and hasattr(repository, "realtime_prices_fresh")
+    ):
+        realtime_fresh = await repository.realtime_prices_fresh(
+            exchange=exchange,
+            symbols=settings.market_data_symbol_list,
+            max_age_seconds=settings.realtime_price_stale_seconds,
+        )
+        if realtime_fresh:
+            return 0
+
     closed = 0
     now = datetime.now(timezone.utc)
-
     for agent in agents:
-        for position in await repository.get_open_positions(
-            agent["id"]
-        ):
+        for position in await repository.get_open_positions(agent["id"]):
             symbol = str(position["symbol"])
             price = await repository.get_latest_market_price(
                 exchange=exchange,
                 symbol=symbol,
             )
-            stop = (
-                _d(position["stop_loss_price_usd"])
-                if position.get("stop_loss_price_usd")
-                else None
-            )
-            take = (
-                _d(position["take_profit_price_usd"])
-                if position.get("take_profit_price_usd")
-                else None
-            )
-            max_exit_at = datetime.fromisoformat(
-                str(position["max_exit_at"]).replace(
-                    "Z",
-                    "+00:00",
-                )
-            )
-
-            reason: str | None = None
-            if stop is not None and price <= stop:
-                reason = "stop_loss_exit"
-            elif take is not None and price >= take:
-                reason = "take_profit_exit"
-            elif now >= max_exit_at:
-                reason = "maximum_holding_time_exit"
-
-            if reason is None:
-                continue
-
-            context, _ = await _risk_context(
+            if await execute_paper_protective_exit(
                 repository=repository,
                 agent=agent,
-                symbol=symbol,
-                price=price,
-            )
-            confidence = Decimal("1")
-            approval = evaluate_risk(
-                action=TradeAction.CLOSE,
-                confidence=confidence,
-                context=context,
-                fee_bps=_d(get_settings().paper_fee_bps),
-                forced_exit_reason=reason,
+                position=position,
+                exchange=exchange,
+                trigger_price=price,
+                execution_price=price,
+                settings=settings,
                 now=now,
-            )
-            decision_id = await repository.save_decision(
-                agent_id=agent["id"],
-                symbol=symbol,
-                action=TradeAction.CLOSE,
-                confidence=confidence,
-                rationale=reason,
-                strategy_score=Decimal("0"),
-                strategy_snapshot={
-                    "forced_exit": reason,
-                },
-                intelligence_run_id=None,
-                market_snapshot={
-                    "price_usd": str(price),
-                    "source": exchange,
-                },
-            )
-            await repository.save_risk_evaluation(
-                decision_id=decision_id,
-                agent_id=agent["id"],
-                symbol=symbol,
-                approval=approval,
-                snapshot={
-                    "forced_exit": reason,
-                },
-            )
-            if await _execute_approved(
-                repository=repository,
-                agent=agent,
-                symbol=symbol,
-                price=price,
-                decision_id=decision_id,
-                approval=approval,
+                source="colony_fallback",
             ):
                 closed += 1
-                await repository.refresh_agent_equity(
-                    agent=agent,
-                    exchange=exchange,
-                )
-
     return closed
-
 
 async def _process_lifecycle(
     *,

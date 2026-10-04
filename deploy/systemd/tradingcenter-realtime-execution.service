@@ -1,0 +1,18 @@
+[Unit]
+Description=TradingCenter Realtime PAPER Execution
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.realtime_execution
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
