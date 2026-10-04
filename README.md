@@ -1349,6 +1349,26 @@ Backtest results are persisted in:
 public.backtest_runs
 ```
 
+
+### Blocked scale-in research
+
+The read-only blocked scale-in diagnostic analyzes PAPER BUY decisions that were emitted while the same agent/symbol position episode was already open and then rejected by either `insufficient_risk_capacity` or `trade_cooldown`.
+
+It deliberately keeps scale-in research separate from entry-quality and exit-quality research. Layer A reconstructs the historical saved state and persisted Risk Guard reason. Layer B runs staged sizing counterfactuals at 5%, 8% and 10% of remaining paper cash while preserving the genome cooldown, risk-based notional ceiling, per-symbol `max_position_pct` cap and colony exposure guard. The actual episode exit is frozen so this experiment isolates position sizing rather than silently turning into another exit experiment.
+
+Evidence is counted primarily by unique position episodes, not raw blocked-signal count. Multiple blocked BUY decisions inside one open position are therefore not treated as independent observations.
+
+No migration or database writes are required. The runner reads existing immutable trades, agent decisions, risk snapshots and `decision_forward_outcomes`, makes zero AI-provider calls and does not change PAPER behavior.
+
+~~~bash
+python scripts/analyze_blocked_scale_in_opportunities.py \
+  --tranches 0.05,0.08,0.10 \
+  --output /tmp/tradingcenter-blocked-scale-in-opportunities.json
+~~~
+
+Optional `--since`, `--until` and `--symbols` filters limit which blocked decisions define the research sample. `--fee-bps` and `--slippage-bps` can freeze explicit cost assumptions; otherwise the runner records the current runtime PAPER settings and marks that historical fee/slippage settings were not separately snapshotted.
+
+
 ## Dashboard
 
 The authenticated Next.js dashboard now reads live backend state instead of placeholder module data. It displays:
