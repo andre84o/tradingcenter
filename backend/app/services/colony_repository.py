@@ -71,7 +71,7 @@ class SupabaseColonyRepository:
                 "GET",
                 "agents",
                 params={
-                    "select": "id",
+                    "select": "id,genome,birth_capital_usd",
                     "lineage": f"eq.{lineage}",
                     "generation": "eq.0",
                     "limit": "1",
@@ -79,6 +79,14 @@ class SupabaseColonyRepository:
             )
             if rows:
                 agent_id = str(rows[0]["id"])
+                existing_genome = rows[0].get("genome") or {}
+                synced_genome = dict(genome)
+                if "entry_cash_pct" in existing_genome:
+                    synced_genome["entry_cash_pct"] = (
+                        existing_genome["entry_cash_pct"]
+                    )
+                else:
+                    synced_genome.pop("entry_cash_pct", None)
                 style = str(genome.get("trading_style") or "day")
                 max_hold = (
                     swing_max_hold_minutes
@@ -90,7 +98,7 @@ class SupabaseColonyRepository:
                     "agents",
                     params={"id": f"eq.{agent_id}"},
                     json_body={
-                        "genome": genome,
+                        "genome": synced_genome,
                         "trading_style": style,
                         "max_holding_minutes": max_hold,
                         "updated_at": datetime.now(
@@ -115,7 +123,7 @@ class SupabaseColonyRepository:
                         json_body={
                             "agent_id": agent_id,
                             "cash_balance_usd": str(
-                                birth_capital_usd
+                                rows[0]["birth_capital_usd"]
                             ),
                         },
                         prefer="return=minimal",

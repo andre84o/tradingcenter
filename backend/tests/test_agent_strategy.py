@@ -64,6 +64,21 @@ def _run(*, python_chief: bool = False):
     return run
 
 
+def test_seed_genomes_have_staged_entry_cash_limits() -> None:
+    by_lineage = {
+        genome["lineage"]: genome["entry_cash_pct"]
+        for genome in SEED_AGENT_GENOMES
+    }
+
+    assert by_lineage == {
+        "momentum-day": 0.10,
+        "balanced-day": 0.08,
+        "news-reactive-day": 0.08,
+        "conservative-day": 0.05,
+        "macro-swing": 0.07,
+    }
+
+
 def test_seed_genomes_can_reach_different_conclusions() -> None:
     by_lineage = {
         genome["lineage"]: evaluate_agent_signal(

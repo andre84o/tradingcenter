@@ -55,6 +55,7 @@ def mutate_genome(
         "exit_threshold": (Decimal("0.05"), Decimal("0.95")),
         "min_confidence": (Decimal("0.05"), Decimal("0.95")),
         "risk_per_trade_pct": (Decimal("0.001"), Decimal("0.05")),
+        "entry_cash_pct": (Decimal("0.05"), Decimal("0.10")),
         "max_position_pct": (Decimal("0.05"), Decimal("0.75")),
         "stop_loss_pct": (Decimal("0.005"), Decimal("0.15")),
         "take_profit_rr": (Decimal("1.0"), Decimal("5.0")),
