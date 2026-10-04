@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     news_cache_ttl_seconds: int = 3600
 
     colony_poll_seconds: int = 60
-    agent_birth_capital_usd: Decimal = Decimal("100")
+    agent_birth_capital_usd: Decimal = Decimal("1000")
     colony_max_daily_loss_pct: Decimal = Decimal("0")
     colony_max_total_exposure_pct: Decimal = Decimal("0")
 
