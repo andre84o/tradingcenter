@@ -163,6 +163,17 @@ type LiveReplay = {
 
 type ReplayPayload = EpisodeReplay | LiveReplay;
 type Mode = "live" | "replay";
+type PositionToolMode = "off" | "long" | "short";
+
+type PositionDrawing = {
+  side: Exclude<PositionToolMode, "off">;
+  entry: number;
+  target: number;
+  stop: number;
+  startLogical: number;
+  endLogical: number;
+  locked: boolean;
+};
 
 const TIMEFRAMES = [1, 5, 15, 60] as const;
 const SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
@@ -235,12 +246,12 @@ function AgentChart({
   payload,
   activeDecision,
   fillHeight = false,
-  measureMode = false,
+  positionToolMode = "off",
 }: {
   payload: ReplayPayload;
   activeDecision: Decision | null;
   fillHeight?: boolean;
-  measureMode?: boolean;
+  positionToolMode?: PositionToolMode;
 }) {
   const host = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -254,13 +265,16 @@ function AgentChart({
   const intervalRef = useRef<number>(1);
   const availableTimesRef = useRef<Set<number>>(new Set());
   const fittedRef = useRef(false);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const measureStartLineRef = useRef<any>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const measureEndLineRef = useRef<any>(null);
-  const measureStartPriceRef = useRef<number | null>(null);
-  const measureLockedRef = useRef(false);
-  const measurePanelRef = useRef<HTMLDivElement>(null);
+  const [positionDrawing, setPositionDrawing] = useState<PositionDrawing | null>(null);
+  const positionDrawingRef = useRef<PositionDrawing | null>(null);
+  const [positionOverlayTick, setPositionOverlayTick] = useState(0);
+  const [positionAccountSize, setPositionAccountSize] = useState(10000);
+  const [positionRiskPct, setPositionRiskPct] = useState(1);
+
+  function commitPositionDrawing(next: PositionDrawing | null) {
+    positionDrawingRef.current = next;
+    setPositionDrawing(next);
+  }
 
   // Effect 1 — create chart once; only rebuild if fillHeight prop changes
   useEffect(() => {
@@ -438,121 +452,476 @@ function AgentChart({
     api.setMarkers(all.sort((a, b) => Number(a.time) - Number(b.time)));
   }, [activeDecision]);
 
-  // Effect 4 — measure tool
+  // Effect 4 — TradingView-style Long / Short Position drawing tool.
   useEffect(() => {
     const chart = chartRef.current;
     const series = seriesRef.current;
-    const panel = measurePanelRef.current;
-    if (!chart || !series || !panel) return;
+    if (!chart || !series) return;
 
-    if (!measureMode) {
-      panel.style.display = "none";
-      if (measureStartLineRef.current) { series.removePriceLine(measureStartLineRef.current); measureStartLineRef.current = null; }
-      if (measureEndLineRef.current) { series.removePriceLine(measureEndLineRef.current); measureEndLineRef.current = null; }
-      measureStartPriceRef.current = null;
-      measureLockedRef.current = false;
+    if (positionToolMode === "off") {
+      commitPositionDrawing(null);
       return;
     }
 
-    panel.style.display = "flex";
-    panel.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
+    commitPositionDrawing(null);
 
-    function fmtPrice(n: number) {
-      return n >= 10000 ? n.toFixed(0) : n >= 100 ? n.toFixed(1) : n.toFixed(2);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function pointPrice(param: any) {
+      if (!param.point) return null;
+      const value = series.coordinateToPrice(param.point.y);
+      return value == null ? null : Number(value);
     }
 
-    function updatePanel(currentPrice: number) {
-      const startPrice = measureStartPriceRef.current;
-      if (startPrice == null) {
-        panel!.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
-        return;
-      }
-      const pct = ((currentPrice - startPrice) / startPrice) * 100;
-      const usd = currentPrice - startPrice;
-      const sign = pct >= 0 ? "+" : "";
-      const color = pct >= 0 ? "#34d399" : "#fb7185";
-      panel!.innerHTML = `
-        <span style="color:${color};font-weight:700;font-size:13px;letter-spacing:-0.01em">${sign}${pct.toFixed(2)}%</span>
-        <span style="color:rgba(148,163,184,0.3);margin:0 8px">|</span>
-        <span style="color:${color};font-weight:600">${sign}$${Math.abs(usd).toFixed(usd < 100 ? 2 : 0)}</span>
-        <span style="color:rgba(148,163,184,0.3);margin:0 8px">|</span>
-        <span style="color:rgba(148,163,184,0.55);font-size:10px">${fmtPrice(startPrice)} → ${fmtPrice(currentPrice)}</span>
-      `;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function pointLogical(param: any) {
+      if (!param.point) return null;
+      const value = chart.timeScale().coordinateToLogical(param.point.x);
+      return value == null ? null : Number(value);
+    }
+
+    function normalizedTarget(
+      side: Exclude<PositionToolMode, "off">,
+      entry: number,
+      rawPrice: number,
+    ) {
+      const distance = Math.max(Math.abs(rawPrice - entry), entry * 0.0005);
+      return side === "long" ? entry + distance : entry - distance;
+    }
+
+    function stopForTarget(
+      side: Exclude<PositionToolMode, "off">,
+      entry: number,
+      target: number,
+    ) {
+      const rewardDistance = Math.abs(target - entry);
+      const riskDistance = Math.max(rewardDistance / 2, entry * 0.00025);
+      return side === "long" ? entry - riskDistance : entry + riskDistance;
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     function handleCrosshair(param: any) {
-      if (measureLockedRef.current || !param.point) return;
-      const p = series.coordinateToPrice(param.point.y);
-      if (p == null) return;
-      updatePanel(Number(p));
+      const current = positionDrawingRef.current;
+      if (!current || current.locked) return;
+
+      const nextPrice = pointPrice(param);
+      const nextLogical = pointLogical(param);
+      if (nextPrice == null || nextLogical == null) return;
+
+      const target = normalizedTarget(current.side, current.entry, nextPrice);
+      commitPositionDrawing({
+        ...current,
+        target,
+        stop: stopForTarget(current.side, current.entry, target),
+        endLogical: nextLogical,
+      });
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     function handleClick(param: any) {
-      if (!param.point) return;
-      const p = series.coordinateToPrice(param.point.y);
-      if (p == null) return;
-      const clickPrice = Number(p);
+      const clickPrice = pointPrice(param);
+      const logical = pointLogical(param);
+      if (clickPrice == null || logical == null) return;
 
-      if (measureLockedRef.current) {
-        // Third click — reset
-        measureLockedRef.current = false;
-        if (measureStartLineRef.current) { series.removePriceLine(measureStartLineRef.current); measureStartLineRef.current = null; }
-        if (measureEndLineRef.current) { series.removePriceLine(measureEndLineRef.current); measureEndLineRef.current = null; }
-        measureStartPriceRef.current = null;
-        panel!.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
+      const current = positionDrawingRef.current;
+
+      if (!current || current.locked) {
+        const side = positionToolMode;
+        const initialDistance = clickPrice * 0.005;
+        const target =
+          side === "long"
+            ? clickPrice + initialDistance
+            : clickPrice - initialDistance;
+        const stop =
+          side === "long"
+            ? clickPrice - initialDistance / 2
+            : clickPrice + initialDistance / 2;
+
+        commitPositionDrawing({
+          side,
+          entry: clickPrice,
+          target,
+          stop,
+          startLogical: logical,
+          endLogical: logical + 8,
+          locked: false,
+        });
         return;
       }
 
-      if (measureStartPriceRef.current == null) {
-        // First click — set start line
-        measureStartPriceRef.current = clickPrice;
-        measureStartLineRef.current = series.createPriceLine({
-          price: clickPrice,
-          color: "#94a3b8",
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          axisLabelVisible: true,
-          title: "▶ START",
-        });
-      } else {
-        // Second click — add end line and lock
-        measureLockedRef.current = true;
-        measureEndLineRef.current = series.createPriceLine({
-          price: clickPrice,
-          color: "#94a3b8",
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          axisLabelVisible: true,
-          title: "◀ END",
-        });
-        updatePanel(clickPrice);
-      }
+      const target = normalizedTarget(
+        current.side,
+        current.entry,
+        clickPrice,
+      );
+      commitPositionDrawing({
+        ...current,
+        target,
+        stop: stopForTarget(current.side, current.entry, target),
+        endLogical:
+          Math.abs(logical - current.startLogical) < 2
+            ? current.startLogical + 8
+            : logical,
+        locked: true,
+      });
     }
 
     chart.subscribeCrosshairMove(handleCrosshair);
     chart.subscribeClick(handleClick);
 
+    const handleRangeChange = () => {
+      setPositionOverlayTick((value) => value + 1);
+    };
+    chart
+      .timeScale()
+      .subscribeVisibleLogicalRangeChange(handleRangeChange);
+
     return () => {
       chart.unsubscribeCrosshairMove(handleCrosshair);
       chart.unsubscribeClick(handleClick);
-      if (panel) panel.style.display = "none";
-      if (measureStartLineRef.current && series) { series.removePriceLine(measureStartLineRef.current); measureStartLineRef.current = null; }
-      if (measureEndLineRef.current && series) { series.removePriceLine(measureEndLineRef.current); measureEndLineRef.current = null; }
-      measureStartPriceRef.current = null;
-      measureLockedRef.current = false;
+      chart
+        .timeScale()
+        .unsubscribeVisibleLogicalRangeChange(handleRangeChange);
+      commitPositionDrawing(null);
     };
-  }, [measureMode]);
+  }, [positionToolMode]);
+
+  function updatePositionFromPointer(
+    handle: "target" | "entry" | "stop" | "end",
+    clientX: number,
+    clientY: number,
+  ) {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const element = host.current;
+    const current = positionDrawingRef.current;
+    if (!chart || !series || !element || !current) return;
+
+    const rect = element.getBoundingClientRect();
+
+    if (handle === "end") {
+      const logical = chart
+        .timeScale()
+        .coordinateToLogical(clientX - rect.left);
+      if (logical == null) return;
+      commitPositionDrawing({
+        ...current,
+        endLogical: Math.max(
+          current.startLogical + 2,
+          Number(logical),
+        ),
+        locked: true,
+      });
+      return;
+    }
+
+    const rawPrice = series.coordinateToPrice(clientY - rect.top);
+    if (rawPrice == null) return;
+    const nextPrice = Number(rawPrice);
+
+    if (handle === "entry") {
+      const delta = nextPrice - current.entry;
+      commitPositionDrawing({
+        ...current,
+        entry: nextPrice,
+        target: current.target + delta,
+        stop: current.stop + delta,
+        locked: true,
+      });
+      return;
+    }
+
+    if (handle === "target") {
+      const target =
+        current.side === "long"
+          ? Math.max(nextPrice, current.entry * 1.00001)
+          : Math.min(nextPrice, current.entry * 0.99999);
+      commitPositionDrawing({
+        ...current,
+        target,
+        locked: true,
+      });
+      return;
+    }
+
+    const stop =
+      current.side === "long"
+        ? Math.min(nextPrice, current.entry * 0.99999)
+        : Math.max(nextPrice, current.entry * 1.00001);
+    commitPositionDrawing({
+      ...current,
+      stop,
+      locked: true,
+    });
+  }
+
+  function startPositionDrag(
+    handle: "target" | "entry" | "stop" | "end",
+    event: React.PointerEvent,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const move = (pointerEvent: PointerEvent) => {
+      updatePositionFromPointer(
+        handle,
+        pointerEvent.clientX,
+        pointerEvent.clientY,
+      );
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
+
+  function positionGeometry() {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const drawing = positionDrawing;
+    if (!chart || !series || !drawing) return null;
+
+    const x1 = chart
+      .timeScale()
+      .logicalToCoordinate(drawing.startLogical);
+    const x2 = chart
+      .timeScale()
+      .logicalToCoordinate(drawing.endLogical);
+    const yEntry = series.priceToCoordinate(drawing.entry);
+    const yTarget = series.priceToCoordinate(drawing.target);
+    const yStop = series.priceToCoordinate(drawing.stop);
+
+    if (
+      x1 == null ||
+      x2 == null ||
+      yEntry == null ||
+      yTarget == null ||
+      yStop == null
+    ) {
+      return null;
+    }
+
+    const left = Math.min(Number(x1), Number(x2));
+    const rawRight = Math.max(Number(x1), Number(x2));
+    const right = Math.max(rawRight, left + 96);
+    const width = right - left;
+    const entryY = Number(yEntry);
+    const targetY = Number(yTarget);
+    const stopY = Number(yStop);
+
+    const riskPerUnit = Math.abs(drawing.entry - drawing.stop);
+    const rewardPerUnit = Math.abs(drawing.target - drawing.entry);
+    const riskReward =
+      riskPerUnit > 0 ? rewardPerUnit / riskPerUnit : 0;
+    const riskUsd =
+      Math.max(0, positionAccountSize) *
+      Math.max(0, positionRiskPct) /
+      100;
+    const quantity =
+      riskPerUnit > 0 ? riskUsd / riskPerUnit : 0;
+    const rewardUsd = quantity * rewardPerUnit;
+    const targetPct =
+      drawing.entry > 0
+        ? (rewardPerUnit / drawing.entry) * 100
+        : 0;
+    const stopPct =
+      drawing.entry > 0
+        ? (riskPerUnit / drawing.entry) * 100
+        : 0;
+
+    return {
+      left,
+      right,
+      width,
+      entryY,
+      targetY,
+      stopY,
+      targetTop: Math.min(entryY, targetY),
+      targetHeight: Math.max(1, Math.abs(entryY - targetY)),
+      stopTop: Math.min(entryY, stopY),
+      stopHeight: Math.max(1, Math.abs(entryY - stopY)),
+      riskReward,
+      riskUsd,
+      rewardUsd,
+      quantity,
+      targetPct,
+      stopPct,
+    };
+  }
+
+  const positionOverlay = positionGeometry();
+  void positionOverlayTick;
 
   return (
     <div className={`relative ${fillHeight ? "h-full" : "h-[520px]"} w-full`}>
       <div ref={host} className="h-full w-full" />
-      <div
-        ref={measurePanelRef}
-        className="pointer-events-none absolute bottom-10 left-1/2 hidden -translate-x-1/2 items-center gap-1 rounded-xl border border-white/[0.12] bg-[#060d1f]/90 px-4 py-2 text-xs backdrop-blur-sm"
-        style={{ display: "none" }}
-      />
+
+      {positionToolMode !== "off" && (
+        <div className="pointer-events-auto absolute left-3 top-3 z-20 flex items-center gap-2 rounded-lg border border-white/[0.12] bg-[#111827]/95 px-2.5 py-2 text-[10px] text-slate-300 shadow-xl backdrop-blur">
+          <span
+            className={
+              "rounded px-1.5 py-0.5 font-semibold uppercase " +
+              (positionToolMode === "long"
+                ? "bg-emerald-400/15 text-emerald-200"
+                : "bg-rose-400/15 text-rose-200")
+            }
+          >
+            {positionToolMode} position
+          </span>
+          <label className="flex items-center gap-1">
+            <span className="text-slate-500">Account $</span>
+            <input
+              type="number"
+              min="0"
+              step="100"
+              value={positionAccountSize}
+              onChange={(event) =>
+                setPositionAccountSize(
+                  Math.max(0, Number(event.target.value) || 0),
+                )
+              }
+              className="w-20 rounded border border-white/[0.08] bg-black/30 px-1.5 py-1 text-right font-mono text-white outline-none focus:border-cyan-300/30"
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            <span className="text-slate-500">Risk %</span>
+            <input
+              type="number"
+              min="0"
+              step="0.1"
+              value={positionRiskPct}
+              onChange={(event) =>
+                setPositionRiskPct(
+                  Math.max(0, Number(event.target.value) || 0),
+                )
+              }
+              className="w-14 rounded border border-white/[0.08] bg-black/30 px-1.5 py-1 text-right font-mono text-white outline-none focus:border-cyan-300/30"
+            />
+          </label>
+          <span className="text-slate-500">
+            {positionDrawing
+              ? positionDrawing.locked
+                ? "Drag handles to adjust"
+                : "Click target to place"
+              : "Click chart for entry"}
+          </span>
+        </div>
+      )}
+
+      {positionDrawing && positionOverlay && (
+        <div className="pointer-events-none absolute inset-0 z-10">
+          <div
+            className="absolute border border-emerald-300/70 bg-emerald-500/20"
+            style={{
+              left: positionOverlay.left,
+              top: positionOverlay.targetTop,
+              width: positionOverlay.width,
+              height: positionOverlay.targetHeight,
+            }}
+          >
+            <div className="absolute left-1.5 top-1.5 rounded bg-emerald-950/90 px-2 py-1 font-mono text-[10px] leading-4 text-emerald-100 shadow">
+              <div>
+                Target: {price(positionDrawing.target)} ({positionOverlay.targetPct.toFixed(2)}%)
+              </div>
+              <div>
+                Profit: +${positionOverlay.rewardUsd.toFixed(2)} · Qty {positionOverlay.quantity.toFixed(6)}
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="absolute border border-rose-300/70 bg-rose-500/20"
+            style={{
+              left: positionOverlay.left,
+              top: positionOverlay.stopTop,
+              width: positionOverlay.width,
+              height: positionOverlay.stopHeight,
+            }}
+          >
+            <div className="absolute bottom-1.5 left-1.5 rounded bg-rose-950/90 px-2 py-1 font-mono text-[10px] leading-4 text-rose-100 shadow">
+              <div>
+                Stop: {price(positionDrawing.stop)} (-{positionOverlay.stopPct.toFixed(2)}%)
+              </div>
+              <div>
+                Risk: -${positionOverlay.riskUsd.toFixed(2)} · R:R {positionOverlay.riskReward.toFixed(2)}
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="absolute h-px bg-white/90"
+            style={{
+              left: positionOverlay.left,
+              top: positionOverlay.entryY,
+              width: positionOverlay.width,
+            }}
+          />
+
+          <div
+            className="absolute -translate-y-1/2 rounded border border-white/15 bg-[#111827]/95 px-2 py-1 font-mono text-[10px] text-white shadow"
+            style={{
+              left: positionOverlay.left + 6,
+              top: positionOverlay.entryY,
+            }}
+          >
+            Entry: {price(positionDrawing.entry)} · Risk ${positionOverlay.riskUsd.toFixed(2)}
+          </div>
+
+          <button
+            type="button"
+            aria-label="Move target"
+            onPointerDown={(event) => startPositionDrag("target", event)}
+            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-400 shadow"
+            style={{
+              left: positionOverlay.right,
+              top: positionOverlay.targetY,
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Move entry"
+            onPointerDown={(event) => startPositionDrag("entry", event)}
+            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-slate-400 shadow"
+            style={{
+              left: positionOverlay.right,
+              top: positionOverlay.entryY,
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Move stop"
+            onPointerDown={(event) => startPositionDrag("stop", event)}
+            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-rose-400 shadow"
+            style={{
+              left: positionOverlay.right,
+              top: positionOverlay.stopY,
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Resize position duration"
+            onPointerDown={(event) => startPositionDrag("end", event)}
+            className="pointer-events-auto absolute top-1/2 h-8 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/40 bg-white/80 shadow"
+            style={{
+              left: positionOverlay.right,
+              top:
+                (Math.min(
+                  positionOverlay.targetTop,
+                  positionOverlay.stopTop,
+                ) +
+                  Math.max(
+                    positionOverlay.targetTop +
+                      positionOverlay.targetHeight,
+                    positionOverlay.stopTop +
+                      positionOverlay.stopHeight,
+                  )) /
+                2,
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -659,7 +1028,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [error, setError] = useState("");
   const [sideOpen, setSideOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
-  const [measureMode, setMeasureMode] = useState(false);
+  const [positionToolMode, setPositionToolMode] =
+    useState<PositionToolMode>("off");
 
   async function accessToken() {
     const {
@@ -931,21 +1301,46 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setMeasureMode((v) => !v)}
-            className={"rounded-lg border p-2 transition " + (measureMode ? "border-cyan-300/30 bg-cyan-300/[0.1] text-cyan-200" : "border-white/[0.08] text-slate-300 hover:bg-white/[0.06] hover:text-white")}
-            title="Mätverktyg"
-          >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="1" y="5" width="14" height="6" rx="1"/>
-              <path d="M4 5v2M7 5v3M10 5v2M13 5v3"/>
-            </svg>
-          </button>
+          <div className="flex rounded-lg border border-white/[0.08] bg-black/25 p-1">
+            <button
+              type="button"
+              onClick={() =>
+                setPositionToolMode((current) =>
+                  current === "long" ? "off" : "long",
+                )
+              }
+              className={
+                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
+                (positionToolMode === "long"
+                  ? "bg-emerald-400/15 text-emerald-200"
+                  : "text-slate-400 hover:text-white")
+              }
+              title="Long Position"
+            >
+              LONG
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setPositionToolMode((current) =>
+                  current === "short" ? "off" : "short",
+                )
+              }
+              className={
+                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
+                (positionToolMode === "short"
+                  ? "bg-rose-400/15 text-rose-200"
+                  : "text-slate-400 hover:text-white")
+              }
+              title="Short Position"
+            >
+              SHORT
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={() => { setFullscreen(true); setMeasureMode(false); }}
+            onClick={() => { setFullscreen(true); setPositionToolMode("off"); }}
             className="rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
             title="Fullskärm"
           >
@@ -1101,7 +1496,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               </div>
             ) : chartPayload?.candles.length ? (
               <>
-                <AgentChart payload={chartPayload} activeDecision={activeDecision} measureMode={measureMode} />
+                <AgentChart payload={chartPayload} activeDecision={activeDecision} positionToolMode={positionToolMode} />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-300">
                   <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
                   <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
@@ -1489,21 +1884,46 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={() => setMeasureMode((v) => !v)}
-            className={"rounded-lg border p-2 transition " + (measureMode ? "border-cyan-300/30 bg-cyan-300/[0.1] text-cyan-200" : "border-white/[0.08] text-slate-300 hover:bg-white/[0.06] hover:text-white")}
-            title="Mätverktyg"
-          >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="1" y="5" width="14" height="6" rx="1"/>
-              <path d="M4 5v2M7 5v3M10 5v2M13 5v3"/>
-            </svg>
-          </button>
+          <div className="flex rounded-lg border border-white/[0.08] bg-black/25 p-1">
+            <button
+              type="button"
+              onClick={() =>
+                setPositionToolMode((current) =>
+                  current === "long" ? "off" : "long",
+                )
+              }
+              className={
+                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
+                (positionToolMode === "long"
+                  ? "bg-emerald-400/15 text-emerald-200"
+                  : "text-slate-400 hover:text-white")
+              }
+              title="Long Position"
+            >
+              LONG
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setPositionToolMode((current) =>
+                  current === "short" ? "off" : "short",
+                )
+              }
+              className={
+                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
+                (positionToolMode === "short"
+                  ? "bg-rose-400/15 text-rose-200"
+                  : "text-slate-400 hover:text-white")
+              }
+              title="Short Position"
+            >
+              SHORT
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={() => { setFullscreen(false); setMeasureMode(false); }}
+            onClick={() => { setFullscreen(false); setPositionToolMode("off"); }}
             className="ml-auto rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
             title="Stäng fullskärm"
           >
@@ -1515,7 +1935,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="min-w-0 flex-1 overflow-hidden border-r border-white/[0.06]">
             {chartPayload?.candles.length ? (
-              <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight measureMode={measureMode} />
+              <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight positionToolMode={positionToolMode} />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-slate-300">
                 {loading ? t.tradingChart.loading : t.tradingChart.noCandles}
