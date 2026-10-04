@@ -235,10 +235,17 @@ class PostgresAgentReplayRepository:
                             r.approved as risk_approved,
                             r.reason as risk_reason,
                             r.stop_loss_price_usd,
-                            r.take_profit_price_usd
+                            r.take_profit_price_usd,
+                            x.id as executed_trade_id,
+                            x.side as executed_side,
+                            x.average_price as execution_price_usd,
+                            x.opened_at as execution_at,
+                            x.realized_pnl_usd as execution_realized_pnl_usd
                           from public.agent_decisions d
                           left join public.risk_evaluations r
                             on r.decision_id = d.id
+                          left join public.trades x
+                            on x.decision_id = d.id
                          where d.agent_id = %s
                            and d.symbol = %s
                            and d.created_at >= %s
@@ -288,12 +295,19 @@ class PostgresAgentReplayRepository:
                             r.approved as risk_approved,
                             r.reason as risk_reason,
                             r.stop_loss_price_usd,
-                            r.take_profit_price_usd
+                            r.take_profit_price_usd,
+                            x.id as executed_trade_id,
+                            x.side as executed_side,
+                            x.average_price as execution_price_usd,
+                            x.opened_at as execution_at,
+                            x.realized_pnl_usd as execution_realized_pnl_usd
                           from public.agent_decisions d
                           join public.agents a
                             on a.id = d.agent_id
                           left join public.risk_evaluations r
                             on r.decision_id = d.id
+                          left join public.trades x
+                            on x.decision_id = d.id
                          where d.symbol = %s
                            and d.created_at >= %s
                          order by d.created_at desc, d.id desc

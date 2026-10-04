@@ -253,6 +253,23 @@ def _decision_rows(
                     "critic_warning"
                 ),
                 "event_risk": snapshot.get("event_risk"),
+                "executed_trade_id": (
+                    str(row.get("executed_trade_id"))
+                    if row.get("executed_trade_id")
+                    else None
+                ),
+                "executed_side": row.get("executed_side"),
+                "execution_price_usd": _json_price(
+                    row.get("execution_price_usd")
+                ),
+                "execution_at": (
+                    _time(row.get("execution_at")).isoformat()
+                    if _time(row.get("execution_at"))
+                    else None
+                ),
+                "execution_realized_pnl_usd": _json_price(
+                    row.get("execution_realized_pnl_usd")
+                ),
             }
         )
     return result
@@ -309,6 +326,16 @@ def build_episode_replay(
             ),
             "outcome": episode.get("outcome"),
             "exit_reason": episode.get("exit_reason"),
+            "entry_decision_id": (
+                str(episode.get("entry_decision_id"))
+                if episode.get("entry_decision_id")
+                else None
+            ),
+            "exit_decision_id": (
+                str(episode.get("exit_decision_id"))
+                if episode.get("exit_decision_id")
+                else None
+            ),
             "entry_score": _json_price(
                 episode.get("entry_strategy_score")
             ),

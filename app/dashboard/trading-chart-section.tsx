@@ -67,6 +67,11 @@ type Decision = {
   critic_block_entry?: boolean;
   critic_warning?: string | null;
   event_risk?: number | string | null;
+  executed_trade_id: string | null;
+  executed_side: string | null;
+  execution_price_usd: string | null;
+  execution_at: string | null;
+  execution_realized_pnl_usd: string | null;
 };
 
 type StructureLevel = {
@@ -106,6 +111,8 @@ type EpisodeReplay = {
     net_pnl_usd: string;
     outcome: string;
     exit_reason: string;
+    entry_decision_id: string | null;
+    exit_decision_id: string | null;
     entry_score: string | null;
     entry_confidence: string | null;
     entry_rationale: string | null;
@@ -665,6 +672,67 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const researchTarget =
     payload?.mode === "replay" ? payload.price_lines.research_take_profit : null;
 
+  function decisionConsequence(decision: Decision) {
+    const isReplayEntry =
+      replayEpisode?.entry_decision_id === decision.id;
+    const isReplayExit =
+      replayEpisode?.exit_decision_id === decision.id;
+    const executed = Boolean(decision.executed_trade_id);
+    const executedSide = decision.executed_side?.toLowerCase() ?? null;
+
+    if (decision.action === "buy" && decision.risk_approved === false) {
+      return {
+        tone: "blocked" as const,
+        label: t.tradingChart.riskBlocked,
+        detail: t.tradingChart.noTradeOpened,
+        price: null,
+        result: null,
+      };
+    }
+
+    if (executed || isReplayEntry || isReplayExit) {
+      const isEntry = executedSide === "buy" || isReplayEntry;
+      const executionPrice =
+        decision.execution_price_usd ??
+        (isEntry
+          ? replayEpisode?.entry_price_usd
+          : replayEpisode?.exit_price_usd) ??
+        null;
+
+      return {
+        tone: isEntry ? ("entry" as const) : ("exit" as const),
+        label: isEntry
+          ? t.tradingChart.entryOpened
+          : t.tradingChart.exitClosed,
+        detail:
+          decision.risk_approved === true
+            ? t.tradingChart.riskApproved
+            : null,
+        price: executionPrice,
+        result:
+          isReplayExit && replayEpisode
+            ? {
+                returnPct: replayEpisode.net_return_pct,
+                outcome: replayEpisode.outcome,
+                exitReason: replayEpisode.exit_reason,
+              }
+            : null,
+      };
+    }
+
+    if (decision.action === "buy" && decision.risk_approved === true) {
+      return {
+        tone: "pending" as const,
+        label: t.tradingChart.riskApproved,
+        detail: t.tradingChart.approvedNoExecution,
+        price: null,
+        result: null,
+      };
+    }
+
+    return null;
+  }
+
   return (
     <section className="space-y-4">
       <div className="glass-panel overflow-hidden">
@@ -959,27 +1027,87 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           {decisions.length === 0 ? (
             <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
           ) : (
-            decisions.slice().reverse().map((decision) => (
-              <button
-                key={decision.id}
-                type="button"
-                onClick={() => setActiveDecision(decision)}
-                className={
-                  "grid w-full grid-cols-[82px_68px_70px_70px_1fr] items-center gap-2 border-b border-white/[0.04] px-3 py-2 text-left text-[11px] transition last:border-0 " +
-                  (activeDecision?.id === decision.id
-                    ? "bg-white/[0.06]"
-                    : "hover:bg-white/[0.03]")
-                }
-              >
-                <span className="text-slate-300">{localTime(decision.time)}</span>
-                <span className={`font-semibold uppercase ${actionClass(decision.action)}`}>
-                  {decision.action}
-                </span>
-                <span className="font-mono text-slate-300">{score(decision.strategy_score)}</span>
-                <span className="text-slate-400">{decision.regime ?? "—"}</span>
-                <span className="truncate text-slate-300">{decision.rationale ?? "—"}</span>
-              </button>
-            ))
+            decisions.slice().reverse().map((decision) => {
+              const consequence = decisionConsequence(decision);
+              const isHold = decision.action === "hold";
+
+              return (
+                <button
+                  key={decision.id}
+                  type="button"
+                  onClick={() => setActiveDecision(decision)}
+                  className={
+                    "w-full border-b border-white/[0.04] px-3 py-3 text-left transition last:border-0 " +
+                    (activeDecision?.id === decision.id
+                      ? "bg-white/[0.07]"
+                      : isHold
+                        ? "bg-black/10 hover:bg-white/[0.025]"
+                        : "hover:bg-white/[0.04]")
+                  }
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    <span className="w-[82px] shrink-0 text-slate-400">
+                      {localTime(decision.time)}
+                    </span>
+                    <span className={`min-w-[54px] font-semibold uppercase ${actionClass(decision.action)}`}>
+                      {decision.action}
+                    </span>
+                    <span className="font-mono text-slate-300">
+                      score {score(decision.strategy_score)}
+                    </span>
+                    <span className="text-slate-400">
+                      {decision.regime ?? "—"}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-slate-400">
+                      {decision.rationale ?? "—"}
+                    </span>
+                  </div>
+
+                  {consequence && (
+                    <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                      <span
+                        className={
+                          "rounded-full border px-2 py-1 font-semibold uppercase tracking-[0.08em] " +
+                          (consequence.tone === "blocked"
+                            ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-200"
+                            : consequence.tone === "entry"
+                              ? "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-200"
+                              : consequence.tone === "exit"
+                                ? "border-violet-300/20 bg-violet-300/[0.08] text-violet-200"
+                                : "border-amber-300/20 bg-amber-300/[0.08] text-amber-200")
+                        }
+                      >
+                        {consequence.label}
+                      </span>
+
+                      {consequence.detail && (
+                        <span className="text-slate-300">
+                          → {consequence.detail}
+                        </span>
+                      )}
+
+                      {consequence.price && (
+                        <span className="font-mono font-semibold text-white">
+                          @ {price(consequence.price)}
+                        </span>
+                      )}
+
+                      {consequence.result && (
+                        <>
+                          <span className="text-slate-500">→</span>
+                          <span className={`font-semibold ${outcomeClass(consequence.result.outcome)}`}>
+                            {t.tradingChart.result} {pct(consequence.result.returnPct)}
+                          </span>
+                          <span className="text-slate-500">
+                            · {consequence.result.exitReason}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
       </div>
