@@ -642,6 +642,35 @@ input {
     0 0 18px rgba(34, 211, 238, 0.03);
   backdrop-filter: blur(20px) saturate(165%);
   -webkit-backdrop-filter: blur(20px) saturate(165%);
+  transition: transform 80ms ease, box-shadow 80ms ease, border-color 120ms ease, background 120ms ease;
+  cursor: pointer;
+}
+
+.environment-row:hover {
+  border-color: rgba(186, 230, 253, 0.28);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.04)),
+    rgba(10, 24, 52, 0.30);
+}
+
+.environment-row:active {
+  transform: scale(0.975) translateY(1px);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.40),
+    inset 1px 1px 0 rgba(0, 0, 0, 0.12),
+    0 2px 4px rgba(0, 0, 0, 0.20);
+  transition: transform 50ms ease, box-shadow 50ms ease;
+}
+
+.environment-row-selected {
+  border-color: rgba(34, 211, 238, 0.45) !important;
+  background:
+    linear-gradient(145deg, rgba(34, 211, 238, 0.10), rgba(34, 211, 238, 0.03)),
+    rgba(5, 30, 55, 0.40) !important;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.15),
+    0 0 0 1px rgba(34, 211, 238, 0.20),
+    0 0 18px rgba(34, 211, 238, 0.08) !important;
 }
 
 .environment-icon {

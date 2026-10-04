@@ -159,10 +159,9 @@ export function ResearchLearningSection({
     }
     const job = (await response.json()) as ResearchJob;
     setActiveJob(job);
-    setJobs((current) => [
-      job,
-      ...current.filter((item) => item.id !== job.id),
-    ].slice(0, 8));
+    setJobs((current) =>
+      current.map((item) => item.id === job.id ? job : item)
+    );
   }
 
   useEffect(() => {
@@ -514,7 +513,10 @@ export function ResearchLearningSection({
                       setActiveJob(job);
                       refreshJob(job.id).catch(() => undefined);
                     }}
-                    className="environment-row w-full text-left"
+                    className={
+                      "environment-row w-full text-left" +
+                      (activeJob?.id === job.id ? " environment-row-selected" : "")
+                    }
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-white">
