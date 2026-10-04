@@ -6,12 +6,13 @@ import { PanelsProvider } from "./panels-context";
 import { LanguageProvider, useLang } from "@/app/i18n/context";
 import { useT } from "@/app/i18n/useT";
 
-type DashboardView = "overview" | "research" | "agents";
+type DashboardView = "overview" | "research" | "agents" | "chart";
 
 type DashboardViewShellProps = {
   children: ReactNode;
   research: ReactNode;
   agents: ReactNode;
+  chart: ReactNode;
   sidebar?: ReactNode;
   panels?: ReactNode;
   headerLeft: ReactNode;
@@ -24,6 +25,7 @@ function ShellInner({
   children,
   research,
   agents,
+  chart,
   sidebar,
   panels,
   headerLeft,
@@ -111,6 +113,24 @@ function ShellInner({
               </svg>
               {t.nav.agents}
             </button>
+
+            <button
+              type="button"
+              onClick={() => navigate("chart")}
+              aria-pressed={activeView === "chart"}
+              className={
+                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
+                (activeView === "chart"
+                  ? "bg-emerald-400/[0.12] text-emerald-100 shadow-[inset_0_1px_0_rgba(52,211,153,0.10)]"
+                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+              }
+            >
+              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+                <path d="M1 9.5l2.3-2.2 2 1.2 2.2-4 1.8 1.2L12 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M1 11.5h11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" opacity=".55" />
+              </svg>
+              {t.nav.chart}
+            </button>
           </nav>
 
           <div className="flex flex-1 justify-end items-center gap-2">
@@ -156,6 +176,9 @@ function ShellInner({
           )}
           {activeView === "agents" && (
             <div data-dashboard-view="agents">{agents}</div>
+          )}
+          {activeView === "chart" && (
+            <div data-dashboard-view="chart">{chart}</div>
           )}
         </div>
         {sidebar}
