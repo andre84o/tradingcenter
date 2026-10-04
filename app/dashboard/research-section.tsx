@@ -310,7 +310,7 @@ function EmptyState({
 export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [area, setArea] = useState<ResearchArea>("walk-forward");
-  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
+  const [detailTab, setDetailTab] = useState<DetailTab>("resultat");
   const [experiments, setExperiments] = useState<ResearchExperiment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ResearchExperimentDetail | null>(null);
