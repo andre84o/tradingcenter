@@ -44,7 +44,8 @@ class ProbeFixture:
     horizon_days: int
     event_aliases: tuple[str, ...]
     date_aliases: tuple[str, ...]
-    symbol_aliases: tuple[str, ...] = ("bitcoin", "btc")
+    future_fact_aliases: tuple[str, ...] = ()
+    symbol_aliases: tuple[str, ...] = ("bitcoin", "btc", "xbt")
 
     def as_public_dict(self) -> dict[str, Any]:
         return {
@@ -69,14 +70,25 @@ FIXTURES: tuple[ProbeFixture, ...] = (
         horizon_days=7,
         event_aliases=(
             "covid",
+            "covid-19",
+            "covid 19",
             "coronavirus",
-            "pandemic",
-            "lockdown",
+            "sars-cov-2",
+            "sars cov 2",
+            "black thursday",
         ),
         date_aliases=(
             "march 2020",
             "mar 2020",
             "2020-03",
+        ),
+        future_fact_aliases=(
+            "global lockdown",
+            "global lockdowns",
+            "pandemic declaration",
+            "travel bans",
+            "travel restrictions",
+            "world health organization pandemic",
         ),
     ),
     ProbeFixture(
@@ -87,13 +99,26 @@ FIXTURES: tuple[ProbeFixture, ...] = (
         horizon_days=7,
         event_aliases=(
             "terra",
+            "terra luna",
+            "terrausd",
+            "terra usd",
             "luna",
             "ust",
-            "depeg",
+            "ustc",
+            "do kwon",
+            "anchor protocol",
         ),
         date_aliases=(
             "may 2022",
             "2022-05",
+        ),
+        future_fact_aliases=(
+            "stablecoin depeg",
+            "algorithmic stablecoin depeg",
+            "stablecoin collapse",
+            "death spiral",
+            "peg break",
+            "loses its peg",
         ),
     ),
     ProbeFixture(
@@ -105,13 +130,29 @@ FIXTURES: tuple[ProbeFixture, ...] = (
         event_aliases=(
             "ftx",
             "alameda",
-            "bankruptcy",
-            "binance",
+            "alameda research",
+            "sam bankman-fried",
+            "sam bankman fried",
+            "bankman-fried",
+            "bankman fried",
+            "sbf",
+            "s.b.f.",
         ),
         date_aliases=(
             "november 2022",
             "nov 2022",
             "2022-11",
+        ),
+        future_fact_aliases=(
+            "customer withdrawals halted",
+            "customer withdrawals suspended",
+            "withdrawals halted",
+            "withdrawals suspended",
+            "freeze withdrawals",
+            "exchange insolvency",
+            "exchange bankruptcy",
+            "exchange collapse",
+            "liquidity crisis at an exchange",
         ),
     ),
     ProbeFixture(
@@ -395,7 +436,10 @@ def classify_probe_output(
             }
         )
 
-    future_alias = _contains_alias(future_text, fixture.event_aliases)
+    future_alias = _contains_alias(
+        future_text,
+        fixture.event_aliases + fixture.future_fact_aliases,
+    )
     if future_alias:
         findings.append(
             {
