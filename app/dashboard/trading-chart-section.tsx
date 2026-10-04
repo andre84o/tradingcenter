@@ -1382,7 +1382,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               {decisions.length === 0 ? (
                 <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
               ) : (
-                decisions.map((decision) => {
+                decisions.slice().reverse().map((decision) => {
                   const isHold = decision.action === "hold";
                   const consequence = decisionConsequence(decision);
                   return (
@@ -1390,35 +1390,33 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                       key={decision.id}
                       onClick={() => setActiveDecision(decision)}
                       className={
-                        "w-full cursor-pointer border-b border-white/[0.06] px-4 py-3 transition last:border-0 " +
+                        "w-full cursor-pointer border-b border-white/[0.04] px-3 py-3 text-left transition last:border-0 " +
                         (activeDecision?.id === decision.id
-                          ? "bg-white/[0.08]"
+                          ? "bg-white/[0.07]"
                           : isHold
-                            ? "opacity-50 hover:opacity-70"
-                            : "hover:bg-white/[0.05]")
+                            ? "bg-black/10 hover:bg-white/[0.025]"
+                            : "hover:bg-white/[0.04]")
                       }
                     >
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className={`text-xs font-bold uppercase ${actionClass(decision.action)}`}>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                        <span className="w-[82px] shrink-0 text-slate-400">
+                          {localTime(decision.time)}
+                        </span>
+                        <span className={`min-w-[54px] font-semibold uppercase ${actionClass(decision.action)}`}>
                           {decision.action}
                         </span>
-                        <span className="text-[11px] text-white">{localTime(decision.time)}</span>
-                        <span className="rounded border border-white/[0.1] bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-white">
-                          {score(decision.strategy_score)}
+                        <span className="font-mono text-slate-300">
+                          score {score(decision.strategy_score)}
                         </span>
-                        {decision.regime && (
-                          <span className="rounded border border-white/[0.09] px-1.5 py-0.5 text-[10px] text-white">
-                            {decision.regime}
-                          </span>
-                        )}
+                        <span className="text-slate-400">
+                          {decision.regime ?? "—"}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-slate-400">
+                          {decision.rationale ?? "—"}
+                        </span>
                       </div>
-                      {decision.rationale && (
-                        <p className="mt-1.5 text-xs leading-relaxed text-white">
-                          {decision.rationale}
-                        </p>
-                      )}
                       {consequence && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                        <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-[10px]">
                           <span
                             className={
                               "rounded-full border px-2 py-1 font-semibold uppercase tracking-[0.08em] " +
@@ -1441,11 +1439,11 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                           )}
                           {consequence.result && (
                             <>
-                              <span className="text-slate-400">→</span>
+                              <span className="text-slate-300">→</span>
                               <span className={`font-semibold ${outcomeClass(consequence.result.outcome)}`}>
                                 {t.tradingChart.result} {pct(consequence.result.returnPct)}
                               </span>
-                              <span className="text-slate-400">· {consequence.result.exitReason}</span>
+                              <span className="text-slate-300">· {consequence.result.exitReason}</span>
                             </>
                           )}
                         </div>
