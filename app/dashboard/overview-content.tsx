@@ -140,7 +140,7 @@ export function OverviewContent({
               <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
             </div>
             <div className="flex flex-1 justify-center">
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
                 {stats.map((stat) => (
                   <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
                     <div className="min-w-0">
