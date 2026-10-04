@@ -705,6 +705,7 @@ body.tauri-desktop .dashboard-outer {
 body.tauri-desktop .tauri-content-row {
   padding-left: 1rem;
   padding-right: 1rem;
+  padding-bottom: 2rem;
 }
 body.tauri-desktop .tauri-header-right {
   padding-right: 1.5rem;

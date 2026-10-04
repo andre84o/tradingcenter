@@ -233,7 +233,7 @@ export function OverviewContent({
                   <div key={stat.label} className="relative flex items-center gap-3 overflow-hidden rounded-[1.4rem] border border-white/[0.09] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}>
                     <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.4rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
                     <div className="min-w-0">
-                      <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-400 truncate">{stat.label}</p>
+                      <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-300 truncate">{stat.label}</p>
                       <div className="flex items-baseline gap-1.5">
                         <p className="text-sm 2xl:text-base 3xl:text-lg font-semibold text-white">{stat.value}</p>
                         <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-300">{stat.tag}</p>
@@ -320,7 +320,7 @@ export function OverviewContent({
               <p className="eyebrow">{t.overview.colonyState}</p>
               <h3 className="mt-0.5 text-base font-semibold text-white">{t.overview.agents}</h3>
             </div>
-            <p className="text-xs text-slate-400">{t.overview.livePaperState}</p>
+            <p className="text-xs text-slate-300">{t.overview.livePaperState}</p>
           </div>
 
           <div className="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
@@ -408,7 +408,7 @@ export function OverviewContent({
           </div>
 
           {!hasOverview && (
-            <div className="mt-3 text-sm text-slate-400">
+            <div className="mt-3 text-sm text-slate-300">
               {t.overview.backendUnavailable}
             </div>
           )}
@@ -534,12 +534,12 @@ export function OverviewContent({
                     <div className="flex items-center justify-between gap-3">
                       <p className="eyebrow">{t.overview.lifecycleHistory}</p>
                       {selectedAgent.latest_lifecycle_reason && (
-                        <span className="text-[10px] text-slate-400">{selectedAgent.latest_lifecycle_reason}</span>
+                        <span className="text-[10px] text-slate-300">{selectedAgent.latest_lifecycle_reason}</span>
                       )}
                     </div>
                     <div className="mt-3 space-y-2">
                       {(selectedAgent.lifecycle_history ?? []).length === 0 ? (
-                        <p className="text-xs text-slate-400">{t.overview.noLifecycleTransitions}</p>
+                        <p className="text-xs text-slate-300">{t.overview.noLifecycleTransitions}</p>
                       ) : (
                         (selectedAgent.lifecycle_history ?? []).map((item) => (
                           <div key={item.id} className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
