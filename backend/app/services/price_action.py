@@ -100,6 +100,8 @@ def compute_price_action_features(
     atr_14: float,
     atr_series: pd.Series,
     pivot_radius: int = 2,
+    confirmed_pivots: list[dict[str, Any]] | None = None,
+    pivot_tolerance: float | None = None,
 ) -> dict[str, Any]:
     """Compute deterministic closed-candle price-action features.
 
@@ -150,20 +152,37 @@ def compute_price_action_features(
         else 0.0
     )
 
-    directions = [
-        _direction(float(row["open"]), float(row["close"]))
-        for _, row in work.iterrows()
-    ]
-    body_sizes = [
-        abs(float(row["close"]) - float(row["open"]))
-        for _, row in work.iterrows()
-    ]
+    opens = work["open"].to_numpy(dtype=float)
+    closes = work["close"].to_numpy(dtype=float)
+    directions = np.where(
+        closes > opens,
+        "bullish",
+        np.where(
+            closes < opens,
+            "bearish",
+            "neutral",
+        ),
+    ).tolist()
+    body_sizes = np.abs(
+        closes - opens
+    ).tolist()
 
-    pivots, tolerance = extract_confirmed_pivots(
-        frame=work,
-        atr_14=atr_14,
-        pivot_radius=pivot_radius,
-    )
+    if confirmed_pivots is None:
+        pivots, tolerance = extract_confirmed_pivots(
+            frame=work,
+            atr_14=atr_14,
+            pivot_radius=pivot_radius,
+        )
+    else:
+        pivots = confirmed_pivots
+        tolerance = (
+            float(pivot_tolerance)
+            if pivot_tolerance is not None
+            else max(
+                max(_finite(atr_14), 0.0) * 0.35,
+                close_price * 0.0005,
+            )
+        )
     high_state = _compare_pivots(
         pivots,
         kind="high",

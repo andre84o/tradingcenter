@@ -45,6 +45,7 @@ def _prepared() -> PreparedMultitimeframeBacktest:
         "resistance_levels": [],
         "nearest_support": 90.0,
         "nearest_support_distance_pct": 9.0,
+        "candle_direction": "bullish",
     }
     return PreparedMultitimeframeBacktest(
         symbol="BTC/USD",
@@ -146,12 +147,37 @@ def test_cache_overlay_matches_exact_source_candle_and_rebases() -> None:
     assert snapshot["nearest_resistance"] == 102.0
     assert snapshot["nearest_resistance_distance_pct"] == 2.0
     assert snapshot["market_structure_rebased_to_price"] == 100.0
+    assert snapshot["support_resistance"] == "both"
 
     values = stats.as_dict()
     assert values["cache_hits"] == 1
     assert values["cache_misses"] == 0
     assert values["fallback_snapshots"] == 0
     assert values["hit_rate_pct"] == 100.0
+
+
+def test_cache_overlay_preserves_existing_structure_label() -> None:
+    prepared = _prepared()
+    current, now, snapshots = prepared.evaluation_points[0]
+    snapshots = {
+        **snapshots,
+        15: {
+            **snapshots[15],
+            "support_resistance": "support_only",
+        },
+    }
+    prepared.evaluation_points = [
+        (current, now, snapshots)
+    ]
+
+    overlaid, _ = apply_historical_structure_cache(
+        prepared=prepared,
+        rows_by_interval={15: [_cache_row()]},
+        mode="require",
+    )
+
+    snapshot = overlaid.evaluation_points[0][2][15]
+    assert snapshot["support_resistance"] == "support_only"
 
 
 def test_cache_overlay_never_uses_stale_prior_row_as_match() -> None:

@@ -273,7 +273,26 @@ def apply_historical_structure_cache(
                 levels=row["levels"],
                 current_price=decision_price,
             )
-            snapshots[interval] = {
+            has_support = (
+                rebased.get("nearest_support") is not None
+            )
+            has_resistance = (
+                rebased.get("nearest_resistance") is not None
+            )
+            support_resistance = (
+                "both"
+                if has_support and has_resistance
+                else (
+                    "support_only"
+                    if has_support
+                    else (
+                        "resistance_only"
+                        if has_resistance
+                        else "none"
+                    )
+                )
+            )
+            restored_snapshot = {
                 **snapshot,
                 **rebased,
                 "market_structure_source": (
@@ -298,6 +317,14 @@ def apply_historical_structure_cache(
                     decision_price
                 ),
             }
+            if (
+                "support_resistance" not in restored_snapshot
+                and "candle_direction" in restored_snapshot
+            ):
+                restored_snapshot["support_resistance"] = (
+                    support_resistance
+                )
+            snapshots[interval] = restored_snapshot
             cache_hits += 1
             counters[str(interval)]["hits"] += 1
 
