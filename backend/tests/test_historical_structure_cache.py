@@ -45,6 +45,7 @@ def _prepared() -> PreparedMultitimeframeBacktest:
         "resistance_levels": [],
         "nearest_support": 90.0,
         "nearest_support_distance_pct": 9.0,
+        "support_resistance": "support_only",
     }
     return PreparedMultitimeframeBacktest(
         symbol="BTC/USD",
@@ -146,6 +147,7 @@ def test_cache_overlay_matches_exact_source_candle_and_rebases() -> None:
     assert snapshot["nearest_resistance"] == 102.0
     assert snapshot["nearest_resistance_distance_pct"] == 2.0
     assert snapshot["market_structure_rebased_to_price"] == 100.0
+    assert snapshot["support_resistance"] == "both"
 
     values = stats.as_dict()
     assert values["cache_hits"] == 1
