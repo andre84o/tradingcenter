@@ -271,3 +271,81 @@ def test_informational_candlestick_instruction_does_not_block_candidate() -> Non
         ]
         == []
     )
+
+
+
+def test_builder_reuses_verified_registry_derived_feature() -> None:
+    candidate = _candidate(
+        required_features=[
+            "close_above_previous_swing_high"
+        ],
+        unresolved_rules={
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": (
+                        "close_above_previous_swing_high"
+                    ),
+                    "operator": "eq",
+                    "value": True,
+                }
+            ],
+            "exit_rules": [],
+        },
+    )
+    registry_entries = [
+        {
+            "feature_key": (
+                "close_above_previous_swing_high"
+            ),
+            "feature_version": (
+                "research-feature-registry-v1"
+            ),
+            "feature_kind": "derived",
+            "status": "verified",
+            "spec": verify_feature_spec(
+                {
+                    "feature_key": (
+                        "close_above_previous_swing_high"
+                    ),
+                    "mode": "derived_expression",
+                    "value_type": "boolean",
+                    "primitive_features": [
+                        "candle_close",
+                        "previous_swing_high",
+                    ],
+                    "expression": {
+                        "op": "gt",
+                        "args": [
+                            {
+                                "field": (
+                                    "candle_close"
+                                )
+                            },
+                            {
+                                "field": (
+                                    "previous_swing_high"
+                                )
+                            },
+                        ],
+                    },
+                }
+            ),
+        }
+    ]
+
+    result = build_candidate_feature_resolution(
+        candidate,
+        registry_entries=registry_entries,
+    )
+
+    assert result["ready_for_revalidation"] is True
+    resolution = result["summary"]["resolutions"][0]
+    assert resolution["status"] == "resolved_derived"
+    assert resolution["reason"] == "verified_registry_feature"
+    assert (
+        "close_above_previous_swing_high"
+        in result["candidate"]["genome"]["rule_spec"][
+            "feature_adapters"
+        ]
+    )

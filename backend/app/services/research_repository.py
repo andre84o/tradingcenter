@@ -1920,6 +1920,38 @@ class PostgresResearchRepository:
                 f"Research feature registry sync failed: {exc}"
             ) from exc
 
+    async def list_verified_feature_registry(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            feature_key,
+                            feature_version,
+                            feature_kind,
+                            status,
+                            spec,
+                            verification,
+                            fingerprint,
+                            verified_at,
+                            updated_at
+                        from public.research_feature_registry
+                        where status = 'verified'
+                        order by feature_key, feature_version
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature registry read failed: {exc}"
+            ) from exc
+
     async def sync_feature_gaps(
         self,
         *,

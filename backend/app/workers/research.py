@@ -84,8 +84,12 @@ async def _apply_feature_builder(
     repository: PostgresResearchRepository,
     candidate: dict,
 ) -> tuple[dict, dict]:
+    registry_entries = (
+        await repository.list_verified_feature_registry()
+    )
     result = build_candidate_feature_resolution(
-        candidate
+        candidate,
+        registry_entries=registry_entries,
     )
     updated = result["candidate"]
     candidate_id = UUID(

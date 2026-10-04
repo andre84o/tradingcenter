@@ -684,10 +684,31 @@ def evaluate_feature_adapter(
     )
 
 
+def _registered_feature_index(
+    rows: list[dict[str, Any]] | None,
+) -> dict[str, dict[str, Any]]:
+    output: dict[str, dict[str, Any]] = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        if str(
+            row.get("status") or ""
+        ).lower() != "verified":
+            continue
+        key = normalize_feature_key(
+            row.get("feature_key")
+        )
+        if not key:
+            continue
+        output[key] = row
+    return output
+
+
 def _resolution(
     *,
     raw_feature: str,
     proposed_specs: dict[str, dict[str, Any]],
+    registered_features: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     normalized = normalize_feature_key(raw_feature)
     if normalized in SUPPORTED_FEATURES:
@@ -710,6 +731,67 @@ def _resolution(
             "canonical_feature": alias,
             "reason": "canonical_alias",
         }
+
+    registered = registered_features.get(
+        normalized
+    )
+    if registered is not None:
+        kind = str(
+            registered.get("feature_kind")
+            or ""
+        ).lower()
+        spec = (
+            registered.get("spec")
+            if isinstance(
+                registered.get("spec"),
+                dict,
+            )
+            else {}
+        )
+        if kind == "alias":
+            canonical = normalize_feature_key(
+                spec.get("canonical_feature")
+            )
+            if canonical in SUPPORTED_FEATURES:
+                return {
+                    "feature_key": normalized,
+                    "original_feature": raw_feature,
+                    "status": "resolved_existing",
+                    "kind": "alias",
+                    "canonical_feature": canonical,
+                    "reason": "verified_registry_alias",
+                }
+        if kind == "informational":
+            return {
+                "feature_key": normalized,
+                "original_feature": raw_feature,
+                "status": "informational",
+                "kind": "informational",
+                "reason": "verified_registry_informational",
+            }
+        if kind == "derived":
+            verified_spec = verify_feature_spec(
+                spec
+            )
+            if bool(
+                (
+                    verified_spec.get(
+                        "verification"
+                    )
+                    or {}
+                ).get(
+                    "auto_implementable"
+                )
+            ):
+                return {
+                    "feature_key": normalized,
+                    "original_feature": raw_feature,
+                    "status": "resolved_derived",
+                    "kind": "derived",
+                    "canonical_feature": normalized,
+                    "spec": verified_spec,
+                    "reason": "verified_registry_feature",
+                }
 
     if normalized in INFORMATIONAL_CONCEPTS:
         return {
@@ -974,8 +1056,15 @@ def native_feature_registry_entries() -> list[dict[str, Any]]:
 
 def build_candidate_feature_resolution(
     candidate: dict[str, Any],
+    *,
+    registry_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     updated = deepcopy(candidate)
+    registered_features = (
+        _registered_feature_index(
+            registry_entries
+        )
+    )
     genome = (
         updated.get("genome")
         if isinstance(
@@ -1036,6 +1125,7 @@ def build_candidate_feature_resolution(
         resolved = _resolution(
             raw_feature=raw,
             proposed_specs=proposed_specs,
+            registered_features=registered_features,
         )
         resolved["source_evidence"] = (
             concept_index.get(key) or []
@@ -1123,6 +1213,7 @@ def build_candidate_feature_resolution(
                 resolution = _resolution(
                     raw_feature=feature_key,
                     proposed_specs=proposed_specs,
+                    registered_features=registered_features,
                 )
                 resolution[
                     "source_evidence"
