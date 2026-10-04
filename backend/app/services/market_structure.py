@@ -151,10 +151,10 @@ def extract_confirmed_pivots(
             )
         ):
             reaction_atr = 0.0
-            if atr > 0 and future_highs.size:
+            if atr > 0 and future_lows.size:
                 excursion = (
-                    float(np.nanmax(future_highs))
-                    - high
+                    high
+                    - float(np.nanmin(future_lows))
                 )
                 reaction_atr = max(
                     0.0,
@@ -177,10 +177,10 @@ def extract_confirmed_pivots(
             )
         ):
             reaction_atr = 0.0
-            if atr > 0 and future_lows.size:
+            if atr > 0 and future_highs.size:
                 excursion = (
-                    low
-                    - float(np.nanmin(future_lows))
+                    float(np.nanmax(future_highs))
+                    - low
                 )
                 reaction_atr = max(
                     0.0,
