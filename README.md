@@ -132,6 +132,8 @@ resistance_room_pct
 resistance_strength
 ~~~
 
+Every frozen rule result begins with a deterministic `variant_id`, for example `distance_only:X=0.15` or `strength_aware:X=0.15:Y=40`, so coverage and outcome metrics always refer to one exact rule.
+
 The frozen v1 grid is intentionally small and must be defined before results are inspected:
 
 ~~~text
