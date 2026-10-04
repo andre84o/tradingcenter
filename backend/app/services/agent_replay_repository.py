@@ -373,14 +373,28 @@ class PostgresAgentReplayRepository:
                             on x.decision_id = d.id
                          where d.symbol = %s
                            and d.created_at >= %s
-                         order by d.created_at desc, d.id desc
+                         order by
+                           case
+                             when d.action in (
+                               'buy'::public.trade_action,
+                               'sell'::public.trade_action
+                             ) then 0
+                             else 1
+                           end asc,
+                           d.created_at desc,
+                           d.id desc
                          limit %s
                         """,
                         (symbol.upper(), start, limit),
                     )
                     rows = [dict(row) for row in await cur.fetchall()]
-                    rows.reverse()
-                    return rows
+                    return sorted(
+                        rows,
+                        key=lambda row: (
+                            row["created_at"],
+                            str(row["id"]),
+                        ),
+                    )
         except Exception as exc:
             raise AgentReplayRepositoryError(
                 f"Live decision history read failed: {exc}"
