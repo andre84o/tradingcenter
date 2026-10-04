@@ -499,118 +499,88 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 
 ## Current status
 
-### Completed
+### Completed foundation
 
-- authenticated Next.js dashboard;
-- PAPER monitoring dashboard for same-baseline daily risk/PnL, colony exposure, AI budget usage, current AI-role providers, shadow baseline edge and persisted-activity freshness;
-- protected FastAPI backend;
-- Kraken public market data;
-- 1m / 5m / 15m / 60m trading Quant Engine plus 4h / 1d macro-structure snapshots;
-- shared AI Intelligence pipeline;
-- five autonomous PAPER agents;
-- deterministic Risk Guard;
-- paper fills, fees and slippage;
-- stop-loss / take-profit / maximum-hold exits;
-- AI-cost allocation;
-- lifecycle death and reproduction;
-- deterministic genome mutation;
-- multi-timeframe backtesting;
-- FAITHFUL and RESEARCH backtest modes;
-- exact 30-day evaluation windows and warm-up isolation;
-- prepared Quant snapshot caching and progress reporting;
-- per-trade audit records and exit-reason summaries;
-- deterministic execution-cost scenarios;
-- delayed signal-exit counterfactual analysis;
-- entry-quality and pre-entry trajectory analysis;
-- isolated research-only entry gates;
-- deterministic 24-variant run-up parameter sweep across configurable symbols/months and two execution-cost models;
-- gated-entry winner/loser indicator profiling across Quant, RSI, normalized MACD, ATR, momentum, VWAP distance, volatility and support/resistance location;
-- out-of-sample directional hypothesis validation that compares Q1 winner/loser feature direction with the Q2 exploratory profile without threshold fitting;
-- score diagnostics;
-- separate historical research store;
-- full Kraken BTC/USD + ETH/USD 1m/5m/15m/60m/4h/1d history from 2019-01-01 through 2026-06-30, with Kraken-sparse 1m semantics explicitly preserved;
-- persistent historical market-structure cache schema and resume-safe precompute tooling;
-- cache-backed historical research adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead checks and strict/fallback modes;
-- separate research-only `trend-pullback-v1` strategy registry entry, hard-blocked from PAPER;
-- chronological walk-forward/benchmark framework with purge/embargo controls, buy-and-hold/SMA baselines and regime/performance summaries;
-- persisted backtest results;
-- live dashboard repository;
-- deterministic support/resistance zone detection with strength scoring, 4h/1d macro structure and multi-timeframe AI context;
-- deterministic point-in-time Market Regime Engine v2 with local/macro directional consensus, normalized volatility compression/expansion state and metadata-only propagation into PAPER decisions, AI context and backtest trade audits;
-- observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context, entry-cycle AI-cost metadata and per-model AI shadow outcomes for DeepSeek Quant, active Claude Sonnet 5 Macro, historical Kimi Macro and actually-called Claude Sonnet 5 Critic outputs;
-- automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
+The current repository contains the full separation between deterministic trading authority and research/learning infrastructure:
 
-### Current self-learning status
+- authenticated Next.js/Vercel observability and protected FastAPI APIs;
+- selectable Supabase REST / PostgreSQL application-data backend with Supabase Auth kept separate;
+- BTC/USD and ETH/USD market ingestion, deterministic Quant, support/resistance and Market Regime v2;
+- Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
+- Post-Trade Learning + Forward Outcome labeling and AI shadow evaluation;
+- historical BTC/ETH 1m/5m/15m/60m/4h/1d research data, prepared Quant caching and persistent market-structure cache;
+- purged/embargoed walk-forward evaluation, Research Results persistence, Historical Validation Adapter, Evidence Policy v1 and Challenger/PAPER Shadow persistence scaffolding;
+- Loss/Path Failure Analyzer, Entry Failure Analyzer v1.1, Fixed-Entry Counterfactual Replay, Entry Counterfactual Research, Entry Baseline Exclusion Audit and Learning Decision Layer v1;
+- AI Contamination Probe v1 for historical behavioral-replay diagnostics;
+- Agent Replay Trading Chart with actual ENTRY/SL/TP, decision markers and point-in-time structure;
+- read-only blocked scale-in research, staged-only versus staged-plus-scale-in attribution and whole-population staged-entry sizing research;
+- Profit Protection Research v1 plus the frozen Profit Protection Historical Adapter v1;
+- multimodal Research Learning for video/YouTube, image + notes and text-only sources, all converging on the same deterministic validation chain.
 
-The active architecture work is the controlled self-learning loop. Large historical walk-forward runs are intentionally secondary until the loop can diagnose entry/exit failures, evaluate frozen counterfactual rules and classify the evidence without granting trading authority.
+The latest merged Profit Protection Historical Adapter branch passed 512 backend tests with one known upstream Starlette/httpx deprecation warning.
 
-Current implemented path:
+### Controlled learning boundary
+
+The original entry/exit learning loop has reached its explicit STOP/review boundary:
 
 ~~~text
 PAPER outcome
     |
-    v
-Loss/Path Failure Analyzer v1
-    |
-    +--> PROFIT_GIVEBACK_LOSS
+    +--> Loss/Path Failure Analyzer
     |       |
-    |       v
-    |   Fixed-Entry Counterfactual Replay v1
-    |       |
-    |       v
-    |   replay-derived exit hypothesis
-    |   historical adapter implemented / large run parked
+    |       +--> Fixed-Entry Counterfactual Replay
     |
-    +--> NO_OPPORTUNITY_LOSS
+    +--> Entry Failure Analyzer v1.1
             |
-            v
-        Entry Failure Analyzer v1.1
+            +--> Entry Counterfactual Research
             |
-            +--> TESTABLE + FAILURE FOUND
-            +--> TESTABLE + NO FAILURE FOUND
-            +--> NOT TESTABLE
-            |
-            v
-        resistance_room_filter hypothesis
-            |
-            v
-        Entry Counterfactual Research v1 [DONE]
-            |
-            v
-        Entry Baseline Exclusion Audit v1 [DONE]
-            |
-            v
-        Learning Decision Layer v1 [IMPLEMENTED / RUN NEXT]
-            |
-            v
-           STOP / REVIEW
+            +--> Entry Baseline Exclusion Audit
+                    |
+                    v
+            Learning Decision Layer v1
+                    |
+                    v
+                STOP / REVIEW
 ~~~
 
-Entry Failure Analyzer v1.1 separates feature coverage from primary diagnosis and stores per-family testability plus explicit missing reasons. The current 14 complete `NO_OPPORTUNITY_LOSS` episodes classify as 6 `POOR_RESISTANCE_ROOM`, 1 `LATE_ENTRY` and 7 `INSUFFICIENT_ENTRY_FEATURES`; no episode is currently `NO_CLEAR_ENTRY_FAILURE`.
+The current entry evidence remains insufficient for production rule selection because the comparable Entry Counterfactual cohort contains no winners. The baseline audit explains the excluded episodes as historical `missing_entry_genome` persistence gaps rather than hidden winners.
 
-The resistance finding is diagnostic rather than predictive because those 14 episodes were preselected losses. Entry Counterfactual Research must therefore evaluate the frozen resistance rules against the full comparable completed `momentum-day` PAPER-entry universe with known outcomes.
+Post-review work is intentionally separated from that loop:
 
-The v1 counterfactual contract freezes:
+~~~text
+Sizing research
+  blocked scale-in
+  -> staged-only vs staged+scale-in
+  -> whole-population 8% / 10% initial sizing
 
-- exact comparable `momentum-day` baseline semantics;
-- explicit `eligible_entry_universe`, `trades_with_resistance_context`, `excluded_missing_context` and context coverage rate;
-- coverage breakdown by symbol, calendar period and available regime to expose coverage bias;
-- per-entry controlling `resistance_timeframe`, `resistance_room_pct` and `resistance_strength`;
-- six distance thresholds: 0.05%, 0.10%, 0.15%, 0.25%, 0.50%, 0.85%;
-- four strength thresholds: 20, 40, 60, 80;
-- six distance-only plus 24 strength-aware variants;
-- per-variant coverage, accepted/blocked winners/losers/flats, loss-avoidance rate, false-positive block rate and accepted/blocked net-return summaries;
-- `null`, never zero, for rates whose denominator is absent;
-- hard monotonicity checks across distance and strength thresholds;
-- rule evidence states `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` and `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
+Exit research
+  Profit Protection Research v1
+  -> frozen +1.0% activation / 0.5% trail
+  -> BTC/USD + ETH/USD historical baseline comparison
 
-The counterfactual layer is research-only. It cannot select production thresholds, create/promote a strategy, mutate PAPER, change Risk Guard, start large historical validation automatically or enable LIVE.
+Separate parked branch
+  replay-derived take-profit historical adapter
+~~~
+
+These are research branches, not production mutations. Current `main` PAPER does not use staged `entry_cash_pct`, does not use the research trailing-stop rule, and has no LIVE exchange execution.
+
+### Research Learning source model
+
+Research Learning now accepts video uploads, public YouTube URLs, images with optional strategy notes and text-only sources. Video uses Whisper + selected frames + Gemini vision; image sources skip Whisper/FFmpeg and use Gemini vision directly; text-only sources skip media/vision work. All paths converge on DeepSeek rule extraction and the existing deterministic adapter/preflight/walk-forward chain.
+
+Kimi research-rule review is enabled by the current repository/VPS defaults when credentials are available, but remains advisory. It cannot override deterministic feature completeness, contradiction checks, broker capability or promotion boundaries.
+
+The authority boundary remains:
+
+~~~text
+RESEARCH != PAPER != LIVE
+~~~
 
 ## Roadmap
 
 ### Phase 1: validate the deterministic strategy layer
 
-Current work.
+Current work: targeted validation of frozen post-review hypotheses without changing PAPER authority.
 
 Completed in this phase:
 
@@ -666,16 +636,14 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Implement Entry Counterfactual Research v1 against the complete comparable `momentum-day` PAPER-entry universe, not the selected loss-only diagnostic sample.
-2. Freeze the 30 resistance-rule variants before inspecting results and persist the controlling resistance timeframe/room/strength for every covered entry.
-3. Report explicit context coverage/exclusions and coverage bias by symbol/calendar period/available regime.
-4. Preserve undefined rates as `null` when winner/loser denominators are absent.
-5. Fail the experiment on monotonicity violations that indicate an implementation bug.
-6. Classify each frozen rule as `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` or `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
-7. Run the implemented deterministic Learning Decision Layer v1 after entry counterfactual evaluation and baseline-exclusion review are complete.
-8. Keep the replay-derived take-profit historical adapter parked and avoid new large walk-forward runs until the self-learning loop reaches its explicit STOP/review point.
-9. Keep LLM outputs in observation/shadow evaluation and do not increase deterministic decision authority.
-10. Resume selected historical validation only for hypotheses emitted by the completed learning loop; same-symbol replication still requires genuinely non-overlapping evidence.
+1. Complete/review the frozen Profit Protection Historical Adapter comparison for BTC/USD and ETH/USD using the unchanged `momentum-day` baseline.
+2. Treat the `+1.0% activation / 0.5% trail` rule as research-only unless it survives historical and later forward evidence; do not copy it into PAPER from one counterfactual result.
+3. Use whole-population staged-entry results to decide whether lower initial exposure is worth the winner-profit sacrifice. Keep pure scale-in attribution separate.
+4. Keep the production staged-entry proposal outside `main` until the research case is defensible and its full backend suite is green.
+5. Keep the replay-derived take-profit historical branch parked unless it becomes the next explicitly selected frozen hypothesis.
+6. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
+7. Keep LLM outputs observational/advisory and delay local ML/meta-labeling until materially more forward labeled data exists.
+8. Do not begin LIVE implementation until PAPER strategy/risk behavior and reconciliation requirements are stable.
 
 Operationally, `--workers 3` is the verified heavy-run setting on the current 4-vCPU / 8-GB host. Three spawned child processes carry the CPU load; the orchestration parent remains low-CPU and owns persistence/checkpointing.
 
