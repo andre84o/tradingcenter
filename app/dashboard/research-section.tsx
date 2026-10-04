@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 import { useT } from "@/app/i18n/useT";
 
@@ -378,7 +378,6 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const searchParams = useSearchParams();
-  const router = useRouter();
 
   const areaTabs: Array<{ id: ResearchArea; label: string }> = [
     { id: "walk-forward", label: t.research.tabs.walkForward },
@@ -396,17 +395,34 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
   const validAreas: ResearchArea[] = ["walk-forward", "experiments", "challengers", "analysis", "learning"];
   const initialArea = (searchParams.get("tab") as ResearchArea | null);
-  const [area, setArea] = useState<ResearchArea>(
-    initialArea && validAreas.includes(initialArea) ? initialArea : "walk-forward"
+  const resolvedInitialArea: ResearchArea =
+    initialArea && validAreas.includes(initialArea) ? initialArea : "walk-forward";
+  const [area, setArea] = useState<ResearchArea>(resolvedInitialArea);
+  const [visitedAreas, setVisitedAreas] = useState<Set<ResearchArea>>(
+    () => new Set([resolvedInitialArea]),
   );
   const [detailTab, setDetailTab] = useState<DetailTab>("resultat");
   const [experiments, setExperiments] = useState<ResearchExperiment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ResearchExperimentDetail | null>(null);
   const [windows, setWindows] = useState<ResearchWindow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    resolvedInitialArea === "walk-forward" || resolvedInitialArea === "experiments",
+  );
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
+  const experimentsLoadedRef = useRef(false);
+  const experimentsLoadingRef = useRef(false);
+  const experimentCacheRef = useRef(
+    new Map<
+      string,
+      {
+        detail: ResearchExperimentDetail;
+        windows: ResearchWindow[];
+        loadedAt: number;
+      }
+    >(),
+  );
 
   async function accessToken() {
     const {
@@ -419,28 +435,46 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   }
 
   async function loadExperiments() {
+    if (experimentsLoadedRef.current || experimentsLoadingRef.current) {
+      return;
+    }
     if (!apiUrl) {
       setError("Trading API URL is not configured");
       setLoading(false);
       return;
     }
+
+    experimentsLoadingRef.current = true;
     setLoading(true);
-    const token = await accessToken();
-    const response = await fetch(`${apiUrl}/v1/research/experiments?limit=100`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      throw new Error("Could not load research experiments");
+    try {
+      const token = await accessToken();
+      const response = await fetch(`${apiUrl}/v1/research/experiments?limit=100`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error("Could not load research experiments");
+      }
+      const payload = (await response.json()) as {
+        experiments: ResearchExperiment[];
+      };
+      setExperiments(payload.experiments ?? []);
+      experimentsLoadedRef.current = true;
+    } finally {
+      experimentsLoadingRef.current = false;
+      setLoading(false);
     }
-    const payload = (await response.json()) as {
-      experiments: ResearchExperiment[];
-    };
-    setExperiments(payload.experiments ?? []);
-    setLoading(false);
   }
 
   async function loadExperiment(experimentId: string) {
+    const cached = experimentCacheRef.current.get(experimentId);
+    if (cached && Date.now() - cached.loadedAt < 60_000) {
+      setDetail(cached.detail);
+      setWindows(cached.windows);
+      setDetailLoading(false);
+      return;
+    }
+
     setDetailLoading(true);
     const token = await accessToken();
     const [detailResponse, windowsResponse] = await Promise.all([
@@ -460,17 +494,26 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     const nextWindows = (await windowsResponse.json()) as {
       windows: ResearchWindow[];
     };
+    const nextRows = nextWindows.windows ?? [];
+    experimentCacheRef.current.set(experimentId, {
+      detail: nextDetail,
+      windows: nextRows,
+      loadedAt: Date.now(),
+    });
     setDetail(nextDetail);
-    setWindows(nextWindows.windows ?? []);
+    setWindows(nextRows);
     setDetailLoading(false);
   }
 
   useEffect(() => {
+    if (area !== "walk-forward" && area !== "experiments") {
+      return;
+    }
     loadExperiments().catch((reason) => {
       setLoading(false);
       setError(reason instanceof Error ? reason.message : "Research results unavailable");
     });
-  }, [apiUrl]);
+  }, [apiUrl, area]);
 
   const visibleExperiments = useMemo(() => {
     if (area === "walk-forward") {
@@ -547,9 +590,20 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
               type="button"
               onClick={() => {
                 setArea(tab.id);
-                const params = new URLSearchParams(searchParams.toString());
+                setVisitedAreas((current) => {
+                  if (current.has(tab.id)) return current;
+                  const next = new Set(current);
+                  next.add(tab.id);
+                  return next;
+                });
+                const params = new URLSearchParams(window.location.search);
                 params.set("tab", tab.id);
-                router.replace(`?${params.toString()}`, { scroll: false });
+                const query = params.toString();
+                window.history.replaceState(
+                  window.history.state,
+                  "",
+                  `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+                );
               }}
               className={
                 "rounded-xl border px-3 py-2 text-xs font-medium transition " +
@@ -564,12 +618,25 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
         </div>
       </div>
 
-      {area === "analysis" ? <LearningAnalysisSection apiUrl={apiUrl} /> : null}
+      {visitedAreas.has("analysis") ? (
+        <div className={area === "analysis" ? "" : "hidden"}>
+          <LearningAnalysisSection apiUrl={apiUrl} />
+        </div>
+      ) : null}
 
-      {area === "learning" ? <ResearchLearningSection apiUrl={apiUrl} /> : null}
+      {visitedAreas.has("learning") ? (
+        <div className={area === "learning" ? "" : "hidden"}>
+          <ResearchLearningSection
+            apiUrl={apiUrl}
+            active={area === "learning"}
+          />
+        </div>
+      ) : null}
 
-      {area === "challengers" ? (
-        <ChallengerHistorySection apiUrl={apiUrl} />
+      {visitedAreas.has("challengers") ? (
+        <div className={area === "challengers" ? "" : "hidden"}>
+          <ChallengerHistorySection apiUrl={apiUrl} />
+        </div>
       ) : null}
 
       {(area === "walk-forward" || area === "experiments") && (

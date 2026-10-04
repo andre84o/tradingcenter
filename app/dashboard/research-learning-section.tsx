@@ -76,8 +76,10 @@ function jobLabel(job: ResearchJob) {
 
 export function ResearchLearningSection({
   apiUrl,
+  active = true,
 }: {
   apiUrl: string;
+  active?: boolean;
 }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
@@ -171,7 +173,7 @@ export function ResearchLearningSection({
   }, [apiUrl]);
 
   useEffect(() => {
-    if (!activeJob) {
+    if (!active || !activeJob) {
       return;
     }
     const processing =
@@ -202,7 +204,7 @@ export function ResearchLearningSection({
       refreshJob(activeJob.id).catch(() => undefined);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [activeJob?.id, activeJob?.status, apiUrl]);
+  }, [active, activeJob?.id, activeJob?.status, apiUrl]);
 
   async function submitSource() {
     if (!sourceReady || busy) return;
