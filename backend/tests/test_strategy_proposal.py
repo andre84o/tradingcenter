@@ -135,12 +135,16 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     service = PostgresStrategyProposalService(
         database_url=DATABASE_URL
     )
-    first = await service.create_next_validated_candidate()
+    first = await service.create_next_validated_candidate(
+        candidate_id=candidate_id
+    )
     assert first is not None
     assert first["created"] is True
     assert first["candidate_id"] == candidate_id
 
-    second = await service.create_next_validated_candidate()
+    second = await service.create_next_validated_candidate(
+        candidate_id=candidate_id
+    )
     assert second is None
 
     registry = PostgresChallengerRepository(
@@ -265,7 +269,9 @@ async def _ineligible_candidate_is_not_bridged() -> None:
     service = PostgresStrategyProposalService(
         database_url=DATABASE_URL
     )
-    result = await service.create_next_validated_candidate()
+    result = await service.create_next_validated_candidate(
+        candidate_id=candidate_id
+    )
     assert result is None
 
     conn = await AsyncConnection.connect(
