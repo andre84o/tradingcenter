@@ -587,6 +587,16 @@ function AgentChart({
     };
   }, [positionToolMode]);
 
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if ((e.key === "Delete" || e.key === "Backspace") && positionDrawingRef.current) {
+        commitPositionDrawing(null);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   function updatePositionFromPointer(
     handle: "target" | "entry" | "stop" | "end",
     clientX: number,
@@ -757,7 +767,7 @@ function AgentChart({
   void positionOverlayTick;
 
   return (
-    <div className={`relative ${fillHeight ? "h-full" : "h-[520px]"} w-full`}>
+    <div className={`relative ${fillHeight ? "min-h-0 flex-1" : "h-[520px]"} w-full`}>
       <div ref={host} className="h-full w-full" />
 
       {positionToolMode !== "off" && (
@@ -1490,15 +1500,15 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           </div>
         )}
 
-        <div className={`grid min-h-[560px] ${sideOpen ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "lg:grid-cols-[minmax(0,1fr)_32px]"}`}>
-          <div className="relative min-w-0 border-b border-white/[0.06] lg:border-b-0 lg:border-r">
+        <div className={`grid h-[600px] ${sideOpen ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "lg:grid-cols-[minmax(0,1fr)_32px]"}`}>
+          <div className="relative flex min-w-0 flex-col border-b border-white/[0.06] lg:border-b-0 lg:border-r">
             {loading && !payload ? (
-              <div className="flex h-[520px] items-center justify-center text-sm text-slate-300">
+              <div className="flex flex-1 items-center justify-center text-sm text-slate-300">
                 {t.tradingChart.loading}
               </div>
             ) : chartPayload?.candles.length ? (
               <>
-                <AgentChart payload={chartPayload} activeDecision={activeDecision} positionToolMode={positionToolMode} />
+                <AgentChart payload={chartPayload} activeDecision={activeDecision} positionToolMode={positionToolMode} fillHeight />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-300">
                   <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
                   <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
@@ -1518,13 +1528,13 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 </div>
               </>
             ) : (
-              <div className="flex h-[520px] items-center justify-center text-sm text-slate-300">
+              <div className="flex flex-1 items-center justify-center text-sm text-slate-300">
                 {t.tradingChart.noCandles}
               </div>
             )}
           </div>
 
-          <aside className={`border-l border-white/[0.06] ${sideOpen ? "p-4" : "flex items-start justify-center pt-3"}`}>
+          <aside className={`border-l border-white/[0.06] ${sideOpen ? "h-full overflow-y-auto p-4" : "flex items-start justify-center pt-3"}`}>
             {sideOpen ? (
               <div className="flex items-center justify-between">
                 <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
