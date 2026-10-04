@@ -44,6 +44,7 @@ type Candle = {
   close: string;
   volume_base?: string | null;
   trade_count?: number;
+  source?: "live" | "historical" | null;
 };
 
 type Decision = {
@@ -162,6 +163,13 @@ type Mode = "live" | "replay";
 
 const TIMEFRAMES = [1, 5, 15, 60] as const;
 const SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
+const RANGE_OPTIONS = [
+  { label: "4h", minutes: 240 },
+  { label: "24h", minutes: 1440 },
+  { label: "7d", minutes: 10080 },
+  { label: "30d", minutes: 43200 },
+] as const;
+const MAX_LIVE_CANDLES = 12000;
 
 function numberValue(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return null;
@@ -471,6 +479,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [mode, setMode] = useState<Mode>("live");
   const [symbol, setSymbol] = useState<(typeof SYMBOLS)[number]>("BTC/USD");
   const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>(1);
+  const [rangeMinutes, setRangeMinutes] = useState(1440);
   const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
   const [episodeId, setEpisodeId] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState("all");
@@ -518,7 +527,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
   async function loadLive() {
     const response = await apiFetch(
-      `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${timeframe}&minutes=240`,
+      `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${timeframe}&minutes=${rangeMinutes}`,
     );
     const next = (await response.json()) as LiveReplay;
     setPayload(next);
@@ -576,12 +585,14 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       };
     }
 
-    const timer = window.setInterval(run, 15_000);
+    const refreshSeconds =
+      rangeMinutes <= 1440 ? 15 : rangeMinutes <= 10080 ? 30 : 60;
+    const timer = window.setInterval(run, refreshSeconds * 1000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [apiUrl, mode, symbol, timeframe, episodeId]);
+  }, [apiUrl, mode, symbol, timeframe, episodeId, rangeMinutes]);
 
   const replayEpisode = payload?.mode === "replay" ? payload.episode : null;
   const replayPriceLines = payload?.mode === "replay" ? payload.price_lines : null;
@@ -793,22 +804,68 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           )}
 
           <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
-            {TIMEFRAMES.map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setTimeframe(item)}
-                className={
-                  "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
-                  (timeframe === item
-                    ? "bg-white/[0.10] text-white"
-                    : "text-slate-300 hover:text-slate-200")
-                }
-              >
-                {item < 60 ? `${item}m` : "1h"}
-              </button>
-            ))}
+            {TIMEFRAMES.map((item) => {
+              const disabled =
+                mode === "live" &&
+                Math.ceil(rangeMinutes / item) > MAX_LIVE_CANDLES;
+
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setTimeframe(item)}
+                  className={
+                    "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
+                    (disabled
+                      ? "cursor-not-allowed text-slate-700"
+                      : timeframe === item
+                        ? "bg-white/[0.10] text-white"
+                        : "text-slate-300 hover:text-slate-200")
+                  }
+                >
+                  {item < 60 ? `${item}m` : "1h"}
+                </button>
+              );
+            })}
           </div>
+
+          {mode === "live" && (
+            <div
+              className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1"
+              aria-label={t.tradingChart.range}
+            >
+              {RANGE_OPTIONS.map((item) => (
+                <button
+                  key={item.minutes}
+                  type="button"
+                  onClick={() => {
+                    const compatibleTimeframe =
+                      TIMEFRAMES.find(
+                        (candidate) =>
+                          Math.ceil(item.minutes / candidate) <=
+                          MAX_LIVE_CANDLES,
+                      ) ?? 60;
+                    if (
+                      Math.ceil(item.minutes / timeframe) >
+                      MAX_LIVE_CANDLES
+                    ) {
+                      setTimeframe(compatibleTimeframe);
+                    }
+                    setRangeMinutes(item.minutes);
+                  }}
+                  className={
+                    "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
+                    (rangeMinutes === item.minutes
+                      ? "bg-cyan-400/[0.12] text-cyan-100"
+                      : "text-slate-300 hover:text-slate-100")
+                  }
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {mode === "replay" && (
