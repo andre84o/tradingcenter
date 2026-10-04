@@ -91,6 +91,7 @@ class PostgresLearningAnalysisRepository:
                 d_entry.strategy_score as entry_strategy_score,
                 d_entry.confidence as entry_confidence,
                 d_entry.rationale_summary as entry_rationale_summary,
+                d_entry.market_snapshot as entry_market_snapshot,
                 d_entry.quant_context as entry_quant_context,
                 d_exit.action as exit_action,
                 d_exit.strategy_score as exit_strategy_score,
@@ -103,7 +104,7 @@ class PostgresLearningAnalysisRepository:
                     select ad.id, ad.action, ad.created_at,
                            ad.intelligence_run_id,
                            ad.strategy_score, ad.confidence,
-                           ad.rationale_summary,
+                           ad.rationale_summary, ad.market_snapshot,
                            ir.quant_context
                       from public.agent_decisions ad
                       left join public.intelligence_runs ir
