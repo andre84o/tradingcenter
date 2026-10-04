@@ -274,24 +274,26 @@ Current evidence:
 - that Q1 run also exposed a market-structure reference-price flaw: stored timeframe-relative distances were not equivalent to distance from the actual decision/entry price;
 - full 2019-2026 BTC/USD + ETH/USD 1m+ history is now available for broader regime and execution-path testing;
 - historical structure caching now stores absolute levels so future distance rules can be rebased correctly.
+- blocked scale-in, staged-entry sizing and Profit Protection are implemented as read-only research branches; none is current PAPER behavior.
+- the frozen Profit Protection historical hypothesis is `+1.0% activation / 0.5% trail` and is evaluated only through an explicit research exit policy.
 
 None of those findings is sufficient to promote a production entry or exit rule. ROOM_0.05pct is archived and must not be retuned on Q1; because its old distance semantics used timeframe snapshot closes, it is not considered validation of the intended entry-price-relative rule.
 
 ### Current learning/research sequence
 
-The old ROOM_0.05pct discovery and the BTC/ETH `trend-pullback-v1` walk-forward work are retained as historical checkpoints, not as the active next step.
+The original controlled entry/exit learning loop has reached its explicit STOP/review boundary. The old ROOM_0.05pct discovery and BTC/ETH `trend-pullback-v1` work remain frozen historical checkpoints.
 
-The current sequence is:
+Current order:
 
-1. Keep completed historical BTC/ETH experiments immutable; do not tune around their OOS results.
-2. Keep Evidence Policy blocked at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists.
-3. Preserve the implemented exit-learning branch. The large historical TP adapter run remains parked.
-4. Preserve Entry Failure Analyzer v1.1 as the point-in-time entry diagnostic.
-5. Preserve the completed Entry Counterfactual Research v1 result: 30 frozen resistance variants evaluated, all currently `RULE_CANNOT_BE_RELIABLY_EVALUATED` because the eligible PAPER sample contains no winners.
-6. Preserve the completed Entry Baseline Exclusion Audit v1 result: all 24 completed `momentum-day` PAPER episodes are losses; the 13 excluded episodes are `missing_entry_genome` cases concentrated before the late-September persistence cutover, not hidden winners.
-7. Learning Decision Layer v1 is implemented. Run the frozen Entry Counterfactual, Entry Baseline Exclusion Audit, Loss/Path and Fixed-Entry Replay sources through the deterministic 3x3 join. Entry evidence with no winner sample and the loss-only exit replay remain `INSUFFICIENT` rather than being forced into a failure conclusion.
-8. Stop and review the completed learning loop after that decision-layer run before starting another large historical walk-forward.
-9. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
+1. Keep completed BTC/ETH experiments immutable and keep Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists.
+2. Preserve Loss/Path, Fixed-Entry Replay, Entry Failure Analyzer v1.1, Entry Counterfactual Research and Entry Baseline Exclusion Audit as frozen diagnostic evidence.
+3. Treat Learning Decision Layer v1 as the end of that controlled diagnostic loop, not as permission to change PAPER.
+4. Keep blocked scale-in and staged-entry research read-only. Whole-population staged-entry replay tests 8%/10% remaining-cash initial sizing while freezing actual exits and excluding multi-BUY episodes from the primary comparison.
+5. Keep current `main` PAPER sizing unchanged. The separate staged-entry production proposal is not current behavior.
+6. Treat Profit Protection Research v1 as a hypothesis-selection layer only. The selected `+1.0% activation / 0.5% trail` rule is frozen for explicit BTC/USD + ETH/USD historical baseline comparison.
+7. Review that historical comparison before any PAPER exit change. Historical validation does not automatically start Evidence Policy, create a Challenger or mutate a strategy.
+8. Keep the replay-derived take-profit historical branch parked unless explicitly selected for the next research cycle.
+9. Keep LLM outputs in observation/advisory roles and delay ML/meta-labeling until materially more forward labeled evidence exists.
+10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.
 
 No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.
-
