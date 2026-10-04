@@ -450,7 +450,7 @@ function Metric({
 }) {
   return (
     <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2.5">
-      <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+      <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300">
         {label}
       </p>
       <p className={`mt-1 text-sm font-semibold ${valueClass}`}>{value}</p>
@@ -636,7 +636,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
                   (timeframe === item
                     ? "bg-white/[0.10] text-white"
-                    : "text-slate-500 hover:text-slate-200")
+                    : "text-slate-300 hover:text-slate-200")
                 }
               >
                 {item < 60 ? `${item}m` : "1h"}
@@ -673,13 +673,13 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         <div className="grid min-h-[560px] lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 border-b border-white/[0.06] lg:border-b-0 lg:border-r">
             {loading && !payload ? (
-              <div className="flex h-[520px] items-center justify-center text-sm text-slate-500">
+              <div className="flex h-[520px] items-center justify-center text-sm text-slate-300">
                 {t.tradingChart.loading}
               </div>
             ) : payload?.candles.length ? (
               <>
                 <AgentChart payload={payload} activeDecision={activeDecision} />
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-500">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-300">
                   <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
                   <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
                   <span className="text-rose-300">--- SL</span>
@@ -698,14 +698,14 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 </div>
               </>
             ) : (
-              <div className="flex h-[520px] items-center justify-center text-sm text-slate-500">
+              <div className="flex h-[520px] items-center justify-center text-sm text-slate-300">
                 {t.tradingChart.noCandles}
               </div>
             )}
           </div>
 
           <aside className="p-4">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
               {t.tradingChart.agentDecision}
             </p>
 
@@ -715,7 +715,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   <span className={`text-base font-semibold uppercase ${actionClass(activeDecision.action)}`}>
                     {activeDecision.action}
                   </span>
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-slate-300">
                     {localTime(activeDecision.time)}
                   </span>
                 </div>
@@ -736,7 +736,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 </div>
 
                 <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300">
                     {t.tradingChart.why}
                   </p>
                   <p className="mt-2 text-xs leading-relaxed text-slate-300">
@@ -747,18 +747,18 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 <div className="space-y-1.5">
                   {Object.entries(activeDecision.components ?? {}).map(([key, value]) => (
                     <div key={key} className="flex items-center justify-between text-xs">
-                      <span className="capitalize text-slate-500">{key}</span>
+                      <span className="capitalize text-slate-300">{key}</span>
                       <span className={numberValue(value) !== null && Number(value) >= 0 ? "text-emerald-300" : "text-rose-300"}>
                         {score(value)}
                       </span>
                     </div>
                   ))}
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-500">Event risk</span>
+                    <span className="text-slate-300">Event risk</span>
                     <span className="text-slate-300">{score(activeDecision.event_risk)}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-500">Critic</span>
+                    <span className="text-slate-300">Critic</span>
                     <span className={activeDecision.critic_block_entry ? "text-rose-300" : "text-slate-300"}>
                       {activeDecision.critic_risk_level ?? "—"}
                     </span>
@@ -766,20 +766,20 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 </div>
               </div>
             ) : (
-              <p className="mt-3 text-xs text-slate-500">
+              <p className="mt-3 text-xs text-slate-300">
                 {t.tradingChart.noDecision}
               </p>
             )}
 
             <div className="mt-5 border-t border-white/[0.06] pt-4">
-              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
                 {mode === "live" ? t.tradingChart.openPositions : t.tradingChart.tradeResult}
               </p>
 
               {mode === "live" ? (
                 <div className="mt-3 space-y-2">
                   {livePositions.length === 0 && (
-                    <p className="text-xs text-slate-500">{t.tradingChart.noOpenPositions}</p>
+                    <p className="text-xs text-slate-300">{t.tradingChart.noOpenPositions}</p>
                   )}
                   {livePositions.map((position) => (
                     <div key={position.agent_id} className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
@@ -788,8 +788,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                         <span className="text-cyan-300">{price(position.entry_price_usd)}</span>
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
-                        <span className="text-slate-500">SL <strong className="text-rose-300">{price(position.stop_loss_price_usd)}</strong></span>
-                        <span className="text-slate-500">TP <strong className="text-emerald-300">{price(position.take_profit_price_usd)}</strong></span>
+                        <span className="text-slate-300">SL <strong className="text-rose-300">{price(position.stop_loss_price_usd)}</strong></span>
+                        <span className="text-slate-300">TP <strong className="text-emerald-300">{price(position.take_profit_price_usd)}</strong></span>
                       </div>
                     </div>
                   ))}
@@ -830,7 +830,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   <p className="mt-2 text-xl font-semibold text-cyan-200">
                     {price(researchTarget.target_price_usd)}
                   </p>
-                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
                     {pct(researchTarget.target_return_pct)} från entry-fill. {t.tradingChart.notProductionTp}
                   </p>
                 </div>
@@ -843,10 +843,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       <div className="glass-panel p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between">
           <div>
-            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
               {t.tradingChart.timeline}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-300">
               {t.tradingChart.timelineHint}
             </p>
           </div>
@@ -859,7 +859,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
         <div className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.05]">
           {decisions.length === 0 ? (
-            <p className="p-4 text-xs text-slate-500">{t.tradingChart.noDecision}</p>
+            <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
           ) : (
             decisions.slice().reverse().map((decision) => (
               <button
@@ -873,13 +873,13 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                     : "hover:bg-white/[0.03]")
                 }
               >
-                <span className="text-slate-500">{localTime(decision.time)}</span>
+                <span className="text-slate-300">{localTime(decision.time)}</span>
                 <span className={`font-semibold uppercase ${actionClass(decision.action)}`}>
                   {decision.action}
                 </span>
                 <span className="font-mono text-slate-300">{score(decision.strategy_score)}</span>
                 <span className="text-slate-400">{decision.regime ?? "—"}</span>
-                <span className="truncate text-slate-500">{decision.rationale ?? "—"}</span>
+                <span className="truncate text-slate-300">{decision.rationale ?? "—"}</span>
               </button>
             ))
           )}
