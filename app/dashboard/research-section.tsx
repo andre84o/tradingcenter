@@ -327,32 +327,32 @@ function Metric({
   value,
   hint,
   tooltip,
+  valueColor,
 }: {
   label: string;
   value: string | number;
   hint?: string;
   tooltip?: string;
+  valueColor?: string;
 }) {
   const [show, setShow] = useState(false);
   return (
     <div
-      className="relative rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4"
-      onMouseEnter={() => setShow(true)}
-      onMouseLeave={() => setShow(false)}
+      className="glass-card glass-card-static relative px-4 py-3"
     >
       <div className="flex items-center gap-1.5">
-        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-300">{label}</p>
+        <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">{label}</p>
         {tooltip && (
-          <span className="flex h-3.5 w-3.5 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.12] text-[8px] font-bold text-slate-300">!</span>
+          <span className="flex h-3 w-3 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.10] text-[7px] text-slate-500">?</span>
         )}
       </div>
       {show && tooltip && (
-        <div className="absolute left-0 bottom-full z-50 mb-2 w-56 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-800 shadow-xl">
+        <div className="absolute left-0 bottom-full z-50 mb-2 w-56 rounded-xl border border-white/[0.08] bg-[#0d1f3c] px-3 py-2 text-[11px] leading-relaxed text-slate-200 shadow-xl">
           {tooltip}
         </div>
       )}
-      <p className="mt-2 text-xl font-semibold tracking-tight text-white">{value}</p>
-      {hint ? <p className="mt-1 text-xs text-slate-300">{hint}</p> : null}
+      <p className={`mt-1.5 text-xl font-bold tabular-nums tracking-tight ${valueColor ?? "text-white"}`}>{value}</p>
+      {hint ? <p className="mt-0.5 text-[10px] text-slate-500">{hint}</p> : null}
     </div>
   );
 }
@@ -590,7 +590,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                 <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-cyan-100">
                   {t.research.badge}
                 </span>
-                <span className="text-xs text-slate-400">{t.research.readOnly}</span>
+
               </div>
             </div>
             <div className="hidden px-3 py-2 xl:block">
@@ -687,41 +687,28 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                           : "border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.045]")
                       }
                     >
-                      {/* Namn + statuslampa */}
                       <div className="flex items-center gap-2">
                         <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot(experiment.status)}`} />
                         <p className="truncate text-sm font-semibold text-white">{experiment.lineage}</p>
                       </div>
                       <p className="mt-0.5 pl-4 text-[11px] text-slate-300">{experiment.symbol}</p>
-
-                      {/* Stor avkastningssiffra */}
                       <div className="mt-3">
-                        <p className={`text-2xl font-bold tabular-nums ${returnColor(ret)}`}>
-                          {pct(ret)}
-                        </p>
+                        <p className={`text-2xl font-bold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</p>
                         <p className="text-[10px] text-slate-300">{t.research.list.totalReturn}</p>
                       </div>
-
-                      {/* Avkastningsbar */}
                       <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]">
                         <div
                           className={`h-full rounded-full transition-all ${(numberValue(ret) ?? 0) >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`}
                           style={{ width: returnBarWidth(ret) }}
                         />
                       </div>
-
-                      {/* Sekundär info */}
                       <div className="mt-2 flex items-center justify-between text-[10px] text-slate-300">
                         <span>{t.research.list.won}{pct(winRate)}</span>
                         <span>{experiment.window_count}{t.research.list.testPeriods}</span>
                       </div>
-                      <p className="mt-1 text-[10px] text-slate-300">
-                        {dateRange(experiment.evaluation_start, experiment.evaluation_end)}
-                      </p>
+                      <p className="mt-1 text-[10px] text-slate-300">{dateRange(experiment.evaluation_start, experiment.evaluation_end)}</p>
                       <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-300">
-                        {experiment.completed_at
-                          ? `✓ ${formatRunDate(experiment.completed_at)}`
-                          : `▶ ${formatRunDate(experiment.created_at)}`}
+                        {experiment.completed_at ? `✓ ${formatRunDate(experiment.completed_at)}` : `▶ ${formatRunDate(experiment.created_at)}`}
                       </p>
                     </button>
                     );
@@ -738,29 +725,17 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-medium text-cyan-200">
-                              {detail.experiment_type.replaceAll("_", " ")}
-                            </span>
-                            <span
-                              className={
-                                "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
-                                statusClass(detail.status)
-                              }
-                            >
-                              {detail.status}
-                            </span>
+                            <span className="text-xs font-medium text-cyan-200">{detail.experiment_type.replaceAll("_", " ")}</span>
+                            <span className={"rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " + statusClass(detail.status)}>{detail.status}</span>
                           </div>
                           <h2 className="mt-2 text-xl font-semibold text-white">{detail.lineage}</h2>
-                          <p className="mt-1 text-sm text-slate-300">
-                            {detail.symbol} · {dateRange(detail.evaluation_start, detail.evaluation_end)}
-                          </p>
+                          <p className="mt-1 text-sm text-slate-300">{detail.symbol} · {dateRange(detail.evaluation_start, detail.evaluation_end)}</p>
                         </div>
                         <div className="text-right text-xs text-slate-300">
                           <p>{detail.strategy_type}</p>
                           <p className="mt-1">{t.research.detail.mode}: {detail.mode.toUpperCase()}</p>
                         </div>
                       </div>
-
                       <div className="mt-5 flex flex-wrap gap-2">
                         {detailTabs.map((tab) => (
                           <button
@@ -768,10 +743,8 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                             type="button"
                             onClick={() => setDetailTab(tab.id)}
                             className={
-                              "rounded-xl px-3 py-2 text-xs font-medium transition " +
-                              (detailTab === tab.id
-                                ? "bg-white/[0.10] text-white"
-                                : "text-slate-300 hover:bg-white/[0.05] hover:text-white")
+                              "px-3 py-1.5 text-[11px] font-medium transition " +
+                              (detailTab === tab.id ? "text-white" : "text-white/50 hover:text-white")
                             }
                           >
                             {tab.label}
@@ -782,44 +755,20 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
                     {detailTab === "resultat" ? (
                       <>
-                        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300">
+                        <p className="px-1 text-[11px] text-slate-500">
                           {t.research.detail.summaryPre}
-                          <strong className="text-white">
-                            {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
-                          </strong>
+                          <span className="font-semibold text-slate-300">{strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}</span>
                           {t.research.detail.summarySuffix}
-                          <span className={returnColor(strategy.mean_return_pct)}>
-                            {pct(strategy.mean_return_pct)}
-                          </span>
+                          <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
                           {t.research.detail.summaryEnd}
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                          <Metric label={t.research.detail.metrics.totalReturn} value={pct(strategy.compound_return_pct)} valueColor={returnColor(strategy.compound_return_pct)} tooltip={t.research.detail.tooltips.totalReturn} />
+                          <Metric label={t.research.detail.metrics.winRate} value={pct(strategy.win_rate_pct)} tooltip={t.research.detail.tooltips.winRate} />
+                          <Metric label={t.research.detail.metrics.maxLoss} value={pct(strategy.worst_max_drawdown_pct)} valueColor={returnColor(strategy.worst_max_drawdown_pct)} tooltip={t.research.detail.tooltips.maxLoss} />
+                          <Metric label={t.research.detail.metrics.profitablePeriods} value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} tooltip={t.research.detail.tooltips.profitablePeriods} />
                         </div>
-                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                          <Metric
-                            label={t.research.detail.metrics.totalReturn}
-                            value={pct(strategy.compound_return_pct)}
-                            tooltip={t.research.detail.tooltips.totalReturn}
-                          />
-                          <Metric
-                            label={t.research.detail.metrics.winRate}
-                            value={pct(strategy.win_rate_pct)}
-                            tooltip={t.research.detail.tooltips.winRate}
-                          />
-                          <Metric
-                            label={t.research.detail.metrics.maxLoss}
-                            value={pct(strategy.worst_max_drawdown_pct)}
-                            tooltip={t.research.detail.tooltips.maxLoss}
-                          />
-                          <Metric
-                            label={t.research.detail.metrics.profitablePeriods}
-                            value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`}
-                            hint={t.research.detail.metrics.profitablePeriodsHint}
-                            tooltip={t.research.detail.tooltips.profitablePeriods}
-                          />
-                        </div>
-                        <AdapterPreflightCard
-                          apiUrl={apiUrl}
-                          experimentId={detail.id}
-                        />
+                        <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
                       </>
                     ) : null}
 
@@ -827,9 +776,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
                           <h3 className="text-base font-semibold text-white">{t.research.detail.perioder.title}</h3>
-                          <p className="mt-0.5 text-xs text-slate-300">
-                            {t.research.detail.perioder.description}
-                          </p>
+                          <p className="mt-0.5 text-xs text-slate-300">{t.research.detail.perioder.description}</p>
                         </div>
                         <div className="overflow-y-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                           <table className="w-full text-left text-xs">
@@ -845,9 +792,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                                 <tr key={w.id} className="hover:bg-white/[0.025]">
                                   <td className="px-4 py-3 text-slate-500">{w.window_index}</td>
                                   <td className="px-4 py-3 text-slate-300">{dateRange(w.test_start, w.test_end)}</td>
-                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(w.strategy_return_pct)}`}>
-                                    {pct(w.strategy_return_pct)}
-                                  </td>
+                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(w.strategy_return_pct)}`}>{pct(w.strategy_return_pct)}</td>
                                   <td className="px-4 py-3 tabular-nums text-slate-300">{w.trade_count}</td>
                                   <td className="px-4 py-3 tabular-nums">
                                     <span className="text-emerald-300">{w.wins}</span>
@@ -866,9 +811,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
                           <h3 className="text-base font-semibold text-white">{t.research.detail.jamforelse.title}</h3>
-                          <p className="mt-0.5 text-xs text-slate-300">
-                            {t.research.detail.jamforelse.description}
-                          </p>
+                          <p className="mt-0.5 text-xs text-slate-300">{t.research.detail.jamforelse.description}</p>
                         </div>
                         <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                           <table className="w-full text-left text-xs">
@@ -883,17 +826,15 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                             </thead>
                             <tbody className="divide-y divide-white/[0.06]">
                               {[
-                                { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                                data: strategy, rawDelta: null },
-                                { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,   data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                                { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend,  data: sma,       rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                                { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
+                                { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                                { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
                               ].map((row) => (
                                 <tr key={row.name} className="hover:bg-white/[0.025]">
                                   <td className="px-4 py-3 font-semibold text-white">
                                     {row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}
                                   </td>
-                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>
-                                    {pct(row.data.compound_return_pct)}
-                                  </td>
+                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
                                   <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.win_rate_pct)}</td>
                                   <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.worst_max_drawdown_pct)}</td>
                                   <td className={`px-4 py-3 tabular-nums ${row.rawDelta === null ? "text-slate-500" : returnColor(row.rawDelta)}`}>
@@ -909,6 +850,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                   </>
                 )}
               </div>
+
             </div>
           )}
         </>

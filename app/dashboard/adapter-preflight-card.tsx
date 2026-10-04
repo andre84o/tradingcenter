@@ -142,6 +142,7 @@ export function AdapterPreflightCard({
   );
 
   return (
+    <div className="space-y-4">
     <div className="glass-panel p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -200,41 +201,14 @@ export function AdapterPreflightCard({
           <p className="text-xs font-semibold text-amber-100">
             {t.preflight.warnings}
           </p>
-          <div className="mt-2 space-y-1 text-xs text-slate-300">
-            {warnings.slice(0, 8).map((issue) => (
-              <p key={issue.code}>• {issue.message}</p>
+          <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-300 sm:grid-cols-3 xl:grid-cols-5">
+            {warnings.slice(0, 10).map((issue) => (
+              <p key={issue.code} className="truncate">• {issue.message}</p>
             ))}
-            {warnings.length > 8 ? (
-              <p>• {warnings.length - 8}{t.preflight.additionalWarnings}</p>
+            {warnings.length > 10 ? (
+              <p className="truncate">• {warnings.length - 10}{t.preflight.additionalWarnings}</p>
             ) : null}
           </div>
-        </div>
-      ) : null}
-
-      {incompleteCoverage.length > 0 ? (
-        <div className="mt-4 overflow-x-auto">
-          <table className="min-w-[640px] w-full text-left text-xs">
-            <thead className="text-slate-400">
-              <tr>
-                <th className="pb-2 pr-4 font-medium">Field</th>
-                <th className="pb-2 pr-4 font-medium">Coverage</th>
-                <th className="pb-2 pr-4 font-medium">Missing</th>
-                <th className="pb-2 font-medium">Affects</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06] text-slate-200">
-              {incompleteCoverage.map((row) => (
-                <tr key={row.name}>
-                  <td className="py-2 pr-4 font-medium text-white">{row.name}</td>
-                  <td className="py-2 pr-4">
-                    {row.available}/{row.total} ({row.coverage_pct ?? 0}%)
-                  </td>
-                  <td className="py-2 pr-4">{row.missing}</td>
-                  <td className="py-2">{row.affects.replaceAll("_", " ")}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
       ) : null}
 
@@ -242,6 +216,37 @@ export function AdapterPreflightCard({
         {preflight.preflight_version} · {preflight.analyzer_version} ·{" "}
         {preflight.analysis_policy_version} · {preflight.feature_registry_version}
       </p>
+    </div>
+
+    {incompleteCoverage.length > 0 ? (
+      <div className="glass-panel overflow-hidden">
+        <div className="border-b border-white/[0.07] px-5 py-3">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Feature Coverage</p>
+        </div>
+        <div className="max-h-[272px] overflow-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <table className="min-w-[560px] w-full text-left text-xs">
+            <thead className="sticky top-0 bg-[#07101f] text-slate-400">
+              <tr>
+                <th className="px-5 py-2.5 font-medium">Field</th>
+                <th className="px-5 py-2.5 font-medium">Coverage</th>
+                <th className="px-5 py-2.5 font-medium">Missing</th>
+                <th className="px-5 py-2.5 font-medium">Affects</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {incompleteCoverage.map((row) => (
+                <tr key={row.name} className="hover:bg-white/[0.02]">
+                  <td className="px-5 py-2.5 font-medium text-white">{row.name}</td>
+                  <td className="px-5 py-2.5 text-slate-300">{row.available}/{row.total} ({row.coverage_pct ?? 0}%)</td>
+                  <td className="px-5 py-2.5 text-slate-300">{row.missing}</td>
+                  <td className="px-5 py-2.5 text-slate-300">{row.affects.replaceAll("_", " ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ) : null}
     </div>
   );
 }

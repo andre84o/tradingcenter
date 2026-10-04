@@ -276,6 +276,31 @@ input {
     inset -4px 0 10px rgba(0, 0, 0, 0.1);
 }
 
+.glass-card-static {
+  transition: none !important;
+}
+
+.glass-card-static:hover {
+  border-color: rgba(52, 211, 153, 0.18) !important;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0.04) 20%,
+    rgba(5, 20, 40, 0.82) 60%,
+    rgba(2, 12, 28, 0.92) 100%
+  ) !important;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.65),
+    0 12px 32px rgba(0, 0, 0, 0.50),
+    0 36px 88px rgba(0, 0, 0, 0.38),
+    0 0 32px rgba(52, 211, 153, 0.07),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.36),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.25),
+    inset 5px 0 12px rgba(255, 255, 255, 0.06),
+    inset -4px 0 10px rgba(0, 0, 0, 0.15),
+    inset 0 1px 40px rgba(255, 255, 255, 0.04) !important;
+}
+
 .glass-highlight {
   pointer-events: none;
   position: absolute !important;
