@@ -577,6 +577,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   }, [apiUrl, mode, symbol, timeframe, episodeId]);
 
   const replayEpisode = payload?.mode === "replay" ? payload.episode : null;
+  const replayPriceLines = payload?.mode === "replay" ? payload.price_lines : null;
   const livePositions = payload?.mode === "live" ? payload.positions : [];
   const decisions = payload?.decisions ?? [];
   const researchTarget =
@@ -805,12 +806,12 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   <Metric label="Regime" value={replayEpisode.entry_regime ?? "—"} />
                   <Metric
                     label="SL"
-                    value={price(payload.mode === "replay" ? payload.price_lines.actual_stop_loss_usd : null)}
+                    value={price(replayPriceLines?.actual_stop_loss_usd)}
                     valueClass="text-rose-300"
                   />
                   <Metric
                     label="TP"
-                    value={price(payload.mode === "replay" ? payload.price_lines.actual_take_profit_usd : null)}
+                    value={price(replayPriceLines?.actual_take_profit_usd)}
                     valueClass="text-emerald-300"
                   />
                 </div>
