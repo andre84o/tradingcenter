@@ -73,6 +73,10 @@ else
   echo "[research-setup] migration 004 already applied"
 fi
 
+echo "[research-setup] applying multimodal research source migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/026_research_multimodal_sources.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -87,6 +91,8 @@ echo "[research-setup] configuring Research Learning"
 set_env "RESEARCH_LEARNING_ENABLED" "true"
 set_env "RESEARCH_DATA_DIR" "$DATA_DIR"
 set_env "RESEARCH_MAX_UPLOAD_BYTES" "8589934592"
+set_env "RESEARCH_MAX_IMAGE_UPLOAD_BYTES" "20971520"
+set_env "RESEARCH_MAX_SOURCE_TEXT_CHARS" "12000"
 set_env "RESEARCH_WORKER_POLL_SECONDS" "10"
 set_env "RESEARCH_WORKER_LEASE_MINUTES" "360"
 set_env "RESEARCH_FAILED_RETENTION_HOURS" "24"
@@ -107,6 +113,7 @@ set_env "RESEARCH_VISION_BATCH_SIZE" "4"
 set_env "RESEARCH_VISION_MIN_SPACING_SECONDS" "2"
 set_env "RESEARCH_RULE_MAX_EVIDENCE_CHARS" "60000"
 set_env "RESEARCH_RULE_MAX_CANDIDATES" "6"
+set_env "RESEARCH_RULE_REVIEW_ENABLED" "false"
 set_env "RESEARCH_VALIDATION_START_DATE" "2019-01-01"
 set_env "RESEARCH_VALIDATION_END_DATE" "2026-07-01"
 set_env "RESEARCH_BACKTEST_DAYS" "180"

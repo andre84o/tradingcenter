@@ -83,6 +83,7 @@ export function ResearchLearningSection({
   const supabase = useMemo(() => createClient(), []);
   const [mode, setMode] = useState<SourceMode>("upload");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [sourceNotes, setSourceNotes] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [jobs, setJobs] = useState<ResearchJob[]>([]);
   const [activeJob, setActiveJob] = useState<ResearchJob | null>(null);
@@ -91,8 +92,11 @@ export function ResearchLearningSection({
   const [error, setError] = useState("");
 
   const sourceReady = useMemo(
-    () => (mode === "upload" ? Boolean(selectedFile) : sourceUrl.trim().length > 0),
-    [mode, selectedFile, sourceUrl],
+    () =>
+      mode === "upload"
+        ? Boolean(selectedFile) || sourceNotes.trim().length > 0
+        : sourceUrl.trim().length > 0,
+    [mode, selectedFile, sourceNotes, sourceUrl],
   );
 
   async function accessToken() {
@@ -214,9 +218,13 @@ export function ResearchLearningSection({
       let response: Response;
 
       if (mode === "upload") {
-        if (!selectedFile) return;
         const body = new FormData();
-        body.append("file", selectedFile);
+        if (selectedFile) {
+          body.append("file", selectedFile);
+        }
+        if (sourceNotes.trim()) {
+          body.append("notes", sourceNotes.trim());
+        }
         response = await fetch(
           `${apiUrl}/v1/research/sources/upload`,
           {
@@ -250,7 +258,16 @@ export function ResearchLearningSection({
         );
       }
 
-      const job = payload.job as ResearchJob;
+      const job = {
+        ...payload.job,
+        source_type: payload.source?.source_type ?? payload.job?.source_type,
+        original_filename:
+          payload.source?.original_filename ?? payload.job?.original_filename,
+        title: payload.source?.title ?? payload.job?.title,
+        size_bytes: payload.source?.size_bytes ?? payload.job?.size_bytes,
+        duration_seconds:
+          payload.source?.duration_seconds ?? payload.job?.duration_seconds,
+      } as ResearchJob;
       setEnabled(true);
       setActiveJob(job);
       setJobs((current) => [
@@ -258,6 +275,7 @@ export function ResearchLearningSection({
         ...current.filter((item) => item.id !== job.id),
       ].slice(0, 8));
       setSelectedFile(null);
+      setSourceNotes("");
       setSourceUrl("");
     } catch (reason) {
       setError(
@@ -270,8 +288,29 @@ export function ResearchLearningSection({
     }
   }
 
-  const currentStage = activeJob
-    ? stageIndex[activeJob.stage] ?? 0
+  const normalizedStage =
+    activeJob?.stage === "backtest"
+      ? "backtest_candidates"
+      : activeJob?.stage === "candidate_validation"
+        ? "validate"
+        : activeJob?.stage;
+
+  const pipelineStages =
+    activeJob?.source_type === "image"
+      ? ["ingest", "analyze_visuals", "extract_rules", "backtest_candidates", "validate"]
+      : activeJob?.source_type === "text"
+        ? ["ingest", "extract_rules", "backtest_candidates", "validate"]
+        : ["ingest", "transcribe", "detect_scenes", "analyze_visuals", "extract_rules", "backtest_candidates", "validate"];
+
+  const pipelineSteps =
+    activeJob?.source_type === "image"
+      ? t.learningSource.pipelineStepsImage
+      : activeJob?.source_type === "text"
+        ? t.learningSource.pipelineStepsText
+        : t.learningSource.pipelineSteps;
+
+  const currentStage = activeJob && normalizedStage
+    ? pipelineStages.indexOf(normalizedStage)
     : -1;
 
   return (
@@ -322,33 +361,57 @@ export function ResearchLearningSection({
 
           <div className="mt-5">
             {mode === "upload" ? (
-              <label className="group flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-cyan-200/20 bg-cyan-300/[0.025] px-6 py-8 text-center transition hover:border-cyan-200/35 hover:bg-cyan-300/[0.045]">
-                <input
-                  type="file"
-                  accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v"
-                  className="sr-only"
-                  onChange={(event) =>
-                    setSelectedFile(event.target.files?.[0] ?? null)
-                  }
-                />
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-200/15 bg-cyan-300/[0.08] text-cyan-200">
-                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
-                    <path
-                      d="M12 16V5m0 0L8.5 8.5M12 5l3.5 3.5M5 15.5v2A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5v-2"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </span>
-                <p className="mt-4 text-sm font-medium text-white">
-                  {selectedFile?.name || t.learningSource.dropzoneLabel}
-                </p>
-                <p className="mt-1 text-xs leading-5 text-slate-300">
-                  {t.learningSource.dropzoneHint}
-                </p>
-              </label>
+              <div className="space-y-4">
+                <label className="group flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-cyan-200/20 bg-cyan-300/[0.025] px-6 py-8 text-center transition hover:border-cyan-200/35 hover:bg-cyan-300/[0.045]">
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v,image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(event) =>
+                      setSelectedFile(event.target.files?.[0] ?? null)
+                    }
+                  />
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-200/15 bg-cyan-300/[0.08] text-cyan-200">
+                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
+                      <path
+                        d="M12 16V5m0 0L8.5 8.5M12 5l3.5 3.5M5 15.5v2A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5v-2"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <p className="mt-4 text-sm font-medium text-white">
+                    {selectedFile?.name || t.learningSource.dropzoneLabel}
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-slate-300">
+                    {t.learningSource.dropzoneHint}
+                  </p>
+                </label>
+
+                <div className="rounded-2xl border border-white/[0.08] bg-black/15 p-5">
+                  <label
+                    htmlFor="research-source-notes"
+                    className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300"
+                  >
+                    {t.learningSource.notesLabel}
+                  </label>
+                  <textarea
+                    id="research-source-notes"
+                    value={sourceNotes}
+                    onChange={(event) => setSourceNotes(event.target.value)}
+                    maxLength={12000}
+                    rows={6}
+                    placeholder={t.learningSource.notesPlaceholder}
+                    className="mt-3 w-full resize-y rounded-xl border border-white/[0.09] bg-black/15 px-4 py-3 text-sm text-white outline-none transition shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)] placeholder:italic placeholder:text-slate-400/60 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
+                  />
+                  <div className="mt-3 flex items-start justify-between gap-4 text-xs leading-5 text-slate-300">
+                    <p>{t.learningSource.notesHint}</p>
+                    <span className="shrink-0">{sourceNotes.length.toLocaleString()}/12,000</span>
+                  </div>
+                </div>
+              </div>
             ) : (
               <div className="rounded-2xl border border-white/[0.08] bg-black/15 p-5">
                 <label
@@ -492,7 +555,7 @@ export function ResearchLearningSection({
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
-            {t.learningSource.pipelineSteps.map((step, index) => {
+            {pipelineSteps.map((step, index) => {
               const done =
                 activeJob?.status === "completed" ||
                 Boolean(activeJob && index < currentStage);

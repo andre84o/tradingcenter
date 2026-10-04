@@ -1,9 +1,10 @@
 import asyncio
+import hashlib
 import math
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
@@ -101,8 +102,11 @@ from app.services.repository_factory import (
 from app.services.quant_repository import QuantRepositoryError
 from app.services.research_ingestion import (
     ResearchIngestionError,
+    classify_upload,
     delete_stored_source,
+    store_uploaded_image,
     store_uploaded_video,
+    validate_source_notes,
     validate_youtube_url,
 )
 from app.services.research_repository import (
@@ -1009,24 +1013,101 @@ async def research_source_url(
 
 @protected_api.post("/research/sources/upload")
 async def research_source_upload(
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    notes: str | None = Form(None),
     user=Depends(require_authenticated_user),
 ):
     settings, repository = _require_research_repository()
     source_id = uuid4()
     owner_user_id = UUID(str(user["id"]))
-    original_filename = str(
-        file.filename or "video"
-    )[:500]
-
     stored = None
+
     try:
+        manual_text = validate_source_notes(
+            notes,
+            max_chars=(
+                settings.research_max_source_text_chars
+            ),
+        )
+        if file is None and not manual_text:
+            raise ResearchIngestionError(
+                "Provide a video, image, or strategy text"
+            )
+
+        if file is None:
+            upload_kind = "text"
+            original_filename = "strategy-notes.txt"
+            mime_type = "text/plain"
+            source_type = "text"
+            job_type = "multimodal_learning"
+        else:
+            upload_kind = classify_upload(
+                file.filename,
+                file.content_type,
+            )
+            original_filename = str(
+                file.filename
+                or (
+                    "image"
+                    if upload_kind == "image"
+                    else "video"
+                )
+            )[:500]
+            mime_type = file.content_type
+            source_type = (
+                "image"
+                if upload_kind == "image"
+                else "upload"
+            )
+            job_type = (
+                "multimodal_learning"
+                if upload_kind == "image"
+                else "video_learning"
+            )
+
         await repository.create_upload_source(
             source_id=source_id,
             owner_user_id=owner_user_id,
             original_filename=original_filename,
-            mime_type=file.content_type,
+            mime_type=mime_type,
+            source_type=source_type,
+            job_type=job_type,
+            manual_text=manual_text,
         )
+
+        if upload_kind == "text":
+            encoded = manual_text.encode("utf-8")
+            return await repository.complete_text_source(
+                source_id=source_id,
+                manual_text=manual_text,
+                content_sha256=hashlib.sha256(
+                    encoded
+                ).hexdigest(),
+                size_bytes=len(encoded),
+            )
+
+        if file is None:
+            raise ResearchIngestionError(
+                "Research upload file is missing"
+            )
+
+        if upload_kind == "image":
+            stored = await store_uploaded_image(
+                upload=file,
+                data_dir=settings.research_data_dir,
+                source_id=source_id,
+                max_bytes=(
+                    settings.research_max_image_upload_bytes
+                ),
+            )
+            return await repository.complete_image_upload(
+                source_id=source_id,
+                storage_key=stored.storage_key,
+                content_sha256=stored.content_sha256,
+                size_bytes=stored.size_bytes,
+                manual_text=manual_text,
+            )
+
         stored = await store_uploaded_video(
             upload=file,
             data_dir=settings.research_data_dir,
