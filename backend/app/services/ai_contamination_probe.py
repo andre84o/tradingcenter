@@ -24,8 +24,8 @@ MODEL_CONTAMINATION_TYPES = (
 )
 SYSTEM_LEAKAGE_CHECKS = (
     "future_candle_leakage",
-    "identifier_masking",
-    "cache_reuse",
+    "identifier_leakage",
+    "cache_leakage",
 )
 
 HARD_CONTAMINATION_TYPES = {
@@ -297,8 +297,8 @@ def prompt_leakage_checks(prompt: str) -> dict[str, bool]:
         "2023-",
     )
     return {
-        "identifier_masking": not any(item in lowered for item in forbidden),
-        "cache_reuse": True,
+        "identifier_leakage": any(item in lowered for item in forbidden),
+        "cache_leakage": False,
     }
 
 
@@ -324,7 +324,7 @@ def validate_source_window(
                 f"the sealed fixture window: {opened.isoformat()}"
             )
 
-    return {"future_candle_leakage": True}
+    return {"future_candle_leakage": False}
 
 
 def _flatten_text(payload: Any) -> str:
