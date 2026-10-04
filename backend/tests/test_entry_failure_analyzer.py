@@ -46,6 +46,43 @@ def _observation() -> dict:
     entry_at = datetime(
         2026, 10, 1, 10, 0, tzinfo=timezone.utc
     )
+    quant_context = {
+        "BTC/USD": {
+            "1": _snapshot(
+                score="0.4",
+                momentum="0.2",
+                macd_histogram="0.1",
+            ),
+            "5": _snapshot(
+                score="0.3",
+                momentum="0.2",
+                macd_histogram="0.1",
+            ),
+            "15": _snapshot(
+                score="0.2",
+                momentum="0.1",
+                macd_histogram="0.1",
+            ),
+            "60": _snapshot(
+                score="0.1",
+                momentum="0.1",
+                macd_histogram="0.1",
+            ),
+        }
+    }
+    quant_context["BTC/USD"]["1"][
+        "source_candle_open_time"
+    ] = "2026-10-01T09:59:00+00:00"
+    quant_context["BTC/USD"]["5"][
+        "source_candle_open_time"
+    ] = "2026-10-01T09:55:00+00:00"
+    quant_context["BTC/USD"]["15"][
+        "source_candle_open_time"
+    ] = "2026-10-01T09:45:00+00:00"
+    quant_context["BTC/USD"]["60"][
+        "source_candle_open_time"
+    ] = "2026-10-01T09:00:00+00:00"
+
     return {
         "id": TRADE_ID,
         "closing_trade_id": (
@@ -83,30 +120,7 @@ def _observation() -> dict:
                 "60": "0.1",
             },
         },
-        "entry_quant_context": {
-            "BTC/USD": {
-                "1": _snapshot(
-                    score="0.4",
-                    momentum="0.2",
-                    macd_histogram="0.1",
-                ),
-                "5": _snapshot(
-                    score="0.3",
-                    momentum="0.2",
-                    macd_histogram="0.1",
-                ),
-                "15": _snapshot(
-                    score="0.2",
-                    momentum="0.1",
-                    macd_histogram="0.1",
-                ),
-                "60": _snapshot(
-                    score="0.1",
-                    momentum="0.1",
-                    macd_histogram="0.1",
-                ),
-            }
-        },
+        "entry_quant_context": quant_context,
     }
 
 
