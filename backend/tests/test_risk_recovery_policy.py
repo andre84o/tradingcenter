@@ -310,7 +310,10 @@ def test_below_min_notional_keeps_full_recovery_audit() -> None:
             net_equity_usd=Decimal("20"),
             peak_net_equity_usd=Decimal("20"),
             cash_balance_usd=Decimal("20"),
-            genome=_genome(max_position_pct=1.0),
+            genome=_genome(
+                max_position_pct=1.0,
+                min_notional_usd=Decimal("6"),
+            ),
         )
     )
 
