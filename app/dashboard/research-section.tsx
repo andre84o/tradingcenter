@@ -280,7 +280,7 @@ function Metric({
         )}
       </div>
       {show && tooltip && (
-        <div className="absolute left-0 top-full z-50 mt-2 w-56 rounded-xl border border-white/[0.09] bg-[#0a0c14] px-3 py-2 text-[11px] leading-relaxed text-slate-300 shadow-xl">
+        <div className="absolute left-0 bottom-full z-50 mb-2 w-56 rounded-xl border border-white/[0.09] bg-[#0a0c14] px-3 py-2 text-[11px] leading-relaxed text-slate-300 shadow-xl">
           {tooltip}
         </div>
       )}
