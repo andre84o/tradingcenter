@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/client";
 import { AdapterPreflightCard } from "./adapter-preflight-card";
@@ -309,7 +310,14 @@ function EmptyState({
 
 export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const supabase = useMemo(() => createClient(), []);
-  const [area, setArea] = useState<ResearchArea>("walk-forward");
+  const searchParams = useSearchParams();
+  const router = useRouter();
+
+  const validAreas: ResearchArea[] = ["walk-forward", "experiments", "challengers", "analysis", "learning"];
+  const initialArea = (searchParams.get("tab") as ResearchArea | null);
+  const [area, setArea] = useState<ResearchArea>(
+    initialArea && validAreas.includes(initialArea) ? initialArea : "walk-forward"
+  );
   const [detailTab, setDetailTab] = useState<DetailTab>("resultat");
   const [experiments, setExperiments] = useState<ResearchExperiment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -457,7 +465,12 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setArea(tab.id)}
+              onClick={() => {
+                setArea(tab.id);
+                const params = new URLSearchParams(searchParams.toString());
+                params.set("tab", tab.id);
+                router.replace(`?${params.toString()}`, { scroll: false });
+              }}
               className={
                 "rounded-xl border px-3 py-2 text-xs font-medium transition " +
                 (area === tab.id
