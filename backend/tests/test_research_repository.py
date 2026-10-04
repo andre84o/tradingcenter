@@ -350,6 +350,7 @@ async def _exercise_worker_restart_recovery() -> None:
                     select
                       status,
                       stage,
+                      attempt_count,
                       lease_until,
                       worker_id,
                       error
@@ -380,6 +381,7 @@ async def _exercise_worker_restart_recovery() -> None:
 
         assert job["status"] == "ready_for_analysis"
         assert job["stage"] == "backtest_candidates"
+        assert job["attempt_count"] == 0
         assert job["lease_until"] is None
         assert job["worker_id"] is None
         assert job["error"] == "worker restarted during active job"
