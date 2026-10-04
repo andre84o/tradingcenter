@@ -2115,7 +2115,7 @@ class PostgresResearchRepository:
     async def get_next_needs_feature_candidate(
         self,
         *,
-        registry_version: str,
+        registry_fingerprint: str,
     ) -> dict[str, Any] | None:
         try:
             async with self._connection() as conn:
@@ -2129,13 +2129,13 @@ class PostgresResearchRepository:
                           and c.research_source_id is not null
                           and coalesce(
                                 c.evidence
-                                  #>> '{feature_builder,registry_version}',
+                                  #>> '{feature_builder,registry_fingerprint}',
                                 ''
                               ) <> %s
                         order by c.updated_at, c.created_at
                         limit 1
                         """,
-                        (registry_version,),
+                        (registry_fingerprint,),
                     )
                     row = await cur.fetchone()
                     return (

@@ -591,6 +591,7 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
     owner_id = uuid4()
     candidate_id = uuid4()
     registry_version = "research-feature-registry-v1"
+    registry_fingerprint = "registry-fingerprint-a"
     resolver_version = "research-feature-builder-v1"
 
     await repository.create_upload_source(
@@ -640,7 +641,7 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
 
         queued = (
             await repository.get_next_needs_feature_candidate(
-                registry_version=registry_version,
+                registry_fingerprint=registry_fingerprint,
             )
         )
         assert queued is not None
@@ -711,6 +712,7 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
             "feature_builder": {
                 "builder_version": resolver_version,
                 "registry_version": registry_version,
+                "registry_fingerprint": registry_fingerprint,
                 "status": "ready_for_revalidation",
             },
         }
@@ -722,7 +724,7 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
 
         no_longer_pending = (
             await repository.get_next_needs_feature_candidate(
-                registry_version=registry_version,
+                registry_fingerprint=registry_fingerprint,
             )
         )
         assert no_longer_pending is None

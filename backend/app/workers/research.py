@@ -16,6 +16,7 @@ from app.services.research_feature_builder import (
     FEATURE_BUILDER_VERSION,
     FEATURE_REGISTRY_VERSION,
     build_candidate_feature_resolution,
+    feature_registry_fingerprint,
     native_feature_registry_entries,
 )
 from app.services.research_ingestion import (
@@ -126,9 +127,17 @@ async def _process_feature_builder_backlog(
     *,
     repository: PostgresResearchRepository,
 ) -> int:
+    registry_entries = (
+        await repository.list_verified_feature_registry()
+    )
+    registry_fingerprint = (
+        feature_registry_fingerprint(
+            registry_entries
+        )
+    )
     candidate = (
         await repository.get_next_needs_feature_candidate(
-            registry_version=FEATURE_REGISTRY_VERSION,
+            registry_fingerprint=registry_fingerprint,
         )
     )
     if candidate is None:

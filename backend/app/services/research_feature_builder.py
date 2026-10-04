@@ -684,6 +684,45 @@ def evaluate_feature_adapter(
     )
 
 
+def feature_registry_fingerprint(
+    rows: list[dict[str, Any]] | None,
+) -> str:
+    normalized = [
+        {
+            "feature_key": normalize_feature_key(
+                row.get("feature_key")
+            ),
+            "feature_version": str(
+                row.get("feature_version") or ""
+            ),
+            "feature_kind": str(
+                row.get("feature_kind") or ""
+            ),
+            "status": str(
+                row.get("status") or ""
+            ),
+            "fingerprint": str(
+                row.get("fingerprint") or ""
+            ),
+        }
+        for row in rows or []
+        if isinstance(row, dict)
+        and str(row.get("status") or "").lower()
+        == "verified"
+        and normalize_feature_key(
+            row.get("feature_key")
+        )
+    ]
+    normalized.sort(
+        key=lambda item: (
+            item["feature_key"],
+            item["feature_version"],
+            item["fingerprint"],
+        )
+    )
+    return _fingerprint(normalized)
+
+
 def _registered_feature_index(
     rows: list[dict[str, Any]] | None,
 ) -> dict[str, dict[str, Any]]:
@@ -1065,6 +1104,11 @@ def build_candidate_feature_resolution(
             registry_entries
         )
     )
+    registry_fingerprint = (
+        feature_registry_fingerprint(
+            registry_entries
+        )
+    )
     genome = (
         updated.get("genome")
         if isinstance(
@@ -1426,6 +1470,9 @@ def build_candidate_feature_resolution(
         ),
         "registry_version": (
             FEATURE_REGISTRY_VERSION
+        ),
+        "registry_fingerprint": (
+            registry_fingerprint
         ),
         "dsl_version": FEATURE_DSL_VERSION,
         "status": builder_status,

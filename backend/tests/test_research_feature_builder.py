@@ -2,6 +2,7 @@ from app.services.research_feature_builder import (
     FEATURE_DSL_VERSION,
     build_candidate_feature_resolution,
     evaluate_feature_adapter,
+    feature_registry_fingerprint,
     normalize_feature_key,
     verify_feature_spec,
 )
@@ -349,3 +350,37 @@ def test_builder_reuses_verified_registry_derived_feature() -> None:
             "feature_adapters"
         ]
     )
+
+
+
+def test_registry_fingerprint_changes_when_verified_features_change() -> None:
+    empty = feature_registry_fingerprint([])
+    with_feature = feature_registry_fingerprint(
+        [
+            {
+                "feature_key": "liquidity_sweep",
+                "feature_version": (
+                    "research-feature-registry-v1"
+                ),
+                "feature_kind": "derived",
+                "status": "verified",
+                "fingerprint": "abc",
+            }
+        ]
+    )
+    changed_feature = feature_registry_fingerprint(
+        [
+            {
+                "feature_key": "liquidity_sweep",
+                "feature_version": (
+                    "research-feature-registry-v1"
+                ),
+                "feature_kind": "derived",
+                "status": "verified",
+                "fingerprint": "def",
+            }
+        ]
+    )
+
+    assert empty != with_feature
+    assert with_feature != changed_feature
