@@ -224,6 +224,17 @@ def evaluate_risk(
         "max_position_pct",
         "0.20",
     )
+    entry_cash_pct = max(
+        ZERO,
+        min(
+            ONE,
+            _decimal(
+                context.genome,
+                "entry_cash_pct",
+                "1.0",
+            ),
+        ),
+    )
     take_profit_rr = _decimal(
         context.genome,
         "take_profit_rr",
@@ -259,10 +270,11 @@ def evaluate_risk(
         if context.cash_balance_usd > ZERO
         else ZERO
     )
+    entry_cash_capacity = cash_capacity * entry_cash_pct
     approved_notional = min(
         remaining_capacity,
         risk_based_notional,
-        cash_capacity,
+        entry_cash_capacity,
     )
 
     critic_reduced = False
