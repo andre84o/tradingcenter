@@ -449,7 +449,7 @@ class PostgresAgentReplayRepository:
                             + f"""
                              where d.symbol = %s
                                and d.created_at >= %s
-                               and lower(d.action) = %s
+                               and d.action = %s::public.trade_action
                                {agent_clause}
                              order by d.created_at desc, d.id desc
                              limit %s
@@ -475,7 +475,7 @@ class PostgresAgentReplayRepository:
                                and p.symbol = d.symbol
                                and p.quantity > 0
                              where d.symbol = %s
-                               and lower(d.action) = 'buy'
+                               and d.action = 'buy'::public.trade_action
                                and lower(x.side) = 'buy'
                                and x.opened_at >= p.opened_at
                                {agent_clause}
