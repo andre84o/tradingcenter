@@ -114,25 +114,19 @@ function ShellInner({
           </nav>
 
           <div className="flex flex-1 justify-end items-center gap-2">
-            <div className="inline-flex items-center rounded-full border border-slate-500/30 bg-white/[0.045] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_0_8px_rgba(148,163,184,0.18)] backdrop-blur-md">
+            <div className="status-pill">
               <button
                 onClick={() => setLang("sv")}
                 title="Svenska"
-                className={"rounded-full px-2.5 py-[0.35rem] text-[0.65rem] font-[650] uppercase tracking-[0.05em] transition-all " +
-                  (lang === "sv"
-                    ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]"
-                    : "text-slate-500 hover:text-slate-300")}
+                className={"transition-colors " + (lang === "sv" ? "text-white" : "text-slate-500 hover:text-slate-300")}
               >
                 SV
               </button>
-              <span className="h-3 w-px bg-white/[0.12]" />
+              <span className="h-3 w-px bg-white/[0.15]" />
               <button
                 onClick={() => setLang("en")}
                 title="English"
-                className={"rounded-full px-2.5 py-[0.35rem] text-[0.65rem] font-[650] uppercase tracking-[0.05em] transition-all " +
-                  (lang === "en"
-                    ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]"
-                    : "text-slate-500 hover:text-slate-300")}
+                className={"transition-colors " + (lang === "en" ? "text-white" : "text-slate-500 hover:text-slate-300")}
               >
                 EN
               </button>
