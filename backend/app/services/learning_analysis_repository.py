@@ -61,21 +61,35 @@ class PostgresLearningAnalysisRepository:
         query = f"""
             select
                 t.id,
+                t.closing_trade_id,
                 t.agent_id,
                 a.lineage,
                 t.symbol,
                 t.opened_at,
                 t.closed_at,
                 t.holding_minutes,
+                t.average_entry_price_usd,
+                t.average_exit_price_usd,
+                t.entry_cash_out_usd,
+                t.exit_cash_in_usd,
+                t.net_trade_pnl_usd,
                 t.net_return_pct,
+                t.exchange_fee_usd,
+                t.slippage_cost_usd,
                 t.mfe_pct,
                 t.mae_pct,
+                t.path_data_available,
                 t.outcome,
+                t.exit_reason,
                 t.entry_market_regime,
                 t.entry_strategy_snapshot,
                 t.entry_genome,
-                d.strategy_score as entry_strategy_score,
-                d.confidence as entry_confidence
+                d_entry.strategy_score as entry_strategy_score,
+                d_entry.confidence as entry_confidence,
+                d_exit.action as exit_action,
+                d_exit.strategy_score as exit_strategy_score,
+                d_exit.confidence as exit_confidence,
+                d_exit.rationale_summary as exit_rationale_summary
               from public.trade_learning_outcomes t
               join public.agents a
                 on a.id = t.agent_id
@@ -85,7 +99,15 @@ class PostgresLearningAnalysisRepository:
                      where ad.id = any(t.entry_decision_ids)
                      order by ad.created_at asc, ad.id asc
                      limit 1
-              ) d on true
+              ) d_entry on true
+              left join lateral (
+                    select ad.action, ad.strategy_score,
+                           ad.confidence, ad.rationale_summary
+                      from public.agent_decisions ad
+                     where ad.id = any(t.exit_decision_ids)
+                     order by ad.created_at desc, ad.id desc
+                     limit 1
+              ) d_exit on true
              where {" and ".join(clauses)}
              order by t.closed_at asc, t.id asc
         """
