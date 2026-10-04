@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
+from app.services.market_structure import extract_confirmed_pivots
 from app.services.price_action import (
     compute_price_action_features,
 )
@@ -55,6 +56,30 @@ def test_price_action_reuses_confirmed_pivots_for_hh_hl() -> None:
     assert result["previous_swing_low"] == 98.0
     assert result["higher_low"] is True
     assert result["structure_direction"] == "uptrend"
+
+
+def test_price_action_reused_pivots_match_direct_result() -> None:
+    frame = _wave_frame()
+    atr_series = pd.Series([2.0] * len(frame))
+    pivots, tolerance = extract_confirmed_pivots(
+        frame=frame,
+        atr_14=2.0,
+    )
+
+    direct = compute_price_action_features(
+        frame=frame,
+        atr_14=2.0,
+        atr_series=atr_series,
+    )
+    reused = compute_price_action_features(
+        frame=frame,
+        atr_14=2.0,
+        atr_series=atr_series,
+        confirmed_pivots=pivots,
+        pivot_tolerance=tolerance,
+    )
+
+    assert reused == direct
 
 
 def test_price_action_candle_geometry_and_direction_run() -> None:
