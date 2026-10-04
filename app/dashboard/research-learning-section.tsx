@@ -345,10 +345,22 @@ export function ResearchLearningSection({
   return (
     <section className="mt-1">
 
-      <div className="mb-5 flex justify-start px-1">
+      <div className="mb-5 flex flex-wrap items-center gap-2 px-1">
         <span className="status-pill border-violet-300/20 bg-violet-400/10 text-violet-200">
           {t.learningSource.researchOnly}
         </span>
+        <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.04] px-3 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-400/70" />
+          <span className="text-[10px] font-medium text-slate-300">{t.learningSource.sourceRetentionValue}</span>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.04] px-3 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/70" />
+          <span className="text-[10px] font-medium text-amber-200">{t.learningSource.failedJobsValue}</span>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/[0.12] bg-cyan-300/[0.04] px-3 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400/70" />
+          <span className="text-[10px] font-medium text-cyan-100">{t.learningSource.knowledgeValue}</span>
+        </div>
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
@@ -425,7 +437,7 @@ export function ResearchLearningSection({
                     maxLength={12000}
                     rows={6}
                     placeholder={t.learningSource.notesPlaceholder}
-                    className="mt-3 w-full resize-y rounded-xl border border-white/[0.09] bg-black/15 px-4 py-3 text-sm text-white outline-none transition shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)] placeholder:italic placeholder:text-slate-400/60 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
+                    className="mt-3 w-full resize-y rounded-xl border border-white/[0.06] bg-white/[0.06] px-4 py-3 text-sm text-white outline-none transition shadow-[inset_0_2px_10px_rgba(0,0,0,0.5),inset_0_1px_3px_rgba(0,0,0,0.3)] placeholder:italic placeholder:text-slate-400/60 focus:border-cyan-300/30 focus:bg-white/[0.08] focus:ring-2 focus:ring-cyan-300/10"
                   />
                   <div className="mt-3 flex items-start justify-between gap-4 text-xs leading-5 text-slate-300">
                     <p>{t.learningSource.notesHint}</p>
@@ -454,27 +466,6 @@ export function ResearchLearningSection({
                 </p>
               </div>
             )}
-          </div>
-
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            <div className="metric-card">
-              <p className="metric-label">{t.learningSource.sourceRetentionLabel}</p>
-              <p className="mt-2 text-sm font-medium text-white">
-                {t.learningSource.sourceRetentionValue}
-              </p>
-            </div>
-            <div className="metric-card">
-              <p className="metric-label">{t.learningSource.failedJobsLabel}</p>
-              <p className="mt-2 text-sm font-medium text-white">
-                {t.learningSource.failedJobsValue}
-              </p>
-            </div>
-            <div className="metric-card">
-              <p className="metric-label">{t.learningSource.knowledgeLabel}</p>
-              <p className="mt-2 text-sm font-medium text-cyan-100">
-                {t.learningSource.knowledgeValue}
-              </p>
-            </div>
           </div>
 
           {error && (
