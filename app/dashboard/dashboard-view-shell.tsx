@@ -114,7 +114,7 @@ function ShellInner({
           </nav>
 
           <div className="flex flex-1 justify-end items-center gap-2">
-            <div className="inline-flex items-center rounded-full border border-white/[0.16] bg-white/[0.045] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md">
+            <div className="inline-flex items-center rounded-full border border-white/[0.07] bg-white/[0.045] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_0_10px_rgba(148,163,184,0.12)] backdrop-blur-md">
               <button
                 onClick={() => setLang("sv")}
                 title="Svenska"
