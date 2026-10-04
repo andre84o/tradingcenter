@@ -46,7 +46,7 @@ def _signal_payload(signal: Any, reference_price: Decimal) -> dict[str, Any]:
         signal.action.value
         if isinstance(signal.action, TradeAction)
         else str(signal.action)
-    )
+    ).upper()
     return {
         "action": action,
         "confidence": _metric(_d(signal.confidence)),
