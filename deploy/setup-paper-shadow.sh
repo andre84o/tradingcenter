@@ -9,8 +9,8 @@ SERVICE="tradingcenter-paper-shadow.service"
 set_env() {
   local key="$1"
   local value="$2"
-  if sudo grep -q "^\${key}=" "$ENV_FILE"; then
-    sudo sed -i "s|^\${key}=.*|\${key}=\${value}|" "$ENV_FILE"
+  if sudo grep -q "^${key}=" "$ENV_FILE"; then
+    sudo sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
   else
     printf '%s=%s\n' "$key" "$value" | sudo tee -a "$ENV_FILE" >/dev/null
   fi
@@ -21,7 +21,7 @@ set -a
 source "$ENV_FILE"
 set +a
 
-if [[ -z "\${DATABASE_URL:-}" ]]; then
+if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "DATABASE_URL is missing from $ENV_FILE" >&2
   exit 1
 fi
@@ -30,11 +30,16 @@ echo "[paper-shadow-setup] applying migration 031"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/031_paper_shadow_worker.sql"
 
+echo "[paper-shadow-setup] applying migration 032"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/032_promotion_gate.sql"
+
 echo "[paper-shadow-setup] configuring worker"
 set_env "PAPER_SHADOW_ENABLED" "true"
 set_env "PAPER_SHADOW_POLL_SECONDS" "60"
 set_env "PAPER_SHADOW_FORWARD_HORIZON_MINUTES" "240"
 set_env "PAPER_SHADOW_MIN_OBSERVATIONS" "192"
+set_env "PAPER_PROMOTION_GATE_ENABLED" "true"
 
 echo "[paper-shadow-setup] installing systemd service"
 sudo install -m 0644 \

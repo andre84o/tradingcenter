@@ -11,6 +11,10 @@ from app.services.paper_shadow import (
     PostgresPaperShadowRepository,
     evaluate_shadow_signal,
 )
+from app.services.promotion_gate import (
+    PostgresPromotionGateRepository,
+    PromotionGateError,
+)
 from app.services.repository_factory import create_intelligence_repository
 
 
@@ -22,6 +26,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "runs_started": 0,
             "observations": 0,
             "runs_completed": 0,
+            "promotion_decisions": 0,
         }
     if settings.database_backend != "postgres":
         raise PaperShadowError(
@@ -38,16 +43,8 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "runs_started": 0,
             "observations": 0,
             "runs_completed": 0,
+            "promotion_decisions": 0,
         }
-
-    started = await repository.start_next_shadow_run(
-        champion_strategy_version_id=champion["id"],
-        symbols=settings.market_data_symbol_list,
-        forward_horizon_minutes=(
-            settings.paper_shadow_forward_horizon_minutes
-        ),
-        min_observations=settings.paper_shadow_min_observations,
-    )
 
     intelligence_repository = create_intelligence_repository(settings)
     intelligence_run = (
@@ -157,11 +154,35 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
         )
         completed += 1
 
+    promotion_decisions = 0
+    if settings.paper_promotion_gate_enabled:
+        gate = PostgresPromotionGateRepository(
+            database_url=settings.database_url
+        )
+        while promotion_decisions < 100:
+            decision = await gate.evaluate_next()
+            if decision is None:
+                break
+            promotion_decisions += 1
+
+    champion = await repository.ensure_incumbent_champion()
+    started = None
+    if champion is not None:
+        started = await repository.start_next_shadow_run(
+            champion_strategy_version_id=champion["id"],
+            symbols=settings.market_data_symbol_list,
+            forward_horizon_minutes=(
+                settings.paper_shadow_forward_horizon_minutes
+            ),
+            min_observations=settings.paper_shadow_min_observations,
+        )
+
     return {
-        "champion_ready": 1,
+        "champion_ready": int(champion is not None),
         "runs_started": int(started is not None),
         "observations": observations,
         "runs_completed": completed,
+        "promotion_decisions": promotion_decisions,
     }
 
 
@@ -173,6 +194,7 @@ async def run_forever() -> None:
         f"poll_seconds={settings.paper_shadow_poll_seconds} "
         f"horizon_minutes={settings.paper_shadow_forward_horizon_minutes} "
         f"min_observations={settings.paper_shadow_min_observations} "
+        f"promotion_gate={settings.paper_promotion_gate_enabled} "
         "execution_authority=false",
         flush=True,
     )
@@ -186,10 +208,12 @@ async def run_forever() -> None:
                     f"started={result['runs_started']} "
                     f"observations={result['observations']} "
                     f"completed={result['runs_completed']} "
+                    f"promotion_decisions="
+                    f"{result['promotion_decisions']} "
                     "execution_authority=false",
                     flush=True,
                 )
-        except PaperShadowError as exc:
+        except (PaperShadowError, PromotionGateError) as exc:
             print(
                 f"[paper-shadow] processing_error={exc}",
                 flush=True,
@@ -221,6 +245,7 @@ def main() -> None:
             f"started={result['runs_started']} "
             f"observations={result['observations']} "
             f"completed={result['runs_completed']} "
+            f"promotion_decisions={result['promotion_decisions']} "
             "execution_authority=false",
             flush=True,
         )

@@ -689,6 +689,20 @@ class PostgresChallengerRepository:
                         dict(item)
                         for item in await cur.fetchall()
                     ]
+
+                    await cur.execute(
+                        """
+                        select *
+                        from public.promotion_gate_decisions
+                        where challenger_id = %s
+                        order by created_at asc, id asc
+                        """,
+                        (challenger_id,),
+                    )
+                    result["promotion_gate_decisions"] = [
+                        dict(item)
+                        for item in await cur.fetchall()
+                    ]
                     return result
         except Exception as exc:
             raise ChallengerRepositoryError(
