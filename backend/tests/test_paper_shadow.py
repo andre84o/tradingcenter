@@ -182,6 +182,11 @@ async def _exercise_shadow_run() -> None:
     )
     assert run is not None
     assert run["execution_authority"] is False
+    assert run["config_snapshot"]["result_semantics"] == (
+        "signal_quality_descriptive_only"
+    )
+    assert run["provenance"]["automatic_promotion"] is False
+    assert run["provenance"]["additional_ai_provider_calls"] == 0
 
     duplicate = await shadow.start_next_shadow_run(
         champion_strategy_version_id=champion["id"],
@@ -340,6 +345,11 @@ async def _exercise_shadow_run() -> None:
         == "5.00000000"
     )
     assert result["comparison_metrics"]["promotion_authority"] is False
+    assert (
+        result["comparison_metrics"]["automatic_winner_selection"]
+        is False
+    )
+    assert result["provenance"]["additional_ai_provider_calls"] == 0
 
     completed = await shadow.complete_run(
         paper_shadow_run_id=run["id"],

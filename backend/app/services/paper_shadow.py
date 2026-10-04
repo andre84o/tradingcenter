@@ -12,7 +12,6 @@ from psycopg.types.json import Jsonb
 
 from app.domain.models import TradeAction
 from app.services.agent_strategy import evaluate_agent_signal
-from app.services.market_regime import classify_point_in_time_regime
 from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     evaluate_registered_strategy,
@@ -296,19 +295,32 @@ class PostgresPaperShadowRepository:
 
                     await cur.execute(
                         """
-                        select *
-                        from public.agents
-                        where status = 'active'
-                          and execution_mode = 'paper'
-                          and coalesce(execution_halted, false) = false
-                          and coalesce(lifecycle_state, 'ACTIVE') = 'ACTIVE'
+                        select
+                          a.*,
+                          coalesce(ev.reliable_episodes, 0)::integer
+                            as reliable_lifecycle_episodes
+                        from public.agents a
+                        left join lateral (
+                          select count(*) as reliable_episodes
+                          from public.trade_learning_outcomes tlo
+                          where tlo.agent_id = a.id
+                            and tlo.lifecycle_evidence_reliable = true
+                        ) ev on true
+                        where a.status = 'active'
+                          and a.execution_mode = 'paper'
+                          and coalesce(a.execution_halted, false) = false
+                          and coalesce(a.lifecycle_state, 'ACTIVE') = 'ACTIVE'
                         order by
                           (
-                            net_equity_usd
-                            / nullif(birth_capital_usd, 0)
+                            coalesce(ev.reliable_episodes, 0) > 0
                           ) desc,
-                          born_at asc,
-                          id asc
+                          (
+                            a.net_equity_usd
+                            / nullif(a.birth_capital_usd, 0)
+                          ) desc,
+                          coalesce(ev.reliable_episodes, 0) desc,
+                          a.born_at asc,
+                          a.id asc
                         limit 1
                         """
                     )
@@ -350,7 +362,11 @@ class PostgresPaperShadowRepository:
                             _d(agent.get("net_equity_usd"))
                             / _d(agent.get("birth_capital_usd"), "1")
                         ),
+                        "reliable_lifecycle_episodes": int(
+                            agent.get("reliable_lifecycle_episodes") or 0
+                        ),
                         "selection_rule": (
+                            "prefer_reliable_lifecycle_evidence_then_"
                             "highest_normalized_net_equity_"
                             "active_unhalted_paper_agent"
                         ),

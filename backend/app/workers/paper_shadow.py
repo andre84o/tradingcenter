@@ -62,6 +62,15 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             for symbol in (intelligence_run.get("symbols") or [])
         }
         for run in active_runs:
+            completed_at = intelligence_run.get("completed_at")
+            run_created_at = run.get("created_at")
+            if (
+                completed_at is None
+                or run_created_at is None
+                or completed_at <= run_created_at
+            ):
+                continue
+
             config = run.get("config_snapshot") or {}
             configured_symbols = [
                 str(symbol).upper()
