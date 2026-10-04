@@ -1,7 +1,30 @@
 "use client";
 
+import { useState } from "react";
 import { providerDotClass } from "./provider-colors";
 import { useT } from "@/app/i18n/useT";
+
+function LabelTip({ label, tip }: { label: string; tip: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <span
+      className="relative inline-flex cursor-default items-center gap-1"
+      onMouseEnter={() => setShow(true)}
+      onMouseLeave={() => setShow(false)}
+    >
+      {label}
+      <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0 text-slate-500" fill="none" aria-hidden="true">
+        <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+      {show && (
+        <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/[0.09] bg-[#0a0c14] px-3 py-2 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
+          {tip}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export type PaperMonitoring = {
   generated_at: string;
@@ -221,7 +244,7 @@ export function PaperMonitoringSection({
             </div>
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="text-slate-400">{t.paperMonitoring.totalExposure}</span>
+                <LabelTip label={t.paperMonitoring.totalExposure} tip={t.paperMonitoring.totalExposureTip} />
                 <span className="font-medium text-white">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
