@@ -7,12 +7,13 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **finish the controlled self-learning loop (failure diagnosis -> counterfactual rule evaluation -> Learning Decision Layer) before resuming large historical walk-forward experiments, wider PAPER strategy changes or any LIVE implementation**.
+Current phase: **the controlled self-learning loop has reached its explicit STOP/review point; improve observability and then resume only targeted historical validation of frozen hypotheses before any PAPER strategy change or LIVE implementation**.
 
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
 - PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, global plus provider-specific hourly/daily AI-budget usage, provider soft/hard budget status, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
+- Agent Replay Trading Chart v1: authenticated Live/Replay candlestick view backed by persisted PostgreSQL candles, PAPER positions, agent decisions and Risk Guard records. It overlays BUY/SELL, actual entry/SL/TP, point-in-time support/resistance and a clearly research-only `take_profit:t1.50` target while exposing score, confidence, regime, rationale, event risk and critic state. The chart is read-only and has no trading authority.
 - Core PAPER worker health from systemd for Quant, Intelligence, Learning and Colony, plus an opt-in root-run watchdog timer that retries workers left failed/inactive after normal `Restart=always` recovery.
 - Selectable TradingCenter data backend: the repository default remains Supabase REST, while VPS services can use local PostgreSQL 17 with `DATABASE_BACKEND=postgres` after schema/data verification. Supabase Auth remains separate from the application-data backend.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
