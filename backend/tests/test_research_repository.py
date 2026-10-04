@@ -575,3 +575,228 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
                     """,
                     (source_id,),
                 )
+
+
+
+def test_feature_builder_persistence_and_requeue() -> None:
+    asyncio.run(_exercise_feature_builder_persistence_and_requeue())
+
+
+async def _exercise_feature_builder_persistence_and_requeue() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+    registry_version = "research-feature-registry-v1"
+    registry_fingerprint = "registry-fingerprint-a"
+    resolver_version = "research-feature-builder-v1"
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="feature-builder.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="feature builder",
+    )
+    candidate = _candidate(
+        candidate_id,
+        "Feature builder candidate",
+    )
+    candidate["genome"]["rule_spec"] = {
+        "version": "research_rule_spec_v1",
+        "direction": "long",
+        "entry_rules": [],
+        "exit_rules": [],
+        "required_features": ["liquidity_sweep"],
+        "unresolved_rules": {
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "liquidity_sweep",
+                    "operator": "eq",
+                    "value": True,
+                }
+            ],
+            "exit_rules": [],
+        },
+        "feature_adapters": {},
+    }
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={
+                "final_status": "needs_feature",
+            },
+        )
+
+        queued = (
+            await repository.get_next_needs_feature_candidate(
+                registry_fingerprint=registry_fingerprint,
+            )
+        )
+        assert queued is not None
+        assert queued["id"] == candidate_id
+
+        registry_entry = {
+            "feature_key": "liquidity_sweep",
+            "feature_version": registry_version,
+            "feature_kind": "derived",
+            "status": "verified",
+            "spec": {
+                "feature_key": "liquidity_sweep",
+                "mode": "derived_expression",
+            },
+            "verification": {
+                "structural_valid": True,
+                "auto_implementable": True,
+            },
+            "fingerprint": "feature-builder-test",
+        }
+        await repository.sync_feature_registry(
+            entries=[registry_entry],
+        )
+        await repository.sync_feature_gaps(
+            candidate_id=candidate_id,
+            source_id=source_id,
+            resolver_version=resolver_version,
+            registry_version=registry_version,
+            resolutions=[
+                {
+                    "feature_key": "liquidity_sweep",
+                    "original_feature": "liquidity_sweep",
+                    "status": "resolved_derived",
+                    "kind": "derived",
+                    "reason": "test",
+                    "source_evidence": [],
+                }
+            ],
+        )
+
+        built_genome = {
+            **candidate["genome"],
+            "rule_spec": {
+                **candidate["genome"]["rule_spec"],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "liquidity_sweep",
+                        "operator": "eq",
+                        "value": True,
+                    }
+                ],
+                "required_features": [],
+                "unresolved_rules": {
+                    "entry_rules": [],
+                    "exit_rules": [],
+                },
+                "feature_adapters": {
+                    "liquidity_sweep": {
+                        "feature_key": "liquidity_sweep",
+                        "mode": "derived_expression",
+                    }
+                },
+            },
+        }
+        built_evidence = {
+            **candidate["evidence"],
+            "feature_builder": {
+                "builder_version": resolver_version,
+                "registry_version": registry_version,
+                "registry_fingerprint": registry_fingerprint,
+                "status": "ready_for_revalidation",
+            },
+        }
+        await repository.save_feature_builder_resolution(
+            candidate_id=candidate_id,
+            genome=built_genome,
+            evidence=built_evidence,
+        )
+
+        no_longer_pending = (
+            await repository.get_next_needs_feature_candidate(
+                registry_fingerprint=registry_fingerprint,
+            )
+        )
+        assert no_longer_pending is None
+
+        await repository.requeue_feature_resolved_candidate(
+            candidate_id=candidate_id,
+            source_id=source_id,
+            genome=built_genome,
+            evidence=built_evidence,
+            builder_summary=built_evidence[
+                "feature_builder"
+            ],
+        )
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select status, validation_summary
+                    from public.strategy_candidates
+                    where id = %s
+                    """,
+                    (candidate_id,),
+                )
+                saved_candidate = dict(
+                    await cur.fetchone()
+                )
+                await cur.execute(
+                    """
+                    select
+                      status,
+                      stage,
+                      progress_pct,
+                      progress_detail
+                    from public.research_jobs
+                    where source_id = %s
+                    """,
+                    (source_id,),
+                )
+                saved_job = dict(
+                    await cur.fetchone()
+                )
+                await cur.execute(
+                    """
+                    select status, resolution
+                    from public.research_feature_gaps
+                    where candidate_id = %s
+                      and normalized_feature_key = 'liquidity_sweep'
+                    """,
+                    (candidate_id,),
+                )
+                gap = dict(await cur.fetchone())
+
+        assert saved_candidate["status"] == "queued_backtest"
+        assert saved_candidate["validation_summary"]["stage"] == (
+            "feature_builder_resolved"
+        )
+        assert saved_job["status"] == "ready_for_analysis"
+        assert saved_job["stage"] == "backtest_candidates"
+        assert saved_job["progress_pct"] == 80
+        assert saved_job["progress_detail"][
+            "automatic_revalidation"
+        ] is True
+        assert gap["status"] == "resolved_derived"
+        assert gap["resolution"]["reason"] == "test"
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )

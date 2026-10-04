@@ -190,7 +190,7 @@ def test_candidate_validation_preserves_unknown_features_for_learning() -> None:
         "liquidity_sweep"
     ]
     assert summary["feature_gap"]["next_action"] == (
-        "implement_feature_adapter"
+        "run_feature_builder"
     )
     assert summary["feature_gap"]["concept_evidence"][0]["name"] == (
         "liquidity_sweep"

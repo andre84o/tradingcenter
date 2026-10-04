@@ -339,6 +339,24 @@ Return this JSON shape:
       "required_features": [
         "concepts the source needs that are not in available features"
       ],
+      "feature_specs": [
+        {
+          "feature_key": "snake_case required feature",
+          "mode": "derived_expression|stateful_sequence|pattern_geometry|contextual_boundary|informational",
+          "value_type": "boolean|number|string",
+          "primitive_features": ["available deterministic feature names only"],
+          "expression": {
+            "op": "and|or|not|eq|lt|lte|gt|gte|add|sub|mul|div|abs|midpoint|min|max",
+            "args": [
+              {"field": "available_feature_name"},
+              {"const": "source-supported categorical value"}
+            ]
+          },
+          "required_context": ["missing context when not snapshot-derivable"],
+          "rationale": "source-grounded deterministic meaning",
+          "limitations": ["what the spec cannot prove"]
+        }
+      ],
       "evidence_segment_indexes": [0],
       "uncertainties": ["what remains ambiguous"]
     }}
@@ -348,6 +366,14 @@ Return this JSON shape:
 Do not convert vague source language into arbitrary numeric thresholds.
 If a concept such as liquidity sweep/retest is described but no deterministic
 feature above represents it, put it in required_features and keep the candidate.
+
+For every required feature, preserve the original unsupported entry/exit rule
+with its timeframe, operator, value and rationale. Also include feature_specs
+when the concept can be described deterministically from the available
+features. A derived_expression may reference only the listed deterministic
+features and safe operators. If a concept needs cross-candle state, pattern
+geometry, a boundary, tolerance, or another missing input, use a non-executable
+mode and list that missing context instead of inventing it.
 
 SOURCE EVIDENCE:
 {evidence_bundle}
@@ -504,6 +530,13 @@ def normalize_extraction(
             "entry_rules": [],
             "exit_rules": [],
         }
+        unresolved_rule_sets: dict[
+            str,
+            list[dict[str, Any]],
+        ] = {
+            "entry_rules": [],
+            "exit_rules": [],
+        }
         missing_features: set[str] = set()
 
         for key in rule_sets:
@@ -524,12 +557,6 @@ def normalize_extraction(
                 operator = str(
                     rule.get("operator") or ""
                 ).strip().lower()
-                if feature not in SUPPORTED_FEATURES:
-                    if feature:
-                        missing_features.add(
-                            feature
-                        )
-                    continue
                 if (
                     timeframe
                     not in SUPPORTED_TIMEFRAMES
@@ -544,19 +571,30 @@ def normalize_extraction(
                         or len(value) != 2
                     ):
                         continue
+
+                normalized_rule = {
+                    "timeframe_minutes": timeframe,
+                    "feature": feature,
+                    "operator": operator,
+                    "value": value,
+                    "rationale": str(
+                        rule.get("rationale")
+                        or ""
+                    )[:1000],
+                }
+                if feature not in SUPPORTED_FEATURES:
+                    if feature:
+                        missing_features.add(
+                            feature
+                        )
+                        unresolved_rule_sets[
+                            key
+                        ].append(
+                            normalized_rule
+                        )
+                    continue
                 rule_sets[key].append(
-                    {
-                        "timeframe_minutes": (
-                            timeframe
-                        ),
-                        "feature": feature,
-                        "operator": operator,
-                        "value": value,
-                        "rationale": str(
-                            rule.get("rationale")
-                            or ""
-                        )[:1000],
-                    }
+                    normalized_rule
                 )
 
         required_features = {
@@ -570,6 +608,94 @@ def normalize_extraction(
         required_features.update(
             missing_features
         )
+
+        feature_specs: list[
+            dict[str, Any]
+        ] = []
+        for raw_spec in (
+            raw.get("feature_specs")
+            or []
+        ):
+            if not isinstance(
+                raw_spec,
+                dict,
+            ):
+                continue
+            feature_key = str(
+                raw_spec.get(
+                    "feature_key"
+                )
+                or raw_spec.get(
+                    "feature"
+                )
+                or ""
+            ).strip()[:200]
+            if (
+                not feature_key
+                or feature_key
+                not in required_features
+            ):
+                continue
+            expression = raw_spec.get(
+                "expression"
+            )
+            if not isinstance(
+                expression,
+                (dict, type(None)),
+            ):
+                expression = None
+            feature_specs.append(
+                {
+                    "feature_key": feature_key,
+                    "mode": str(
+                        raw_spec.get("mode")
+                        or "unimplemented_concept"
+                    )[:100],
+                    "value_type": str(
+                        raw_spec.get(
+                            "value_type"
+                        )
+                        or "boolean"
+                    )[:50],
+                    "primitive_features": [
+                        str(value).strip()[:200]
+                        for value in (
+                            raw_spec.get(
+                                "primitive_features"
+                            )
+                            or []
+                        )
+                        if str(value).strip()
+                    ][:30],
+                    "expression": expression,
+                    "required_context": [
+                        str(value).strip()[:300]
+                        for value in (
+                            raw_spec.get(
+                                "required_context"
+                            )
+                            or []
+                        )
+                        if str(value).strip()
+                    ][:30],
+                    "rationale": str(
+                        raw_spec.get(
+                            "rationale"
+                        )
+                        or ""
+                    )[:2000],
+                    "limitations": [
+                        str(value).strip()[:500]
+                        for value in (
+                            raw_spec.get(
+                                "limitations"
+                            )
+                            or []
+                        )
+                        if str(value).strip()
+                    ][:20],
+                }
+            )
 
         risk_raw = raw.get("risk_rules")
         risk = (
@@ -641,6 +767,12 @@ def normalize_extraction(
                 },
                 "required_features": sorted(
                     required_features
+                ),
+                "unresolved_rules": (
+                    unresolved_rule_sets
+                ),
+                "feature_specs": (
+                    feature_specs
                 ),
                 "evidence_segment_indexes": (
                     evidence_indexes
@@ -1157,6 +1289,18 @@ def candidate_record(
             "required_features"
         )
         or [],
+        "unresolved_rules": candidate.get(
+            "unresolved_rules"
+        )
+        or {
+            "entry_rules": [],
+            "exit_rules": [],
+        },
+        "feature_specs": candidate.get(
+            "feature_specs"
+        )
+        or [],
+        "feature_adapters": {},
         "entry_logic": "all",
         "exit_logic": "any",
     }
@@ -1226,6 +1370,25 @@ def candidate_record(
                 "missing_features": (
                     candidate.get(
                         "required_features"
+                    )
+                    or []
+                ),
+                "unresolved_rule_count": sum(
+                    len(value)
+                    for value in (
+                        candidate.get(
+                            "unresolved_rules"
+                        )
+                        or {}
+                    ).values()
+                    if isinstance(
+                        value,
+                        list,
+                    )
+                ),
+                "feature_spec_count": len(
+                    candidate.get(
+                        "feature_specs"
                     )
                     or []
                 ),

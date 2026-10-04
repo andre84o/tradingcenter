@@ -12,6 +12,13 @@ from app.config import get_settings
 from app.services.repository_factory import (
     create_backtest_repository,
 )
+from app.services.research_feature_builder import (
+    FEATURE_BUILDER_VERSION,
+    FEATURE_REGISTRY_VERSION,
+    build_candidate_feature_resolution,
+    feature_registry_fingerprint,
+    native_feature_registry_entries,
+)
 from app.services.research_ingestion import (
     delete_source_workdir,
     delete_stored_source,
@@ -56,6 +63,129 @@ from app.services.strategy_proposal import (
     PostgresStrategyProposalService,
     StrategyProposalError,
 )
+
+
+_feature_registry_synced = False
+
+
+async def _ensure_feature_registry(
+    repository: PostgresResearchRepository,
+) -> None:
+    global _feature_registry_synced
+    if _feature_registry_synced:
+        return
+    await repository.sync_feature_registry(
+        entries=native_feature_registry_entries()
+    )
+    _feature_registry_synced = True
+
+
+async def _apply_feature_builder(
+    *,
+    repository: PostgresResearchRepository,
+    candidate: dict,
+) -> tuple[dict, dict]:
+    registry_entries = (
+        await repository.list_verified_feature_registry()
+    )
+    result = build_candidate_feature_resolution(
+        candidate,
+        registry_entries=registry_entries,
+    )
+    updated = result["candidate"]
+    candidate_id = UUID(
+        str(updated["id"])
+    )
+    raw_source_id = updated.get(
+        "research_source_id"
+    )
+    source_id = (
+        UUID(str(raw_source_id))
+        if raw_source_id
+        else None
+    )
+
+    await repository.sync_feature_registry(
+        entries=result["registry_entries"]
+    )
+    await repository.sync_feature_gaps(
+        candidate_id=candidate_id,
+        source_id=source_id,
+        resolver_version=FEATURE_BUILDER_VERSION,
+        registry_version=FEATURE_REGISTRY_VERSION,
+        resolutions=result["resolutions"],
+    )
+    await repository.save_feature_builder_resolution(
+        candidate_id=candidate_id,
+        genome=updated.get("genome") or {},
+        evidence=updated.get("evidence") or {},
+    )
+    return updated, result
+
+
+async def _process_feature_builder_backlog(
+    *,
+    repository: PostgresResearchRepository,
+) -> int:
+    registry_entries = (
+        await repository.list_verified_feature_registry()
+    )
+    registry_fingerprint = (
+        feature_registry_fingerprint(
+            registry_entries
+        )
+    )
+    candidate = (
+        await repository.get_next_needs_feature_candidate(
+            registry_fingerprint=registry_fingerprint,
+        )
+    )
+    if candidate is None:
+        return 0
+
+    updated, result = await _apply_feature_builder(
+        repository=repository,
+        candidate=candidate,
+    )
+    candidate_id = UUID(str(updated["id"]))
+    source_id = UUID(
+        str(updated["research_source_id"])
+    )
+    summary = result["summary"]
+
+    if result["ready_for_revalidation"]:
+        await repository.requeue_feature_resolved_candidate(
+            candidate_id=candidate_id,
+            source_id=source_id,
+            genome=updated.get("genome") or {},
+            evidence=updated.get("evidence") or {},
+            builder_summary=summary,
+        )
+        print(
+            "[research] feature_builder_resolved "
+            f"candidate_id={candidate_id} "
+            "automatic_revalidation=true "
+            f"adapters={summary.get('resolved_adapter_count', 0)}",
+            flush=True,
+        )
+    else:
+        statuses = sorted(
+            {
+                str(item.get("status") or "")
+                for item in result["resolutions"]
+                if isinstance(item, dict)
+            }
+        )
+        print(
+            "[research] feature_builder_pending "
+            f"candidate_id={candidate_id} "
+            "automatic_revalidation=false "
+            "statuses="
+            f"{','.join(statuses) if statuses else 'none'}",
+            flush=True,
+        )
+
+    return 1
 
 
 def _retry_delay(attempt: int) -> int:
@@ -887,7 +1017,16 @@ async def _process_candidate_validation(
             targets,
             start=1,
         ):
+            candidate, feature_result = (
+                await _apply_feature_builder(
+                    repository=repository,
+                    candidate=candidate,
+                )
+            )
             candidate_id = UUID(str(candidate["id"]))
+            feature_summary = feature_result[
+                "summary"
+            ]
             await repository.update_strategy_candidate_validation(
                 candidate_id=candidate_id,
                 status="backtesting",
@@ -898,6 +1037,9 @@ async def _process_candidate_validation(
                     "stage": "historical_preflight",
                     "provider_calls": 0,
                     "paper_promotion_allowed": False,
+                    "feature_builder": (
+                        feature_summary
+                    ),
                 },
             )
             resumed_checkpoint_count = 0
@@ -1093,6 +1235,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "framed": 0,
             "visualized": 0,
             "rules_extracted": 0,
+            "features_built": 0,
             "candidates_validated": 0,
             "challengers_created": 0,
             "cleaned": 0,
@@ -1101,6 +1244,9 @@ async def run_research_ingest_cycle() -> dict[str, int]:
 
     repository = PostgresResearchRepository(
         database_url=settings.database_url
+    )
+    await _ensure_feature_registry(
+        repository
     )
     recovered = await repository.release_expired_leases()
     worker_id = (
@@ -1153,6 +1299,20 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             )
         )
 
+    features_built = 0
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+        and not rules_extracted
+    ):
+        features_built = (
+            await _process_feature_builder_backlog(
+                repository=repository,
+            )
+        )
+
     candidates_validated = 0
     if (
         not ingested
@@ -1160,6 +1320,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         and not framed
         and not visualized
         and not rules_extracted
+        and not features_built
     ):
         candidates_validated = (
             await _process_candidate_validation(
@@ -1176,6 +1337,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         and not framed
         and not visualized
         and not rules_extracted
+        and not features_built
         and not candidates_validated
     ):
         proposal_service = PostgresStrategyProposalService(
@@ -1244,6 +1406,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "framed": framed,
         "visualized": visualized,
         "rules_extracted": rules_extracted,
+        "features_built": features_built,
         "candidates_validated": candidates_validated,
         "challengers_created": challengers_created,
         "cleaned": cleaned,
@@ -1284,6 +1447,7 @@ async def run_forever() -> None:
                     f"framed={result['framed']} "
                     f"visualized={result['visualized']} "
                     f"rules={result['rules_extracted']} "
+                    f"features={result['features_built']} "
                     f"validation={result['candidates_validated']} "
                     f"challengers={result['challengers_created']} "
                     f"cleaned={result['cleaned']} "
@@ -1333,6 +1497,7 @@ def main() -> None:
             f"framed={result['framed']} "
             f"visualized={result['visualized']} "
             f"rules={result['rules_extracted']} "
+            f"features={result['features_built']} "
             f"validation={result['candidates_validated']} "
             f"challengers={result['challengers_created']} "
             f"cleaned={result['cleaned']} "

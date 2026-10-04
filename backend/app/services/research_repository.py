@@ -1842,6 +1842,404 @@ class PostgresResearchRepository:
                 f"Research candidate validation save failed: {exc}"
             ) from exc
 
+    async def sync_feature_registry(
+        self,
+        *,
+        entries: list[dict[str, Any]],
+    ) -> None:
+        if not entries:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        insert into public.research_feature_registry (
+                            feature_key,
+                            feature_version,
+                            feature_kind,
+                            status,
+                            spec,
+                            verification,
+                            fingerprint,
+                            verified_at
+                        )
+                        values (
+                            %(feature_key)s,
+                            %(feature_version)s,
+                            %(feature_kind)s,
+                            %(status)s,
+                            %(spec)s,
+                            %(verification)s,
+                            %(fingerprint)s,
+                            case
+                              when %(status)s = 'verified'
+                              then now()
+                              else null
+                            end
+                        )
+                        on conflict (
+                            feature_key,
+                            feature_version
+                        )
+                        do update
+                           set feature_kind = excluded.feature_kind,
+                               status = excluded.status,
+                               spec = excluded.spec,
+                               verification = excluded.verification,
+                               fingerprint = excluded.fingerprint,
+                               verified_at = case
+                                 when excluded.status = 'verified'
+                                 then coalesce(
+                                   public.research_feature_registry.verified_at,
+                                   now()
+                                 )
+                                 else null
+                               end,
+                               updated_at = now()
+                        """,
+                        [
+                            {
+                                **entry,
+                                "spec": Jsonb(
+                                    entry.get("spec")
+                                    or {}
+                                ),
+                                "verification": Jsonb(
+                                    entry.get(
+                                        "verification"
+                                    )
+                                    or {}
+                                ),
+                            }
+                            for entry in entries
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature registry sync failed: {exc}"
+            ) from exc
+
+    async def list_verified_feature_registry(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            feature_key,
+                            feature_version,
+                            feature_kind,
+                            status,
+                            spec,
+                            verification,
+                            fingerprint,
+                            verified_at,
+                            updated_at
+                        from public.research_feature_registry
+                        where status = 'verified'
+                        order by feature_key, feature_version
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature registry read failed: {exc}"
+            ) from exc
+
+    async def sync_feature_gaps(
+        self,
+        *,
+        candidate_id: UUID,
+        source_id: UUID | None,
+        resolver_version: str,
+        registry_version: str,
+        resolutions: list[dict[str, Any]],
+    ) -> None:
+        if not resolutions:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        insert into public.research_feature_gaps (
+                            candidate_id,
+                            research_source_id,
+                            feature_key,
+                            normalized_feature_key,
+                            status,
+                            resolver_version,
+                            registry_version,
+                            resolution,
+                            source_evidence,
+                            resolved_at
+                        )
+                        values (
+                            %(candidate_id)s,
+                            %(source_id)s,
+                            %(feature_key)s,
+                            %(normalized_feature_key)s,
+                            %(status)s,
+                            %(resolver_version)s,
+                            %(registry_version)s,
+                            %(resolution)s,
+                            %(source_evidence)s,
+                            case
+                              when %(status)s in (
+                                'resolved_existing',
+                                'resolved_derived',
+                                'informational'
+                              )
+                              then now()
+                              else null
+                            end
+                        )
+                        on conflict (
+                            candidate_id,
+                            normalized_feature_key
+                        )
+                        do update
+                           set research_source_id = excluded.research_source_id,
+                               feature_key = excluded.feature_key,
+                               status = excluded.status,
+                               resolver_version = excluded.resolver_version,
+                               registry_version = excluded.registry_version,
+                               resolution = excluded.resolution,
+                               source_evidence = excluded.source_evidence,
+                               last_seen_at = now(),
+                               resolved_at = case
+                                 when excluded.status in (
+                                   'resolved_existing',
+                                   'resolved_derived',
+                                   'informational'
+                                 )
+                                 then coalesce(
+                                   public.research_feature_gaps.resolved_at,
+                                   now()
+                                 )
+                                 else null
+                               end
+                        """,
+                        [
+                            {
+                                "candidate_id": candidate_id,
+                                "source_id": source_id,
+                                "feature_key": str(
+                                    resolution.get(
+                                        "original_feature"
+                                    )
+                                    or resolution.get(
+                                        "feature_key"
+                                    )
+                                    or ""
+                                ),
+                                "normalized_feature_key": str(
+                                    resolution.get(
+                                        "feature_key"
+                                    )
+                                    or ""
+                                ),
+                                "status": str(
+                                    resolution.get(
+                                        "status"
+                                    )
+                                    or "pending"
+                                ),
+                                "resolver_version": resolver_version,
+                                "registry_version": registry_version,
+                                "resolution": Jsonb(
+                                    {
+                                        key: value
+                                        for key, value
+                                        in resolution.items()
+                                        if key
+                                        != "source_evidence"
+                                    }
+                                ),
+                                "source_evidence": Jsonb(
+                                    resolution.get(
+                                        "source_evidence"
+                                    )
+                                    or []
+                                ),
+                            }
+                            for resolution in resolutions
+                            if str(
+                                resolution.get(
+                                    "feature_key"
+                                )
+                                or ""
+                            )
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature-gap sync failed: {exc}"
+            ) from exc
+
+    async def save_feature_builder_resolution(
+        self,
+        *,
+        candidate_id: UUID,
+        genome: dict[str, Any],
+        evidence: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set genome = %s,
+                               evidence = %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(genome),
+                            Jsonb(evidence),
+                            candidate_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature builder save failed: {exc}"
+            ) from exc
+
+    async def get_next_needs_feature_candidate(
+        self,
+        *,
+        registry_fingerprint: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select c.*
+                        from public.strategy_candidates c
+                        where c.origin_type = 'research_source'
+                          and c.status = 'needs_feature'
+                          and c.research_source_id is not null
+                          and coalesce(
+                                c.evidence
+                                  #>> '{feature_builder,registry_fingerprint}',
+                                ''
+                              ) <> %s
+                        order by c.updated_at, c.created_at
+                        limit 1
+                        """,
+                        (registry_fingerprint,),
+                    )
+                    row = await cur.fetchone()
+                    return (
+                        dict(row)
+                        if row is not None
+                        else None
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature builder queue read failed: {exc}"
+            ) from exc
+
+    async def requeue_feature_resolved_candidate(
+        self,
+        *,
+        candidate_id: UUID,
+        source_id: UUID,
+        genome: dict[str, Any],
+        evidence: dict[str, Any],
+        builder_summary: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set genome = %s,
+                               evidence = %s,
+                               status = 'queued_backtest',
+                               validation_summary = %s,
+                               updated_at = now()
+                         where id = %s
+                           and status = 'needs_feature'
+                        """,
+                        (
+                            Jsonb(genome),
+                            Jsonb(evidence),
+                            Jsonb(
+                                {
+                                    "validation_version": (
+                                        "research-validation-v1"
+                                    ),
+                                    "stage": (
+                                        "feature_builder_resolved"
+                                    ),
+                                    "feature_builder": (
+                                        builder_summary
+                                    ),
+                                    "paper_promotion_allowed": False,
+                                }
+                            ),
+                            candidate_id,
+                        ),
+                    )
+                    if not cur.rowcount:
+                        return
+
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'backtest_candidates',
+                               progress_pct = 80,
+                               progress_detail = %s,
+                               attempt_count = 0,
+                               available_at = now(),
+                               claimed_at = null,
+                               lease_until = null,
+                               worker_id = null,
+                               error = null,
+                               completed_at = null,
+                               updated_at = now()
+                         where source_id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "phase": (
+                                        "feature_builder_resolved"
+                                    ),
+                                    "candidate_id": str(
+                                        candidate_id
+                                    ),
+                                    "automatic_revalidation": True,
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (source_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature builder requeue failed: {exc}"
+            ) from exc
+
     async def prune_validation_checkpoints(
         self,
         *,
