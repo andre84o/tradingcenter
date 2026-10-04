@@ -114,7 +114,6 @@ function ShellInner({
           </nav>
 
           <div className="flex flex-1 justify-end items-center gap-2">
-            {headerRight}
             <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-white/[0.03] p-0.5">
               <button
                 onClick={() => setLang("sv")}
@@ -137,6 +136,7 @@ function ShellInner({
                 EN
               </button>
             </div>
+            {headerRight}
           </div>
         </div>
 
