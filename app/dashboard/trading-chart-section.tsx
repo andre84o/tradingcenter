@@ -1736,7 +1736,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       </div>
 
       <div className="glass-panel p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
               {t.tradingChart.timeline}
@@ -1745,18 +1745,38 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               {t.tradingChart.timelineHint}
             </p>
           </div>
-          {mode === "live" && payload?.mode === "live" && (
-            <span className="text-[10px] text-emerald-300">
-              ● {t.tradingChart.autoRefresh}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="flex gap-0.5">
+              {(["all", "buy", "sell", "hold"] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setTimelineFilter(f)}
+                  className={
+                    "rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition " +
+                    (timelineFilter === f
+                      ? f === "buy"
+                        ? "bg-emerald-400/[0.12] text-emerald-200"
+                        : f === "sell"
+                          ? "bg-rose-400/[0.12] text-rose-200"
+                          : f === "hold"
+                            ? "bg-amber-400/[0.12] text-amber-200"
+                            : "bg-white/[0.10] text-white"
+                      : "text-slate-300 hover:text-white")
+                  }
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.05]">
           {decisions.length === 0 ? (
             <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
           ) : (
-            decisions.slice().reverse().map((decision) => {
+            decisions.slice().reverse().filter((d) => timelineFilter === "all" || d.action === timelineFilter).map((decision) => {
               const consequence = decisionConsequence(decision);
               const isHold = decision.action === "hold";
 
