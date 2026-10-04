@@ -245,8 +245,10 @@ export function OverviewContent({
               return (
                 <div
                   key={agent.id}
-                  className="flex w-28 shrink-0 flex-col gap-2 rounded-[1.35rem] border border-white/[0.09] bg-white/[0.05] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  className="relative flex w-28 shrink-0 flex-col gap-2 overflow-hidden rounded-[1.35rem] border border-white/[0.09] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.4)]"
+                  style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}
                 >
+                  <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.35rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
                   <div className="flex items-center justify-between">
                     <span className={`h-1.5 w-1.5 rounded-full ${statusDot}`} />
                     <span className="text-[9px] font-mono text-slate-400">G{agent.generation}</span>
