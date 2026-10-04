@@ -560,61 +560,74 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const cache = summary.historical_structure_cache ?? {};
   const deltas = summary.paired_deltas ?? {};
 
+  function handleAreaChange(id: ResearchArea) {
+    setArea(id);
+    setVisitedAreas((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", id);
+    const query = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+    );
+  }
+
   return (
     <section className="space-y-5">
-      <div className="glass-panel p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-cyan-100">
-                {t.research.badge}
-              </span>
-              <span className="text-xs text-slate-300">{t.research.readOnly}</span>
-            </div>
-            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">
-              {t.research.title}
-            </h1>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-300">
-              {t.research.description}
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2 text-xs text-slate-200">
-            {t.research.pipeline}
-          </div>
-        </div>
+      <div className="glass-panel overflow-hidden">
+        <div className="h-[2px] bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
 
-        <div className="mt-5 flex flex-wrap gap-2">
-          {areaTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setArea(tab.id);
-                setVisitedAreas((current) => {
-                  if (current.has(tab.id)) return current;
-                  const next = new Set(current);
-                  next.add(tab.id);
-                  return next;
-                });
-                const params = new URLSearchParams(window.location.search);
-                params.set("tab", tab.id);
-                const query = params.toString();
-                window.history.replaceState(
-                  window.history.state,
-                  "",
-                  `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
-                );
-              }}
-              className={
-                "rounded-xl border px-3 py-2 text-xs font-medium transition " +
-                (area === tab.id
-                  ? "border-cyan-300/20 bg-cyan-300/[0.10] text-cyan-100"
-                  : "border-white/[0.08] bg-white/[0.025] text-slate-300 hover:bg-white/[0.05] hover:text-white")
-              }
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="px-5 pt-4 sm:px-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-cyan-100">
+                  {t.research.badge}
+                </span>
+                <span className="text-xs text-slate-400">{t.research.readOnly}</span>
+              </div>
+              <h1 className="mt-2 text-xl font-semibold tracking-tight text-white">{t.research.title}</h1>
+              <p className="mt-0.5 max-w-2xl text-xs leading-5 text-slate-400">{t.research.description}</p>
+            </div>
+            <div className="hidden rounded-lg border border-white/[0.05] bg-white/[0.02] px-3 py-2 xl:block">
+              <p className="text-[9px] font-semibold uppercase tracking-widest text-slate-600">Pipeline</p>
+              <p className="mt-0.5 text-[10px] text-slate-500">{t.research.pipeline}</p>
+            </div>
+          </div>
+
+          <div className="mt-4 h-px bg-gradient-to-r from-transparent via-white/[0.10] to-transparent" />
+
+          <div className="-mb-px flex items-end gap-0.5 pt-1">
+            {areaTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleAreaChange(tab.id)}
+                className={
+                  "relative rounded-t-xl px-4 py-2.5 text-xs font-medium transition-all " +
+                  (area === tab.id
+                    ? "bg-gradient-to-b from-cyan-400/[0.13] to-transparent text-cyan-100 shadow-[inset_1px_0_0_rgba(34,211,238,0.14),inset_-1px_0_0_rgba(34,211,238,0.14)]"
+                    : "text-slate-500 hover:text-slate-200")
+                }
+              >
+                {area === tab.id && (
+                  <span className="absolute inset-x-0 top-0 h-[2px] rounded-full bg-gradient-to-r from-transparent via-cyan-400/80 to-transparent" />
+                )}
+                <span className="flex items-center gap-1.5">
+                  {area === tab.id && (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.55)]" />
+                  )}
+                  {tab.label}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
