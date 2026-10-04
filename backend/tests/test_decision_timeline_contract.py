@@ -12,7 +12,8 @@ def test_timeline_filters_before_limit_and_keeps_open_entries() -> None:
     ).read_text(encoding="utf-8")
 
     assert "async def get_timeline_decisions" in source
-    assert "lower(d.action) = %s" in source
+    assert "d.action = %s::public.trade_action" in source
+    assert "lower(d.action)" not in source
     assert "join public.paper_positions p" in source
     assert "p.quantity > 0" in source
     assert "x.opened_at >= p.opened_at" in source
