@@ -252,6 +252,14 @@ async def _evaluate_window_job(
         raise ValueError("walk-forward execution requires a frozen genome")
     genome = deepcopy(raw_genome)
     execution_protocol = dict(payload["execution_protocol"])
+    raw_research_exit_policy = payload.get(
+        "research_exit_policy"
+    )
+    research_exit_policy = (
+        dict(raw_research_exit_policy)
+        if isinstance(raw_research_exit_policy, dict)
+        else None
+    )
     market_data_provider = str(
         execution_protocol["market_data_provider"]
     )
@@ -514,6 +522,7 @@ async def _evaluate_window_job(
         skip_price_action_intervals=(
             skip_price_action_intervals
         ),
+        research_exit_policy=research_exit_policy,
     )
     return result
 
@@ -556,10 +565,16 @@ async def execute_walk_forward(
     on_result: ResultCallback | None = None,
     ownership_check: OwnershipCheck | None = None,
     finalizer: Finalizer | None = None,
+    research_exit_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     worker_count = validate_worker_count(workers)
 
     frozen_genome = deepcopy(genome)
+    frozen_research_exit_policy = (
+        deepcopy(research_exit_policy)
+        if isinstance(research_exit_policy, dict)
+        else None
+    )
     definition = get_strategy_definition(frozen_genome)
     mode = (
         backtest_mode
@@ -693,6 +708,9 @@ async def execute_walk_forward(
             "prepared_cache_dir": str(prepared_cache_dir),
             "rebuild_prepared_cache": rebuild_prepared_cache,
             "execution_protocol": protocol,
+            "research_exit_policy": (
+                frozen_research_exit_policy
+            ),
         }
 
     async def check_ownership() -> None:
@@ -822,6 +840,9 @@ async def execute_walk_forward(
         "structure_cache_mode": structure_cache_mode,
         "execution_workers": worker_count,
         "execution_protocol": protocol,
+        "research_exit_policy": (
+            frozen_research_exit_policy
+        ),
         "summary": summarize_walk_forward(results),
     }
 

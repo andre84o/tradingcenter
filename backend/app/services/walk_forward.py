@@ -518,6 +518,7 @@ def evaluate_walk_forward_window(
     progress_callback: ProgressCallback | None = None,
     skip_market_structure_intervals: set[int] | None = None,
     skip_price_action_intervals: set[int] | None = None,
+    research_exit_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     strategy_timeframes = required_timeframes_for_genome(
         genome
@@ -582,6 +583,7 @@ def evaluate_walk_forward_window(
         min_candles=min_candles,
         prepared=prepared,
         progress_callback=progress_callback,
+        research_exit_policy=research_exit_policy,
     )
 
     base_candles = candle_sets.get(base_interval_minutes)
@@ -653,6 +655,9 @@ def evaluate_walk_forward_window(
             ),
             "sma_signal_uses_prior_bars_only": True,
             "strategy_test_window_is_out_of_sample_partition": True,
+            "research_exit_policy_is_frozen": (
+                research_exit_policy is not None
+            ),
         },
     }
 
