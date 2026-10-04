@@ -466,6 +466,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>(1);
   const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
   const [episodeId, setEpisodeId] = useState("");
+  const [selectedAgentId, setSelectedAgentId] = useState("all");
   const [payload, setPayload] = useState<ReplayPayload | null>(null);
   const [activeDecision, setActiveDecision] = useState<Decision | null>(null);
   const [loading, setLoading] = useState(true);
@@ -514,7 +515,6 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     );
     const next = (await response.json()) as LiveReplay;
     setPayload(next);
-    setActiveDecision(next.decisions.at(-1) ?? null);
   }
 
   async function loadReplay() {
@@ -578,8 +578,84 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
   const replayEpisode = payload?.mode === "replay" ? payload.episode : null;
   const replayPriceLines = payload?.mode === "replay" ? payload.price_lines : null;
-  const livePositions = payload?.mode === "live" ? payload.positions : [];
-  const decisions = payload?.decisions ?? [];
+  const rawLivePositions = payload?.mode === "live" ? payload.positions : [];
+  const rawDecisions = payload?.decisions ?? [];
+
+  const liveAgents = useMemo(() => {
+    const agents = new Map<string, string>();
+
+    for (const position of rawLivePositions) {
+      agents.set(position.agent_id, position.agent_label);
+    }
+
+    for (const decision of rawDecisions) {
+      if (!decision.agent_id) continue;
+      const label =
+        decision.lineage && decision.generation !== null && decision.generation !== undefined
+          ? `${decision.lineage} · G${decision.generation}`
+          : decision.lineage ?? decision.agent_id.slice(0, 8);
+      if (!agents.has(decision.agent_id)) {
+        agents.set(decision.agent_id, label);
+      }
+    }
+
+    return Array.from(agents.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [rawDecisions, rawLivePositions]);
+
+  useEffect(() => {
+    if (mode !== "live") return;
+    if (
+      selectedAgentId !== "all" &&
+      !liveAgents.some((agent) => agent.id === selectedAgentId)
+    ) {
+      setSelectedAgentId("all");
+    }
+  }, [liveAgents, mode, selectedAgentId]);
+
+  const livePositions =
+    mode === "live" && selectedAgentId !== "all"
+      ? rawLivePositions.filter(
+          (position) => position.agent_id === selectedAgentId,
+        )
+      : rawLivePositions;
+
+  const decisions =
+    mode === "live" && selectedAgentId !== "all"
+      ? rawDecisions.filter(
+          (decision) => decision.agent_id === selectedAgentId,
+        )
+      : rawDecisions;
+
+  const chartPayload = useMemo<ReplayPayload | null>(() => {
+    if (!payload) return null;
+    if (payload.mode !== "live") return payload;
+    return {
+      ...payload,
+      decisions,
+      positions: livePositions,
+    };
+  }, [payload, decisions, livePositions]);
+
+  useEffect(() => {
+    if (!chartPayload) {
+      setActiveDecision(null);
+      return;
+    }
+
+    const visibleDecisions = chartPayload.decisions;
+    setActiveDecision((current) => {
+      if (
+        current &&
+        visibleDecisions.some((decision) => decision.id === current.id)
+      ) {
+        return current;
+      }
+      return visibleDecisions.at(-1) ?? null;
+    });
+  }, [chartPayload]);
+
   const researchTarget =
     payload?.mode === "replay" ? payload.price_lines.research_take_profit : null;
 
@@ -625,6 +701,22 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               <option key={item}>{item}</option>
             ))}
           </select>
+
+          {mode === "live" && (
+            <select
+              value={selectedAgentId}
+              onChange={(event) => setSelectedAgentId(event.target.value)}
+              aria-label={t.tradingChart.agentFilter}
+              className="max-w-[190px] rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
+            >
+              <option value="all">{t.tradingChart.allAgents}</option>
+              {liveAgents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.label}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
             {TIMEFRAMES.map((item) => (
@@ -676,9 +768,9 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               <div className="flex h-[520px] items-center justify-center text-sm text-slate-500">
                 {t.tradingChart.loading}
               </div>
-            ) : payload?.candles.length ? (
+            ) : chartPayload?.candles.length ? (
               <>
-                <AgentChart payload={payload} activeDecision={activeDecision} />
+                <AgentChart payload={chartPayload} activeDecision={activeDecision} />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-500">
                   <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
                   <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
