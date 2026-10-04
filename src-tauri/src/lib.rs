@@ -1,6 +1,6 @@
 use tauri::{
   menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-  Manager,
+  Emitter, Manager,
 };
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
