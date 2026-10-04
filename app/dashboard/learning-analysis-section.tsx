@@ -810,8 +810,14 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     Systemet kontrollerar om tillräckligt många oberoende test bekräftar samma mönster.
                   </p>
                   {!policyEvaluation ? (
-                    <div className="mt-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300">
-                      Ingen bedömning har sparats för denna analys ännu.
+                    <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] px-4 py-4">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-slate-600" />
+                        <p className="text-sm font-medium text-slate-300">Ännu ej utvärderad</p>
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-slate-500">
+                        Bedömningen körs som ett separat steg efter analysen. Den kontrollerar om samma mönster hittats i tillräckligt många oberoende test — från olika tidsperioder eller symboler — innan det räknas som tillförlitligt.
+                      </p>
                     </div>
                   ) : (
                     <>
