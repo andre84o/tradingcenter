@@ -397,6 +397,7 @@ export const translations = {
     backtest: {
       eyebrow: "Historisk simulering",
       title: "Senaste backtests",
+      titleTip: "Historiska simuleringar av agenternas handelsstrategier på gamla marknadsdata. Visar hur strategin hade presterat utan att riskera riktigt kapital.",
       cols: {
         lineage: "Lineage",
         symbol: "Symbol",
@@ -961,6 +962,7 @@ export const translations = {
     backtest: {
       eyebrow: "Historical simulation",
       title: "Latest backtests",
+      titleTip: "Historical simulations of agent trading strategies on past market data. Shows how the strategy would have performed without risking real capital.",
       cols: {
         lineage: "Lineage",
         symbol: "Symbol",

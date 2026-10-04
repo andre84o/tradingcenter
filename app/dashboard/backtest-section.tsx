@@ -1,6 +1,28 @@
 "use client";
 
+import { useState } from "react";
 import { useT } from "@/app/i18n/useT";
+
+function TitleTip({ tip }: { tip: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <span
+      className="relative inline-flex cursor-default items-center gap-1"
+      onMouseEnter={() => setShow(true)}
+      onMouseLeave={() => setShow(false)}
+    >
+      <svg viewBox="0 0 12 12" className="h-3.5 w-3.5 shrink-0 text-slate-500" fill="none" aria-hidden="true">
+        <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+      {show && (
+        <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-72 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
+          {tip}
+        </span>
+      )}
+    </span>
+  );
+}
 
 type BacktestRun = {
   id: string;
@@ -34,7 +56,9 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
     <section className="mt-4 glass-panel p-4">
       <div className="mb-3">
         <p className="eyebrow">{t.backtest.eyebrow}</p>
-        <h2 className="mt-0.5 text-base font-semibold text-white">{t.backtest.title}</h2>
+        <h2 className="mt-0.5 inline-flex items-center gap-1 text-base font-semibold text-white">
+          {t.backtest.title}<TitleTip tip={t.backtest.titleTip} />
+        </h2>
       </div>
       <div className="overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
         <table className="w-full text-left text-sm">
