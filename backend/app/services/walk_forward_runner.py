@@ -558,10 +558,6 @@ async def execute_walk_forward(
     finalizer: Finalizer | None = None,
 ) -> dict[str, Any]:
     worker_count = validate_worker_count(workers)
-    if ownership_check is not None and worker_count != 1:
-        raise ValueError(
-            "execution ownership checks require workers=1 in v1"
-        )
 
     frozen_genome = deepcopy(genome)
     definition = get_strategy_definition(frozen_genome)
@@ -747,10 +743,12 @@ async def execute_walk_forward(
                 await check_ownership()
                 await record_result(result)
         elif pending_windows:
+            await check_ownership()
             print(
                 "parallel_walk_forward="
                 f"enabled workers={worker_count} "
-                f"pending_windows={len(pending_windows)}",
+                f"pending_windows={len(pending_windows)} "
+                f"ownership_check={'enabled' if ownership_check is not None else 'disabled'}",
                 flush=True,
             )
             executor = ProcessPoolExecutor(
@@ -768,7 +766,9 @@ async def execute_walk_forward(
             ]
             for future in asyncio.as_completed(futures):
                 result = await future
+                await check_ownership()
                 await record_result(result)
+                await check_ownership()
     except (
         KeyboardInterrupt,
         asyncio.CancelledError,

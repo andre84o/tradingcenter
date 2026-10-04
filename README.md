@@ -73,7 +73,7 @@ Current PAPER learning split for `momentum-day`:
 └── 2 incomplete paths
 ~~~
 
-Exit learning is implemented through Loss/Path Failure Analyzer v1 -> Fixed-Entry Counterfactual Replay v1. The clean `take_profit:t1.50` hypothesis remains research-only; the Replay Take-Profit Historical Adapter is implemented but its full historical run is parked.
+Exit learning is implemented through Loss/Path Failure Analyzer v1 -> Fixed-Entry Counterfactual Replay v1. The clean `take_profit:t1.50` hypothesis remains research-only; the Replay Take-Profit Historical Adapter supports resumable full historical walk-forward execution with parent-owned locking and configurable parallel windows (`--workers`, currently using 3 on the VPS validation run).
 
 Entry learning is implemented through Entry Failure Analyzer v1.1. The latest run over the same 14 complete `NO_OPPORTUNITY_LOSS` episodes produced:
 

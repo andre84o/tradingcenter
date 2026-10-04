@@ -62,3 +62,11 @@ def test_worker_count_is_initialized_in_main_not_child_worker() -> None:
         in main_source
     )
     assert "args.workers" not in worker_source
+
+
+def test_parallel_runner_keeps_ownership_checks_in_parent() -> None:
+    source = inspect.getsource(runner.execute_walk_forward)
+
+    assert "execution ownership checks require workers=1" not in source
+    assert "await check_ownership()" in source
+    assert "ProcessPoolExecutor" in source
