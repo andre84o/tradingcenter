@@ -7,7 +7,7 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **the controlled self-learning loop remains at its explicit STOP/review point; research stays read-only, while the runtime now supports an opt-in Kraken WebSocket v2 path for realtime PAPER protective exits. Entry decisions remain on their existing strategy/intelligence cadence and LIVE remains locked.**
+Current phase: **the controlled self-learning chain is implemented through non-executing PAPER Shadow: validated Research Learning candidates can become immutable Strategy Versions and eligible Challengers, then enter an automatic Champion-vs-Challenger shadow comparison. The production VPS runs PAPER Shadow with `execution_authority=false`; automatic Promotion Gate decisions, Champion replacement/rollback execution and LIVE authority remain locked.**
 
 ### Done
 
@@ -51,7 +51,7 @@ Current phase: **the controlled self-learning loop remains at its explicit STOP/
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Shared walk-forward execution core for both the manual CLI and post-trade research experiments. Post-trade variants run with frozen genomes plus fingerprinted execution settings, strict PostgreSQL persistence, and a session-level execution lease; the manual CLI keeps best-effort persistence and checkpoint/resume behavior. The post-trade runner is manual/research-only and stops after Research Experiment completion: it does not invoke Historical Validation, Evidence Policy, Strategy Version, Challenger, PAPER Shadow or trading authority.
 - Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
-- Challenger Registry + PAPER Shadow: immutable versioned strategy/Challenger definitions, append-only Challenger events with structured rejection reasons, exact Research Experiment links, PAPER Shadow runs/observations/results with database-enforced `execution_authority=false`, append-only Champion transition history for rollback provenance, protected read-only API endpoints and a read-only Challenger History dashboard. The Research worker automatically bridges an already validated, challenger-eligible Research Learning candidate into exactly one immutable Strategy Version + eligible Challenger, freezing its genome/evidence/validation snapshot behind a SHA-256 fingerprint. PAPER Shadow v1 then compares eligible Challengers against a frozen incumbent Champion on the same already-paid Intelligence snapshots, adds no provider calls, places no orders and produces descriptive forward signal-quality evidence only. Automatic Champion promotion, rollback and PAPER/LIVE authority remain disabled.
+- Challenger Registry + PAPER Shadow: immutable versioned strategy/Challenger definitions, append-only Challenger events with structured rejection reasons, exact Research Experiment links, PAPER Shadow runs/observations/results with database-enforced `execution_authority=false`, append-only Champion transition history for rollback provenance, protected read-only API endpoints and a read-only Challenger History dashboard. The Research worker automatically bridges an already validated, challenger-eligible Research Learning candidate into exactly one immutable Strategy Version + eligible Challenger, freezing its genome/evidence/validation snapshot behind a SHA-256 fingerprint. PAPER Shadow v1 automatically seeds/follows a frozen incumbent Champion, compares each eligible Challenger against that Champion on the same already-paid Intelligence snapshots, adds zero provider calls, places zero orders, stores at most one observation per Intelligence-run/symbol and evaluates a frozen 240-minute forward horizon after 192 observations by default. Results remain non-executing signal-quality evidence. Promotion Gate v1 consumes only completed Shadow evidence through frozen deterministic rules, persists an append-only PROMOTED/REJECTED decision with policy/evidence fingerprints, and on PROMOTED appends a Champion transition with the previous Champion preserved for rollback provenance. Promotion still grants no PAPER/LIVE execution authority, mutates no PAPER agents and does not change Risk Guard; automatic rollback remains disabled.
 - Adapter Preflight v1 read-only quality gate: `NOT_READY`, `READY_WITH_WARNINGS` and `READY` separate structural blockers from non-blocking feature-coverage warnings before Historical Validation. No arbitrary coverage threshold is used in v1, and the preflight cannot mutate strategy, PAPER, Risk Guard, proposals, challengers or promotion state.
 - Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
 - Evidence Policy v1 immutable replication gate: `NOT_ENOUGH_EVIDENCE`, `EVIDENCE_SUPPORTED` and `DATA_QUALITY_BLOCKED` are evaluated from version-compatible Historical Validation analyses. v1 requires a same-symbol replication from a **non-overlapping Research Experiment evaluation period**, cross-symbol confirmation and matching feature direction before support; a second experiment over the same BTC history does not count as independent evidence. Numeric sample/window/effect/consistency/coverage thresholds are intentionally unset and recorded rather than invented from the first BTC sample. Evaluations are fingerprinted by their complete Learning Analysis evidence set, append-only, exposed read-only at `GET /v1/learning/analyses/{run_id}/evidence-policy`, and have no Proposal, Challenger, PAPER, Risk Guard, Champion, promotion or LIVE authority.
@@ -64,7 +64,29 @@ Current phase: **the controlled self-learning loop remains at its explicit STOP/
 
 ### Current self-learning status
 
-The controlled entry/exit learning loop has reached its explicit **STOP/review** boundary. Learning Decision Layer v1 is no longer the next implementation step. New work after that checkpoint is deliberately limited to read-only counterfactual research and frozen historical validation; it does not grant trading authority.
+The historical entry/exit diagnostic branch still preserves its explicit **STOP/review** boundary: counterfactual and historical experiments remain research-only and cannot mutate PAPER directly. Separately, the controlled promotion path is now implemented through PAPER Shadow:
+
+~~~text
+Research source
+    ↓
+deterministic validation / walk-forward
+    ↓
+validated + challenger-eligible
+    ↓
+immutable Strategy Version
+    ↓
+eligible Challenger
+    ↓
+PAPER Shadow
+Champion vs Challenger on identical Intelligence input
+execution_authority=false
+    ↓
+shadow_completed
+    ↓
+future Promotion Gate
+~~~
+
+The Strategy Proposal bridge and PAPER Shadow worker are automatic and idempotent. Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls, places zero orders and cannot alter Risk Guard, PAPER agents or LIVE configuration. The remaining self-learning control gap is the deterministic Promotion Gate that will consume completed Shadow evidence and decide whether a Challenger should be promoted or rejected; that gate is not yet implemented.
 
 The frozen PAPER diagnostic sample for `momentum-day` remains:
 
@@ -1406,6 +1428,21 @@ REALTIME_PRICE_STALE_SECONDS=5
 
 The VPS deployment is installed by `deploy/setup-realtime-execution.sh`, which applies PostgreSQL migration `027_realtime_execution.sql`, installs the systemd unit and enables it without starting it automatically. The validated PAPER VPS currently overrides `REALTIME_PRICE_STALE_SECONDS=30`; BBO can remain unchanged for more than five seconds even while the WebSocket connection is healthy, so quote age alone must not be treated as proof of a disconnected socket.
 
+## Current PAPER Shadow deployment
+
+The production VPS has migration `031_paper_shadow_worker.sql` applied and runs:
+
+~~~text
+tradingcenter-paper-shadow.service
+enabled=true
+poll_seconds=60
+forward_horizon_minutes=240
+min_observations=192
+execution_authority=false
+~~~
+
+The initial incumbent Champion was seeded from the active PAPER lineage `news-reactive-day` as `paper-incumbent:news-reactive-day` using `weighted_signal_v1`. A Shadow run is created only when an eligible Challenger exists. The worker does not retroactively consume Intelligence runs from before the Shadow run started.
+
 ## Execution modes
 
 TradingCenter has three explicit modes:
@@ -1428,7 +1465,7 @@ The project is for short-horizon trading, not month-long investing.
 
 Each agent starts with a defined birth capital.
 
-- **Death:** net equity <= 50% of birth capital.
+- **Death (Lifecycle v2):** reliable net equity <= 25% of birth capital, or an explicit permanent manual kill. Data-integrity/runtime failure halts execution instead of classifying the strategy as DEAD.
 - **Reproduction:** net equity >= 300% of birth capital, with child capital funded from parent paper cash.
 - **Mutation:** child genomes receive deterministic 5% mutations within bounded risk parameters.
 - **Staged entries:** new seed genomes cap each approved BUY at 5-10% of remaining paper cash while `max_position_pct` remains the hard total per-symbol position cap. Existing genomes without `entry_cash_pct` retain legacy sizing.
@@ -1490,7 +1527,7 @@ proxy.ts                   Next.js 16 auth/session proxy
 backend/app/               FastAPI trading backend
 backend/app/dependencies/  FastAPI authentication dependencies
 backend/app/services/      Trading and colony services
-backend/app/workers/       Long-running VPS workers, including post-trade learning and Research media processing
+backend/app/workers/       Long-running VPS workers, including post-trade learning, Research media processing and PAPER Shadow
 backend/tests/             Python tests
 deploy/systemd/            VPS service templates
 supabase/migrations/       Supabase schema history

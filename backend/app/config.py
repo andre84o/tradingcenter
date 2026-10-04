@@ -151,6 +151,7 @@ class Settings(BaseSettings):
     paper_shadow_poll_seconds: int = 60
     paper_shadow_forward_horizon_minutes: int = 240
     paper_shadow_min_observations: int = 192
+    paper_promotion_gate_enabled: bool = False
 
     cors_allowed_origins: str = "http://localhost:3000"
 
@@ -286,6 +287,14 @@ class Settings(BaseSettings):
         if self.paper_shadow_enabled and backend != "postgres":
             raise ValueError(
                 "PAPER_SHADOW_ENABLED requires DATABASE_BACKEND=postgres"
+            )
+        if (
+            self.paper_promotion_gate_enabled
+            and not self.paper_shadow_enabled
+        ):
+            raise ValueError(
+                "PAPER_PROMOTION_GATE_ENABLED requires "
+                "PAPER_SHADOW_ENABLED=true"
             )
 
         if min(
