@@ -345,6 +345,15 @@ async def _exercise_repositories() -> None:
         str(refreshed_legacy["birth_capital_usd"])
     ) == Decimal("100")
     assert Decimal(
+        str(refreshed_legacy["gross_equity_usd"])
+    ) == Decimal("100")
+    assert Decimal(
+        str(refreshed_legacy["net_equity_usd"])
+    ) == Decimal("100")
+    assert Decimal(
+        str(refreshed_legacy["peak_net_equity_usd"])
+    ) == Decimal("100")
+    assert Decimal(
         str(refreshed_legacy_account["cash_balance_usd"])
     ) == Decimal("100")
     assert "entry_cash_pct" not in (refreshed_legacy["genome"] or {})
