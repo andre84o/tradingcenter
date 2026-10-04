@@ -1005,7 +1005,9 @@ deploy/systemd/tradingcenter-colony.service
 
 ## Evolution lifecycle
 
-Lifecycle rules are enforced by the colony worker after every newly processed intelligence run:
+The **current runtime** still uses the legacy lifecycle rules below. The frozen, not-yet-implemented Agent Lifecycle v2 design is specified separately in [docs/lifecycle-policy-v1.md](docs/lifecycle-policy-v1.md). That specification is normative for the future implementation, but it does not change PAPER behavior until a separate implementation is merged, deployed, and explicitly activated.
+
+Current legacy runtime rules are enforced by the colony worker after every newly processed intelligence run:
 
 - an agent dies when net equity is at or below 50% of birth capital;
 - open positions are force-closed before a dead agent is retired;
