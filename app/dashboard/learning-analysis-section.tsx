@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 
@@ -231,6 +231,65 @@ function EmptyState({ title, body }: { title: string; body: string }) {
   );
 }
 
+function FilterSelect({
+  value,
+  onChange,
+  options,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<{ value: string; label: string }>;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const currentLabel = options.find((o) => o.value === value)?.label ?? options[0]?.label;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2 text-xs text-slate-100 transition hover:bg-white/[0.04]"
+      >
+        <span className="truncate">{currentLabel}</span>
+        <svg
+          className={`ml-2 h-3 w-3 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`}
+          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1 w-full overflow-hidden rounded-xl border border-white/[0.10] bg-[#0d0f1a] shadow-xl">
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => { onChange(option.value); setOpen(false); }}
+              className={`w-full px-3 py-2 text-left text-xs transition hover:bg-white/[0.06] ${
+                value === option.value ? "font-medium text-white" : "text-slate-300"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [analyses, setAnalyses] = useState<AnalysisSummary[]>([]);
@@ -400,46 +459,38 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
         </div>
 
         <div className="mt-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          <select
+          <FilterSelect
             value={evidenceFilter}
-            onChange={(event) => setEvidenceFilter(event.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2 text-xs text-slate-100"
-          >
-            <option value="all">All evidence</option>
-            {evidenceOptions.map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
-          <select
+            onChange={setEvidenceFilter}
+            options={[
+              { value: "all", label: "All evidence" },
+              ...evidenceOptions.map((v) => ({ value: v, label: v })),
+            ]}
+          />
+          <FilterSelect
             value={sourceFilter}
-            onChange={(event) => setSourceFilter(event.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2 text-xs text-slate-100"
-          >
-            <option value="all">All sources</option>
-            {sourceOptions.map((value) => (
-              <option key={value} value={value}>{sourceLabel(value)}</option>
-            ))}
-          </select>
-          <select
+            onChange={setSourceFilter}
+            options={[
+              { value: "all", label: "All sources" },
+              ...sourceOptions.map((v) => ({ value: v, label: sourceLabel(v) })),
+            ]}
+          />
+          <FilterSelect
             value={symbolFilter}
-            onChange={(event) => setSymbolFilter(event.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2 text-xs text-slate-100"
-          >
-            <option value="all">All symbols</option>
-            {symbolOptions.map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
-          <select
+            onChange={setSymbolFilter}
+            options={[
+              { value: "all", label: "All symbols" },
+              ...symbolOptions.map((v) => ({ value: v, label: v })),
+            ]}
+          />
+          <FilterSelect
             value={lineageFilter}
-            onChange={(event) => setLineageFilter(event.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2 text-xs text-slate-100"
-          >
-            <option value="all">All lineages</option>
-            {lineageOptions.map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
+            onChange={setLineageFilter}
+            options={[
+              { value: "all", label: "All lineages" },
+              ...lineageOptions.map((v) => ({ value: v, label: v })),
+            ]}
+          />
         </div>
       </div>
 
