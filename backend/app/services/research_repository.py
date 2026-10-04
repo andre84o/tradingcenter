@@ -2475,6 +2475,10 @@ class PostgresResearchRepository:
                                  else 'ready_for_analysis'
                                end,
                                available_at = now(),
+                               attempt_count = greatest(
+                                 attempt_count - 1,
+                                 0
+                               ),
                                lease_until = null,
                                worker_id = null,
                                updated_at = now(),
