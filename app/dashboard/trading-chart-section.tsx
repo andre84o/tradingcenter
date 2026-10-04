@@ -1059,24 +1059,24 @@ function Select({
       <button
         type="button"
         onClick={handleToggle}
-        className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
+        className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 outline-none transition hover:border-white/[0.12] hover:text-white"
       >
         <span className="truncate">{selected?.label ?? value}</span>
-        <svg viewBox="0 0 16 16" className={`h-3 w-3 shrink-0 text-slate-300 transition-transform ${open ? "rotate-180" : ""}`} fill="none">
+        <svg viewBox="0 0 16 16" className={`h-2.5 w-2.5 shrink-0 opacity-50 transition-transform ${open ? "rotate-180" : ""}`} fill="none">
           <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
         </svg>
       </button>
       {open && pos && createPortal(
         <div
           style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, zIndex: 9999 }}
-          className="overflow-hidden rounded-xl border border-white/[0.1] bg-slate-900/95 py-1 shadow-xl backdrop-blur"
+          className="overflow-hidden rounded-lg border border-white/[0.12] bg-[#1e2d4a]/95 py-1 shadow-2xl backdrop-blur-sm"
         >
           {options.map((opt) => (
             <button
               key={opt.value}
               type="button"
               onClick={() => { onChange(opt.value); setOpen(false); }}
-              className={`w-full truncate px-3 py-2 text-left text-xs transition hover:bg-white/[0.06] ${opt.value === value ? "text-cyan-200" : "text-slate-200"}`}
+              className={`w-full truncate px-2.5 py-1.5 text-left text-[10px] transition hover:bg-white/[0.05] ${opt.value === value ? "text-cyan-200" : "text-slate-300"}`}
             >
               {opt.label}
             </button>
@@ -1368,108 +1368,61 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     <>
     <section className="space-y-4">
       <div className="glass-panel overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.06] px-4 py-3 sm:px-5">
-          <div className="mr-auto">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-cyan-300/80">
-              {t.tradingChart.eyebrow}
-            </p>
-            <h2 className="mt-1 text-lg font-semibold text-white">
-              {t.tradingChart.title}
-            </h2>
-          </div>
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-white/[0.06] px-4 py-2 sm:px-5">
+          <p className="mr-8 text-xs font-semibold text-white">{t.tradingChart.title}</p>
 
-          <div className="flex rounded-lg border border-white/[0.08] bg-black/25 p-1">
+          {(["live", "replay"] as const).map((item) => (
             <button
+              key={item}
               type="button"
-              onClick={() =>
-                setPositionToolMode((current) =>
-                  current === "long" ? "off" : "long",
-                )
-              }
-              className={
-                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
-                (positionToolMode === "long"
-                  ? "bg-emerald-400/15 text-emerald-200"
-                  : "text-slate-400 hover:text-white")
-              }
-              title="Long Position"
-            >
-              LONG
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPositionToolMode((current) =>
-                  current === "short" ? "off" : "short",
-                )
-              }
-              className={
-                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
-                (positionToolMode === "short"
-                  ? "bg-rose-400/15 text-rose-200"
-                  : "text-slate-400 hover:text-white")
-              }
-              title="Short Position"
-            >
-              SHORT
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => { setFullscreen(true); setPositionToolMode("off"); }}
-            className="rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
-            title="Fullskärm"
-          >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none">
-              <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-          </button>
-
-          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
-            {(["live", "replay"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => {
-                  if (
-                    item === "live" &&
-                    Math.ceil(rangeMinutes / timeframe) > MAX_LIVE_CANDLES
-                  ) {
-                    setTimeframe(
-                      TIMEFRAMES.find(
-                        (candidate) =>
-                          Math.ceil(rangeMinutes / candidate) <=
-                          MAX_LIVE_CANDLES,
-                      ) ?? 60,
-                    );
-                  }
-                  setMode(item);
-                }}
-                className={
-                  "rounded-lg px-3 py-1.5 text-xs font-medium transition " +
-                  (mode === item
-                    ? "bg-cyan-400/[0.14] text-cyan-100"
-                    : "text-slate-400 hover:text-white")
+              onClick={() => {
+                if (item === "live" && Math.ceil(rangeMinutes / timeframe) > MAX_LIVE_CANDLES) {
+                  setTimeframe(TIMEFRAMES.find((c) => Math.ceil(rangeMinutes / c) <= MAX_LIVE_CANDLES) ?? 60);
                 }
-              >
-                {item === "live" ? t.tradingChart.live : t.tradingChart.replay}
-              </button>
-            ))}
-          </div>
+                setMode(item);
+              }}
+              className={
+                "rounded-md px-2 py-0.5 text-[10px] font-medium transition " +
+                (mode === item ? "bg-cyan-400/[0.12] text-cyan-100" : "text-slate-300 hover:text-white")
+              }
+            >
+              {item === "live" ? (
+                <span className="flex items-center gap-1">
+                  <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0" fill="none">
+                    <circle cx="8" cy="8" r="2.5" fill="currentColor"/>
+                    <path d="M5 5a4.2 4.2 0 0 0 0 6M11 5a4.2 4.2 0 0 1 0 6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+                  </svg>
+                  {t.tradingChart.live}
+                </span>
+              ) : (
+                <span className="flex items-center gap-1">
+                  <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0" fill="none">
+                    <path d="M3.5 8a4.5 4.5 0 1 0 1-2.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+                    <polyline points="1.5,3.5 4,6.5 6.5,4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                  {t.tradingChart.replay}
+                </span>
+              )}
+            </button>
+          ))}
+
+          <span className="mx-1 flex self-center">
+            <span className="h-3.5 w-px bg-slate-600/60" />
+            <span className="h-3.5 w-px bg-white/[0.18]" />
+          </span>
 
           <Select
             value={symbol}
             onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number])}
             options={SYMBOLS.map((s) => ({ value: s, label: s }))}
-            className="min-w-[120px]"
+            className="min-w-[100px]"
           />
 
           {mode === "live" && (
             <Select
               value={selectedAgentId}
               onChange={setSelectedAgentId}
-              className="min-w-[220px]"
+              className="min-w-[180px]"
               options={[
                 { value: "all", label: t.tradingChart.allAgents },
                 ...liveAgents.map((a) => ({ value: a.id, label: a.label })),
@@ -1477,69 +1430,89 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             />
           )}
 
-          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
-            {TIMEFRAMES.map((item) => {
-              const disabled =
-                mode === "live" &&
-                Math.ceil(rangeMinutes / item) > MAX_LIVE_CANDLES;
+          <span className="mx-1 flex self-center">
+            <span className="h-3.5 w-px bg-slate-600/60" />
+            <span className="h-3.5 w-px bg-white/[0.18]" />
+          </span>
 
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => setTimeframe(item)}
-                  className={
-                    "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
-                    (disabled
-                      ? "cursor-not-allowed text-slate-700"
-                      : timeframe === item
-                        ? "bg-white/[0.10] text-white"
-                        : "text-slate-300 hover:text-slate-200")
-                  }
-                >
-                  {item < 60 ? `${item}m` : "1h"}
-                </button>
-              );
-            })}
-          </div>
-
-          {mode === "live" && (
-            <div
-              className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1"
-              aria-label={t.tradingChart.range}
-            >
-              {RANGE_OPTIONS.map((item) => (
-                <button
-                  key={item.minutes}
-                  type="button"
-                  onClick={() => {
-                    const compatibleTimeframe =
-                      TIMEFRAMES.find(
-                        (candidate) =>
-                          Math.ceil(item.minutes / candidate) <=
-                          MAX_LIVE_CANDLES,
-                      ) ?? 60;
-                    if (
-                      Math.ceil(item.minutes / timeframe) >
-                      MAX_LIVE_CANDLES
-                    ) {
-                      setTimeframe(compatibleTimeframe);
-                    }
-                    setRangeMinutes(item.minutes);
-                  }}
-                  className={
-                    "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
-                    (rangeMinutes === item.minutes
-                      ? "bg-cyan-400/[0.12] text-cyan-100"
+          {TIMEFRAMES.map((item) => {
+            const disabled = mode === "live" && Math.ceil(rangeMinutes / item) > MAX_LIVE_CANDLES;
+            return (
+              <button
+                key={item}
+                type="button"
+                disabled={disabled}
+                onClick={() => setTimeframe(item)}
+                className={
+                  "rounded-md px-2 py-0.5 text-[10px] font-medium transition " +
+                  (disabled
+                    ? "cursor-not-allowed text-slate-700"
+                    : timeframe === item
+                      ? "bg-white/[0.10] text-white"
                       : "text-slate-300 hover:text-white")
-                  }
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
+                }
+              >
+                {item < 60 ? `${item}m` : "1h"}
+              </button>
+            );
+          })}
+
+          {mode === "live" && (<>
+            <span className="mx-0.5 h-3.5 w-px self-center bg-white/[0.12]" />
+            {RANGE_OPTIONS.map((item) => (
+              <button
+                key={item.minutes}
+                type="button"
+                onClick={() => {
+                  const compatibleTimeframe = TIMEFRAMES.find((c) => Math.ceil(item.minutes / c) <= MAX_LIVE_CANDLES) ?? 60;
+                  if (Math.ceil(item.minutes / timeframe) > MAX_LIVE_CANDLES) setTimeframe(compatibleTimeframe);
+                  setRangeMinutes(item.minutes);
+                }}
+                className={
+                  "rounded-md px-2 py-0.5 text-[10px] font-medium transition " +
+                  (rangeMinutes === item.minutes ? "bg-cyan-400/[0.10] text-cyan-100" : "text-slate-300 hover:text-white")
+                }
+              >
+                {item.label}
+              </button>
+            ))}
+          </>)}
+
+          <span className="mx-1 h-3.5 w-px self-center bg-white/[0.12]" />
+
+          <button
+            type="button"
+            onClick={() => setPositionToolMode((c) => c === "long" ? "off" : "long")}
+            className={
+              "rounded-md px-2 py-0.5 text-[10px] font-semibold transition " +
+              (positionToolMode === "long" ? "bg-emerald-400/[0.12] text-emerald-200" : "text-slate-300 hover:text-white")
+            }
+            title="Long Position"
+          >
+            LONG
+          </button>
+          <button
+            type="button"
+            onClick={() => setPositionToolMode((c) => c === "short" ? "off" : "short")}
+            className={
+              "rounded-md px-2 py-0.5 text-[10px] font-semibold transition " +
+              (positionToolMode === "short" ? "bg-rose-400/[0.12] text-rose-200" : "text-slate-300 hover:text-white")
+            }
+            title="Short Position"
+          >
+            SHORT
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setFullscreen(true); setPositionToolMode("off"); }}
+            className="ml-auto rounded-md p-1 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            title="Fullskärm"
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
         </div>
 
         {mode === "replay" && (
@@ -1801,7 +1774,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   }
                 >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                    <span className="w-[82px] shrink-0 text-slate-400">
+                    <span className="w-[82px] shrink-0 text-slate-300">
                       {localTime(decision.time)}
                     </span>
                     <span className={`min-w-[54px] font-semibold uppercase ${actionClass(decision.action)}`}>
@@ -1810,10 +1783,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                     <span className="font-mono text-slate-300">
                       score {score(decision.strategy_score)}
                     </span>
-                    <span className="text-slate-400">
+                    <span className="text-slate-300">
                       {decision.regime ?? "—"}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-slate-400">
+                    <span className="min-w-0 flex-1 truncate text-slate-300">
                       {decision.rationale ?? "—"}
                     </span>
                   </div>
@@ -1870,32 +1843,51 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
     {fullscreen && (<>
       <div className="fixed inset-0 z-50 flex flex-col bg-[#060d1f] text-white">
-        <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-2">
-          <p className="mr-1 text-sm font-semibold text-white">{t.tradingChart.title}</p>
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-white/[0.06] px-4 py-2">
+          <p className="mr-8 text-xs font-semibold text-white">{t.tradingChart.title}</p>
 
-          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
-            {(["live", "replay"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => {
-                  if (item === "live" && Math.ceil(rangeMinutes / timeframe) > MAX_LIVE_CANDLES) {
-                    setTimeframe(TIMEFRAMES.find((c) => Math.ceil(rangeMinutes / c) <= MAX_LIVE_CANDLES) ?? 60);
-                  }
-                  setMode(item);
-                }}
-                className={"rounded-lg px-3 py-1.5 text-xs font-medium transition " + (mode === item ? "bg-cyan-400/[0.14] text-cyan-100" : "text-slate-300 hover:text-white")}
-              >
-                {item === "live" ? t.tradingChart.live : t.tradingChart.replay}
-              </button>
-            ))}
-          </div>
+          {(["live", "replay"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => {
+                if (item === "live" && Math.ceil(rangeMinutes / timeframe) > MAX_LIVE_CANDLES) {
+                  setTimeframe(TIMEFRAMES.find((c) => Math.ceil(rangeMinutes / c) <= MAX_LIVE_CANDLES) ?? 60);
+                }
+                setMode(item);
+              }}
+              className={"rounded-md px-2 py-0.5 text-[10px] font-medium transition " + (mode === item ? "bg-cyan-400/[0.12] text-cyan-100" : "text-slate-300 hover:text-white")}
+            >
+              {item === "live" ? (
+                <span className="flex items-center gap-1">
+                  <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0" fill="none">
+                    <circle cx="8" cy="8" r="2.5" fill="currentColor"/>
+                    <path d="M5 5a4.2 4.2 0 0 0 0 6M11 5a4.2 4.2 0 0 1 0 6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+                  </svg>
+                  {t.tradingChart.live}
+                </span>
+              ) : (
+                <span className="flex items-center gap-1">
+                  <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0" fill="none">
+                    <path d="M3.5 8a4.5 4.5 0 1 0 1-2.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+                    <polyline points="1.5,3.5 4,6.5 6.5,4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                  {t.tradingChart.replay}
+                </span>
+              )}
+            </button>
+          ))}
+
+          <span className="mx-1 flex self-center">
+            <span className="h-3.5 w-px bg-slate-600/60" />
+            <span className="h-3.5 w-px bg-white/[0.18]" />
+          </span>
 
           <Select
             value={symbol}
             onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number])}
             options={SYMBOLS.map((s) => ({ value: s, label: s }))}
-            className="min-w-[110px]"
+            className="min-w-[100px]"
           />
 
           {mode === "live" && (
@@ -1918,93 +1910,78 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             />
           )}
 
-          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
-            {TIMEFRAMES.map((item) => {
-              const disabled = mode === "live" && Math.ceil(rangeMinutes / item) > MAX_LIVE_CANDLES;
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => setTimeframe(item)}
-                  className={"rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " + (timeframe === item ? "bg-white/[0.10] text-white" : disabled ? "cursor-not-allowed text-slate-600" : "text-slate-300 hover:text-white")}
-                >
-                  {item < 60 ? `${item}m` : "1h"}
-                </button>
-              );
-            })}
-          </div>
+          <span className="mx-1 flex self-center">
+            <span className="h-3.5 w-px bg-slate-600/60" />
+            <span className="h-3.5 w-px bg-white/[0.18]" />
+          </span>
 
-          {mode === "live" && (
-            <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
-              {RANGE_OPTIONS.map((item) => (
-                <button
-                  key={item.minutes}
-                  type="button"
-                  onClick={() => {
-                    const compatibleTimeframe = TIMEFRAMES.find((c) => Math.ceil(item.minutes / c) <= MAX_LIVE_CANDLES) ?? 60;
-                    if (Math.ceil(item.minutes / timeframe) > MAX_LIVE_CANDLES) setTimeframe(compatibleTimeframe);
-                    setRangeMinutes(item.minutes);
-                  }}
-                  className={"rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " + (rangeMinutes === item.minutes ? "bg-cyan-400/[0.12] text-cyan-100" : "text-slate-300 hover:text-white")}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {TIMEFRAMES.map((item) => {
+            const disabled = mode === "live" && Math.ceil(rangeMinutes / item) > MAX_LIVE_CANDLES;
+            return (
+              <button
+                key={item}
+                type="button"
+                disabled={disabled}
+                onClick={() => setTimeframe(item)}
+                className={"rounded-md px-2 py-0.5 text-[10px] font-medium transition " + (timeframe === item ? "bg-white/[0.10] text-white" : disabled ? "cursor-not-allowed text-slate-600" : "text-slate-300 hover:text-white")}
+              >
+                {item < 60 ? `${item}m` : "1h"}
+              </button>
+            );
+          })}
 
-          {activeDecision && (
-            <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-0.5 text-[11px] text-cyan-200">
+          {mode === "live" && (<>
+            <span className="mx-0.5 h-3.5 w-px self-center bg-white/[0.12]" />
+            {RANGE_OPTIONS.map((item) => (
+              <button
+                key={item.minutes}
+                type="button"
+                onClick={() => {
+                  const compatibleTimeframe = TIMEFRAMES.find((c) => Math.ceil(item.minutes / c) <= MAX_LIVE_CANDLES) ?? 60;
+                  if (Math.ceil(item.minutes / timeframe) > MAX_LIVE_CANDLES) setTimeframe(compatibleTimeframe);
+                  setRangeMinutes(item.minutes);
+                }}
+                className={"rounded-md px-2 py-0.5 text-[10px] font-medium transition " + (rangeMinutes === item.minutes ? "bg-cyan-400/[0.10] text-cyan-100" : "text-slate-300 hover:text-white")}
+              >
+                {item.label}
+              </button>
+            ))}
+          </>)}
+
+          {activeDecision && (<>
+            <span className="mx-1 h-3.5 w-px self-center bg-white/[0.12]" />
+            <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2 py-0.5 text-[10px] text-cyan-200">
               {activeDecision.lineage ?? activeDecision.agent_id.slice(0, 8)}
               {activeDecision.generation != null && ` · G${activeDecision.generation}`}
             </span>
-          )}
+          </>)}
 
-          <div className="flex rounded-lg border border-white/[0.08] bg-black/25 p-1">
-            <button
-              type="button"
-              onClick={() =>
-                setPositionToolMode((current) =>
-                  current === "long" ? "off" : "long",
-                )
-              }
-              className={
-                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
-                (positionToolMode === "long"
-                  ? "bg-emerald-400/15 text-emerald-200"
-                  : "text-slate-400 hover:text-white")
-              }
-              title="Long Position"
-            >
-              LONG
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPositionToolMode((current) =>
-                  current === "short" ? "off" : "short",
-                )
-              }
-              className={
-                "rounded-md px-2 py-1 text-[10px] font-semibold transition " +
-                (positionToolMode === "short"
-                  ? "bg-rose-400/15 text-rose-200"
-                  : "text-slate-400 hover:text-white")
-              }
-              title="Short Position"
-            >
-              SHORT
-            </button>
-          </div>
+          <span className="mx-1 h-3.5 w-px self-center bg-white/[0.12]" />
+
+          <button
+            type="button"
+            onClick={() => setPositionToolMode((c) => c === "long" ? "off" : "long")}
+            className={"rounded-md px-2 py-0.5 text-[10px] font-semibold transition " + (positionToolMode === "long" ? "bg-emerald-400/[0.12] text-emerald-200" : "text-slate-300 hover:text-white")}
+            title="Long Position"
+          >
+            LONG
+          </button>
+          <button
+            type="button"
+            onClick={() => setPositionToolMode((c) => c === "short" ? "off" : "short")}
+            className={"rounded-md px-2 py-0.5 text-[10px] font-semibold transition " + (positionToolMode === "short" ? "bg-rose-400/[0.12] text-rose-200" : "text-slate-300 hover:text-white")}
+            title="Short Position"
+          >
+            SHORT
+          </button>
 
           <button
             type="button"
             onClick={() => { setFullscreen(false); setPositionToolMode("off"); }}
-            className="ml-auto rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            className="ml-auto rounded-md p-1 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
             title="Stäng fullskärm"
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none">
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
               <path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </button>
@@ -2025,7 +2002,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
                   {t.tradingChart.timeline}
                 </p>
-                <div className="flex rounded-lg border border-white/[0.08] bg-black/25 p-0.5">
+                <div className="flex gap-0.5">
                   {(["all", "buy", "sell", "hold"] as const).map((f) => (
                     <button
                       key={f}
@@ -2035,11 +2012,11 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                         "rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition " +
                         (timelineFilter === f
                           ? f === "buy"
-                            ? "bg-emerald-400/15 text-emerald-200"
+                            ? "bg-emerald-400/[0.12] text-emerald-200"
                             : f === "sell"
-                              ? "bg-rose-400/15 text-rose-200"
+                              ? "bg-rose-400/[0.12] text-rose-200"
                               : f === "hold"
-                                ? "bg-amber-400/15 text-amber-200"
+                                ? "bg-amber-400/[0.12] text-amber-200"
                                 : "bg-white/[0.10] text-white"
                           : "text-slate-300 hover:text-white")
                       }
@@ -2075,7 +2052,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                       }
                     >
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                        <span className="w-[82px] shrink-0 text-slate-400">
+                        <span className="w-[82px] shrink-0 text-slate-300">
                           {localTime(decision.time)}
                         </span>
                         <span className={`min-w-[54px] font-semibold uppercase ${actionClass(decision.action)}`}>
@@ -2084,7 +2061,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                         <span className="font-mono text-slate-300">
                           score {score(decision.strategy_score)}
                         </span>
-                        <span className="text-slate-400">
+                        <span className="text-slate-300">
                           {decision.regime ?? "—"}
                         </span>
                       </div>
