@@ -251,7 +251,7 @@ function evidenceTextClass(v: EvidenceQuality) {
   if (v === "strong") return "text-emerald-300";
   if (v === "medium") return "text-cyan-300";
   if (v === "weak") return "text-amber-300";
-  return "text-slate-400";
+  return "text-slate-300";
 }
 
 function dataSourceSwedish(v: DataSource) {
@@ -352,7 +352,7 @@ function FilterSelect({
       >
         <span className="truncate">{currentLabel}</span>
         <svg
-          className={`ml-2 h-3 w-3 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`}
+          className={`ml-2 h-3 w-3 shrink-0 text-slate-300 transition-transform ${open ? "rotate-180" : ""}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
@@ -646,18 +646,18 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         {analysis.lineage ?? la.noStrategy}
                       </p>
                     </div>
-                    <p className="mt-0.5 pl-4 text-[11px] text-slate-500">
+                    <p className="mt-0.5 pl-4 text-[11px] text-slate-300">
                       {analysis.symbol ?? la.allSymbols}
                     </p>
                     <div className="mt-2 pl-4 flex items-center justify-between">
                       <span className={`text-xs font-medium ${evidenceTextClass(analysis.evidence_quality)}`}>
                         {evidenceSwedish(analysis.evidence_quality)}
                       </span>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-slate-300">
                         <span className="text-white">{signals}</span> {la.signals}
                       </span>
                     </div>
-                    <p className="mt-1.5 pl-4 text-[10px] text-slate-600">{dateTime(analysis.created_at)}</p>
+                    <p className="mt-1.5 pl-4 text-[10px] text-slate-300">{dateTime(analysis.created_at)}</p>
                   </button>
                 );
               })}
@@ -682,7 +682,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         {detail.symbol ?? la.allSymbols} · {dateTime(detail.observation_start)} → {dateTime(detail.observation_end)}
                       </p>
                     </div>
-                    <div className="text-right text-xs text-slate-400">
+                    <div className="text-right text-xs text-slate-300">
                       <p>{la.runPrefix} {shortId(detail.id)}</p>
                       <p className="mt-1">{dateTime(detail.created_at)}</p>
                     </div>
@@ -700,7 +700,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
                       <p className="mt-2 text-xl font-semibold text-white">{m.value}</p>
-                      {m.hint ? <p className="mt-1 text-xs text-slate-400">{m.hint}</p> : null}
+                      {m.hint ? <p className="mt-1 text-xs text-slate-300">{m.hint}</p> : null}
                     </div>
                   ))}
                 </div>
@@ -738,12 +738,12 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         </p>
                         <p className="mt-2 text-xs text-slate-300">{step.label}</p>
                         <p className="mt-1 break-words text-sm font-medium text-white">{step.value}</p>
-                        <p className="mt-1 text-[11px] text-slate-400">{step.hint}</p>
+                        <p className="mt-1 text-[11px] text-slate-300">{step.hint}</p>
                       </div>
                     ))}
                   </div>
                   {detail.research_experiment_id ? (
-                    <p className="mt-3 break-all text-[10px] text-slate-400">
+                    <p className="mt-3 break-all text-[10px] text-slate-300">
                       {la.origin.experimentIdPrefix} {detail.research_experiment_id}
                     </p>
                   ) : null}
@@ -754,7 +754,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   <div className="border-b border-white/[0.07] px-5 py-4">
                     <p className="eyebrow">{la.featureComparisons.eyebrow}</p>
                     <h3 className="mt-1 text-lg font-semibold text-white">{la.featureComparisons.title}</h3>
-                    <p className="mt-1 text-xs text-slate-400">
+                    <p className="mt-1 text-xs text-slate-300">
                       {la.featureComparisons.description}
                     </p>
                   </div>
@@ -808,12 +808,12 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   <div className="border-b border-white/[0.07] px-5 py-4">
                     <p className="eyebrow">{la.warningZones.eyebrow}</p>
                     <h3 className="mt-1 text-lg font-semibold text-white">{la.warningZones.title}</h3>
-                    <p className="mt-1 text-xs text-slate-400">
+                    <p className="mt-1 text-xs text-slate-300">
                       {la.warningZones.description}
                     </p>
                   </div>
                   {failureModes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-400">
+                    <div className="px-5 py-6 text-sm text-slate-300">
                       {la.warningZones.emptyState}
                     </div>
                   ) : (
@@ -849,12 +849,12 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   <div className="border-b border-white/[0.07] px-5 py-4">
                     <p className="eyebrow">{la.regimeOverview.eyebrow}</p>
                     <h3 className="mt-1 text-lg font-semibold text-white">{la.regimeOverview.title}</h3>
-                    <p className="mt-1 text-xs text-slate-400">
+                    <p className="mt-1 text-xs text-slate-300">
                       {la.regimeOverview.description}
                     </p>
                   </div>
                   {regimes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-400">{la.regimeOverview.emptyState}</div>
+                    <div className="px-5 py-6 text-sm text-slate-300">{la.regimeOverview.emptyState}</div>
                   ) : (
                     <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                       <table className="min-w-[900px] w-full text-left text-xs">
@@ -898,7 +898,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     <div>
                       <p className="eyebrow">{la.evidenceGate.eyebrow}</p>
                       <h3 className="mt-1 text-lg font-semibold text-white">{la.evidenceGate.title}</h3>
-                      <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">
+                      <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-300">
                         {la.evidenceGate.description}
                       </p>
                     </div>
@@ -919,7 +919,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         <span className="h-2 w-2 rounded-full bg-slate-600" />
                         <p className="text-sm font-medium text-slate-300">{la.evidenceGate.notYetEvaluatedTitle}</p>
                       </div>
-                      <p className="mt-2 text-xs leading-5 text-slate-500">
+                      <p className="mt-2 text-xs leading-5 text-slate-300">
                         {la.evidenceGate.notYetEvaluatedBody}
                       </p>
                     </div>
@@ -941,7 +941,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         <div className="mt-4 space-y-2">
                           {policyReasons.map((reason) => (
                             <div key={reason.code} className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2">
-                              <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-400">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-300">
                                 {reason.code.replaceAll("_", " ")}
                               </p>
                               <p className="mt-1 text-xs leading-5 text-slate-200">{reason.message}</p>
@@ -969,7 +969,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       </div>
                     ))}
                   </div>
-                  <p className="mt-4 text-xs text-slate-400">
+                  <p className="mt-4 text-xs text-slate-300">
                     {la.versionInfo.comparisonMethodPrefix} {detail.multiple_comparisons_method}{la.versionInfo.comparisonMethodSuffix}
                   </p>
                   {warnings.length > 0 ? (

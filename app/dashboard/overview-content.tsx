@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
@@ -170,6 +170,11 @@ export function OverviewContent({
   const t = useT();
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
 
+  useEffect(() => {
+    document.body.style.overflow = selectedAgent ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [selectedAgent]);
+
   const lifecycleLabels: Record<string, string> = {
     ACTIVE: t.overview.lifecycleActive,
     PROBATION: t.overview.lifecycleProbation,
@@ -332,10 +337,17 @@ export function OverviewContent({
                   <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.35rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
 
                   <div className="relative flex items-center justify-between gap-2">
-                    <span className={`status-pill px-2 py-0.5 text-[9px] ${stateStyle}`}>
-                      {stateLabel}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-400">G{agent.generation}</span>
+                    {state === "ACTIVE" ? (
+                      <span className="flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+                        <span className="text-[9px] font-semibold text-emerald-300">{stateLabel}</span>
+                      </span>
+                    ) : (
+                      <span className={`status-pill px-2 py-0.5 text-[9px] ${stateStyle}`}>
+                        {stateLabel}
+                      </span>
+                    )}
+                    <span className="text-[9px] font-mono text-slate-300">G{agent.generation}</span>
                   </div>
 
                   <div className="relative">
@@ -359,32 +371,31 @@ export function OverviewContent({
 
                   <div className="relative grid grid-cols-2 gap-x-3 gap-y-2">
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.equity}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.equity}</p>
                       <p className="truncate text-[10px] font-medium text-slate-200">{money(agent.net_equity_usd)}</p>
                     </div>
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.drawdown}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.drawdown}</p>
                       <p className="text-[10px] font-medium text-slate-200">{optionalPct(agent.current_drawdown_pct)}</p>
                     </div>
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.riskCap}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.riskCap}</p>
                       <p className="text-[10px] font-medium text-slate-200">{multiplier(agent.risk_multiplier)}</p>
                     </div>
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.expectancy}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.expectancy}</p>
                       <p className="text-[10px] font-medium text-slate-200">{rValue(agent.expectancy_r)}</p>
                     </div>
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.episodes}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.episodes}</p>
                       <p className="text-[10px] font-medium text-slate-200">{agent.completed_episodes ?? 0}</p>
                     </div>
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.children}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.children}</p>
                       <p className="text-[10px] font-medium text-slate-200">{agent.reproduction_count}</p>
                     </div>
                   </div>
 
-                  <p className="relative mt-auto text-[9px] text-cyan-200/80">{t.overview.openAgentDetails}</p>
                 </button>
               );
             })}
@@ -425,7 +436,14 @@ export function OverviewContent({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-lg font-semibold text-white">{selectedAgent.lineage}</h3>
-                        <span className={`status-pill ${stateStyle}`}>{stateLabel}</span>
+                        {state === "ACTIVE" ? (
+                          <span className="flex items-center gap-1.5">
+                            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+                            <span className="text-[10px] font-semibold text-emerald-300">{stateLabel}</span>
+                          </span>
+                        ) : (
+                          <span className={`status-pill ${stateStyle}`}>{stateLabel}</span>
+                        )}
                         <span className="status-pill border-white/10 bg-white/[0.04] text-slate-200">G{selectedAgent.generation}</span>
                         {selectedAgent.execution_halted && (
                           <span className="status-pill border-rose-300/30 bg-rose-400/15 text-rose-100">HALT</span>
@@ -434,14 +452,17 @@ export function OverviewContent({
                           <span className="status-pill border-amber-300/30 bg-amber-400/15 text-amber-100">STALLED</span>
                         )}
                       </div>
-                      <p className="mt-1 text-xs text-slate-400">{t.overview.agentDetails}</p>
+                      <p className="mt-1 text-xs text-slate-300">{t.overview.agentDetails}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setSelectedAgent(null)}
-                      className="rounded-lg border border-white/[0.1] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.06]"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.2] text-slate-300 shadow-[0_0_12px_rgba(255,255,255,0.22),0_0_4px_rgba(255,255,255,0.14)] transition hover:border-white/[0.35] hover:bg-white/[0.07] hover:text-white hover:shadow-[0_0_18px_rgba(255,255,255,0.32),0_0_6px_rgba(255,255,255,0.18)]"
+                      aria-label="Stäng"
                     >
-                      {t.overview.close}
+                      <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                        <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                      </svg>
                     </button>
                   </div>
 
@@ -457,7 +478,7 @@ export function OverviewContent({
                       [t.overview.episodes, String(selectedAgent.completed_episodes ?? 0)],
                     ].map(([label, value]) => (
                       <div key={label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-3">
-                        <p className="text-[9px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
+                        <p className="text-[9px] uppercase tracking-[0.12em] text-slate-300">{label}</p>
                         <p className="mt-1 text-sm font-semibold text-white">{value}</p>
                       </div>
                     ))}
@@ -468,19 +489,19 @@ export function OverviewContent({
                       <p className="eyebrow">{t.overview.performanceEvidence}</p>
                       <div className="mt-3 grid grid-cols-2 gap-3">
                         <div>
-                          <p className="text-[10px] text-slate-400">10</p>
+                          <p className="text-[10px] text-slate-300">10</p>
                           <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_10)}</p>
                         </div>
                         <div>
-                          <p className="text-[10px] text-slate-400">20</p>
+                          <p className="text-[10px] text-slate-300">20</p>
                           <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_20)}</p>
                         </div>
                         <div>
-                          <p className="text-[10px] text-slate-400">40</p>
+                          <p className="text-[10px] text-slate-300">40</p>
                           <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_40)}</p>
                         </div>
                         <div>
-                          <p className="text-[10px] text-slate-400">{t.overview.reliableEpisodes}</p>
+                          <p className="text-[10px] text-slate-300">{t.overview.reliableEpisodes}</p>
                           <p className="text-sm font-semibold text-white">
                             {selectedAgent.reliable_lifecycle_episodes ?? 0} / {selectedAgent.completed_episodes ?? 0}
                           </p>
@@ -491,14 +512,14 @@ export function OverviewContent({
                     <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
                       <p className="eyebrow">{t.overview.lifecycleStatus}</p>
                       <dl className="mt-3 space-y-2 text-xs">
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.lifecyclePolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.lifecycle_policy_version ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.riskPolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.risk_policy_version ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.probationStarted}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.probation_started_at)}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.probationEvidence}</dt><dd className="text-right text-slate-200">{selectedAgent.probation_evidence_status ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.reactivated}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.reactivated_at)}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.recoveryEpisodes}</dt><dd className="text-right text-slate-200">{selectedAgent.reactivation_completed_episodes ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.haltReason}</dt><dd className="text-right text-slate-200">{selectedAgent.execution_halt_reason ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.deathReason}</dt><dd className="text-right text-slate-200">{selectedAgent.death_reason ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.lifecyclePolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.lifecycle_policy_version ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.riskPolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.risk_policy_version ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.probationStarted}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.probation_started_at)}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.probationEvidence}</dt><dd className="text-right text-slate-200">{selectedAgent.probation_evidence_status ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.reactivated}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.reactivated_at)}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.recoveryEpisodes}</dt><dd className="text-right text-slate-200">{selectedAgent.reactivation_completed_episodes ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.haltReason}</dt><dd className="text-right text-slate-200">{selectedAgent.execution_halt_reason ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.deathReason}</dt><dd className="text-right text-slate-200">{selectedAgent.death_reason ?? "—"}</dd></div>
                       </dl>
                     </div>
                   </div>
@@ -517,12 +538,12 @@ export function OverviewContent({
                         (selectedAgent.lifecycle_history ?? []).map((item) => (
                           <div key={item.id} className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
                             <div className="flex items-center gap-2 text-xs">
-                              <span className="text-slate-400">{item.from_state ?? "—"}</span>
-                              <span className="text-slate-500">→</span>
+                              <span className="text-slate-300">{item.from_state ?? "—"}</span>
+                              <span className="text-slate-300">→</span>
                               <span className="font-semibold text-white">{item.to_state}</span>
-                              <span className="text-slate-400">{item.reason}</span>
+                              <span className="text-slate-300">{item.reason}</span>
                             </div>
-                            <span className="text-[10px] text-slate-500">{dateTime(item.created_at)}</span>
+                            <span className="text-[10px] text-slate-300">{dateTime(item.created_at)}</span>
                           </div>
                         ))
                       )}

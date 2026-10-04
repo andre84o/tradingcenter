@@ -239,7 +239,7 @@ function statusDot(status: ResearchExperiment["status"]) {
 
 function returnColor(value: string | null | undefined) {
   const n = numberValue(value);
-  if (n === null) return "text-slate-400";
+  if (n === null) return "text-slate-300";
   return n >= 0 ? "text-emerald-300" : "text-rose-300";
 }
 
@@ -343,7 +343,7 @@ function Metric({
       <div className="flex items-center gap-1.5">
         <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-300">{label}</p>
         {tooltip && (
-          <span className="flex h-3.5 w-3.5 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.12] text-[8px] font-bold text-slate-500">!</span>
+          <span className="flex h-3.5 w-3.5 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.12] text-[8px] font-bold text-slate-300">!</span>
         )}
       </div>
       {show && tooltip && (
@@ -352,7 +352,7 @@ function Metric({
         </div>
       )}
       <p className="mt-2 text-xl font-semibold tracking-tight text-white">{value}</p>
-      {hint ? <p className="mt-1 text-xs text-slate-400">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-xs text-slate-300">{hint}</p> : null}
     </div>
   );
 }
@@ -627,7 +627,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         <p className={`text-2xl font-bold tabular-nums ${returnColor(ret)}`}>
                           {pct(ret)}
                         </p>
-                        <p className="text-[10px] text-slate-500">{t.research.list.totalReturn}</p>
+                        <p className="text-[10px] text-slate-300">{t.research.list.totalReturn}</p>
                       </div>
 
                       {/* Avkastningsbar */}
@@ -639,14 +639,14 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       </div>
 
                       {/* Sekundär info */}
-                      <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
+                      <div className="mt-2 flex items-center justify-between text-[10px] text-slate-300">
                         <span>{t.research.list.won}{pct(winRate)}</span>
                         <span>{experiment.window_count}{t.research.list.testPeriods}</span>
                       </div>
-                      <p className="mt-1 text-[10px] text-slate-600">
+                      <p className="mt-1 text-[10px] text-slate-300">
                         {dateRange(experiment.evaluation_start, experiment.evaluation_end)}
                       </p>
-                      <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-700">
+                      <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-300">
                         {experiment.completed_at
                           ? `✓ ${formatRunDate(experiment.completed_at)}`
                           : `▶ ${formatRunDate(experiment.created_at)}`}
@@ -755,7 +755,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
                           <h3 className="text-base font-semibold text-white">{t.research.detail.perioder.title}</h3>
-                          <p className="mt-0.5 text-xs text-slate-400">
+                          <p className="mt-0.5 text-xs text-slate-300">
                             {t.research.detail.perioder.description}
                           </p>
                         </div>
@@ -779,7 +779,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                                   <td className="px-4 py-3 tabular-nums text-slate-300">{w.trade_count}</td>
                                   <td className="px-4 py-3 tabular-nums">
                                     <span className="text-emerald-300">{w.wins}</span>
-                                    <span className="text-slate-500"> / </span>
+                                    <span className="text-slate-300"> / </span>
                                     <span className="text-rose-300">{w.losses}</span>
                                   </td>
                                 </tr>
@@ -794,7 +794,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
                           <h3 className="text-base font-semibold text-white">{t.research.detail.jamforelse.title}</h3>
-                          <p className="mt-0.5 text-xs text-slate-400">
+                          <p className="mt-0.5 text-xs text-slate-300">
                             {t.research.detail.jamforelse.description}
                           </p>
                         </div>

@@ -490,7 +490,7 @@ export function ResearchLearningSection({
               className={
                 "rounded-xl border px-4 py-2.5 text-sm font-medium transition " +
                 (!sourceReady || busy || enabled === false
-                  ? "cursor-not-allowed border-white/[0.08] bg-white/[0.04] text-slate-500"
+                  ? "cursor-not-allowed border-white/[0.08] bg-white/[0.04] text-slate-300"
                   : "border-cyan-300/20 bg-cyan-300/[0.10] text-cyan-100 hover:bg-cyan-300/[0.15]")
               }
             >
