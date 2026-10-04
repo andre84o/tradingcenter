@@ -6,7 +6,9 @@ import {
   LineStyle,
   createChart,
   createSeriesMarkers,
+  type ISeriesMarkersPluginApi,
   type SeriesMarker,
+  type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
 import {
@@ -239,19 +241,28 @@ function AgentChart({
   fillHeight?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const chartRef = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const seriesRef = useRef<any>(null);
+  const markersApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const priceLineRefs = useRef<any[]>([]);
+  const baseMarkersRef = useRef<SeriesMarker<UTCTimestamp>[]>([]);
+  const intervalRef = useRef<number>(1);
+  const availableTimesRef = useRef<Set<number>>(new Set());
+  const fittedRef = useRef(false);
 
+  // Effect 1 — create chart once; only rebuild if fillHeight prop changes
   useEffect(() => {
     const element = host.current;
-    if (!element || payload.candles.length === 0) return;
+    if (!element) return;
 
     const chart = createChart(element, {
       width: element.clientWidth,
       height: fillHeight ? element.clientHeight : 520,
       layout: {
-        background: {
-          type: ColorType.Solid,
-          color: "rgba(3, 7, 18, 0)",
-        },
+        background: { type: ColorType.Solid, color: "rgba(3, 7, 18, 0)" },
         textColor: "#94a3b8",
         attributionLogo: true,
       },
@@ -259,9 +270,7 @@ function AgentChart({
         vertLines: { color: "rgba(148,163,184,0.07)" },
         horzLines: { color: "rgba(148,163,184,0.07)" },
       },
-      rightPriceScale: {
-        borderColor: "rgba(148,163,184,0.16)",
-      },
+      rightPriceScale: { borderColor: "rgba(148,163,184,0.16)" },
       timeScale: {
         borderColor: "rgba(148,163,184,0.16)",
         timeVisible: true,
@@ -285,6 +294,35 @@ function AgentChart({
       lastValueVisible: true,
     });
 
+    chartRef.current = chart;
+    seriesRef.current = candles;
+    markersApiRef.current = createSeriesMarkers(candles, []);
+    fittedRef.current = false;
+
+    const resize = new ResizeObserver(() => {
+      chart.applyOptions({
+        width: element.clientWidth,
+        ...(fillHeight ? { height: element.clientHeight } : {}),
+      });
+    });
+    resize.observe(element);
+
+    return () => {
+      chartRef.current = null;
+      seriesRef.current = null;
+      markersApiRef.current = null;
+      priceLineRefs.current = [];
+      fittedRef.current = false;
+      resize.disconnect();
+      chart.remove();
+    };
+  }, [fillHeight]);
+
+  // Effect 2 — update data in-place when payload changes; no chart rebuild
+  useEffect(() => {
+    const candles = seriesRef.current;
+    if (!candles || payload.candles.length === 0) return;
+
     const seriesData = payload.candles
       .map((row) => ({
         time: utcTime(row.time),
@@ -303,7 +341,21 @@ function AgentChart({
       .sort((a, b) => Number(a.time) - Number(b.time));
 
     candles.setData(seriesData);
+
     const availableTimes = new Set(seriesData.map((row) => Number(row.time)));
+    availableTimesRef.current = availableTimes;
+    intervalRef.current = payload.interval_minutes;
+
+    // Remove previous price lines before adding new ones
+    for (const pl of priceLineRefs.current) candles.removePriceLine(pl);
+    priceLineRefs.current = [];
+
+    const addLine = (raw: string | null, title: string, color: string, lineStyle: LineStyle) => {
+      const value = numberValue(raw);
+      if (value === null) return;
+      priceLineRefs.current.push(candles.createPriceLine({ price: value, color, lineWidth: 1, lineStyle, axisLabelVisible: true, title }));
+    };
+
     const markers: SeriesMarker<UTCTimestamp>[] = [];
 
     for (const decision of payload.decisions) {
@@ -321,70 +373,16 @@ function AgentChart({
     }
 
     if (payload.mode === "replay") {
-      const entryTime = bucketTime(
-        payload.episode.opened_at,
-        payload.interval_minutes,
-      );
-      const exitTime = bucketTime(
-        payload.episode.closed_at,
-        payload.interval_minutes,
-      );
-      if (availableTimes.has(Number(entryTime))) {
-        markers.push({
-          time: entryTime,
-          position: "belowBar",
-          color: "#22d3ee",
-          shape: "arrowUp",
-          text: "ENTRY",
-        });
-      }
-      if (availableTimes.has(Number(exitTime))) {
-        markers.push({
-          time: exitTime,
-          position: "aboveBar",
-          color: "#f472b6",
-          shape: "arrowDown",
-          text: "EXIT",
-        });
-      }
+      const entryTime = bucketTime(payload.episode.opened_at, payload.interval_minutes);
+      const exitTime = bucketTime(payload.episode.closed_at, payload.interval_minutes);
+      if (availableTimes.has(Number(entryTime)))
+        markers.push({ time: entryTime, position: "belowBar", color: "#22d3ee", shape: "arrowUp", text: "ENTRY" });
+      if (availableTimes.has(Number(exitTime)))
+        markers.push({ time: exitTime, position: "aboveBar", color: "#f472b6", shape: "arrowDown", text: "EXIT" });
 
-      const addLine = (
-        raw: string | null,
-        title: string,
-        color: string,
-        lineStyle: LineStyle,
-      ) => {
-        const value = numberValue(raw);
-        if (value === null) return;
-        candles.createPriceLine({
-          price: value,
-          color,
-          lineWidth: 1,
-          lineStyle,
-          axisLabelVisible: true,
-          title,
-        });
-      };
-
-      addLine(
-        payload.price_lines.actual_stop_loss_usd,
-        "SL",
-        "#fb7185",
-        LineStyle.Dashed,
-      );
-      addLine(
-        payload.price_lines.actual_take_profit_usd,
-        "TP",
-        "#34d399",
-        LineStyle.Dashed,
-      );
-      addLine(
-        payload.price_lines.research_take_profit?.target_price_usd ?? null,
-        "Research TP t1.50",
-        "#22d3ee",
-        LineStyle.Dotted,
-      );
-
+      addLine(payload.price_lines.actual_stop_loss_usd, "SL", "#fb7185", LineStyle.Dashed);
+      addLine(payload.price_lines.actual_take_profit_usd, "TP", "#34d399", LineStyle.Dashed);
+      addLine(payload.price_lines.research_take_profit?.target_price_usd ?? null, "Research TP t1.50", "#22d3ee", LineStyle.Dotted);
       for (const level of payload.price_lines.structure_levels) {
         addLine(
           level.price_usd,
@@ -396,22 +394,10 @@ function AgentChart({
     } else {
       for (const position of payload.positions) {
         const suffix = position.agent_label;
-        const addLiveLine = (
-          raw: string | null,
-          title: string,
-          color: string,
-          style: LineStyle,
-        ) => {
+        const addLiveLine = (raw: string | null, title: string, color: string, style: LineStyle) => {
           const value = numberValue(raw);
           if (value === null) return;
-          candles.createPriceLine({
-            price: value,
-            color,
-            lineWidth: 1,
-            lineStyle: style,
-            axisLabelVisible: true,
-            title: `${title} · ${suffix}`,
-          });
+          priceLineRefs.current.push(candles.createPriceLine({ price: value, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: `${title} · ${suffix}` }));
         };
         addLiveLine(position.entry_price_usd, "ENTRY", "#22d3ee", LineStyle.Dotted);
         addLiveLine(position.stop_loss_price_usd, "SL", "#fb7185", LineStyle.Dashed);
@@ -419,41 +405,29 @@ function AgentChart({
       }
     }
 
+    const sorted = markers.sort((a, b) => Number(a.time) - Number(b.time));
+    baseMarkersRef.current = sorted;
+    markersApiRef.current?.setMarkers(sorted);
+
+    if (!fittedRef.current) {
+      chartRef.current?.timeScale().fitContent();
+      fittedRef.current = true;
+    }
+  }, [payload]);
+
+  // Effect 3 — update only the SELECTED marker when activeDecision changes
+  useEffect(() => {
+    const api = markersApiRef.current;
+    if (!api) return;
+    const all = [...baseMarkersRef.current];
     if (activeDecision?.time) {
-      const activeTime = bucketTime(
-        activeDecision.time,
-        payload.interval_minutes,
-      );
-      if (availableTimes.has(Number(activeTime))) {
-        markers.push({
-          time: activeTime,
-          position: "aboveBar",
-          color: "#ffffff",
-          shape: "circle",
-          text: "SELECTED",
-        });
+      const activeTime = bucketTime(activeDecision.time, intervalRef.current);
+      if (availableTimesRef.current.has(Number(activeTime))) {
+        all.push({ time: activeTime, position: "aboveBar", color: "#ffffff", shape: "circle", text: "SELECTED" });
       }
     }
-
-    createSeriesMarkers(
-      candles,
-      markers.sort((a, b) => Number(a.time) - Number(b.time)),
-    );
-    chart.timeScale().fitContent();
-
-    const resize = new ResizeObserver(() => {
-      chart.applyOptions({
-        width: element.clientWidth,
-        ...(fillHeight ? { height: element.clientHeight } : {}),
-      });
-    });
-    resize.observe(element);
-
-    return () => {
-      resize.disconnect();
-      chart.remove();
-    };
-  }, [payload, activeDecision]);
+    api.setMarkers(all.sort((a, b) => Number(a.time) - Number(b.time)));
+  }, [activeDecision]);
 
   return <div ref={host} className={`${fillHeight ? "h-full" : "h-[520px]"} w-full`} />;
 }
