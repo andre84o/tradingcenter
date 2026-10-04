@@ -287,6 +287,7 @@ async def _exercise_repositories() -> None:
         "trading_style": "day",
         "component_weights": {},
         "timeframe_weights": {},
+        "entry_cash_pct": 0.10,
     }
     agents = await colony.ensure_seed_agents(
         seed_genomes=[seed],
@@ -301,6 +302,7 @@ async def _exercise_repositories() -> None:
     account = await colony.get_account(agent["id"])
     assert Decimal(str(agent["birth_capital_usd"])) == Decimal("1000")
     assert Decimal(str(account["cash_balance_usd"])) == Decimal("1000")
+    assert Decimal(str(agent["genome"]["entry_cash_pct"])) == Decimal("0.1")
 
     legacy_seed = {
         "lineage": "postgres-ci-legacy-capital",
@@ -322,8 +324,12 @@ async def _exercise_repositories() -> None:
     assert Decimal(str(legacy_agent["birth_capital_usd"])) == Decimal("100")
     assert Decimal(str(legacy_account["cash_balance_usd"])) == Decimal("100")
 
+    upgraded_legacy_seed = {
+        **legacy_seed,
+        "entry_cash_pct": 0.10,
+    }
     refreshed_legacy_agents = await colony.ensure_seed_agents(
-        seed_genomes=[legacy_seed],
+        seed_genomes=[upgraded_legacy_seed],
         birth_capital_usd=Decimal("1000"),
         day_max_hold_minutes=1080,
         swing_max_hold_minutes=4320,
@@ -341,6 +347,7 @@ async def _exercise_repositories() -> None:
     assert Decimal(
         str(refreshed_legacy_account["cash_balance_usd"])
     ) == Decimal("100")
+    assert "entry_cash_pct" not in (refreshed_legacy["genome"] or {})
 
     await colony._execute(
         """
@@ -359,7 +366,7 @@ async def _exercise_repositories() -> None:
     )
     child_id = await colony.clone_agent(
         parent_id=refreshed_legacy["id"],
-        child_genome=legacy_seed,
+        child_genome=refreshed_legacy["genome"],
     )
     assert child_id is not None
     child = await colony.get_agent(child_id)
