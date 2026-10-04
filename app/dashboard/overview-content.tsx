@@ -61,7 +61,7 @@ function durationFromMinutes(value: number | null | undefined) {
 export function HeaderRight() {
   const t = useT();
   return (
-    <>
+    <div className="flex items-center gap-2">
       <span className="status-pill border-emerald-400/50 text-white" style={{ background: "rgba(34,197,94,0.35)" }}>
         <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
         {t.overview.paperMode}
@@ -69,7 +69,7 @@ export function HeaderRight() {
       <form action={logout}>
         <button type="submit" className="status-pill cursor-pointer transition-all hover:border-rose-400/40 hover:bg-rose-400/10 hover:text-rose-300 active:scale-95 active:bg-rose-400/20 active:text-rose-200 active:border-rose-400/60">{t.overview.signOut}</button>
       </form>
-    </>
+    </div>
   );
 }
 

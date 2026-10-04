@@ -213,17 +213,18 @@ export default async function DashboardPage({
               modules={modules}
             />
           }
-          headerLeft={<HeaderLeft />}
-          headerRight={<HeaderRight />}
+          headerLeft={<HeaderLeft key="hl" />}
+          headerRight={<HeaderRight key="hr" />}
           panels={
             <>
-              <AccuracyCard shadowRows={shadowRows} />
-              <QuantCard quantRows={overview?.latest_quant ?? []} />
-              <DecisionsCard decisions={overview?.recent_decisions ?? []} />
+              <AccuracyCard key="accuracy" shadowRows={shadowRows} />
+              <QuantCard key="quant" quantRows={overview?.latest_quant ?? []} />
+              <DecisionsCard key="decisions" decisions={overview?.recent_decisions ?? []} />
             </>
           }
         >
         <OverviewContent
+          key="overview"
           summary={summary}
           agents={overview?.agents ?? []}
           evolutionPolicy={overview?.evolution_policy}
@@ -231,10 +232,10 @@ export default async function DashboardPage({
           hasOverview={!!overview}
         />
 
-        <PaperMonitoringSection monitoring={overview?.monitoring} />
+        <PaperMonitoringSection key="paper" monitoring={overview?.monitoring} />
 
         {(overview?.recent_backtests?.length ?? 0) > 0 && (
-          <BacktestSection runs={overview!.recent_backtests} />
+          <BacktestSection key="backtest" runs={overview!.recent_backtests} />
         )}
 
 

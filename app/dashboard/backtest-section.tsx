@@ -99,7 +99,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
                 </td>
                 <td className="px-4 py-2.5 text-[11px] text-slate-400 tabular-nums">{pct(run.max_drawdown_pct)}</td>
                 <td className="px-4 py-2.5 text-[11px] text-slate-400 tabular-nums">{run.trade_count}</td>
-                <td className="px-4 py-2.5 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">{formatDateTime(run.created_at)}</td>
+                <td suppressHydrationWarning className="px-4 py-2.5 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">{formatDateTime(run.created_at)}</td>
               </tr>
             ))}
           </tbody>

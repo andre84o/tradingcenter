@@ -125,7 +125,7 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
                     </span>
 
                     {/* Close price */}
-                    <span className="font-mono text-xs text-slate-200">
+                    <span suppressHydrationWarning className="font-mono text-xs text-slate-200">
                       {Number(row.close_price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
 
