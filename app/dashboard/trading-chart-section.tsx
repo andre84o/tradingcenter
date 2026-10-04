@@ -255,7 +255,9 @@ function AgentChart({
   const availableTimesRef = useRef<Set<number>>(new Set());
   const fittedRef = useRef(false);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const measureLinePriceRef = useRef<any>(null);
+  const measureStartLineRef = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const measureEndLineRef = useRef<any>(null);
   const measureStartPriceRef = useRef<number | null>(null);
   const measureLockedRef = useRef(false);
   const measurePanelRef = useRef<HTMLDivElement>(null);
@@ -445,10 +447,8 @@ function AgentChart({
 
     if (!measureMode) {
       panel.style.display = "none";
-      if (measureLinePriceRef.current) {
-        series.removePriceLine(measureLinePriceRef.current);
-        measureLinePriceRef.current = null;
-      }
+      if (measureStartLineRef.current) { series.removePriceLine(measureStartLineRef.current); measureStartLineRef.current = null; }
+      if (measureEndLineRef.current) { series.removePriceLine(measureEndLineRef.current); measureEndLineRef.current = null; }
       measureStartPriceRef.current = null;
       measureLockedRef.current = false;
       return;
@@ -498,29 +498,35 @@ function AgentChart({
       if (measureLockedRef.current) {
         // Third click — reset
         measureLockedRef.current = false;
-        if (measureLinePriceRef.current) {
-          series.removePriceLine(measureLinePriceRef.current);
-          measureLinePriceRef.current = null;
-        }
+        if (measureStartLineRef.current) { series.removePriceLine(measureStartLineRef.current); measureStartLineRef.current = null; }
+        if (measureEndLineRef.current) { series.removePriceLine(measureEndLineRef.current); measureEndLineRef.current = null; }
         measureStartPriceRef.current = null;
         panel!.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
         return;
       }
 
       if (measureStartPriceRef.current == null) {
-        // First click — set start
+        // First click — set start line
         measureStartPriceRef.current = clickPrice;
-        measureLinePriceRef.current = series.createPriceLine({
+        measureStartLineRef.current = series.createPriceLine({
           price: clickPrice,
-          color: "rgba(148,163,184,0.5)",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
+          color: "#94a3b8",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: "START",
+          title: "▶ START",
         });
       } else {
-        // Second click — lock measurement
+        // Second click — add end line and lock
         measureLockedRef.current = true;
+        measureEndLineRef.current = series.createPriceLine({
+          price: clickPrice,
+          color: "#94a3b8",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: "◀ END",
+        });
         updatePanel(clickPrice);
       }
     }
@@ -532,10 +538,8 @@ function AgentChart({
       chart.unsubscribeCrosshairMove(handleCrosshair);
       chart.unsubscribeClick(handleClick);
       if (panel) panel.style.display = "none";
-      if (measureLinePriceRef.current && series) {
-        series.removePriceLine(measureLinePriceRef.current);
-        measureLinePriceRef.current = null;
-      }
+      if (measureStartLineRef.current && series) { series.removePriceLine(measureStartLineRef.current); measureStartLineRef.current = null; }
+      if (measureEndLineRef.current && series) { series.removePriceLine(measureEndLineRef.current); measureEndLineRef.current = null; }
       measureStartPriceRef.current = null;
       measureLockedRef.current = false;
     };
