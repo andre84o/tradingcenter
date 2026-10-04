@@ -900,10 +900,41 @@ async def _process_candidate_validation(
                     "paper_promotion_allowed": False,
                 },
             )
+            async def report_candidate_progress(
+                detail: dict,
+            ) -> None:
+                local_fraction = float(
+                    detail.get("fraction") or 0.0
+                )
+                local_fraction = max(
+                    0.0,
+                    min(1.0, local_fraction),
+                )
+                candidate_total = max(1, len(targets))
+                overall_fraction = (
+                    (index - 1) + local_fraction
+                ) / candidate_total
+                progress = 82 + int(
+                    16 * overall_fraction
+                )
+                progress_detail = {
+                    **detail,
+                    "candidate_id": str(candidate_id),
+                    "candidate_index": index,
+                    "candidate_total": len(targets),
+                }
+                await repository.update_validation_job_progress(
+                    job_id=job_id,
+                    status="backtesting",
+                    progress_pct=min(98, progress),
+                    progress_detail=progress_detail,
+                )
+
             status, summary = await validate_strategy_candidate(
                 candidate=candidate,
                 settings=settings,
                 backtest_repository=backtest_repository,
+                progress_callback=report_candidate_progress,
             )
             await repository.update_strategy_candidate_validation(
                 candidate_id=candidate_id,
@@ -924,6 +955,13 @@ async def _process_candidate_validation(
                 job_id=job_id,
                 status="validating",
                 progress_pct=progress,
+                progress_detail={
+                    "phase": "candidate_complete",
+                    "candidate_id": str(candidate_id),
+                    "candidate_index": index,
+                    "candidate_total": len(targets),
+                    "candidate_status": status,
+                },
             )
             eligibility = (
                 summary.get("challenger_eligibility")

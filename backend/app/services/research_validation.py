@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -18,9 +21,106 @@ from app.services.walk_forward import (
 
 ZERO = Decimal("0")
 
+ValidationProgressCallback = Callable[
+    [dict[str, Any]],
+    Awaitable[None],
+]
+
 
 class ResearchValidationError(RuntimeError):
     pass
+
+
+async def _run_preflight_with_progress(
+    *,
+    runner: Callable[..., dict[str, Any]],
+    runner_kwargs: dict[str, Any],
+    progress_callback: ValidationProgressCallback | None,
+    progress_context: dict[str, Any],
+    overall_start: float,
+    overall_span: float,
+) -> dict[str, Any]:
+    if progress_callback is None:
+        return await asyncio.to_thread(
+            runner,
+            **runner_kwargs,
+        )
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict[str, Any] | None] = (
+        asyncio.Queue()
+    )
+
+    def sync_progress(detail: dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            detail,
+        )
+
+    async def consume_progress() -> None:
+        last_key: tuple[str, int] | None = None
+        while True:
+            detail = await queue.get()
+            if detail is None:
+                return
+            engine_phase = str(
+                detail.get("phase") or "running"
+            )
+            engine_percent = float(
+                detail.get("percent") or 0.0
+            )
+            bucket = int(engine_percent // 10) * 10
+            key = (engine_phase, bucket)
+            if key == last_key:
+                continue
+            last_key = key
+
+            if engine_phase == "quant_precompute":
+                engine_fraction = (
+                    max(0.0, min(100.0, engine_percent))
+                    / 200.0
+                )
+            elif engine_phase == "strategy_replay":
+                engine_fraction = 0.5 + (
+                    max(0.0, min(100.0, engine_percent))
+                    / 200.0
+                )
+            else:
+                engine_fraction = (
+                    max(0.0, min(100.0, engine_percent))
+                    / 100.0
+                )
+
+            await progress_callback(
+                {
+                    **progress_context,
+                    "engine_phase": engine_phase,
+                    "engine_percent": engine_percent,
+                    "fraction": min(
+                        1.0,
+                        overall_start
+                        + overall_span * engine_fraction,
+                    ),
+                }
+            )
+
+    consumer = asyncio.create_task(
+        consume_progress()
+    )
+    try:
+        result = await asyncio.to_thread(
+            runner,
+            progress_callback=sync_progress,
+            **runner_kwargs,
+        )
+    finally:
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            None,
+        )
+        await consumer
+
+    return result
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -415,6 +515,7 @@ async def validate_strategy_candidate(
     candidate: dict[str, Any],
     settings: Settings,
     backtest_repository: Any,
+    progress_callback: ValidationProgressCallback | None = None,
 ) -> tuple[str, dict[str, Any]]:
     candidate_id = UUID(str(candidate["id"]))
     genome = candidate.get("genome") or {}
@@ -534,6 +635,37 @@ async def validate_strategy_candidate(
             },
         }
 
+    async def emit_progress(
+        *,
+        phase: str,
+        fraction: float,
+        symbol: str | None = None,
+        symbol_index: int | None = None,
+        symbol_total: int | None = None,
+        window_index: int | None = None,
+        window_total: int | None = None,
+        window_status: str | None = None,
+    ) -> None:
+        if progress_callback is None:
+            return
+        payload: dict[str, Any] = {
+            "phase": phase,
+            "fraction": max(0.0, min(1.0, fraction)),
+        }
+        if symbol is not None:
+            payload["symbol"] = symbol
+        if symbol_index is not None:
+            payload["symbol_index"] = symbol_index
+        if symbol_total is not None:
+            payload["symbol_total"] = symbol_total
+        if window_index is not None:
+            payload["window_index"] = window_index
+        if window_total is not None:
+            payload["window_total"] = window_total
+        if window_status is not None:
+            payload["window_status"] = window_status
+        await progress_callback(payload)
+
     exchange = settings.market_data_provider.lower()
     benchmark_interval = 240
     validation_timeframes = (
@@ -542,7 +674,9 @@ async def validate_strategy_candidate(
     )
     per_symbol: dict[str, dict[str, Any]] = {}
 
-    for symbol in settings.market_data_symbol_list:
+    symbol_plans: list[dict[str, Any]] = []
+    symbols = list(settings.market_data_symbol_list)
+    for symbol in symbols:
         bounds = await _common_history_bounds(
             repository=backtest_repository,
             exchange=exchange,
@@ -551,57 +685,16 @@ async def validate_strategy_candidate(
             settings=settings,
         )
         if bounds is None:
-            per_symbol[symbol] = {
-                "status": "insufficient_history",
-            }
+            symbol_plans.append(
+                {
+                    "symbol": symbol,
+                    "bounds": None,
+                    "windows": [],
+                }
+            )
             continue
 
         history_start, history_end = bounds
-        base_interval = min(required_timeframes)
-        preflight_start = max(
-            history_start,
-            history_end
-            - timedelta(
-                days=settings.research_backtest_days
-            ),
-        )
-        strategy_candles = await _load_candle_sets(
-            repository=backtest_repository,
-            exchange=exchange,
-            symbol=symbol,
-            timeframes=required_timeframes,
-            start=preflight_start,
-            end=history_end,
-            settings=settings,
-        )
-
-        preflight = run_multitimeframe_backtest(
-            candle_sets=strategy_candles,
-            genome=genome,
-            symbol=symbol,
-            base_interval_minutes=base_interval,
-            initial_capital_usd=Decimal("100"),
-            fee_bps=settings.paper_fee_bps,
-            slippage_bps=settings.paper_slippage_bps,
-            mode=BacktestMode.RESEARCH,
-            evaluation_interval_minutes=max(
-                1,
-                settings.intelligence_poll_seconds // 60,
-            ),
-            history_candles=settings.quant_history_candles,
-            min_candles=settings.quant_min_candles,
-            evaluation_start=preflight_start,
-            evaluation_end=history_end,
-        )
-        backtest_id = await backtest_repository.save_run(
-            agent_id=None,
-            lineage=str(
-                candidate.get("lineage")
-                or candidate_id
-            ),
-            result=preflight,
-        )
-
         windows = build_walk_forward_windows(
             evaluation_start=history_start,
             evaluation_end=history_end,
@@ -620,9 +713,146 @@ async def validate_strategy_candidate(
                 * 60
             ),
         )
+        symbol_plans.append(
+            {
+                "symbol": symbol,
+                "bounds": bounds,
+                "windows": windows,
+            }
+        )
+
+    total_units = max(
+        1,
+        sum(
+            1 + len(plan["windows"])
+            for plan in symbol_plans
+        ),
+    )
+    completed_units = 0
+    symbol_total = len(symbol_plans)
+
+    for symbol_index, plan in enumerate(
+        symbol_plans,
+        start=1,
+    ):
+        symbol = str(plan["symbol"])
+        bounds = plan["bounds"]
+        windows = list(plan["windows"])
+
+        if bounds is None:
+            per_symbol[symbol] = {
+                "status": "insufficient_history",
+            }
+            completed_units += 1
+            await emit_progress(
+                phase="symbol_complete",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_total=0,
+                window_status="insufficient_history",
+            )
+            continue
+
+        history_start, history_end = bounds
+        base_interval = min(required_timeframes)
+        preflight_start = max(
+            history_start,
+            history_end
+            - timedelta(
+                days=settings.research_backtest_days
+            ),
+        )
+
+        await emit_progress(
+            phase="historical_preflight",
+            fraction=completed_units / total_units,
+            symbol=symbol,
+            symbol_index=symbol_index,
+            symbol_total=symbol_total,
+            window_total=len(windows),
+            window_status="running",
+        )
+
+        strategy_candles = await _load_candle_sets(
+            repository=backtest_repository,
+            exchange=exchange,
+            symbol=symbol,
+            timeframes=required_timeframes,
+            start=preflight_start,
+            end=history_end,
+            settings=settings,
+        )
+
+        preflight = await _run_preflight_with_progress(
+            runner=run_multitimeframe_backtest,
+            runner_kwargs={
+                "candle_sets": strategy_candles,
+                "genome": genome,
+                "symbol": symbol,
+                "base_interval_minutes": base_interval,
+                "initial_capital_usd": Decimal("100"),
+                "fee_bps": settings.paper_fee_bps,
+                "slippage_bps": settings.paper_slippage_bps,
+                "mode": BacktestMode.RESEARCH,
+                "evaluation_interval_minutes": max(
+                    1,
+                    settings.intelligence_poll_seconds // 60,
+                ),
+                "history_candles": settings.quant_history_candles,
+                "min_candles": settings.quant_min_candles,
+                "evaluation_start": preflight_start,
+                "evaluation_end": history_end,
+            },
+            progress_callback=progress_callback,
+            progress_context={
+                "phase": "historical_preflight",
+                "symbol": symbol,
+                "symbol_index": symbol_index,
+                "symbol_total": symbol_total,
+                "window_total": len(windows),
+                "window_status": "running",
+            },
+            overall_start=completed_units / total_units,
+            overall_span=1 / total_units,
+        )
+        backtest_id = await backtest_repository.save_run(
+            agent_id=None,
+            lineage=str(
+                candidate.get("lineage")
+                or candidate_id
+            ),
+            result=preflight,
+        )
+
+        completed_units += 1
+        await emit_progress(
+            phase="historical_preflight_complete",
+            fraction=completed_units / total_units,
+            symbol=symbol,
+            symbol_index=symbol_index,
+            symbol_total=symbol_total,
+            window_total=len(windows),
+            window_status="completed",
+        )
 
         window_results: list[dict[str, Any]] = []
-        for window in windows:
+        for window_index, window in enumerate(
+            windows,
+            start=1,
+        ):
+            await emit_progress(
+                phase="walk_forward",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_index=window_index,
+                window_total=len(windows),
+                window_status="running",
+            )
+
             candle_sets = await _load_candle_sets(
                 repository=backtest_repository,
                 exchange=exchange,
@@ -634,7 +864,8 @@ async def validate_strategy_candidate(
                 benchmark_interval=benchmark_interval,
             )
             window_results.append(
-                evaluate_walk_forward_window(
+                await asyncio.to_thread(
+                    evaluate_walk_forward_window,
                     window=window,
                     candle_sets=candle_sets,
                     genome=genome,
@@ -661,6 +892,17 @@ async def validate_strategy_candidate(
                     benchmark_sma_lookback=20,
                 )
             )
+            completed_units += 1
+            await emit_progress(
+                phase="walk_forward",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_index=window_index,
+                window_total=len(windows),
+                window_status="completed",
+            )
 
         per_symbol[symbol] = {
             "status": (
@@ -685,6 +927,21 @@ async def validate_strategy_candidate(
             ),
         }
 
+        await emit_progress(
+            phase="symbol_complete",
+            fraction=completed_units / total_units,
+            symbol=symbol,
+            symbol_index=symbol_index,
+            symbol_total=symbol_total,
+            window_total=len(windows),
+            window_status="completed",
+        )
+
+    await emit_progress(
+        phase="challenger_eligibility",
+        fraction=1.0,
+        symbol_total=symbol_total,
+    )
     eligibility = challenger_eligibility(
         per_symbol=per_symbol,
         settings=settings,

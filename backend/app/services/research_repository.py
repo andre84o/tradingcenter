@@ -517,6 +517,7 @@ class PostgresResearchRepository:
                             j.status,
                             j.stage,
                             j.progress_pct,
+                            j.progress_detail,
                             j.attempt_count,
                             j.max_attempts,
                             j.error,
@@ -1717,6 +1718,7 @@ class PostgresResearchRepository:
                         update public.research_jobs j
                            set status = 'backtesting',
                                progress_pct = 82,
+                               progress_detail = '{}'::jsonb,
                                attempt_count = j.attempt_count + 1,
                                claimed_at = now(),
                                lease_until = now()
@@ -1846,11 +1848,17 @@ class PostgresResearchRepository:
         job_id: UUID,
         status: str,
         progress_pct: int,
+        progress_detail: dict[str, Any] | None = None,
     ) -> None:
         if status not in {"backtesting", "validating"}:
             raise ValueError(
                 "Validation job status must be backtesting or validating"
             )
+        detail = (
+            progress_detail
+            if isinstance(progress_detail, dict)
+            else {}
+        )
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -1859,12 +1867,14 @@ class PostgresResearchRepository:
                         update public.research_jobs
                            set status = %s,
                                progress_pct = %s,
+                               progress_detail = %s,
                                updated_at = now()
                          where id = %s
                         """,
                         (
                             status,
                             max(0, min(100, progress_pct)),
+                            Jsonb(detail),
                             job_id,
                         ),
                     )
@@ -1906,6 +1916,7 @@ class PostgresResearchRepository:
                            set status = 'completed',
                                stage = 'candidate_validation',
                                progress_pct = 100,
+                               progress_detail = %s,
                                attempt_count = 0,
                                lease_until = null,
                                worker_id = null,
@@ -1914,7 +1925,26 @@ class PostgresResearchRepository:
                                updated_at = now()
                          where id = %s
                         """,
-                        (job_id,),
+                        (
+                            Jsonb(
+                                {
+                                    "phase": "complete",
+                                    "candidate_count": summary.get(
+                                        "candidate_count", 0
+                                    ),
+                                    "validated": summary.get(
+                                        "validated", 0
+                                    ),
+                                    "needs_feature": summary.get(
+                                        "needs_feature", 0
+                                    ),
+                                    "rejected": summary.get(
+                                        "rejected", 0
+                                    ),
+                                }
+                            ),
+                            job_id,
+                        ),
                     )
         except Exception as exc:
             raise ResearchRepositoryError(

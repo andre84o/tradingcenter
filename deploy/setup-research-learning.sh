@@ -81,6 +81,10 @@ echo "[research-setup] applying feature-gap candidate migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/033_research_needs_feature.sql"
 
+echo "[research-setup] applying validation progress migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/034_research_validation_progress.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
