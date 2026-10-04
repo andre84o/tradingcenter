@@ -5,6 +5,12 @@ from pydantic import ValidationError
 from app.config import Settings
 
 
+def test_default_paper_seed_birth_capital_is_1000() -> None:
+    settings = Settings()
+
+    assert settings.agent_birth_capital_usd == Decimal("1000")
+
+
 def test_default_analysis_timeframes_separate_macro_structure() -> None:
     settings = Settings()
 
