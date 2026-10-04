@@ -262,7 +262,12 @@ class PostgresResearchResultsRepository:
         plan: dict[str, Any],
         acquire_transaction_lock: bool,
     ) -> tuple[dict[str, Any], bool]:
-        candidate_id = UUID(str(plan["candidate_id"]))
+        raw_candidate_id = plan.get("candidate_id")
+        candidate_id = (
+            UUID(str(raw_candidate_id))
+            if raw_candidate_id is not None
+            else None
+        )
         fingerprint = str(
             plan.get("experiment_fingerprint") or ""
         ).strip()
@@ -302,7 +307,7 @@ class PostgresResearchResultsRepository:
                 """
                 select *
                   from public.research_experiments
-                 where candidate_id = %s
+                 where candidate_id is not distinct from %s
                    and config_snapshot
                        ->>'experiment_fingerprint' = %s
                  order by created_at asc, id asc
