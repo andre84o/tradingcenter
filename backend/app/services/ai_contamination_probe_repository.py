@@ -107,7 +107,7 @@ class PostgresAIContaminationProbeRepository:
                             high,
                             low,
                             close,
-                            volume,
+                            volume_base as volume,
                             trade_count
                           from public.historical_candles
                          where exchange = %s
