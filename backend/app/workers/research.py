@@ -935,6 +935,7 @@ async def _process_candidate_validation(
                 settings=settings,
                 backtest_repository=backtest_repository,
                 progress_callback=report_candidate_progress,
+                checkpoint_repository=repository,
             )
             await repository.update_strategy_candidate_validation(
                 candidate_id=candidate_id,
@@ -963,6 +964,30 @@ async def _process_candidate_validation(
                     "candidate_status": status,
                 },
             )
+            checkpointing = (
+                summary.get("checkpointing")
+                if isinstance(
+                    summary.get("checkpointing"),
+                    dict,
+                )
+                else {}
+            )
+            reused_preflights = int(
+                checkpointing.get("reused_preflights") or 0
+            )
+            reused_windows = int(
+                checkpointing.get("reused_windows") or 0
+            )
+            if reused_preflights or reused_windows:
+                print(
+                    "[research] validation_resumed "
+                    f"candidate_id={candidate_id} "
+                    f"preflights={reused_preflights} "
+                    f"windows={reused_windows} "
+                    "resumed_from_checkpoint=true",
+                    flush=True,
+                )
+
             eligibility = (
                 summary.get("challenger_eligibility")
                 if isinstance(

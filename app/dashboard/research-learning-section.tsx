@@ -66,6 +66,8 @@ type ResearchJob = {
     candidate_index?: number;
     candidate_total?: number;
     candidate_status?: string;
+    resumed_from_checkpoint?: boolean;
+    checkpoint_count?: number;
   };
   error?: string | null;
   source_type?: string;
@@ -685,6 +687,16 @@ export function ResearchLearningSection({
                         </span>
                       </span>
                     )}
+                  {activeJob.progress_detail.resumed_from_checkpoint && (
+                    <span className="font-medium text-emerald-200">
+                      {t.learningSource.validationResumed}
+                      {activeJob.progress_detail.checkpoint_count != null && (
+                        <span className="ml-1 tabular-nums">
+                          ({activeJob.progress_detail.checkpoint_count})
+                        </span>
+                      )}
+                    </span>
+                  )}
                   {activeJob.progress_detail.engine_phase && (
                     <span>
                       {activeJob.progress_detail.engine_phase === "quant_precompute"

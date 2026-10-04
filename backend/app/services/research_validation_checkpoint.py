@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from app.config import Settings
+
+CHECKPOINT_VERSION = "research-validation-checkpoint-v1"
+
+
+def validation_checkpoint_fingerprint(
+    *,
+    candidate: dict[str, Any],
+    settings: Settings,
+    benchmark_interval: int = 240,
+) -> str:
+    payload = {
+        "checkpoint_version": CHECKPOINT_VERSION,
+        "validation_version": "research-validation-v1",
+        "candidate": {
+            "id": str(candidate.get("id") or ""),
+            "lineage": candidate.get("lineage"),
+            "strategy_type": candidate.get("strategy_type"),
+            "genome": candidate.get("genome") or {},
+        },
+        "market": {
+            "provider": settings.market_data_provider.lower(),
+            "symbols": settings.market_data_symbol_list,
+            "benchmark_interval": benchmark_interval,
+        },
+        "validation": {
+            "start": settings.research_validation_start_date,
+            "end": settings.research_validation_end_date,
+            "backtest_days": settings.research_backtest_days,
+            "walk_forward_train_days": (
+                settings.research_walk_forward_train_days
+            ),
+            "walk_forward_test_days": (
+                settings.research_walk_forward_test_days
+            ),
+            "walk_forward_purge_minutes": (
+                settings.research_walk_forward_purge_minutes
+            ),
+            "walk_forward_embargo_days": (
+                settings.research_walk_forward_embargo_days
+            ),
+        },
+        "execution": {
+            "fee_bps": str(settings.paper_fee_bps),
+            "slippage_bps": str(settings.paper_slippage_bps),
+            "evaluation_interval_minutes": max(
+                1,
+                settings.intelligence_poll_seconds // 60,
+            ),
+            "quant_history_candles": settings.quant_history_candles,
+            "quant_min_candles": settings.quant_min_candles,
+        },
+    }
+    encoded = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def index_validation_checkpoints(
+    rows: list[dict[str, Any]],
+) -> dict[tuple[str, str, int], dict[str, Any]]:
+    indexed: dict[
+        tuple[str, str, int],
+        dict[str, Any],
+    ] = {}
+    for row in rows:
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        key = (
+            str(row.get("symbol") or ""),
+            str(row.get("checkpoint_kind") or ""),
+            int(row.get("window_index") or 0),
+        )
+        indexed[key] = payload
+    return indexed
+
+
+def preflight_checkpoint_matches(
+    payload: dict[str, Any] | None,
+    *,
+    history_start: str,
+    history_end: str,
+    preflight_start: str,
+) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    return (
+        payload.get("checkpoint_version")
+        == CHECKPOINT_VERSION
+        and payload.get("history_start") == history_start
+        and payload.get("history_end") == history_end
+        and payload.get("preflight_start") == preflight_start
+        and isinstance(payload.get("result"), dict)
+        and bool(payload.get("backtest_id"))
+    )
+
+
+def walk_forward_checkpoint_matches(
+    payload: dict[str, Any] | None,
+    *,
+    window: dict[str, Any],
+) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    return (
+        payload.get("checkpoint_version")
+        == CHECKPOINT_VERSION
+        and payload.get("window") == window
+        and isinstance(payload.get("result"), dict)
+    )

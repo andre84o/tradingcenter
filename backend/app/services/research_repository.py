@@ -1842,6 +1842,132 @@ class PostgresResearchRepository:
                 f"Research candidate validation save failed: {exc}"
             ) from exc
 
+    async def prune_validation_checkpoints(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+    ) -> int:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        delete from public.research_validation_checkpoints
+                        where candidate_id = %s
+                          and validation_fingerprint <> %s
+                        """,
+                        (
+                            candidate_id,
+                            validation_fingerprint,
+                        ),
+                    )
+                    return int(cur.rowcount or 0)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation checkpoint prune failed: {exc}"
+            ) from exc
+
+    async def get_validation_checkpoints(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            symbol,
+                            checkpoint_kind,
+                            window_index,
+                            payload,
+                            created_at,
+                            updated_at
+                        from public.research_validation_checkpoints
+                        where candidate_id = %s
+                          and validation_fingerprint = %s
+                        order by
+                            symbol,
+                            checkpoint_kind,
+                            window_index
+                        """,
+                        (
+                            candidate_id,
+                            validation_fingerprint,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation checkpoint read failed: {exc}"
+            ) from exc
+
+    async def save_validation_checkpoint(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+        symbol: str,
+        checkpoint_kind: str,
+        window_index: int,
+        payload: dict[str, Any],
+    ) -> None:
+        if checkpoint_kind not in {
+            "preflight",
+            "walk_forward",
+        }:
+            raise ValueError(
+                "Unsupported validation checkpoint kind"
+            )
+        if window_index < 0:
+            raise ValueError(
+                "Validation checkpoint window index must be non-negative"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_validation_checkpoints (
+                            candidate_id,
+                            validation_fingerprint,
+                            symbol,
+                            checkpoint_kind,
+                            window_index,
+                            payload
+                        )
+                        values (%s, %s, %s, %s, %s, %s)
+                        on conflict (
+                            candidate_id,
+                            validation_fingerprint,
+                            symbol,
+                            checkpoint_kind,
+                            window_index
+                        )
+                        do update
+                           set payload = excluded.payload,
+                               updated_at = now()
+                        """,
+                        (
+                            candidate_id,
+                            validation_fingerprint,
+                            symbol,
+                            checkpoint_kind,
+                            window_index,
+                            Jsonb(payload),
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation checkpoint save failed: {exc}"
+            ) from exc
+
     async def update_validation_job_progress(
         self,
         *,
