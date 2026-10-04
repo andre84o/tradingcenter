@@ -230,6 +230,15 @@ function localTime(iso: string | null | undefined) {
   }).format(new Date(iso));
 }
 
+function localDayStartIso() {
+  const now = new Date();
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).toISOString();
+}
+
 function outcomeClass(value: string | undefined) {
   if (value === "win") return "text-emerald-300";
   if (value === "loss") return "text-rose-300";
@@ -1110,6 +1119,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [sideOpen, setSideOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [timelineFilter, setTimelineFilter] = useState<"all" | "buy" | "sell" | "hold">("all");
+  const [timelineDecisions, setTimelineDecisions] = useState<Decision[]>([]);
   const [positionToolMode, setPositionToolMode] =
     useState<PositionToolMode>("off");
 
@@ -1156,6 +1166,23 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     );
     const next = (await response.json()) as LiveReplay;
     setPayload(next);
+  }
+
+  async function loadTimeline() {
+    const params = new URLSearchParams({
+      symbol,
+      action: timelineFilter,
+      day_start: localDayStartIso(),
+      limit: "200",
+    });
+    if (selectedAgentId !== "all") {
+      params.set("agent_id", selectedAgentId);
+    }
+    const response = await apiFetch(
+      `/v1/agent-replay/timeline?${params.toString()}`,
+    );
+    const data = (await response.json()) as { decisions?: Decision[] };
+    setTimelineDecisions(data.decisions ?? []);
   }
 
   async function loadReplay() {
@@ -1219,6 +1246,35 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     };
   }, [apiUrl, mode, symbol, timeframe, episodeId, rangeMinutes]);
 
+  useEffect(() => {
+    if (mode !== "live") {
+      setTimelineDecisions([]);
+      return;
+    }
+
+    let cancelled = false;
+    const run = async () => {
+      try {
+        await loadTimeline();
+      } catch (reason) {
+        if (!cancelled) {
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "Decision timeline unavailable",
+          );
+        }
+      }
+    };
+
+    run();
+    const timer = window.setInterval(run, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [apiUrl, mode, symbol, selectedAgentId, timelineFilter]);
+
   const replayEpisode = payload?.mode === "replay" ? payload.episode : null;
   const replayPriceLines = payload?.mode === "replay" ? payload.price_lines : null;
   const rawLivePositions = payload?.mode === "live" ? payload.positions : [];
@@ -1231,7 +1287,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       agents.set(position.agent_id, position.agent_label);
     }
 
-    for (const decision of rawDecisions) {
+    for (const decision of [...rawDecisions, ...timelineDecisions]) {
       if (!decision.agent_id) continue;
       const label =
         decision.lineage && decision.generation !== null && decision.generation !== undefined
@@ -1245,7 +1301,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     return Array.from(agents.entries())
       .map(([id, label]) => ({ id, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [rawDecisions, rawLivePositions]);
+  }, [rawDecisions, rawLivePositions, timelineDecisions]);
 
   useEffect(() => {
     if (mode !== "live") return;
@@ -1277,6 +1333,9 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     [mode, rawDecisions, selectedAgentId],
   );
 
+  const timelineRows =
+    mode === "live" ? timelineDecisions : decisions;
+
   const chartPayload = useMemo<ReplayPayload | null>(() => {
     if (!payload) return null;
     if (payload.mode !== "live") return payload;
@@ -1293,7 +1352,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       return;
     }
 
-    const visibleDecisions = chartPayload.decisions;
+    const visibleDecisions =
+      mode === "live"
+        ? [...chartPayload.decisions, ...timelineDecisions]
+        : chartPayload.decisions;
     setActiveDecision((current) => {
       if (
         current &&
@@ -1303,7 +1365,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       }
       return visibleDecisions.at(-1) ?? null;
     });
-  }, [chartPayload]);
+  }, [chartPayload, mode, timelineDecisions]);
 
   const researchTarget =
     payload?.mode === "replay" ? payload.price_lines.research_take_profit : null;
@@ -1778,10 +1840,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         </div>
 
         <div className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.05]">
-          {decisions.length === 0 ? (
+          {timelineRows.length === 0 ? (
             <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
           ) : (
-            decisions.slice().reverse().filter((d) => timelineFilter === "all" || d.action === timelineFilter).map((decision) => {
+            timelineRows.slice().reverse().filter((d) => timelineFilter === "all" || d.action === timelineFilter).map((decision) => {
               const consequence = decisionConsequence(decision);
               const isHold = decision.action === "hold";
 
@@ -2053,10 +2115,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               </div>
             </div>
             <div className="flex-1 overflow-y-auto">
-              {decisions.length === 0 ? (
+              {timelineRows.length === 0 ? (
                 <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
               ) : (
-                decisions
+                timelineRows
                   .slice()
                   .reverse()
                   .filter((d) => timelineFilter === "all" || d.action === timelineFilter)
