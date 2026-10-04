@@ -20,6 +20,7 @@ from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
+from app.services.lifecycle_v2 import LifecycleEvaluation
 
 
 def _json(value: Any) -> Jsonb:
@@ -390,6 +391,451 @@ class PostgresQuantRepository(_PostgresBase):
         except Exception as exc:
             raise QuantRepositoryError(
                 f"Postgres quant snapshot read failed: {exc}"
+            ) from exc
+
+
+
+    async def migrate_agent_to_lifecycle_v1(
+        self,
+        *,
+        agent_id: UUID | str,
+        migrated_by: str,
+        reason: str,
+    ) -> None:
+        if not migrated_by.strip():
+            raise ValueError("migrated_by is required")
+        if not reason.strip():
+            raise ValueError("migration reason is required")
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.agents
+                         where id = %s
+                         for update
+                        """,
+                        (agent_id,),
+                    )
+                    agent = await cur.fetchone()
+                    if agent is None:
+                        raise ColonyRepositoryError(
+                            f"Agent not found: {agent_id}"
+                        )
+                    if (
+                        str(agent["lifecycle_policy_version"])
+                        != "legacy-lifecycle-v0"
+                        or str(agent["risk_policy_version"])
+                        != "legacy-risk-v0"
+                        or agent["lifecycle_state"] is not None
+                    ):
+                        raise ColonyRepositoryError(
+                            "Agent is not an unmigrated legacy agent"
+                        )
+                    if (
+                        str(agent["status"]) != "active"
+                        or str(agent["execution_mode"]) != "paper"
+                    ):
+                        raise ColonyRepositoryError(
+                            "Only active PAPER agents can migrate "
+                            "to Lifecycle v1"
+                        )
+                    if bool(agent["execution_halted"]):
+                        raise ColonyRepositoryError(
+                            "Execution-halted agents cannot migrate "
+                            "to Lifecycle v1"
+                        )
+
+                    snapshot = {
+                        "status": str(agent["status"]),
+                        "birth_capital_usd": str(
+                            agent["birth_capital_usd"]
+                        ),
+                        "net_equity_usd": str(
+                            agent["net_equity_usd"]
+                        ),
+                        "peak_net_equity_usd": str(
+                            agent["peak_net_equity_usd"]
+                        ),
+                        "generation": int(agent["generation"]),
+                    }
+                    await cur.execute(
+                        """
+                        insert into public.agent_policy_migrations (
+                            agent_id,
+                            policy_domain,
+                            from_policy_version,
+                            to_policy_version,
+                            migrated_by,
+                            reason,
+                            lifecycle_state_at_migration,
+                            snapshot
+                        )
+                        values (
+                            %s,
+                            'lifecycle',
+                            'legacy-lifecycle-v0',
+                            'lifecycle-policy-v1',
+                            %s,
+                            %s,
+                            null,
+                            %s
+                        )
+                        """,
+                        (
+                            agent_id,
+                            migrated_by.strip(),
+                            reason.strip(),
+                            _json(snapshot),
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.agent_policy_migrations (
+                            agent_id,
+                            policy_domain,
+                            from_policy_version,
+                            to_policy_version,
+                            migrated_by,
+                            reason,
+                            lifecycle_state_at_migration,
+                            snapshot
+                        )
+                        values (
+                            %s,
+                            'risk_guard',
+                            'legacy-risk-v0',
+                            'risk-guard-recovery-v1',
+                            %s,
+                            %s,
+                            null,
+                            %s
+                        )
+                        """,
+                        (
+                            agent_id,
+                            migrated_by.strip(),
+                            reason.strip(),
+                            _json(snapshot),
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.agents
+                           set lifecycle_policy_version =
+                                   'lifecycle-policy-v1',
+                               lifecycle_state = 'ACTIVE',
+                               risk_policy_version =
+                                   'risk-guard-recovery-v1',
+                               lifecycle_updated_at = now(),
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (agent_id,),
+                    )
+                    if cur.rowcount != 1:
+                        raise ColonyRepositoryError(
+                            "Lifecycle policy migration did not "
+                            "update exactly one agent"
+                        )
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Lifecycle policy migration failed: {exc}"
+            ) from exc
+
+
+    async def get_lifecycle_outcomes(
+        self,
+        *,
+        agent_id: UUID | str,
+    ) -> list[dict[str, Any]]:
+        try:
+            return await self._fetchall(
+                """
+                select
+                    id,
+                    closing_trade_id,
+                    opened_at,
+                    closed_at,
+                    lifecycle_r,
+                    lifecycle_metric_version,
+                    lifecycle_evidence_reliable,
+                    lifecycle_evidence_block_reason
+                  from public.trade_learning_outcomes
+                 where agent_id = %s
+                 order by closed_at asc, id asc
+                """,
+                (agent_id,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Lifecycle outcome read failed: {exc}"
+            ) from exc
+
+    async def get_reactivation_completed_episode_count(
+        self,
+        *,
+        agent_id: UUID | str,
+        reactivated_at: datetime,
+    ) -> int:
+        try:
+            row = await self._fetchone(
+                """
+                select count(*) as total
+                  from public.trade_learning_outcomes
+                 where agent_id = %s
+                   and opened_at >= %s
+                """,
+                (agent_id, reactivated_at),
+            )
+            return int(row["total"] if row else 0)
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Reactivation episode count failed: {exc}"
+            ) from exc
+
+    async def update_probation_evidence_status(
+        self,
+        *,
+        agent_id: UUID | str,
+        evidence_status: str,
+    ) -> None:
+        if evidence_status not in {
+            "COLLECTING",
+            "SUFFICIENT",
+            "STALLED",
+        }:
+            raise ValueError(
+                f"Unsupported probation evidence status: {evidence_status}"
+            )
+        try:
+            await self._execute(
+                """
+                update public.agents
+                   set probation_evidence_status = %s,
+                       lifecycle_updated_at = now(),
+                       updated_at = now()
+                 where id = %s
+                   and lifecycle_policy_version = 'lifecycle-policy-v1'
+                   and lifecycle_state = 'PROBATION'
+                   and probation_evidence_status is distinct from %s
+                """,
+                (
+                    evidence_status,
+                    agent_id,
+                    evidence_status,
+                ),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Probation evidence status update failed: {exc}"
+            ) from exc
+
+    async def apply_lifecycle_transition(
+        self,
+        *,
+        agent_id: UUID | str,
+        evaluation: LifecycleEvaluation,
+        transitioned_at: datetime,
+    ) -> None:
+        if not evaluation.transition_applied:
+            raise ValueError(
+                "Lifecycle transition must change state"
+            )
+        if evaluation.to_state is None:
+            raise ValueError(
+                "Lifecycle transition requires to_state"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.lifecycle_decisions (
+                            agent_id,
+                            from_state,
+                            to_state,
+                            transition_applied,
+                            decision,
+                            reason,
+                            policy_version,
+                            evaluation_window_start_outcome_id,
+                            evaluation_window_end_outcome_id,
+                            evaluation_window_start_at,
+                            evaluation_window_end_at,
+                            metrics_snapshot,
+                            evidence_quality,
+                            evidence_block_reason,
+                            created_at
+                        )
+                        values (
+                            %s, %s, %s, true, %s, %s,
+                            'lifecycle-policy-v1',
+                            %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        """,
+                        (
+                            agent_id,
+                            evaluation.from_state,
+                            evaluation.to_state,
+                            evaluation.decision,
+                            evaluation.reason,
+                            evaluation.evaluation_window_start_outcome_id,
+                            evaluation.evaluation_window_end_outcome_id,
+                            evaluation.evaluation_window_start_at,
+                            evaluation.evaluation_window_end_at,
+                            _json(evaluation.metrics_snapshot),
+                            evaluation.evidence_quality,
+                            evaluation.evidence_block_reason,
+                            transitioned_at,
+                        ),
+                    )
+
+                    if evaluation.to_state == "PROBATION":
+                        await cur.execute(
+                            """
+                            update public.agents
+                               set lifecycle_state = 'PROBATION',
+                                   probation_started_at = %s,
+                                   probation_start_completed_episode_count = %s,
+                                   probation_start_net_equity_usd = %s,
+                                   probation_start_peak_equity_usd = %s,
+                                   probation_start_drawdown_pct = %s,
+                                   probation_trigger_reason = %s,
+                                   probation_trigger_metrics = %s,
+                                   probation_evidence_status = %s,
+                                   lifecycle_updated_at = %s,
+                                   updated_at = now()
+                             where id = %s
+                               and lifecycle_policy_version =
+                                   'lifecycle-policy-v1'
+                               and lifecycle_state = %s
+                            """,
+                            (
+                                transitioned_at,
+                                int(
+                                    evaluation.metrics_snapshot.get(
+                                        "total_completed_episode_count",
+                                        0,
+                                    )
+                                ),
+                                evaluation.metrics_snapshot.get(
+                                    "net_equity_usd"
+                                ),
+                                evaluation.metrics_snapshot.get(
+                                    "peak_net_equity_usd"
+                                ),
+                                evaluation.metrics_snapshot.get(
+                                    "current_drawdown_pct"
+                                ),
+                                evaluation.reason,
+                                _json(evaluation.metrics_snapshot),
+                                (
+                                    evaluation.probation_evidence_status
+                                    or "COLLECTING"
+                                ),
+                                transitioned_at,
+                                agent_id,
+                                evaluation.from_state,
+                            ),
+                        )
+                    elif evaluation.to_state == "ACTIVE":
+                        await cur.execute(
+                            """
+                            update public.agents
+                               set lifecycle_state = 'ACTIVE',
+                                   status = 'active',
+                                   reactivated_at = %s,
+                                   reactivation_start_completed_episode_count = %s,
+                                   probation_evidence_status = %s,
+                                   lifecycle_updated_at = %s,
+                                   updated_at = now()
+                             where id = %s
+                               and lifecycle_policy_version =
+                                   'lifecycle-policy-v1'
+                               and lifecycle_state = %s
+                            """,
+                            (
+                                transitioned_at,
+                                int(
+                                    evaluation.metrics_snapshot.get(
+                                        "total_completed_episode_count",
+                                        0,
+                                    )
+                                ),
+                                evaluation.probation_evidence_status,
+                                transitioned_at,
+                                agent_id,
+                                evaluation.from_state,
+                            ),
+                        )
+                    elif evaluation.to_state == "RETIRED":
+                        await cur.execute(
+                            """
+                            update public.agents
+                               set lifecycle_state = 'RETIRED',
+                                   status = 'paused',
+                                   retired_at = %s,
+                                   probation_evidence_status = %s,
+                                   lifecycle_updated_at = %s,
+                                   updated_at = now()
+                             where id = %s
+                               and lifecycle_policy_version =
+                                   'lifecycle-policy-v1'
+                               and lifecycle_state = %s
+                            """,
+                            (
+                                transitioned_at,
+                                evaluation.probation_evidence_status,
+                                transitioned_at,
+                                agent_id,
+                                evaluation.from_state,
+                            ),
+                        )
+                    elif evaluation.to_state == "DEAD":
+                        await cur.execute(
+                            """
+                            update public.agents
+                               set lifecycle_state = 'DEAD',
+                                   status = 'dead',
+                                   died_at = %s,
+                                   death_reason = %s,
+                                   lifecycle_updated_at = %s,
+                                   updated_at = now()
+                             where id = %s
+                               and lifecycle_policy_version =
+                                   'lifecycle-policy-v1'
+                               and lifecycle_state = %s
+                            """,
+                            (
+                                transitioned_at,
+                                evaluation.reason,
+                                transitioned_at,
+                                agent_id,
+                                evaluation.from_state,
+                            ),
+                        )
+                    else:
+                        raise ValueError(
+                            "Unsupported lifecycle target state: "
+                            f"{evaluation.to_state}"
+                        )
+
+                    if cur.rowcount != 1:
+                        raise ColonyRepositoryError(
+                            "Lifecycle state changed before transition "
+                            "could be committed"
+                        )
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Lifecycle transition persistence failed: {exc}"
             ) from exc
 
 
