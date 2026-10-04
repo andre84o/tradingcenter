@@ -45,7 +45,9 @@ function ShellInner({
     document.body.classList.add("tauri-desktop");
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event").then(({ listen }) => {
-      listen("menu-logout", () => { logout(); }).then((fn) => { unlisten = fn; });
+      listen("menu-logout", () => { logout(); })
+        .then((fn) => { unlisten = fn; })
+        .catch((e) => { console.warn("Tauri event listen:", e); });
     });
     return () => { unlisten?.(); };
   }, []);
