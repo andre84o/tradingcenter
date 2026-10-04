@@ -11,6 +11,8 @@ from app.main import app
 
 CHALLENGER_ID = UUID("11111111-1111-4111-8111-111111111111")
 STRATEGY_VERSION_ID = UUID("22222222-2222-4222-8222-222222222222")
+CHALLENGER_VERSION_ID = UUID("55555555-5555-4555-8555-555555555555")
+SHADOW_RUN_ID = UUID("66666666-6666-4666-8666-666666666666")
 NOW = datetime(2026, 10, 3, tzinfo=timezone.utc)
 
 
@@ -96,7 +98,69 @@ def _detail_row():
             },
         ],
         "research_experiments": [],
-        "paper_shadow_runs": [],
+        "paper_shadow_runs": [
+            {
+                "id": SHADOW_RUN_ID,
+                "challenger_id": CHALLENGER_ID,
+                "created_at": NOW,
+                "execution_authority": False,
+                "champion_strategy_version": "trend-pullback-v1",
+                "challenger_strategy_version": (
+                    "trend-pullback-v2-candidate-001"
+                ),
+                "current_status": "completed",
+                "latest_event_at": NOW,
+                "observation_count": 192,
+                "config_snapshot": {"min_observations": 192},
+                "provenance": {"test": True},
+                "latest_result": {
+                    "id": 9,
+                    "evaluator_version": "paper-shadow-signal-quality-v1",
+                    "observation_start": NOW,
+                    "observation_end": NOW,
+                    "champion_metrics": {
+                        "mean_action_quality_pct": "0.10",
+                        "positive_action_rate_pct": "52",
+                        "actionable_signals": 30,
+                    },
+                    "challenger_metrics": {
+                        "mean_action_quality_pct": "0.20",
+                        "positive_action_rate_pct": "58",
+                        "actionable_signals": 34,
+                    },
+                    "comparison_metrics": {
+                        "mean_action_quality_delta_pct": "0.10",
+                        "positive_action_rate_delta_pct": "6",
+                    },
+                    "provenance": {"test": True},
+                    "created_at": NOW,
+                },
+            }
+        ],
+        "promotion_gate_decisions": [
+            {
+                "id": 3,
+                "paper_shadow_run_id": SHADOW_RUN_ID,
+                "shadow_result_id": 9,
+                "challenger_id": CHALLENGER_ID,
+                "champion_strategy_version_id": STRATEGY_VERSION_ID,
+                "challenger_strategy_version_id": CHALLENGER_VERSION_ID,
+                "policy_version": "paper-promotion-gate-v1",
+                "policy_fingerprint": "policy123",
+                "evidence_fingerprint": "evidence123",
+                "decision": "PROMOTED",
+                "reason_code": "promotion_gate_passed",
+                "execution_authority": False,
+                "policy_snapshot": {"min_observations": 192},
+                "metrics_snapshot": {"test": True},
+                "provenance": {
+                    "policy_result": {
+                        "checks": {"observation_count": 192}
+                    }
+                },
+                "created_at": NOW,
+            }
+        ],
     }
 
 
@@ -147,6 +211,11 @@ def test_challenger_list_and_detail_are_read_only_observability(
         "trend-pullback-v2-candidate-001"
     )
     assert detail.json()["events"][-1]["event_type"] == "shadow_started"
+    assert detail.json()["paper_shadow_runs"][0]["observation_count"] == 192
+    assert (
+        detail.json()["promotion_gate_decisions"][0]["decision"]
+        == "PROMOTED"
+    )
 
 
 def test_champion_history_endpoint(monkeypatch) -> None:
