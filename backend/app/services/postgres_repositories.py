@@ -1186,7 +1186,7 @@ class PostgresColonyRepository(_PostgresBase):
                         lineage = str(genome["lineage"])
                         await cur.execute(
                             """
-                            select id
+                            select id, genome, birth_capital_usd
                               from public.agents
                              where lineage = %s and generation = 0
                              limit 1
@@ -1204,6 +1204,14 @@ class PostgresColonyRepository(_PostgresBase):
                         )
                         if existing:
                             agent_id = existing["id"]
+                            existing_genome = existing.get("genome") or {}
+                            synced_genome = dict(genome)
+                            if "entry_cash_pct" in existing_genome:
+                                synced_genome["entry_cash_pct"] = (
+                                    existing_genome["entry_cash_pct"]
+                                )
+                            else:
+                                synced_genome.pop("entry_cash_pct", None)
                             await cur.execute(
                                 """
                                 update public.agents
@@ -1214,7 +1222,7 @@ class PostgresColonyRepository(_PostgresBase):
                                  where id = %s
                                 """,
                                 (
-                                    _json(genome),
+                                    _json(synced_genome),
                                     style,
                                     max_hold,
                                     agent_id,
@@ -1228,7 +1236,7 @@ class PostgresColonyRepository(_PostgresBase):
                                 values (%s, %s)
                                 on conflict (agent_id) do nothing
                                 """,
-                                (agent_id, birth_capital_usd),
+                                (agent_id, existing["birth_capital_usd"]),
                             )
                             continue
 

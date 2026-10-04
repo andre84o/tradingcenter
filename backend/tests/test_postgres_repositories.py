@@ -287,10 +287,11 @@ async def _exercise_repositories() -> None:
         "trading_style": "day",
         "component_weights": {},
         "timeframe_weights": {},
+        "entry_cash_pct": 0.10,
     }
     agents = await colony.ensure_seed_agents(
         seed_genomes=[seed],
-        birth_capital_usd=Decimal("100"),
+        birth_capital_usd=Decimal("1000"),
         day_max_hold_minutes=1080,
         swing_max_hold_minutes=4320,
     )
@@ -299,7 +300,88 @@ async def _exercise_repositories() -> None:
         if row["lineage"] == "postgres-ci"
     )
     account = await colony.get_account(agent["id"])
-    assert Decimal(str(account["cash_balance_usd"])) == Decimal("100")
+    assert Decimal(str(agent["birth_capital_usd"])) == Decimal("1000")
+    assert Decimal(str(account["cash_balance_usd"])) == Decimal("1000")
+    assert Decimal(str(agent["genome"]["entry_cash_pct"])) == Decimal("0.1")
+
+    legacy_seed = {
+        "lineage": "postgres-ci-legacy-capital",
+        "trading_style": "day",
+        "component_weights": {},
+        "timeframe_weights": {},
+    }
+    legacy_agents = await colony.ensure_seed_agents(
+        seed_genomes=[legacy_seed],
+        birth_capital_usd=Decimal("100"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    legacy_agent = next(
+        row for row in legacy_agents
+        if row["lineage"] == "postgres-ci-legacy-capital"
+    )
+    legacy_account = await colony.get_account(legacy_agent["id"])
+    assert Decimal(str(legacy_agent["birth_capital_usd"])) == Decimal("100")
+    assert Decimal(str(legacy_account["cash_balance_usd"])) == Decimal("100")
+
+    upgraded_legacy_seed = {
+        **legacy_seed,
+        "entry_cash_pct": 0.10,
+    }
+    refreshed_legacy_agents = await colony.ensure_seed_agents(
+        seed_genomes=[upgraded_legacy_seed],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    refreshed_legacy = next(
+        row for row in refreshed_legacy_agents
+        if row["lineage"] == "postgres-ci-legacy-capital"
+    )
+    refreshed_legacy_account = await colony.get_account(
+        refreshed_legacy["id"]
+    )
+    assert Decimal(
+        str(refreshed_legacy["birth_capital_usd"])
+    ) == Decimal("100")
+    assert Decimal(
+        str(refreshed_legacy["gross_equity_usd"])
+    ) == Decimal("100")
+    assert Decimal(
+        str(refreshed_legacy["net_equity_usd"])
+    ) == Decimal("100")
+    assert Decimal(
+        str(refreshed_legacy["peak_net_equity_usd"])
+    ) == Decimal("100")
+    assert Decimal(
+        str(refreshed_legacy_account["cash_balance_usd"])
+    ) == Decimal("100")
+    assert "entry_cash_pct" not in (refreshed_legacy["genome"] or {})
+
+    await colony._execute(
+        """
+        update public.agents
+           set gross_equity_usd = %s,
+               net_equity_usd = %s,
+               peak_net_equity_usd = %s
+         where id = %s
+        """,
+        (
+            Decimal("300"),
+            Decimal("300"),
+            Decimal("300"),
+            refreshed_legacy["id"],
+        ),
+    )
+    child_id = await colony.clone_agent(
+        parent_id=refreshed_legacy["id"],
+        child_genome=refreshed_legacy["genome"],
+    )
+    assert child_id is not None
+    child = await colony.get_agent(child_id)
+    child_account = await colony.get_account(child_id)
+    assert Decimal(str(child["birth_capital_usd"])) == Decimal("100")
+    assert Decimal(str(child_account["cash_balance_usd"])) == Decimal("100")
 
     colony_net = await colony.get_colony_risk_net_equity(
         risk_date=now.date(),

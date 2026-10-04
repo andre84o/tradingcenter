@@ -42,6 +42,84 @@ def test_buy_is_sized_by_position_cap() -> None:
     assert result.take_profit_price_usd == Decimal("104.000")
 
 
+def test_buy_is_limited_by_entry_cash_pct() -> None:
+    genome = dict(_context().genome)
+    genome["entry_cash_pct"] = 0.10
+    genome["max_position_pct"] = 0.50
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(
+            net_equity_usd=Decimal("1000"),
+            peak_net_equity_usd=Decimal("1000"),
+            cash_balance_usd=Decimal("800"),
+            genome=genome,
+        ),
+        fee_bps=Decimal("0"),
+    )
+
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("80.0")
+
+
+def test_position_cap_wins_when_lower_than_entry_cash_tranche() -> None:
+    genome = dict(_context().genome)
+    genome["entry_cash_pct"] = 0.10
+    genome["max_position_pct"] = 0.25
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(
+            cash_balance_usd=Decimal("81"),
+            position_quantity=Decimal("0.19"),
+            genome=genome,
+        ),
+        fee_bps=Decimal("0"),
+    )
+
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("6.00")
+
+
+def test_risk_based_sizing_wins_when_lower_than_cash_tranche() -> None:
+    genome = dict(_context().genome)
+    genome["entry_cash_pct"] = 0.10
+    genome["max_position_pct"] = 0.50
+    genome["risk_per_trade_pct"] = 0.005
+    genome["stop_loss_pct"] = 0.10
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(
+            net_equity_usd=Decimal("1000"),
+            peak_net_equity_usd=Decimal("1000"),
+            cash_balance_usd=Decimal("1000"),
+            genome=genome,
+        ),
+        fee_bps=Decimal("0"),
+    )
+
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("50.00")
+
+
+def test_legacy_genome_without_entry_cash_pct_keeps_current_sizing() -> None:
+    genome = dict(_context().genome)
+    assert "entry_cash_pct" not in genome
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(genome=genome),
+    )
+
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("20.00")
+
+
 def test_drawdown_guard_blocks_new_entry() -> None:
     result = evaluate_risk(
         action=TradeAction.BUY,
