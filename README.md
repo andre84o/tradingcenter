@@ -7,17 +7,18 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **the controlled self-learning loop has reached its explicit STOP/review point; current work is targeted, read-only validation of frozen sizing and exit hypotheses. PAPER behavior remains unchanged and LIVE remains locked.**
+Current phase: **the controlled self-learning loop remains at its explicit STOP/review point; research stays read-only, while the runtime now supports an opt-in Kraken WebSocket v2 path for realtime PAPER protective exits. Entry decisions remain on their existing strategy/intelligence cadence and LIVE remains locked.**
 
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
 - PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, global plus provider-specific hourly/daily AI-budget usage, provider soft/hard budget status, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
-- Agent Replay Trading Chart v1: authenticated Live/Replay candlestick view backed by persisted PostgreSQL candles, PAPER positions, agent decisions and Risk Guard records. Live chart windows blend `public.historical_candles` with `public.market_candles`, preferring live rows on overlapping timestamps, and expose 4h/24h/7d/30d range controls with a 12k-candle density guard. It overlays BUY/SELL, actual entry/SL/TP, point-in-time support/resistance and a clearly research-only `take_profit:t1.50` target while exposing score, confidence, regime, rationale, event risk and critic state. The chart is read-only and has no trading authority.
+- Agent Replay Trading Chart v1: authenticated Live/Replay candlestick view backed by persisted PostgreSQL candles, PAPER positions, agent decisions and Risk Guard records. Live chart windows blend `public.historical_candles` with `public.market_candles`, preferring live rows on overlapping timestamps, and expose 4h/24h/7d/30d range controls with a 12k-candle density guard. It overlays BUY/SELL, actual entry/SL/TP, point-in-time support/resistance and a clearly research-only `take_profit:t1.50` target while exposing score, confidence, regime, rationale, event risk and critic state. The chart is read-only, has no trading authority, and its candlestick series does not consume the realtime execution WebSocket feed directly.
 - AI Contamination Probe v1: diagnostic-only masked historical probes for the active DeepSeek/Claude roles before any Historical Behavioral Replay is treated as useful. It separates model contamination from system leakage, stores exact masked inputs/prompts/raw outputs/tokens/cost/evidence, treats system leakage as a hard invalidation, and deliberately maps a clean-looking probe to `INCONCLUSIVE` rather than proof of cleanliness. Probe results are `NOT_ELIGIBLE` for Evidence Policy, Learning Decision Layer, Challenger/Champion promotion or PAPER mutation. See `docs/ai-contamination-probe.md`.
 - Core PAPER worker health from systemd for Quant, Intelligence, Learning and Colony, plus an opt-in root-run watchdog timer that retries workers left failed/inactive after normal `Restart=always` recovery.
 - Selectable TradingCenter data backend: the repository default remains Supabase REST, while VPS services can use local PostgreSQL 17 with `DATABASE_BACKEND=postgres` after schema/data verification. Supabase Auth remains separate from the application-data backend.
 - Kraken public market-data ingestion for BTC/USD and ETH/USD.
+- Realtime PAPER protective execution v1: Kraken Spot WebSocket v2 streams best-bid/best-ask/last quotes into the latest-only `public.realtime_market_prices` table. A dedicated PAPER-only worker uses the best bid for long-position protective execution, checks stop loss, take profit and maximum hold independently of the 60-second colony loop, and falls back to the colony path when realtime quotes are stale or unavailable. Strategy/AI entry decisions remain on their existing cadence; this path does not make entries tick-driven.
 - Deterministic 1m / 5m / 15m / 60m trading Quant Engine plus separate 4h / 1d macro market-structure snapshots.
 - Point-in-time Market Regime Engine v2 that labels direction (trend up/down, range, transition) plus normalized volatility state (compressed/normal/expanded) from already-closed snapshots. The regime is metadata-only for PAPER decisions and backtests; it does not change scores or entry permissions.
 - Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL. It labels BUY/SELL/HOLD decisions at 15m/30m/1h/4h/24h, records MFE/MAE and barrier-first-hit outcomes, reconstructs completed long-only PAPER position episodes from immutable fills, stores net trade outcomes with entry regime/genome context, and shadow-scores DeepSeek Quant, Claude Sonnet 5 Macro and actually-called Claude Sonnet 5 Critic outputs against later market returns. Historical Kimi Macro rows remain available for before/after comparison. It is disabled by default and cannot alter strategy behavior.
@@ -59,7 +60,7 @@ Current phase: **the controlled self-learning loop has reached its explicit STOP
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- GitHub Actions runs the backend pytest suite for backend changes. The latest merged Profit Protection Historical Adapter branch passed `512` backend tests with one known upstream Starlette/httpx deprecation warning.
+- GitHub Actions runs the backend pytest suite for backend changes. Realtime PAPER execution has dedicated Kraken WebSocket parsing and protective-exit tests; the remaining known warning is an upstream Starlette/httpx deprecation warning rather than a TradingCenter test failure.
 
 ### Current self-learning status
 
@@ -497,7 +498,6 @@ openai_called=False
 In that path, the cycle uses fresh DeepSeek Quant, reuses only a matching Claude Sonnet 5 Macro cache, skips the separate Claude Critic when DeepSeek/Claude Macro agree, skips OpenAI synthesis, and leaves BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
 
 ### Market-event/news deployment status
-
 The deterministic external-news layer is implemented in the repository and merged to `main`.
 
 Current source set:
@@ -997,7 +997,6 @@ PAPER_SLIPPAGE_BPS=5
 ```
 
 Systemd service:
-
 ```text
 deploy/systemd/tradingcenter-colony.service
 ```
@@ -1353,12 +1352,60 @@ The dashboard consumes the protected backend endpoint:
 GET /v1/dashboard/overview
 ```
 
+## Realtime PAPER protective execution
+
+Realtime protective execution is implemented for PostgreSQL-backed PAPER mode and is deliberately separated from strategy/intelligence cadence.
+
+~~~text
+Kraken Spot WebSocket v2 ticker (BBO)
+                |
+                v
+public.realtime_market_prices
+     latest quote per symbol
+                |
+                v
+Realtime PAPER position watcher
+        |       |       |
+        |       |       +--> maximum hold
+        |       +----------> take profit
+        +------------------> stop loss
+                |
+                v
+Shared PAPER protective-exit service
+                |
+                v
+        simulated PAPER fill
+
+Colony remains the fallback when realtime quotes are stale or unavailable.
+~~~
+
+Runtime boundaries:
+
+- `app.workers.realtime_execution` runs only when `REALTIME_EXECUTION_ENABLED=true`, `DATABASE_BACKEND=postgres`, `MARKET_DATA_PROVIDER=kraken` and `EXECUTION_MODE=PAPER`. It refuses to become a LIVE order worker.
+- Long PAPER exits use Kraken best bid as the trigger/execution reference before the existing PAPER slippage model is applied.
+- The worker refreshes open positions independently from the 60-second colony loop, so stop-loss, take-profit and maximum-hold handling no longer waits for the next colony cycle when realtime data is healthy.
+- Strategy, AI and entry decisions are **not** triggered on every WebSocket tick. The existing Quant/Intelligence/Colony cadence remains responsible for deciding whether a new entry should exist.
+- The Trading Chart remains candle-backed from `public.market_candles` plus `public.historical_candles`; it does not render the execution WebSocket feed tick-by-tick.
+- Profit Protection trailing-stop research is still research-only. Realtime execution currently handles the production PAPER stop loss, take profit and maximum-hold rules, not an active trailing stop.
+- `public.realtime_market_prices` stores one current row per exchange/symbol instead of appending every tick, keeping execution freshness separate from historical candle storage.
+
+Repository defaults:
+
+~~~env
+KRAKEN_WEBSOCKET_URL=wss://ws.kraken.com/v2
+REALTIME_EXECUTION_ENABLED=false
+REALTIME_PRICE_PERSIST_SECONDS=1
+REALTIME_POSITION_REFRESH_SECONDS=1
+REALTIME_PRICE_STALE_SECONDS=5
+~~~
+
+The VPS deployment is installed by `deploy/setup-realtime-execution.sh`, which applies PostgreSQL migration `027_realtime_execution.sql`, installs the systemd unit and enables it without starting it automatically. The validated PAPER VPS currently overrides `REALTIME_PRICE_STALE_SECONDS=30`; BBO can remain unchanged for more than five seconds even while the WebSocket connection is healthy, so quote age alone must not be treated as proof of a disconnected socket.
 ## Execution modes
 
 TradingCenter has three explicit modes:
 
 - **BACKTEST**: historical data, simulated capital and accelerated evaluation.
-- **PAPER**: live market/news/signals with simulated capital and simulated fills.
+- **PAPER**: live market/news/signals with simulated capital and simulated fills. When realtime execution is enabled, protective exits use the Kraken WebSocket path with colony fallback.
 - **LIVE**: real market data and real exchange orders. Live execution is not implemented yet and is hard-gated by backend environment configuration.
 
 Paper mode is the default.
@@ -1477,11 +1524,11 @@ Already enforced:
 
 Still missing before real-money use:
 
-- provider-specific AI spend kill switches in addition to the existing global hourly/daily budget guard;
 - Kraken private authentication and order adapter;
 - exchange WebSocket/private order and fill tracking;
 - startup and continuous exchange reconciliation;
 - persistent exchange order IDs and idempotent order submission;
+- native exchange-side conditional stop/exit protection for LIVE fail-safe handling;
 - emergency kill switch;
 - operational alerting;
 - controlled canary rollout with deliberately small real capital.
