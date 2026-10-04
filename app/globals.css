@@ -484,6 +484,7 @@ input {
 
 .primary-button {
   border: 1px solid rgba(103, 232, 249, 0.18);
+  border-bottom-color: transparent;
   background: linear-gradient(180deg,
     rgba(168, 248, 255, 1) 0%,
     rgba(56, 189, 248, 0.97) 100%
