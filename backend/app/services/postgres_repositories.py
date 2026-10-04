@@ -2641,6 +2641,11 @@ class PostgresDashboardRepository(_PostgresBase):
                        birth_capital_usd, gross_equity_usd,
                        net_equity_usd, peak_net_equity_usd,
                        status, trading_style, reproduction_count,
+                       lifecycle_state, lifecycle_policy_version,
+                       risk_policy_version, probation_started_at,
+                       probation_evidence_status, retired_at,
+                       death_reason, reactivated_at,
+                       execution_halted, execution_halt_reason,
                        born_at, died_at
                   from public.agents
                  order by generation asc, born_at asc
@@ -2714,6 +2719,24 @@ class PostgresDashboardRepository(_PostgresBase):
                  limit 5
                 """
             )
+            lifecycle_outcomes = await self._fetchall(
+                """
+                select id, agent_id, opened_at, closed_at,
+                       lifecycle_r, lifecycle_evidence_reliable,
+                       lifecycle_evidence_block_reason
+                  from public.trade_learning_outcomes
+                 order by agent_id asc, closed_at desc, id desc
+                """
+            )
+            lifecycle_decisions = await self._fetchall(
+                """
+                select id, agent_id, created_at, from_state,
+                       to_state, reason, metrics_snapshot
+                  from public.lifecycle_decisions
+                 order by created_at desc, id desc
+                 limit 200
+                """
+            )
 
             account_map = {
                 str(row["agent_id"]): row
@@ -2725,9 +2748,175 @@ class PostgresDashboardRepository(_PostgresBase):
                 )
                 for row in agents
             }
+            outcome_map: dict[str, list[dict[str, Any]]] = {}
+            for row in lifecycle_outcomes:
+                outcome_map.setdefault(
+                    str(row["agent_id"]), []
+                ).append(row)
+
+            lifecycle_decision_map: dict[
+                str, list[dict[str, Any]]
+            ] = {}
+            for row in lifecycle_decisions:
+                lifecycle_decision_map.setdefault(
+                    str(row["agent_id"]), []
+                ).append(row)
+
+            def expectancy_r(
+                rows: list[dict[str, Any]],
+                window: int | None = None,
+            ) -> str | None:
+                selected = (
+                    rows
+                    if window is None
+                    else rows[:window]
+                )
+                if window is not None and len(selected) < window:
+                    return None
+                if not selected:
+                    return None
+                if any(
+                    not bool(
+                        row.get("lifecycle_evidence_reliable")
+                    )
+                    or row.get("lifecycle_r") is None
+                    for row in selected
+                ):
+                    return None
+                total = sum(
+                    (
+                        Decimal(str(row["lifecycle_r"]))
+                        for row in selected
+                    ),
+                    Decimal("0"),
+                )
+                return str(
+                    (
+                        total / Decimal(len(selected))
+                    ).quantize(Decimal("0.0001"))
+                )
+
             enriched_agents = []
+            now = datetime.now(timezone.utc)
             for agent in agents:
-                account = account_map.get(str(agent["id"])) or {}
+                agent_id = str(agent["id"])
+                account = account_map.get(agent_id) or {}
+                outcomes = outcome_map.get(agent_id, [])
+                decisions_for_agent = lifecycle_decision_map.get(
+                    agent_id, []
+                )
+
+                net_equity = Decimal(
+                    str(agent.get("net_equity_usd") or "0")
+                )
+                peak_equity = max(
+                    Decimal(
+                        str(
+                            agent.get(
+                                "peak_net_equity_usd"
+                            )
+                            or "0"
+                        )
+                    ),
+                    Decimal("0"),
+                )
+                drawdown = (
+                    Decimal("0")
+                    if peak_equity <= Decimal("0")
+                    else max(
+                        Decimal("0"),
+                        (
+                            peak_equity - net_equity
+                        )
+                        / peak_equity,
+                    )
+                )
+
+                lifecycle_state = str(
+                    agent.get("lifecycle_state") or ""
+                ).upper()
+                risk_multiplier: Decimal | None = None
+                reactivation_completed_episodes: int | None = None
+
+                if (
+                    str(agent.get("risk_policy_version"))
+                    == "risk-guard-recovery-v1"
+                ):
+                    if drawdown < Decimal("0.10"):
+                        drawdown_cap = Decimal("1")
+                    elif drawdown < Decimal("0.15"):
+                        drawdown_cap = Decimal("0.75")
+                    elif drawdown < Decimal("0.25"):
+                        drawdown_cap = Decimal("0.50")
+                    else:
+                        drawdown_cap = Decimal("0.25")
+
+                    lifecycle_cap = {
+                        "ACTIVE": Decimal("1"),
+                        "PROBATION": Decimal("0.25"),
+                        "RETIRED": Decimal("0"),
+                        "DEAD": Decimal("0"),
+                    }.get(
+                        lifecycle_state,
+                        Decimal("0"),
+                    )
+
+                    reactivation_cap = Decimal("1")
+                    reactivated_at = agent.get("reactivated_at")
+                    if (
+                        lifecycle_state == "ACTIVE"
+                        and reactivated_at is not None
+                    ):
+                        reactivation_completed_episodes = sum(
+                            1
+                            for row in outcomes
+                            if row.get("opened_at") is not None
+                            and row["opened_at"] >= reactivated_at
+                        )
+                        if reactivation_completed_episodes < 10:
+                            reactivation_cap = Decimal("0.50")
+                        elif reactivation_completed_episodes < 20:
+                            reactivation_cap = Decimal("0.75")
+
+                    risk_multiplier = (
+                        Decimal("0")
+                        if bool(agent.get("execution_halted"))
+                        else min(
+                            drawdown_cap,
+                            lifecycle_cap,
+                            reactivation_cap,
+                        )
+                    )
+
+                stalled = False
+                probation_started_at = agent.get(
+                    "probation_started_at"
+                )
+                if (
+                    lifecycle_state == "PROBATION"
+                    and probation_started_at is not None
+                ):
+                    probation_rows = [
+                        row
+                        for row in outcomes
+                        if row.get("opened_at") is not None
+                        and row["opened_at"]
+                        >= probation_started_at
+                    ]
+                    last_evidence_at = probation_started_at
+                    if probation_rows:
+                        closed_times = [
+                            row["closed_at"]
+                            for row in probation_rows
+                            if row.get("closed_at") is not None
+                        ]
+                        if closed_times:
+                            last_evidence_at = max(closed_times)
+                    stalled = (
+                        now - last_evidence_at
+                        >= timedelta(days=30)
+                    )
+
                 enriched_agents.append({
                     **agent,
                     "cash_balance_usd": account.get(
@@ -2739,6 +2928,46 @@ class PostgresDashboardRepository(_PostgresBase):
                     "cumulative_ai_cost_usd": account.get(
                         "cumulative_ai_cost_usd", "0"
                     ),
+                    "current_drawdown_pct": str(
+                        (
+                            drawdown * Decimal("100")
+                        ).quantize(Decimal("0.01"))
+                    ),
+                    "risk_multiplier": (
+                        str(risk_multiplier)
+                        if risk_multiplier is not None
+                        else None
+                    ),
+                    "completed_episodes": len(outcomes),
+                    "reliable_lifecycle_episodes": sum(
+                        1
+                        for row in outcomes
+                        if bool(
+                            row.get(
+                                "lifecycle_evidence_reliable"
+                            )
+                        )
+                    ),
+                    "expectancy_r": expectancy_r(outcomes),
+                    "expectancy_r_10": expectancy_r(
+                        outcomes, 10
+                    ),
+                    "expectancy_r_20": expectancy_r(
+                        outcomes, 20
+                    ),
+                    "expectancy_r_40": expectancy_r(
+                        outcomes, 40
+                    ),
+                    "reactivation_completed_episodes": (
+                        reactivation_completed_episodes
+                    ),
+                    "stalled": stalled,
+                    "latest_lifecycle_reason": (
+                        decisions_for_agent[0].get("reason")
+                        if decisions_for_agent
+                        else None
+                    ),
+                    "lifecycle_history": decisions_for_agent[:6],
                 })
 
             latest_quant: list[dict[str, Any]] = []

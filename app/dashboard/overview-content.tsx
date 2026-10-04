@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
+
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
-import { providerDotClass } from "./provider-colors";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 
 type OverviewSummary = {
@@ -15,6 +16,15 @@ type OverviewSummary = {
   reproductions: number;
 };
 
+type LifecycleDecision = {
+  id: string;
+  created_at: string;
+  from_state: string | null;
+  to_state: string;
+  reason: string;
+  metrics_snapshot?: Record<string, unknown> | null;
+};
+
 type Agent = {
   id: string;
   parent_id: string | null;
@@ -23,11 +33,34 @@ type Agent = {
   provider?: string | null;
   model?: string | null;
   net_equity_usd: string;
+  peak_net_equity_usd?: string;
   birth_capital_usd: string;
   status: string;
   trading_style: string;
   reproduction_count: number;
   cumulative_ai_cost_usd: string;
+  lifecycle_state?: string | null;
+  lifecycle_policy_version?: string | null;
+  risk_policy_version?: string | null;
+  current_drawdown_pct?: string | null;
+  risk_multiplier?: string | null;
+  completed_episodes?: number;
+  reliable_lifecycle_episodes?: number;
+  expectancy_r?: string | null;
+  expectancy_r_10?: string | null;
+  expectancy_r_20?: string | null;
+  expectancy_r_40?: string | null;
+  probation_started_at?: string | null;
+  probation_evidence_status?: string | null;
+  retired_at?: string | null;
+  death_reason?: string | null;
+  reactivated_at?: string | null;
+  reactivation_completed_episodes?: number | null;
+  execution_halted?: boolean;
+  execution_halt_reason?: string | null;
+  stalled?: boolean;
+  latest_lifecycle_reason?: string | null;
+  lifecycle_history?: LifecycleDecision[];
 };
 
 type EvolutionPolicy = {
@@ -53,9 +86,39 @@ function pct(value: string | number | null | undefined, digits = 2) {
   return `${Number.isFinite(parsed) ? parsed.toFixed(digits) : "0.00"}%`;
 }
 
+function optionalPct(value: string | number | null | undefined, digits = 2) {
+  if (value === null || value === undefined) return "—";
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? `${parsed.toFixed(digits)}%` : "—";
+}
+
 function durationFromMinutes(value: number | null | undefined) {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return value % 60 === 0 ? `${value / 60}h` : `${value}m`;
+}
+
+function rValue(value: string | number | null | undefined) {
+  if (value === null || value === undefined) return "—";
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "—";
+  const prefix = parsed > 0 ? "+" : "";
+  return `${prefix}${parsed.toFixed(2)}R`;
+}
+
+function multiplier(value: string | number | null | undefined) {
+  if (value === null || value === undefined) return "—";
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? `${parsed.toFixed(2)}×` : "—";
+}
+
+function dateTime(value: string | null | undefined) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(parsed);
 }
 
 export function HeaderRight() {
@@ -105,6 +168,21 @@ export function OverviewContent({
   hasOverview: boolean;
 }) {
   const t = useT();
+  const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+
+  const lifecycleLabels: Record<string, string> = {
+    ACTIVE: t.overview.lifecycleActive,
+    PROBATION: t.overview.lifecycleProbation,
+    RETIRED: t.overview.lifecycleRetired,
+    DEAD: t.overview.lifecycleDead,
+  };
+
+  const lifecycleStyles: Record<string, string> = {
+    ACTIVE: "border-emerald-300/30 bg-emerald-400/15 text-emerald-100",
+    PROBATION: "border-amber-300/30 bg-amber-400/15 text-amber-100",
+    RETIRED: "border-slate-300/20 bg-slate-400/10 text-slate-200",
+    DEAD: "border-rose-300/30 bg-rose-400/15 text-rose-100",
+  };
 
   const stats = [
     {
@@ -236,46 +314,78 @@ export function OverviewContent({
 
           <div className="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
             {agents.map((agent) => {
-              const ret = ((Number(agent.net_equity_usd) / Number(agent.birth_capital_usd)) - 1) * 100;
-              const statusDot = agent.provider
-                ? providerDotClass(agent.provider, agent.lineage)
-                : agent.status === "active" ? "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]"
-                : agent.status === "dead"   ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
-                :                             "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
+              const birth = Number(agent.birth_capital_usd);
+              const net = Number(agent.net_equity_usd);
+              const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
+              const state = (agent.lifecycle_state || agent.status || "ACTIVE").toUpperCase();
+              const stateLabel = lifecycleLabels[state] ?? state;
+              const stateStyle = lifecycleStyles[state] ?? lifecycleStyles.RETIRED;
+
               return (
-                <div
+                <button
+                  type="button"
                   key={agent.id}
-                  className="relative flex w-28 shrink-0 flex-col gap-2 overflow-hidden rounded-[1.35rem] border border-white/[0.09] p-3"
+                  onClick={() => setSelectedAgent(agent)}
+                  className="relative flex w-44 shrink-0 flex-col gap-3 overflow-hidden rounded-[1.35rem] border border-white/[0.09] p-3 text-left transition hover:border-white/[0.18] hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-cyan-300/40"
                   style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}
                 >
                   <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.35rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
-                  <div className="flex items-center justify-between">
-                    <span className={`h-1.5 w-1.5 rounded-full ${statusDot}`} />
+
+                  <div className="relative flex items-center justify-between gap-2">
+                    <span className={`status-pill px-2 py-0.5 text-[9px] ${stateStyle}`}>
+                      {stateLabel}
+                    </span>
                     <span className="text-[9px] font-mono text-slate-400">G{agent.generation}</span>
                   </div>
-                  <div>
-                    <p className="text-[10px] font-semibold text-white truncate">{agent.lineage}</p>
-                    <p className={`text-xs font-semibold tabular-nums ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(ret)}</p>
+
+                  <div className="relative">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-[11px] font-semibold text-white">{agent.lineage}</p>
+                      {agent.execution_halted && (
+                        <span className="rounded-full border border-rose-300/30 bg-rose-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-rose-100">
+                          HALT
+                        </span>
+                      )}
+                      {agent.stalled && (
+                        <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-amber-100">
+                          STALLED
+                        </span>
+                      )}
+                    </div>
+                    <p className={`mt-0.5 text-sm font-semibold tabular-nums ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                      {pct(ret)}
+                    </p>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-2">
+
+                  <div className="relative grid grid-cols-2 gap-x-3 gap-y-2">
                     <div>
                       <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.equity}</p>
-                      <p className="text-[9px] font-medium text-slate-300 truncate">{money(agent.net_equity_usd)}</p>
+                      <p className="truncate text-[10px] font-medium text-slate-200">{money(agent.net_equity_usd)}</p>
                     </div>
                     <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.aiCost}</p>
-                      <p className="text-[9px] font-medium text-slate-300 truncate">{money(agent.cumulative_ai_cost_usd)}</p>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.drawdown}</p>
+                      <p className="text-[10px] font-medium text-slate-200">{optionalPct(agent.current_drawdown_pct)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.riskCap}</p>
+                      <p className="text-[10px] font-medium text-slate-200">{multiplier(agent.risk_multiplier)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.expectancy}</p>
+                      <p className="text-[10px] font-medium text-slate-200">{rValue(agent.expectancy_r)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.episodes}</p>
+                      <p className="text-[10px] font-medium text-slate-200">{agent.completed_episodes ?? 0}</p>
                     </div>
                     <div>
                       <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.children}</p>
-                      <p className="text-[9px] font-medium text-slate-300">{agent.reproduction_count}</p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.style}</p>
-                      <p className="text-[9px] font-medium text-slate-300 truncate capitalize">{agent.trading_style}</p>
+                      <p className="text-[10px] font-medium text-slate-200">{agent.reproduction_count}</p>
                     </div>
                   </div>
-                </div>
+
+                  <p className="relative mt-auto text-[9px] text-cyan-200/80">{t.overview.openAgentDetails}</p>
+                </button>
               );
             })}
           </div>
@@ -287,6 +397,143 @@ export function OverviewContent({
           )}
         </article>
       </section>
+
+      {selectedAgent && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={() => setSelectedAgent(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selectedAgent.lineage} ${t.overview.agentDetails}`}
+            onMouseDown={(event) => event.stopPropagation()}
+            className="glass-panel max-h-[88vh] w-full max-w-3xl overflow-y-auto border border-white/[0.12] p-5 shadow-2xl"
+          >
+            {(() => {
+              const state = (selectedAgent.lifecycle_state || selectedAgent.status || "ACTIVE").toUpperCase();
+              const stateLabel = lifecycleLabels[state] ?? state;
+              const stateStyle = lifecycleStyles[state] ?? lifecycleStyles.RETIRED;
+              const birth = Number(selectedAgent.birth_capital_usd);
+              const net = Number(selectedAgent.net_equity_usd);
+              const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
+
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lg font-semibold text-white">{selectedAgent.lineage}</h3>
+                        <span className={`status-pill ${stateStyle}`}>{stateLabel}</span>
+                        <span className="status-pill border-white/10 bg-white/[0.04] text-slate-200">G{selectedAgent.generation}</span>
+                        {selectedAgent.execution_halted && (
+                          <span className="status-pill border-rose-300/30 bg-rose-400/15 text-rose-100">HALT</span>
+                        )}
+                        {selectedAgent.stalled && (
+                          <span className="status-pill border-amber-300/30 bg-amber-400/15 text-amber-100">STALLED</span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">{t.overview.agentDetails}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAgent(null)}
+                      className="rounded-lg border border-white/[0.1] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.06]"
+                    >
+                      {t.overview.close}
+                    </button>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {[
+                      [t.overview.equity, money(selectedAgent.net_equity_usd)],
+                      [t.overview.birthCapital, money(selectedAgent.birth_capital_usd)],
+                      [t.overview.peakEquity, money(selectedAgent.peak_net_equity_usd)],
+                      [t.overview.returnLabel, pct(ret)],
+                      [t.overview.drawdown, pct(selectedAgent.current_drawdown_pct)],
+                      [t.overview.riskCap, multiplier(selectedAgent.risk_multiplier)],
+                      [t.overview.expectancy, rValue(selectedAgent.expectancy_r)],
+                      [t.overview.episodes, String(selectedAgent.completed_episodes ?? 0)],
+                    ].map(([label, value]) => (
+                      <div key={label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-3">
+                        <p className="text-[9px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
+                        <p className="mt-1 text-sm font-semibold text-white">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
+                      <p className="eyebrow">{t.overview.performanceEvidence}</p>
+                      <div className="mt-3 grid grid-cols-2 gap-3">
+                        <div>
+                          <p className="text-[10px] text-slate-400">10</p>
+                          <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_10)}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400">20</p>
+                          <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_20)}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400">40</p>
+                          <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_40)}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400">{t.overview.reliableEpisodes}</p>
+                          <p className="text-sm font-semibold text-white">
+                            {selectedAgent.reliable_lifecycle_episodes ?? 0} / {selectedAgent.completed_episodes ?? 0}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
+                      <p className="eyebrow">{t.overview.lifecycleStatus}</p>
+                      <dl className="mt-3 space-y-2 text-xs">
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.lifecyclePolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.lifecycle_policy_version ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.riskPolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.risk_policy_version ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.probationStarted}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.probation_started_at)}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.probationEvidence}</dt><dd className="text-right text-slate-200">{selectedAgent.probation_evidence_status ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.reactivated}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.reactivated_at)}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.recoveryEpisodes}</dt><dd className="text-right text-slate-200">{selectedAgent.reactivation_completed_episodes ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.haltReason}</dt><dd className="text-right text-slate-200">{selectedAgent.execution_halt_reason ?? "—"}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.deathReason}</dt><dd className="text-right text-slate-200">{selectedAgent.death_reason ?? "—"}</dd></div>
+                      </dl>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="eyebrow">{t.overview.lifecycleHistory}</p>
+                      {selectedAgent.latest_lifecycle_reason && (
+                        <span className="text-[10px] text-slate-400">{selectedAgent.latest_lifecycle_reason}</span>
+                      )}
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {(selectedAgent.lifecycle_history ?? []).length === 0 ? (
+                        <p className="text-xs text-slate-400">{t.overview.noLifecycleTransitions}</p>
+                      ) : (
+                        (selectedAgent.lifecycle_history ?? []).map((item) => (
+                          <div key={item.id} className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="text-slate-400">{item.from_state ?? "—"}</span>
+                              <span className="text-slate-500">→</span>
+                              <span className="font-semibold text-white">{item.to_state}</span>
+                              <span className="text-slate-400">{item.reason}</span>
+                            </div>
+                            <span className="text-[10px] text-slate-500">{dateTime(item.created_at)}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </section>
+        </div>
+      )}
     </>
   );
 }

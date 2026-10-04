@@ -461,3 +461,23 @@ async def _exercise_repositories() -> None:
     overview = await dashboard.get_overview()
     assert overview["summary"]["active_agents"] >= 1
     assert overview["latest_intelligence"] is not None
+
+    dashboard_agent = next(
+        row
+        for row in overview["agents"]
+        if row["lineage"] == "postgres-ci"
+    )
+    assert "lifecycle_state" in dashboard_agent
+    assert "current_drawdown_pct" in dashboard_agent
+    assert "risk_multiplier" in dashboard_agent
+    assert dashboard_agent["completed_episodes"] >= 0
+    assert dashboard_agent["reliable_lifecycle_episodes"] >= 0
+    assert "expectancy_r" in dashboard_agent
+    assert "expectancy_r_10" in dashboard_agent
+    assert "expectancy_r_20" in dashboard_agent
+    assert "expectancy_r_40" in dashboard_agent
+    assert "stalled" in dashboard_agent
+    assert isinstance(
+        dashboard_agent["lifecycle_history"],
+        list,
+    )
