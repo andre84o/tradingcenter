@@ -77,27 +77,37 @@ class PostgresStrategyProposalService:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
                     candidate_filter = (
-                        "and id = %s"
+                        "and sc.id = %s"
                         if candidate_id is not None
                         else ""
                     )
                     await cur.execute(
                         f"""
-                        select *
-                          from public.strategy_candidates
-                         where origin_type = 'research_source'
-                           and status = 'validated'
-                           and validation_summary->>'final_status' = 'validated'
+                        select
+                          sc.*,
+                          rs.metadata as research_source_metadata
+                          from public.strategy_candidates sc
+                          join public.research_sources rs
+                            on rs.id = sc.research_source_id
+                         where sc.origin_type = 'research_source'
+                           and sc.status = 'validated'
+                           and sc.validation_summary->>'final_status' = 'validated'
                            and coalesce(
                                  (
-                                   validation_summary
+                                   sc.validation_summary
                                      -> 'challenger_eligibility'
                                      ->> 'eligible'
                                  )::boolean,
                                  false
                                ) = true
+                           and coalesce(
+                                 rs.metadata
+                                   -> 'rule_review_state'
+                                   ->> 'status',
+                                 'skipped'
+                               ) in ('completed', 'skipped', 'failed')
                            {candidate_filter}
-                         order by created_at asc, id asc
+                         order by sc.created_at asc, sc.id asc
                          for update skip locked
                          limit 1
                         """,
@@ -168,6 +178,23 @@ class PostgresStrategyProposalService:
                             "Validated candidate is not challenger-eligible"
                         )
 
+                    source_metadata = (
+                        candidate.get("research_source_metadata")
+                        if isinstance(
+                            candidate.get("research_source_metadata"),
+                            dict,
+                        )
+                        else {}
+                    )
+                    review_state = (
+                        source_metadata.get("rule_review_state")
+                        if isinstance(
+                            source_metadata.get("rule_review_state"),
+                            dict,
+                        )
+                        else {"status": "skipped"}
+                    )
+
                     evidence_snapshot = {
                         "candidate_id": str(candidate_id),
                         "research_source_id": (
@@ -178,6 +205,7 @@ class PostgresStrategyProposalService:
                         "hypothesis": hypothesis,
                         "evidence": evidence,
                         "validation_summary": validation_summary,
+                        "rule_review_state": review_state,
                     }
                     fingerprint = _fingerprint(evidence_snapshot)
                     version = f"candidate-{candidate_id}"
@@ -250,6 +278,7 @@ class PostgresStrategyProposalService:
                         "evidence_fingerprint_sha256": fingerprint,
                         "candidate_evidence": evidence,
                         "candidate_validation_summary": validation_summary,
+                        "rule_review_state": review_state,
                         "paper_promotion_allowed": False,
                         "execution_authority": False,
                     }
