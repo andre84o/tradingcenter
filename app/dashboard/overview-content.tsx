@@ -134,12 +134,11 @@ export function OverviewContent({
       {/* Evolution policy */}
       <section className="mt-4">
         <div className="glass-panel px-4 py-3">
-          <div className="flex items-center gap-4">
-            <div className="flex shrink-0 items-center gap-3">
-              <p className="eyebrow">{t.overview.evolutionPolicy}</p>
-              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
-            </div>
-            <div className="flex flex-1 justify-center">
+          <div className="flex items-center gap-3 mb-3">
+            <p className="eyebrow">{t.overview.evolutionPolicy}</p>
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+          </div>
+          <div>
               <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
                 {stats.map((stat) => (
                   <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
@@ -158,7 +157,6 @@ export function OverviewContent({
                   </div>
                 ))}
               </div>
-            </div>
           </div>
         </div>
       </section>
