@@ -14,6 +14,7 @@ from app.services.replay_take_profit_historical_runner import (
     ReplayTakeProfitExperimentIdentityMismatch,
     _comparison_rows,
     _execution_history_bounds,
+    _initial_results_from_persisted_windows,
     verify_replay_take_profit_experiment_identity,
 )
 
@@ -138,6 +139,38 @@ def test_script_does_not_auto_start_downstream_stages() -> None:
     assert not any(value in source for value in forbidden_calls)
 
 
+
+
+def test_resume_results_are_rebuilt_from_persisted_windows() -> None:
+    rows = [
+        {
+            "window_index": 2,
+            "result": {"window": {"index": 2}, "strategy": {}},
+        },
+        {
+            "window_index": 1,
+            "result": {"window": {"index": 1}, "strategy": {}},
+        },
+        {
+            "window_index": 3,
+            "result": None,
+        },
+    ]
+
+    results = _initial_results_from_persisted_windows(rows)
+
+    assert [row["window"]["index"] for row in results] == [1, 2]
+
+
+def test_replay_tp_script_exposes_parallel_workers() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    source = (
+        backend_root
+        / "scripts/run_replay_take_profit_historical.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"--workers"' in source
+    assert "workers=args.workers" in source
 
 def test_comparison_reports_derived_minus_baseline() -> None:
     rows = _comparison_rows(

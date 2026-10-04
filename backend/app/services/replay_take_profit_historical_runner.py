@@ -144,6 +144,22 @@ def _strategy_summary(
     return dict(strategy) if isinstance(strategy, dict) else None
 
 
+def _initial_results_from_persisted_windows(
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    results = [
+        dict(row["result"])
+        for row in rows
+        if isinstance(row.get("result"), dict)
+    ]
+    results.sort(
+        key=lambda item: int(
+            (item.get("window") or {}).get("index") or 0
+        )
+    )
+    return results
+
+
 def _comparison_rows(
     outcomes: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -403,6 +419,7 @@ async def run_replay_take_profit_historical(
         "/tmp/tradingcenter-prepared-cache"
     ),
     rebuild_prepared_cache: bool = False,
+    workers: int = 1,
 ) -> dict[str, Any]:
     if (
         settings.database_backend.strip().lower() != "postgres"
@@ -471,15 +488,15 @@ async def run_replay_take_profit_historical(
             experiment_id = UUID(str(experiment["id"]))
             status = str(experiment.get("status") or "")
 
-            if not created:
+            resumable = (not created) and status in {
+                "running",
+                "interrupted",
+            }
+            if not created and not resumable:
                 if status == "completed":
                     reason = "completed"
-                elif status == "running":
-                    reason = "stale_running"
                 elif status == "failed":
                     reason = "failed_requires_explicit_retry"
-                elif status == "interrupted":
-                    reason = "interrupted_requires_explicit_resume"
                 else:
                     reason = f"unsupported_status_{status or 'unknown'}"
                 existing_strategy = _strategy_summary(
@@ -522,6 +539,17 @@ async def run_replay_take_profit_historical(
             execution = dict(config["execution_protocol"])
             frozen_genome = dict(config["genome"])
 
+            persisted_windows = (
+                await research_repository.get_experiment_windows(
+                    experiment_id=experiment_id
+                )
+                if resumable
+                else []
+            )
+            initial_results = _initial_results_from_persisted_windows(
+                persisted_windows
+            )
+
             async def ownership_check() -> None:
                 try:
                     await (
@@ -537,11 +565,13 @@ async def run_replay_take_profit_historical(
 
             print(
                 "replay_take_profit_historical "
-                "action=start "
+                f"action={'resume' if resumable else 'start'} "
                 f"experiment_id={experiment_id} "
                 f"symbol={plan['symbol']} "
                 f"variant_role={plan['variant_role']} "
                 f"take_profit_rr={plan['variant_value']} "
+                f"workers={workers} "
+                f"checkpoint_windows={len(initial_results)} "
                 f"fingerprint={fingerprint}",
                 flush=True,
             )
@@ -568,12 +598,13 @@ async def run_replay_take_profit_historical(
                 ),
                 execution_protocol=execution,
                 backtest_mode=str(experiment["mode"]),
-                workers=1,
+                workers=workers,
                 prepared_cache_dir=prepared_cache_dir,
                 rebuild_prepared_cache=rebuild_prepared_cache,
                 research_repository=research_repository,
                 research_experiment_id=experiment_id,
                 strict_persistence=True,
+                initial_results=initial_results,
                 ownership_check=ownership_check,
             )
             outcomes.append(

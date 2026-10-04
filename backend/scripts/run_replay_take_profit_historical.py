@@ -35,6 +35,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         symbols=symbols,
         prepared_cache_dir=args.prepared_cache_dir,
         rebuild_prepared_cache=args.rebuild_prepared_cache,
+        workers=args.workers,
     )
     _write_output(result, args.output)
     return result
@@ -66,6 +67,15 @@ def main() -> None:
     parser.add_argument(
         "--rebuild-prepared-cache",
         action="store_true",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help=(
+            "Parallel walk-forward windows. Uses parent-owned "
+            "experiment locking and persistence."
+        ),
     )
     parser.add_argument("--output")
     args = parser.parse_args()
