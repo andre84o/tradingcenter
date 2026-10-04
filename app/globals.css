@@ -449,6 +449,15 @@ input {
   color: #475569;
 }
 
+.glass-input:-webkit-autofill,
+.glass-input:-webkit-autofill:hover,
+.glass-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #f8fafc;
+  -webkit-box-shadow: 0 0 0px 1000px rgba(10, 12, 20, 0.97) inset;
+  transition: background-color 5000s ease-in-out 0s;
+  caret-color: #f8fafc;
+}
+
 .glass-input:focus {
   border-color: rgba(103, 232, 249, 0.3);
   background: rgba(255, 255, 255, 0.05);
