@@ -339,6 +339,24 @@ Return this JSON shape:
       "required_features": [
         "concepts the source needs that are not in available features"
       ],
+      "feature_specs": [
+        {
+          "feature_key": "snake_case required feature",
+          "mode": "derived_expression|stateful_sequence|pattern_geometry|contextual_boundary|informational",
+          "value_type": "boolean|number|string",
+          "primitive_features": ["available deterministic feature names only"],
+          "expression": {
+            "op": "and|or|not|eq|lt|lte|gt|gte|add|sub|mul|div|abs|midpoint|min|max",
+            "args": [
+              {"field": "available_feature_name"},
+              {"const": "source-supported categorical value"}
+            ]
+          },
+          "required_context": ["missing context when not snapshot-derivable"],
+          "rationale": "source-grounded deterministic meaning",
+          "limitations": ["what the spec cannot prove"]
+        }
+      ],
       "evidence_segment_indexes": [0],
       "uncertainties": ["what remains ambiguous"]
     }}
