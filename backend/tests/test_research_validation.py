@@ -8,6 +8,11 @@ from app.services.research_validation import (
     challenger_eligibility,
     validate_strategy_candidate,
 )
+from app.services.research_validation_checkpoint import (
+    CHECKPOINT_VERSION,
+    validation_checkpoint_fingerprint,
+)
+from app.services.walk_forward import WalkForwardWindow
 
 
 def _wf_summary(
@@ -294,3 +299,250 @@ def test_preflight_progress_maps_engine_progress() -> None:
     assert events[0]["fraction"] == pytest.approx(0.30)
     assert events[1]["fraction"] == pytest.approx(0.40)
     assert events[1]["engine_percent"] == 50.0
+
+
+
+def test_candidate_validation_resumes_completed_checkpoints(
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timezone
+
+    import app.services.research_validation as module
+
+    candidate = {
+        "id": "77777777-7777-7777-7777-777777777777",
+        "lineage": "research-checkpoint-resume",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "day",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "long",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": [],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "gt",
+                        "value": 0,
+                    }
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+    settings = Settings(
+        market_data_symbols="BTC/USD",
+        research_validation_start_date="2025-01-01",
+        research_validation_end_date="2026-01-01",
+        research_walk_forward_train_days=30,
+        research_walk_forward_test_days=30,
+        research_walk_forward_purge_minutes=0,
+        research_walk_forward_embargo_days=0,
+        research_challenger_min_windows=1,
+        research_challenger_min_trades=1,
+    )
+    start = datetime(
+        2025, 1, 1, tzinfo=timezone.utc
+    )
+    end = datetime(
+        2026, 1, 1, tzinfo=timezone.utc
+    )
+    window = WalkForwardWindow(
+        index=1,
+        train_start=start,
+        train_end=datetime(
+            2025, 2, 1, tzinfo=timezone.utc
+        ),
+        purge_end=datetime(
+            2025, 2, 1, tzinfo=timezone.utc
+        ),
+        test_start=datetime(
+            2025, 2, 1, tzinfo=timezone.utc
+        ),
+        test_end=datetime(
+            2025, 3, 1, tzinfo=timezone.utc
+        ),
+        embargo_end=datetime(
+            2025, 3, 1, tzinfo=timezone.utc
+        ),
+    )
+    preflight_start = max(
+        start,
+        end - module.timedelta(
+            days=settings.research_backtest_days
+        ),
+    )
+    fingerprint = validation_checkpoint_fingerprint(
+        candidate=candidate,
+        settings=settings,
+        benchmark_interval=240,
+    )
+    preflight_result = {
+        "symbol": "BTC/USD",
+        "return_pct": "1.00000000",
+        "max_drawdown_pct": "1.00000000",
+        "trade_count": 1,
+        "wins": 1,
+        "losses": 0,
+    }
+    window_result = {
+        "window": window.as_dict(),
+        "strategy": {
+            "return_pct": "1.00000000",
+            "max_drawdown_pct": "1.00000000",
+            "trade_count": 1,
+            "wins": 1,
+            "losses": 0,
+        },
+        "benchmarks": {
+            "buy_and_hold": {
+                "return_pct": "0.10000000",
+                "max_drawdown_pct": "1.00000000",
+                "trade_count": 1,
+                "wins": 1,
+                "losses": 0,
+            },
+            "sma_trend": {
+                "return_pct": "0.20000000",
+                "max_drawdown_pct": "1.00000000",
+                "trade_count": 1,
+                "wins": 1,
+                "losses": 0,
+            },
+        },
+        "regime": {
+            "trend_regime": "bull",
+            "realized_bar_volatility_pct": (
+                "1.00000000"
+            ),
+        },
+        "historical_structure_cache": None,
+        "lookahead_controls": {},
+    }
+
+    class Checkpoints:
+        async def prune_validation_checkpoints(
+            self,
+            **kwargs,
+        ):
+            assert (
+                kwargs["validation_fingerprint"]
+                == fingerprint
+            )
+            return 0
+
+        async def get_validation_checkpoints(
+            self,
+            **kwargs,
+        ):
+            assert (
+                kwargs["validation_fingerprint"]
+                == fingerprint
+            )
+            return [
+                {
+                    "symbol": "BTC/USD",
+                    "checkpoint_kind": "preflight",
+                    "window_index": 0,
+                    "payload": {
+                        "checkpoint_version": (
+                            CHECKPOINT_VERSION
+                        ),
+                        "history_start": start.isoformat(),
+                        "history_end": end.isoformat(),
+                        "preflight_start": (
+                            preflight_start.isoformat()
+                        ),
+                        "backtest_id": "saved-backtest",
+                        "result": preflight_result,
+                    },
+                },
+                {
+                    "symbol": "BTC/USD",
+                    "checkpoint_kind": "walk_forward",
+                    "window_index": 1,
+                    "payload": {
+                        "checkpoint_version": (
+                            CHECKPOINT_VERSION
+                        ),
+                        "window": window.as_dict(),
+                        "result": window_result,
+                    },
+                },
+            ]
+
+        async def save_validation_checkpoint(
+            self,
+            **kwargs,
+        ):
+            raise AssertionError(
+                "Checkpointed work must not be recomputed"
+            )
+
+    class Backtests:
+        async def save_run(self, **kwargs):
+            raise AssertionError(
+                "Checkpointed preflight must not be saved again"
+            )
+
+    async def fake_bounds(**kwargs):
+        return start, end
+
+    async def no_candles(**kwargs):
+        raise AssertionError(
+            "Checkpointed work must not load candles"
+        )
+
+    monkeypatch.setattr(
+        module,
+        "_common_history_bounds",
+        fake_bounds,
+    )
+    monkeypatch.setattr(
+        module,
+        "_load_candle_sets",
+        no_candles,
+    )
+    monkeypatch.setattr(
+        module,
+        "build_walk_forward_windows",
+        lambda **kwargs: [window],
+    )
+    monkeypatch.setattr(
+        module,
+        "run_multitimeframe_backtest",
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError(
+                "Checkpointed preflight must not execute"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        module,
+        "evaluate_walk_forward_window",
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError(
+                "Checkpointed window must not execute"
+            )
+        ),
+    )
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=settings,
+            backtest_repository=Backtests(),
+            checkpoint_repository=Checkpoints(),
+        )
+    )
+
+    assert status == "validated"
+    assert summary["checkpointing"]["reused_preflights"] == 1
+    assert summary["checkpointing"]["reused_windows"] == 1
+    assert summary["checkpointing"]["saved_preflights"] == 0
+    assert summary["checkpointing"]["saved_windows"] == 0

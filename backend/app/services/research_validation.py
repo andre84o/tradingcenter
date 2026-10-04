@@ -12,6 +12,13 @@ from app.config import Settings
 from app.domain.models import BacktestMode
 from app.services.backtest import run_multitimeframe_backtest
 from app.services.research_rules import entry_rule_contradictions
+from app.services.research_validation_checkpoint import (
+    CHECKPOINT_VERSION,
+    index_validation_checkpoints,
+    preflight_checkpoint_matches,
+    validation_checkpoint_fingerprint,
+    walk_forward_checkpoint_matches,
+)
 from app.services.strategy_registry import required_timeframes_for_genome
 from app.services.walk_forward import (
     build_walk_forward_windows,
@@ -516,6 +523,7 @@ async def validate_strategy_candidate(
     settings: Settings,
     backtest_repository: Any,
     progress_callback: ValidationProgressCallback | None = None,
+    checkpoint_repository: Any | None = None,
 ) -> tuple[str, dict[str, Any]]:
     candidate_id = UUID(str(candidate["id"]))
     genome = candidate.get("genome") or {}
@@ -645,6 +653,8 @@ async def validate_strategy_candidate(
         window_index: int | None = None,
         window_total: int | None = None,
         window_status: str | None = None,
+        resumed_from_checkpoint: bool | None = None,
+        checkpoint_count: int | None = None,
     ) -> None:
         if progress_callback is None:
             return
@@ -664,10 +674,41 @@ async def validate_strategy_candidate(
             payload["window_total"] = window_total
         if window_status is not None:
             payload["window_status"] = window_status
+        if resumed_from_checkpoint is not None:
+            payload["resumed_from_checkpoint"] = (
+                resumed_from_checkpoint
+            )
+        if checkpoint_count is not None:
+            payload["checkpoint_count"] = checkpoint_count
         await progress_callback(payload)
 
-    exchange = settings.market_data_provider.lower()
     benchmark_interval = 240
+    checkpoint_fingerprint = validation_checkpoint_fingerprint(
+        candidate=candidate,
+        settings=settings,
+        benchmark_interval=benchmark_interval,
+    )
+    checkpoint_rows: list[dict[str, Any]] = []
+    if checkpoint_repository is not None:
+        await checkpoint_repository.prune_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint=checkpoint_fingerprint,
+        )
+        checkpoint_rows = (
+            await checkpoint_repository.get_validation_checkpoints(
+                candidate_id=candidate_id,
+                validation_fingerprint=checkpoint_fingerprint,
+            )
+        )
+    checkpoints = index_validation_checkpoints(
+        checkpoint_rows
+    )
+    reused_preflights = 0
+    reused_windows = 0
+    saved_preflights = 0
+    saved_windows = 0
+
+    exchange = settings.market_data_provider.lower()
     validation_timeframes = (
         required_timeframes
         | {benchmark_interval}
@@ -765,83 +806,176 @@ async def validate_strategy_candidate(
             ),
         )
 
-        await emit_progress(
-            phase="historical_preflight",
-            fraction=completed_units / total_units,
-            symbol=symbol,
-            symbol_index=symbol_index,
-            symbol_total=symbol_total,
-            window_total=len(windows),
-            window_status="running",
+        preflight_key = (
+            symbol,
+            "preflight",
+            0,
         )
-
-        strategy_candles = await _load_candle_sets(
-            repository=backtest_repository,
-            exchange=exchange,
-            symbol=symbol,
-            timeframes=required_timeframes,
-            start=preflight_start,
-            end=history_end,
-            settings=settings,
+        preflight_checkpoint = checkpoints.get(
+            preflight_key
         )
+        history_start_iso = history_start.isoformat()
+        history_end_iso = history_end.isoformat()
+        preflight_start_iso = preflight_start.isoformat()
 
-        preflight = await _run_preflight_with_progress(
-            runner=run_multitimeframe_backtest,
-            runner_kwargs={
-                "candle_sets": strategy_candles,
-                "genome": genome,
-                "symbol": symbol,
-                "base_interval_minutes": base_interval,
-                "initial_capital_usd": Decimal("100"),
-                "fee_bps": settings.paper_fee_bps,
-                "slippage_bps": settings.paper_slippage_bps,
-                "mode": BacktestMode.RESEARCH,
-                "evaluation_interval_minutes": max(
-                    1,
-                    settings.intelligence_poll_seconds // 60,
+        if preflight_checkpoint_matches(
+            preflight_checkpoint,
+            history_start=history_start_iso,
+            history_end=history_end_iso,
+            preflight_start=preflight_start_iso,
+        ):
+            preflight = dict(
+                preflight_checkpoint["result"]
+            )
+            backtest_id = str(
+                preflight_checkpoint["backtest_id"]
+            )
+            reused_preflights += 1
+            completed_units += 1
+            await emit_progress(
+                phase="historical_preflight_complete",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_total=len(windows),
+                window_status="checkpoint",
+                resumed_from_checkpoint=True,
+                checkpoint_count=(
+                    reused_preflights
+                    + reused_windows
                 ),
-                "history_candles": settings.quant_history_candles,
-                "min_candles": settings.quant_min_candles,
-                "evaluation_start": preflight_start,
-                "evaluation_end": history_end,
-            },
-            progress_callback=progress_callback,
-            progress_context={
-                "phase": "historical_preflight",
-                "symbol": symbol,
-                "symbol_index": symbol_index,
-                "symbol_total": symbol_total,
-                "window_total": len(windows),
-                "window_status": "running",
-            },
-            overall_start=completed_units / total_units,
-            overall_span=1 / total_units,
-        )
-        backtest_id = await backtest_repository.save_run(
-            agent_id=None,
-            lineage=str(
-                candidate.get("lineage")
-                or candidate_id
-            ),
-            result=preflight,
-        )
+            )
+        else:
+            await emit_progress(
+                phase="historical_preflight",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_total=len(windows),
+                window_status="running",
+            )
 
-        completed_units += 1
-        await emit_progress(
-            phase="historical_preflight_complete",
-            fraction=completed_units / total_units,
-            symbol=symbol,
-            symbol_index=symbol_index,
-            symbol_total=symbol_total,
-            window_total=len(windows),
-            window_status="completed",
-        )
+            strategy_candles = await _load_candle_sets(
+                repository=backtest_repository,
+                exchange=exchange,
+                symbol=symbol,
+                timeframes=required_timeframes,
+                start=preflight_start,
+                end=history_end,
+                settings=settings,
+            )
+
+            preflight = await _run_preflight_with_progress(
+                runner=run_multitimeframe_backtest,
+                runner_kwargs={
+                    "candle_sets": strategy_candles,
+                    "genome": genome,
+                    "symbol": symbol,
+                    "base_interval_minutes": base_interval,
+                    "initial_capital_usd": Decimal("100"),
+                    "fee_bps": settings.paper_fee_bps,
+                    "slippage_bps": settings.paper_slippage_bps,
+                    "mode": BacktestMode.RESEARCH,
+                    "evaluation_interval_minutes": max(
+                        1,
+                        settings.intelligence_poll_seconds // 60,
+                    ),
+                    "history_candles": settings.quant_history_candles,
+                    "min_candles": settings.quant_min_candles,
+                    "evaluation_start": preflight_start,
+                    "evaluation_end": history_end,
+                },
+                progress_callback=progress_callback,
+                progress_context={
+                    "phase": "historical_preflight",
+                    "symbol": symbol,
+                    "symbol_index": symbol_index,
+                    "symbol_total": symbol_total,
+                    "window_total": len(windows),
+                    "window_status": "running",
+                },
+                overall_start=completed_units / total_units,
+                overall_span=1 / total_units,
+            )
+            backtest_id = await backtest_repository.save_run(
+                agent_id=None,
+                lineage=str(
+                    candidate.get("lineage")
+                    or candidate_id
+                ),
+                result=preflight,
+            )
+            if checkpoint_repository is not None:
+                await checkpoint_repository.save_validation_checkpoint(
+                    candidate_id=candidate_id,
+                    validation_fingerprint=checkpoint_fingerprint,
+                    symbol=symbol,
+                    checkpoint_kind="preflight",
+                    window_index=0,
+                    payload={
+                        "checkpoint_version": CHECKPOINT_VERSION,
+                        "history_start": history_start_iso,
+                        "history_end": history_end_iso,
+                        "preflight_start": preflight_start_iso,
+                        "backtest_id": str(backtest_id),
+                        "result": preflight,
+                    },
+                )
+                saved_preflights += 1
+
+            completed_units += 1
+            await emit_progress(
+                phase="historical_preflight_complete",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_total=len(windows),
+                window_status="completed",
+            )
 
         window_results: list[dict[str, Any]] = []
         for window_index, window in enumerate(
             windows,
             start=1,
         ):
+            window_payload = window.as_dict()
+            checkpoint_key = (
+                symbol,
+                "walk_forward",
+                window_index,
+            )
+            window_checkpoint = checkpoints.get(
+                checkpoint_key
+            )
+            if walk_forward_checkpoint_matches(
+                window_checkpoint,
+                window=window_payload,
+            ):
+                window_results.append(
+                    dict(window_checkpoint["result"])
+                )
+                reused_windows += 1
+                completed_units += 1
+                await emit_progress(
+                    phase="walk_forward",
+                    fraction=completed_units / total_units,
+                    symbol=symbol,
+                    symbol_index=symbol_index,
+                    symbol_total=symbol_total,
+                    window_index=window_index,
+                    window_total=len(windows),
+                    window_status="checkpoint",
+                    resumed_from_checkpoint=True,
+                    checkpoint_count=(
+                        reused_preflights
+                        + reused_windows
+                    ),
+                )
+                continue
+
             await emit_progress(
                 phase="walk_forward",
                 fraction=completed_units / total_units,
@@ -863,35 +997,49 @@ async def validate_strategy_candidate(
                 settings=settings,
                 benchmark_interval=benchmark_interval,
             )
-            window_results.append(
-                await asyncio.to_thread(
-                    evaluate_walk_forward_window,
-                    window=window,
-                    candle_sets=candle_sets,
-                    genome=genome,
-                    symbol=symbol,
-                    base_interval_minutes=base_interval,
-                    initial_capital_usd=Decimal("100"),
-                    fee_bps=settings.paper_fee_bps,
-                    slippage_bps=settings.paper_slippage_bps,
-                    mode=BacktestMode.RESEARCH,
-                    evaluation_interval_minutes=max(
-                        1,
-                        settings.intelligence_poll_seconds
-                        // 60,
-                    ),
-                    history_candles=(
-                        settings.quant_history_candles
-                    ),
-                    min_candles=(
-                        settings.quant_min_candles
-                    ),
-                    benchmark_interval_minutes=(
-                        benchmark_interval
-                    ),
-                    benchmark_sma_lookback=20,
-                )
+            window_result = await asyncio.to_thread(
+                evaluate_walk_forward_window,
+                window=window,
+                candle_sets=candle_sets,
+                genome=genome,
+                symbol=symbol,
+                base_interval_minutes=base_interval,
+                initial_capital_usd=Decimal("100"),
+                fee_bps=settings.paper_fee_bps,
+                slippage_bps=settings.paper_slippage_bps,
+                mode=BacktestMode.RESEARCH,
+                evaluation_interval_minutes=max(
+                    1,
+                    settings.intelligence_poll_seconds
+                    // 60,
+                ),
+                history_candles=(
+                    settings.quant_history_candles
+                ),
+                min_candles=(
+                    settings.quant_min_candles
+                ),
+                benchmark_interval_minutes=(
+                    benchmark_interval
+                ),
+                benchmark_sma_lookback=20,
             )
+            window_results.append(window_result)
+            if checkpoint_repository is not None:
+                await checkpoint_repository.save_validation_checkpoint(
+                    candidate_id=candidate_id,
+                    validation_fingerprint=checkpoint_fingerprint,
+                    symbol=symbol,
+                    checkpoint_kind="walk_forward",
+                    window_index=window_index,
+                    payload={
+                        "checkpoint_version": CHECKPOINT_VERSION,
+                        "window": window_payload,
+                        "result": window_result,
+                    },
+                )
+                saved_windows += 1
+
             completed_units += 1
             await emit_progress(
                 phase="walk_forward",
@@ -955,5 +1103,14 @@ async def validate_strategy_candidate(
         **base_summary,
         "per_symbol": per_symbol,
         "challenger_eligibility": eligibility,
+        "checkpointing": {
+            "enabled": checkpoint_repository is not None,
+            "version": CHECKPOINT_VERSION,
+            "fingerprint": checkpoint_fingerprint,
+            "reused_preflights": reused_preflights,
+            "reused_windows": reused_windows,
+            "saved_preflights": saved_preflights,
+            "saved_windows": saved_windows,
+        },
         "final_status": status,
     }

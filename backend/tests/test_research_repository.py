@@ -455,3 +455,123 @@ async def _exercise_validation_progress_detail() -> None:
                     """,
                     (source_id,),
                 )
+
+
+
+def test_validation_checkpoint_round_trip_and_prune() -> None:
+    asyncio.run(_exercise_validation_checkpoint_round_trip())
+
+
+async def _exercise_validation_checkpoint_round_trip() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="checkpoint.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="checkpoint",
+    )
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[
+                _candidate(
+                    candidate_id,
+                    "Checkpoint candidate",
+                )
+            ],
+        )
+
+        await repository.save_validation_checkpoint(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-a",
+            symbol="BTC/USD",
+            checkpoint_kind="walk_forward",
+            window_index=3,
+            payload={
+                "checkpoint_version": (
+                    "research-validation-checkpoint-v1"
+                ),
+                "window": {"index": 3},
+                "result": {"return_pct": "1.0"},
+            },
+        )
+        await repository.save_validation_checkpoint(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-a",
+            symbol="BTC/USD",
+            checkpoint_kind="walk_forward",
+            window_index=3,
+            payload={
+                "checkpoint_version": (
+                    "research-validation-checkpoint-v1"
+                ),
+                "window": {"index": 3},
+                "result": {"return_pct": "2.0"},
+            },
+        )
+
+        rows = await repository.get_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-a",
+        )
+        assert len(rows) == 1
+        assert rows[0]["window_index"] == 3
+        assert rows[0]["payload"]["result"]["return_pct"] == "2.0"
+
+        await repository.save_validation_checkpoint(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-b",
+            symbol="ETH/USD",
+            checkpoint_kind="preflight",
+            window_index=0,
+            payload={
+                "checkpoint_version": (
+                    "research-validation-checkpoint-v1"
+                ),
+                "result": {},
+                "backtest_id": "test",
+            },
+        )
+        removed = await repository.prune_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-b",
+        )
+        assert removed == 1
+
+        old_rows = await repository.get_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-a",
+        )
+        assert old_rows == []
+        new_rows = await repository.get_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-b",
+        )
+        assert len(new_rows) == 1
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.strategy_candidates
+                    where id = %s
+                    """,
+                    (candidate_id,),
+                )
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )

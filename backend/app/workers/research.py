@@ -900,9 +900,20 @@ async def _process_candidate_validation(
                     "paper_promotion_allowed": False,
                 },
             )
+            resumed_checkpoint_count = 0
+
             async def report_candidate_progress(
                 detail: dict,
             ) -> None:
+                nonlocal resumed_checkpoint_count
+                if detail.get("resumed_from_checkpoint"):
+                    resumed_checkpoint_count = max(
+                        resumed_checkpoint_count,
+                        int(
+                            detail.get("checkpoint_count")
+                            or 1
+                        ),
+                    )
                 local_fraction = float(
                     detail.get("fraction") or 0.0
                 )
@@ -923,6 +934,13 @@ async def _process_candidate_validation(
                     "candidate_index": index,
                     "candidate_total": len(targets),
                 }
+                if resumed_checkpoint_count:
+                    progress_detail[
+                        "resumed_from_checkpoint"
+                    ] = True
+                    progress_detail[
+                        "checkpoint_count"
+                    ] = resumed_checkpoint_count
                 await repository.update_validation_job_progress(
                     job_id=job_id,
                     status="backtesting",
@@ -935,6 +953,7 @@ async def _process_candidate_validation(
                 settings=settings,
                 backtest_repository=backtest_repository,
                 progress_callback=report_candidate_progress,
+                checkpoint_repository=repository,
             )
             await repository.update_strategy_candidate_validation(
                 candidate_id=candidate_id,
@@ -963,6 +982,30 @@ async def _process_candidate_validation(
                     "candidate_status": status,
                 },
             )
+            checkpointing = (
+                summary.get("checkpointing")
+                if isinstance(
+                    summary.get("checkpointing"),
+                    dict,
+                )
+                else {}
+            )
+            reused_preflights = int(
+                checkpointing.get("reused_preflights") or 0
+            )
+            reused_windows = int(
+                checkpointing.get("reused_windows") or 0
+            )
+            if reused_preflights or reused_windows:
+                print(
+                    "[research] validation_resumed "
+                    f"candidate_id={candidate_id} "
+                    f"preflights={reused_preflights} "
+                    f"windows={reused_windows} "
+                    "resumed_from_checkpoint=true",
+                    flush=True,
+                )
+
             eligibility = (
                 summary.get("challenger_eligibility")
                 if isinstance(

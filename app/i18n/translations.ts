@@ -425,6 +425,7 @@ export const translations = {
       validationCandidate: "Kandidat",
       validationQuant: "Quant-förberäkning",
       validationReplay: "Strategireplay",
+      validationResumed: "Återupptagen från checkpoint",
     },
 
     paperMonitoring: {
@@ -1120,6 +1121,7 @@ export const translations = {
       validationCandidate: "Candidate",
       validationQuant: "Quant precompute",
       validationReplay: "Strategy replay",
+      validationResumed: "Resumed from checkpoint",
     },
 
     paperMonitoring: {
