@@ -258,9 +258,6 @@ export default async function DashboardPage({
 
   return (
     <main className="relative min-h-screen overflow-hidden">
-      <div className="market-backdrop" aria-hidden="true" />
-      <div className="ambient-orb ambient-orb-cyan ambient-orb-dashboard-cyan" />
-      <div className="ambient-orb ambient-orb-violet ambient-orb-dashboard-violet" />
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6 md:px-8 md:py-8 2xl:max-w-[1600px] 3xl:max-w-[2000px]">
         <DashboardViewShell

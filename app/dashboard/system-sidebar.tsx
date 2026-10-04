@@ -440,7 +440,7 @@ export function SystemSidebar({
           <Tip text={open ? t.sidebar.closePanel : t.sidebar.systemPanel}>
             <button
               onClick={() => setOpen((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.2] text-slate-200 shadow-[0_0_12px_rgba(255,255,255,0.22),0_0_4px_rgba(255,255,255,0.14)] hover:bg-white/[0.06] hover:text-white hover:shadow-[0_0_18px_rgba(255,255,255,0.32),0_0_6px_rgba(255,255,255,0.18)] transition-all"
             >
               <svg viewBox="0 0 16 16" className={`h-3 w-3 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
                 <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
