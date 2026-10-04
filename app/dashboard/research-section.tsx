@@ -609,8 +609,8 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                 className={
                   "relative px-3 py-2 text-[11px] font-medium transition-all " +
                   (area === tab.id
-                    ? "text-white"
-                    : "text-slate-500 hover:text-slate-200")
+                    ? "text-[#A1DBFF]"
+                    : "text-white hover:text-white")
                 }
               >
                 {tab.label}
