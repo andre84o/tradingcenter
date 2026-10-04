@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+from typing import Any
+
+from app.config import get_settings
+from app.services.market_regime import classify_point_in_time_regime
+from app.services.paper_shadow import (
+    PaperShadowError,
+    PostgresPaperShadowRepository,
+    evaluate_shadow_signal,
+)
+from app.services.repository_factory import create_intelligence_repository
+
+
+async def run_paper_shadow_cycle() -> dict[str, int]:
+    settings = get_settings()
+    if not settings.paper_shadow_enabled:
+        return {
+            "champion_ready": 0,
+            "runs_started": 0,
+            "observations": 0,
+            "runs_completed": 0,
+        }
+    if settings.database_backend != "postgres":
+        raise PaperShadowError(
+            "PAPER Shadow requires DATABASE_BACKEND=postgres"
+        )
+
+    repository = PostgresPaperShadowRepository(
+        database_url=settings.database_url
+    )
+    champion = await repository.ensure_incumbent_champion()
+    if champion is None:
+        return {
+            "champion_ready": 0,
+            "runs_started": 0,
+            "observations": 0,
+            "runs_completed": 0,
+        }
+
+    started = await repository.start_next_shadow_run(
+        champion_strategy_version_id=champion["id"],
+        symbols=settings.market_data_symbol_list,
+        forward_horizon_minutes=(
+            settings.paper_shadow_forward_horizon_minutes
+        ),
+        min_observations=settings.paper_shadow_min_observations,
+    )
+
+    intelligence_repository = create_intelligence_repository(settings)
+    intelligence_run = (
+        await intelligence_repository.get_latest_completed_run()
+    )
+
+    observations = 0
+    active_runs = await repository.list_active_runs()
+    if intelligence_run is not None:
+        available_symbols = {
+            str(symbol).upper()
+            for symbol in (intelligence_run.get("symbols") or [])
+        }
+        for run in active_runs:
+            config = run.get("config_snapshot") or {}
+            configured_symbols = [
+                str(symbol).upper()
+                for symbol in (
+                    config.get("symbols")
+                    or settings.market_data_symbol_list
+                )
+            ]
+            for symbol in configured_symbols:
+                if symbol not in available_symbols:
+                    continue
+                quant_context = (
+                    intelligence_run.get("quant_context") or {}
+                )
+                snapshots = quant_context.get(symbol) or {}
+                if not isinstance(snapshots, dict) or not snapshots:
+                    continue
+
+                champion_decision = evaluate_shadow_signal(
+                    genome=run["champion_config"],
+                    symbol=symbol,
+                    intelligence_run=intelligence_run,
+                )
+                challenger_decision = evaluate_shadow_signal(
+                    genome=run["challenger_config"],
+                    symbol=symbol,
+                    intelligence_run=intelligence_run,
+                )
+                market_regime = classify_point_in_time_regime(
+                    snapshots
+                )
+                inserted = await repository.append_observation_if_new(
+                    paper_shadow_run_id=run["id"],
+                    intelligence_run_id=intelligence_run["id"],
+                    observed_at=intelligence_run["completed_at"],
+                    symbol=symbol,
+                    market_regime=market_regime,
+                    champion_decision=champion_decision,
+                    challenger_decision=challenger_decision,
+                    cost_snapshot={
+                        "shared_intelligence_run_cost_usd": str(
+                            intelligence_run.get(
+                                "total_ai_cost_usd"
+                            )
+                            or "0"
+                        ),
+                        "additional_ai_cost_usd": "0",
+                    },
+                    provenance={
+                        "intelligence_run_id": str(
+                            intelligence_run["id"]
+                        ),
+                        "execution_authority": False,
+                        "additional_ai_provider_calls": 0,
+                        "same_market_input": True,
+                    },
+                )
+                observations += int(inserted)
+
+    completed = 0
+    active_runs = await repository.list_active_runs()
+    for run in active_runs:
+        config: dict[str, Any] = run.get("config_snapshot") or {}
+        result = await repository.build_result_if_ready(
+            paper_shadow_run_id=run["id"],
+            forward_horizon_minutes=int(
+                config.get(
+                    "forward_horizon_minutes",
+                    settings.paper_shadow_forward_horizon_minutes,
+                )
+            ),
+            min_observations=int(
+                config.get(
+                    "min_observations",
+                    settings.paper_shadow_min_observations,
+                )
+            ),
+        )
+        if result is None:
+            continue
+        await repository.complete_run(
+            paper_shadow_run_id=run["id"],
+            result=result,
+        )
+        completed += 1
+
+    return {
+        "champion_ready": 1,
+        "runs_started": int(started is not None),
+        "observations": observations,
+        "runs_completed": completed,
+    }
+
+
+async def run_forever() -> None:
+    settings = get_settings()
+    print(
+        "[paper-shadow] started "
+        f"enabled={settings.paper_shadow_enabled} "
+        f"poll_seconds={settings.paper_shadow_poll_seconds} "
+        f"horizon_minutes={settings.paper_shadow_forward_horizon_minutes} "
+        f"min_observations={settings.paper_shadow_min_observations} "
+        "execution_authority=false",
+        flush=True,
+    )
+    while True:
+        try:
+            result = await run_paper_shadow_cycle()
+            if settings.paper_shadow_enabled:
+                print(
+                    "[paper-shadow] cycle "
+                    f"champion_ready={result['champion_ready']} "
+                    f"started={result['runs_started']} "
+                    f"observations={result['observations']} "
+                    f"completed={result['runs_completed']} "
+                    "execution_authority=false",
+                    flush=True,
+                )
+        except PaperShadowError as exc:
+            print(
+                f"[paper-shadow] processing_error={exc}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(
+                f"[paper-shadow] unexpected_error="
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
+
+        await asyncio.sleep(settings.paper_shadow_poll_seconds)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run one PAPER Shadow cycle and exit",
+    )
+    args = parser.parse_args()
+
+    if args.once:
+        result = asyncio.run(run_paper_shadow_cycle())
+        print(
+            "[paper-shadow] once "
+            f"champion_ready={result['champion_ready']} "
+            f"started={result['runs_started']} "
+            f"observations={result['observations']} "
+            f"completed={result['runs_completed']} "
+            "execution_authority=false",
+            flush=True,
+        )
+        return
+
+    asyncio.run(run_forever())
+
+
+if __name__ == "__main__":
+    main()
