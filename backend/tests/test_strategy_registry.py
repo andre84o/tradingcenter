@@ -4,7 +4,6 @@ from decimal import Decimal
 from app.domain.models import TradeAction
 from app.services.agent_strategy import evaluate_agent_signal
 from app.services.research_feature_builder import (
-    STATIC_DERIVED_SPECS,
     verify_feature_spec,
 )
 from app.services.strategy_registry import (
@@ -403,17 +402,38 @@ def test_research_rule_spec_uses_verified_feature_adapter() -> None:
     genome["rule_spec"]["entry_rules"] = [
         {
             "timeframe_minutes": 15,
-            "feature": "liquidity_sweep",
+            "feature": (
+                "close_above_previous_swing_high"
+            ),
             "operator": "eq",
             "value": True,
         }
     ]
     genome["rule_spec"]["exit_rules"] = []
     genome["rule_spec"]["feature_adapters"] = {
-        "liquidity_sweep": verify_feature_spec(
-            STATIC_DERIVED_SPECS[
-                "liquidity_sweep"
-            ]
+        "close_above_previous_swing_high": verify_feature_spec(
+            {
+                "feature_key": (
+                    "close_above_previous_swing_high"
+                ),
+                "mode": "derived_expression",
+                "value_type": "boolean",
+                "primitive_features": [
+                    "candle_close",
+                    "previous_swing_high",
+                ],
+                "expression": {
+                    "op": "gt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {
+                            "field": (
+                                "previous_swing_high"
+                            )
+                        },
+                    ],
+                },
+            }
         )
     }
 
@@ -422,9 +442,8 @@ def test_research_rule_spec_uses_verified_feature_adapter() -> None:
         snapshots={
             15: {
                 "close_price": "101",
-                "candle_low": "98",
                 "candle_close": "101",
-                "previous_swing_low": "100",
+                "previous_swing_high": "100",
             }
         },
         current_price=Decimal("101"),

@@ -57,113 +57,68 @@ INFORMATIONAL_CONCEPTS = {
     "use_japanese_candlesticks",
 }
 
-STATIC_DERIVED_SPECS: dict[str, dict[str, Any]] = {
+STATIC_DERIVED_SPECS: dict[str, dict[str, Any]] = {}
+STATIC_PROPOSED_SPECS: dict[str, dict[str, Any]] = {
     "liquidity_sweep": {
         "feature_key": "liquidity_sweep",
-        "mode": "derived_expression",
+        "mode": "stateful_sequence",
         "value_type": "boolean",
         "primitive_features": [
+            "candle_high",
             "candle_low",
             "candle_close",
+            "previous_swing_high",
             "previous_swing_low",
         ],
-        "expression": {
-            "op": "and",
-            "args": [
-                {
-                    "op": "lt",
-                    "args": [
-                        {"field": "candle_low"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-                {
-                    "op": "gt",
-                    "args": [
-                        {"field": "candle_close"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-            ],
-        },
-        "rationale": (
-            "Current candle trades below the previous swing low and closes "
-            "back above it."
-        ),
-        "limitations": [
-            "Same-candle reclaim only.",
-            "Does not infer multi-candle sweep structure.",
+        "required_context": [
+            "sweep_reference",
+            "reclaim_policy",
+            "same_candle_or_multi_candle_definition",
         ],
+        "rationale": (
+            "Liquidity sweep semantics vary by source and must not be "
+            "guessed by the resolver."
+        ),
     },
     "bullish_liquidity_sweep": {
         "feature_key": "bullish_liquidity_sweep",
-        "mode": "derived_expression",
+        "mode": "stateful_sequence",
         "value_type": "boolean",
         "primitive_features": [
             "candle_low",
             "candle_close",
             "previous_swing_low",
         ],
-        "expression": {
-            "op": "and",
-            "args": [
-                {
-                    "op": "lt",
-                    "args": [
-                        {"field": "candle_low"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-                {
-                    "op": "gt",
-                    "args": [
-                        {"field": "candle_close"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-            ],
-        },
+        "required_context": [
+            "sweep_reference",
+            "reclaim_policy",
+        ],
         "rationale": (
-            "Bullish reclaim after trading below the previous swing low."
+            "The source must define what qualifies as the sweep and reclaim."
         ),
-        "limitations": ["Same-candle reclaim only."],
     },
     "liquidity_sweep_reclaim": {
         "feature_key": "liquidity_sweep_reclaim",
-        "mode": "derived_expression",
+        "mode": "stateful_sequence",
         "value_type": "boolean",
         "primitive_features": [
             "candle_low",
             "candle_close",
             "previous_swing_low",
         ],
-        "expression": {
-            "op": "and",
-            "args": [
-                {
-                    "op": "lt",
-                    "args": [
-                        {"field": "candle_low"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-                {
-                    "op": "gt",
-                    "args": [
-                        {"field": "candle_close"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-            ],
-        },
+        "required_context": [
+            "sweep_reference",
+            "reclaim_policy",
+            "maximum_reclaim_bars",
+        ],
         "rationale": (
-            "Sweep and reclaim of the previous swing low on the same candle."
+            "Reclaim timing must come from source semantics rather than a "
+            "hard-coded guess."
         ),
-        "limitations": ["Same-candle reclaim only."],
     },
     "bear_trap_reversal": {
         "feature_key": "bear_trap_reversal",
-        "mode": "derived_expression",
+        "mode": "stateful_sequence",
         "value_type": "boolean",
         "primitive_features": [
             "candle_low",
@@ -171,41 +126,16 @@ STATIC_DERIVED_SPECS: dict[str, dict[str, Any]] = {
             "candle_direction",
             "previous_swing_low",
         ],
-        "expression": {
-            "op": "and",
-            "args": [
-                {
-                    "op": "lt",
-                    "args": [
-                        {"field": "candle_low"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-                {
-                    "op": "gt",
-                    "args": [
-                        {"field": "candle_close"},
-                        {"field": "previous_swing_low"},
-                    ],
-                },
-                {
-                    "op": "eq",
-                    "args": [
-                        {"field": "candle_direction"},
-                        {"const": "bullish"},
-                    ],
-                },
-            ],
-        },
+        "required_context": [
+            "breakdown_reference",
+            "reclaim_policy",
+            "reversal_confirmation",
+        ],
         "rationale": (
-            "Break below a prior swing low followed by a bullish close back "
-            "above that low."
+            "Bear-trap semantics require source-defined breakdown and "
+            "reversal confirmation."
         ),
-        "limitations": ["Same-candle trap/reclaim only."],
     },
-}
-
-STATIC_PROPOSED_SPECS: dict[str, dict[str, Any]] = {
     "breakout_retest_confirmation": {
         "feature_key": "breakout_retest_confirmation",
         "mode": "stateful_sequence",

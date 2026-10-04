@@ -118,7 +118,7 @@ def test_dsl_verifier_refuses_unknown_field_and_numeric_threshold() -> None:
     assert numeric["verification"]["auto_implementable"] is False
 
 
-def test_builder_compiles_liquidity_sweep_from_preserved_rule() -> None:
+def test_builder_does_not_guess_liquidity_sweep_semantics() -> None:
     candidate = _candidate(
         required_features=["liquidity_sweep"],
         unresolved_rules={
@@ -138,29 +138,24 @@ def test_builder_compiles_liquidity_sweep_from_preserved_rule() -> None:
     result = build_candidate_feature_resolution(
         candidate
     )
-    built = result["candidate"]
-    rule_spec = built["genome"]["rule_spec"]
+    rule_spec = result["candidate"]["genome"]["rule_spec"]
 
-    assert result["ready_for_revalidation"] is True
-    assert rule_spec["required_features"] == []
-    assert rule_spec["unresolved_rules"]["entry_rules"] == []
+    assert result["ready_for_revalidation"] is False
+    assert rule_spec["required_features"] == [
+        "liquidity_sweep"
+    ]
     assert (
-        rule_spec["entry_rules"][0]["feature"]
+        rule_spec["unresolved_rules"]["entry_rules"][0][
+            "feature"
+        ]
         == "liquidity_sweep"
     )
-    assert "liquidity_sweep" in rule_spec["feature_adapters"]
-
-    value = evaluate_feature_adapter(
-        snapshot={
-            "candle_low": "98",
-            "candle_close": "101",
-            "previous_swing_low": "100",
-        },
-        feature="liquidity_sweep",
-        adapters=rule_spec["feature_adapters"],
+    assert "liquidity_sweep" not in rule_spec["feature_adapters"]
+    resolution = result["summary"]["resolutions"][0]
+    assert resolution["status"] == "spec_ready"
+    assert resolution["reason"] == (
+        "known_concept_requires_contextual_engine"
     )
-    assert value is True
-
 
 def test_builder_compiles_generated_snapshot_dsl_spec() -> None:
     candidate = _candidate(
@@ -234,7 +229,7 @@ def test_builder_keeps_old_gap_blocked_when_rule_was_not_preserved() -> None:
 
 def test_builder_requires_reextract_for_resolvable_old_gap_without_rule() -> None:
     candidate = _candidate(
-        required_features=["liquidity_sweep"]
+        required_features=["rsi"]
     )
 
     result = build_candidate_feature_resolution(
