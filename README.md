@@ -1055,7 +1055,7 @@ Defaults:
 
 ```env
 COLONY_POLL_SECONDS=60
-AGENT_BIRTH_CAPITAL_USD=100
+AGENT_BIRTH_CAPITAL_USD=1000
 PAPER_FEE_BPS=40
 PAPER_SLIPPAGE_BPS=5
 ```
@@ -1389,9 +1389,10 @@ The project is for short-horizon trading, not month-long investing.
 
 Each agent starts with a defined birth capital.
 
-- **Death:** net equity <= 50% of birth capital.
+- **Death:** net equity <= 25% of birth capital.
 - **Reproduction:** net equity >= 300% of birth capital, with child capital funded from parent paper cash.
 - **Mutation:** child genomes receive deterministic 5% mutations within bounded risk parameters.
+- **Staged PAPER entries:** seed agents use 5-10% of remaining cash per approved BUY while `max_position_pct` remains the hard per-symbol position cap; legacy genomes without `entry_cash_pct` retain their prior sizing semantics.
 - **Net equity** includes AI/API costs, exchange fees, funding, slippage and direct data costs.
 - **Lifecycle thresholds stay global across lineages for now:** death/reproduction rules must remain comparable while strategy variation lives in the genome. Do not introduce family-specific selection pressure until data justifies it.
 - Exchange withdrawals are never permitted for agent credentials.
