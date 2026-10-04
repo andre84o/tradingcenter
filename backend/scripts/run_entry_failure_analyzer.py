@@ -211,7 +211,7 @@ def main() -> None:
     args = parser.parse_args()
 
     result = asyncio.run(run(args))
-    print("=== ENTRY FAILURE ANALYZER V1 ===")
+    print("=== ENTRY FAILURE ANALYZER V1.1 ===")
     print(f"run_id={result['run_id']}")
     print(
         "source_loss_path_run_id="
@@ -227,6 +227,12 @@ def main() -> None:
         f"{result['entry_context_incomplete_count']}"
     )
     print(f"evidence_quality={result['evidence_quality']}")
+    for key, value in result["feature_coverage_counts"].items():
+        print(f"feature_coverage[{key}]={value}")
+    for key, value in result[
+        "untestable_failure_family_counts"
+    ].items():
+        print(f"untestable_family[{key}]={value}")
     for key, value in result["primary_failure_counts"].items():
         print(f"primary_failure[{key}]={value}")
     for key, value in result["diagnostic_tag_counts"].items():
