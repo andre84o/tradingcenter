@@ -110,7 +110,7 @@ The controlled loop and the post-review research order are now:
 7. **Sizing research:** blocked scale-in, staged-only attribution and whole-population staged-entry tooling are implemented as read-only diagnostics.
 8. **Profit-protection research:** the PAPER counterfactual layer is implemented and the `+1.0% activation / 0.5% trail` hypothesis is frozen for historical comparison.
 9. **Targeted historical validation:** run/complete the frozen Profit Protection baseline-vs-derived BTC/USD + ETH/USD walk-forward and review the result before considering any PAPER change.
-10. **Production staged-entry changes remain outside main:** the open staged-entry PAPER proposal is not current behavior and must not be treated as validated merely because the research tooling exists.
+10. **Production staged-entry sizing is explicit PAPER policy:** new seed genomes use bounded `entry_cash_pct` values while legacy genomes without the field keep prior sizing semantics. This production policy is separate from research promotion authority.
 
 No learning or research stage may silently create trading authority.
 
@@ -992,7 +992,7 @@ Defaults:
 
 ```env
 COLONY_POLL_SECONDS=60
-AGENT_BIRTH_CAPITAL_USD=100
+AGENT_BIRTH_CAPITAL_USD=1000
 PAPER_FEE_BPS=40
 PAPER_SLIPPAGE_BPS=5
 ```
@@ -1011,6 +1011,7 @@ Lifecycle rules are enforced by the colony worker after every newly processed in
 - open positions are force-closed before a dead agent is retired;
 - an agent may reproduce when net equity reaches at least 300% of birth capital and enough free paper cash exists to fund a child;
 - the child's birth capital is transferred from the parent instead of being created from nothing;
+- changing the default seed birth capital does not recapitalize existing agents; existing birth capital and paper cash stay unchanged, and reproduced children continue to inherit their parent's birth capital;
 - child agents inherit the parent genome with deterministic 5% mutations and generation/parent lineage links;
 - parents remain active after reproduction and must rebuild their capital before another child can be funded.
 
@@ -1311,7 +1312,7 @@ python scripts/analyze_staged_entry_population.py \
   --output /tmp/tradingcenter-staged-entry-population.json
 ~~~
 
-The current `main` PAPER strategy does **not** use `entry_cash_pct`. A separate staged-entry PAPER proposal remains unmerged and must not be confused with the read-only research implementation.
+PAPER seed genomes use `entry_cash_pct` for staged entry sizing. The production Risk Guard applies it in addition to the existing risk-based sizing and `max_position_pct` hard position cap. Existing genomes that do not already contain `entry_cash_pct` are deliberately not backfilled and retain legacy sizing.
 
 ### Profit Protection research
 
@@ -1428,6 +1429,7 @@ Each agent starts with a defined birth capital.
 - **Death:** net equity <= 50% of birth capital.
 - **Reproduction:** net equity >= 300% of birth capital, with child capital funded from parent paper cash.
 - **Mutation:** child genomes receive deterministic 5% mutations within bounded risk parameters.
+- **Staged entries:** new seed genomes cap each approved BUY at 5-10% of remaining paper cash while `max_position_pct` remains the hard total per-symbol position cap. Existing genomes without `entry_cash_pct` retain legacy sizing.
 - **Net equity** includes AI/API costs, exchange fees, funding, slippage and direct data costs.
 - **Lifecycle thresholds stay global across lineages for now:** death/reproduction rules must remain comparable while strategy variation lives in the genome. Do not introduce family-specific selection pressure until data justifies it.
 - Exchange withdrawals are never permitted for agent credentials.
