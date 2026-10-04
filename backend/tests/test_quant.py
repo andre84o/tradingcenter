@@ -5,6 +5,8 @@ import pytest
 from app.services.quant import (
     QuantComputationError,
     compute_quant_snapshot,
+    compute_quant_snapshot_from_prepared_frame,
+    prepare_quant_frame,
 )
 
 
@@ -78,6 +80,39 @@ def test_quant_snapshot_contains_all_core_indicators() -> None:
     }
     assert -1 <= snapshot["score"] <= 1
     assert snapshot["bias"] in {"bullish", "neutral", "bearish"}
+
+
+def test_prepared_frame_snapshot_matches_standard_path() -> None:
+    candles = make_candles(count=60)
+    as_of = datetime(
+        2026,
+        1,
+        1,
+        2,
+        0,
+        tzinfo=timezone.utc,
+    )
+
+    standard = compute_quant_snapshot(
+        candles=candles,
+        order_book_imbalance=0.25,
+        exchange="backtest",
+        symbol="BTC/USD",
+        interval_minutes=1,
+        as_of=as_of,
+    )
+    prepared = prepare_quant_frame(candles)
+    reused = compute_quant_snapshot_from_prepared_frame(
+        frame=prepared,
+        order_book_imbalance=0.25,
+        exchange="backtest",
+        symbol="BTC/USD",
+        interval_minutes=1,
+    )
+
+    standard.pop("calculated_at")
+    reused.pop("calculated_at")
+    assert reused == standard
 
 
 def test_quant_snapshot_can_skip_optional_enrichment() -> None:

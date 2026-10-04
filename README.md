@@ -7,7 +7,7 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **the controlled self-learning loop has reached its explicit STOP/review point; improve observability and then resume only targeted historical validation of frozen hypotheses before any PAPER strategy change or LIVE implementation**.
+Current phase: **the controlled self-learning loop has reached its explicit STOP/review point; current work is targeted, read-only validation of frozen sizing and exit hypotheses. PAPER behavior remains unchanged and LIVE remains locked.**
 
 ### Done
 
@@ -27,7 +27,7 @@ Current phase: **the controlled self-learning loop has reached its explicit STOP
 - Profit Protection Research v1 replays deterministic trailing-stop variants over reconstructed closed PAPER position episodes whose actual final exit was `approved_exit`. It uses prior closed 1m candles only for activation/high-water marks, applies gap-aware stop fills plus configured fee/slippage without double-counting entry slippage, reports symbol/lineage/regime/temporal splits, and fails closed when winner/loser cohorts or replication are missing. Multiple-BUY or multiple-SELL episodes are excluded from v1 comparability. The runner is read-only, makes zero AI calls, writes no database rows, has `promotion_evidence=false`, and cannot mutate PAPER, Risk Guard, strategy versions, Challenger/Champion state or LIVE authority.
 - Profit Protection Historical Adapter v1 freezes the selected `+1.0% activation / 0.5% trail` hypothesis and compares it with the unchanged `momentum-day` seed baseline across full BTC/USD and ETH/USD walk-forward history. The historical engine uses prior closed 1m highs only, conservative gap-through fills, the source research fee/slippage snapshot, resumable persisted windows and shared prepared-Quant caches. The exit policy is passed only as an explicit research parameter; default backtests and PAPER remain unchanged. The adapter creates no candidate, Evidence Policy evaluation, strategy version, Challenger/Champion transition, PAPER mutation or LIVE authority.
 - Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready, but its large baseline/derived walk-forward is intentionally parked until the self-learning loop is structurally complete. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
-- Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer, `research_rule_spec_v1` adapter, logical-contradiction gate, automatic historical preflight, 2019-2026 walk-forward evaluation, buy-and-hold/SMA benchmarks and challenger-eligibility gate are implemented. Candidates remain research-only and cannot enter PAPER automatically.
+- Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the existing deterministic validation/walk-forward chain. Kimi review is enabled by the current repository/VPS setup but remains advisory only. Candidates remain research-only and cannot enter PAPER automatically.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
@@ -59,13 +59,13 @@ Current phase: **the controlled self-learning loop has reached its explicit STOP
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- GitHub Actions runs the backend pytest suite for backend changes. The latest merged research/cache work passed the full suite; the remaining known pytest warning is an upstream Starlette/httpx deprecation warning.
+- GitHub Actions runs the backend pytest suite for backend changes. The latest merged Profit Protection Historical Adapter branch passed `512` backend tests with one known upstream Starlette/httpx deprecation warning.
 
 ### Current self-learning status
 
-The active work is the **self-learning architecture**, not another large historical run. Historical validation remains available, but large walk-forward jobs are intentionally parked until entry and exit learning are joined by a deterministic Learning Decision Layer.
+The controlled entry/exit learning loop has reached its explicit **STOP/review** boundary. Learning Decision Layer v1 is no longer the next implementation step. New work after that checkpoint is deliberately limited to read-only counterfactual research and frozen historical validation; it does not grant trading authority.
 
-Current PAPER learning split for `momentum-day`:
+The frozen PAPER diagnostic sample for `momentum-day` remains:
 
 ~~~text
 24 analyzed losing PAPER episodes
@@ -75,35 +75,18 @@ Current PAPER learning split for `momentum-day`:
 └── 2 incomplete paths
 ~~~
 
-Exit learning is implemented through Loss/Path Failure Analyzer v1 -> Fixed-Entry Counterfactual Replay v1. The clean `take_profit:t1.50` hypothesis remains research-only; the Replay Take-Profit Historical Adapter supports resumable full historical walk-forward execution with parent-owned locking and configurable parallel windows (`--workers`, currently using 3 on the VPS validation run).
+The entry branch remains evidence-limited: Entry Counterfactual Research v1 evaluated 30 frozen resistance variants, but the eligible comparable cohort contained no winners, so every rule remains `RULE_CANNOT_BE_RELIABLY_EVALUATED`. The baseline exclusion audit established that the excluded episodes are historical `missing_entry_genome` persistence gaps rather than hidden winners.
 
-Entry learning is implemented through Entry Failure Analyzer v1.1. The latest run over the same 14 complete `NO_OPPORTUNITY_LOSS` episodes produced:
+Post-review research now implemented on top of that boundary:
 
-~~~text
-feature coverage
-  complete   3
-  partial   11
+- **Blocked scale-in diagnostic:** reconstructs BUY signals rejected during an already-open position and isolates capacity constraints.
+- **Staged sizing attribution:** compares staged-only sizing with the same sizing plus blocked scale-ins so the pure scale-in effect is not confused with lower initial exposure.
+- **Whole-population staged-entry research:** replays 8% and 10% remaining-cash initial entries across both winning and losing closed PAPER episodes, freezes the actual exit and excludes multi-BUY episodes from the primary comparison.
+- **Profit Protection Research v1:** evaluates frozen trailing-stop variants on comparable closed PAPER episodes without database writes or AI calls.
+- **Profit Protection Historical Adapter v1:** freezes the selected `+1.0% activation / 0.5% trail` rule and can compare it with the unchanged `momentum-day` baseline across BTC/USD and ETH/USD walk-forward history.
+- **Replay Take-Profit Historical Adapter v1:** remains a separate research branch and its large historical run stays parked unless explicitly reopened.
 
-primary diagnosis
-  POOR_RESISTANCE_ROOM          6
-  LATE_ENTRY                    1
-  INSUFFICIENT_ENTRY_FEATURES   7
-  NO_CLEAR_ENTRY_FAILURE        0
-~~~
-
-The important semantic contract is now explicit:
-
-~~~text
-TESTABLE + FAILURE FOUND
-TESTABLE + NO FAILURE FOUND
-NOT TESTABLE
-~~~
-
-`NO_CLEAR_ENTRY_FAILURE` is allowed only when every supported failure family is testable and none fires. Missing context is not treated as evidence that a problem was absent.
-
-The strongest current entry hypothesis is `resistance_room_filter`. It is **diagnostic, not predictive**: all six `NO_OPPORTUNITY_LOSS` episodes where resistance-room was testable had insufficient room relative to the frozen break-even requirement, but those episodes were selected because they were already losses. This finding justifies a controlled rule test; it does not prove that resistance-room predicts losing trades.
-
-`MOMENTUM_EXHAUSTION` was testable on all 14 entry-loss episodes and fired zero times. `LATE_ENTRY` was testable on all 14 and fired once. They are not current research priorities.
+None of these branches changes the current PAPER genomes, Risk Guard, Champion/Challenger state or LIVE execution.
 
 ### Entry Counterfactual Research v1 result and current audit
 
@@ -115,19 +98,20 @@ Entry Baseline Exclusion Audit v1 is complete. All 24 completed momentum-day PAP
 
 ### Learning order
 
-The order is intentionally fixed:
+The controlled loop and the post-review research order are now:
 
 1. **Exit failure diagnosis:** complete.
-2. **Exit counterfactual replay:** complete.
-3. **Exit historical adapter:** implemented and parked.
-4. **Entry Failure Analyzer v1.1:** complete.
-5. **Entry Counterfactual Research v1:** complete; current PAPER evidence is insufficient because the eligible sample has no winners.
-6. **Entry Baseline Exclusion Audit v1:** complete; the 13 exclusions are historical persistence gaps (`missing_entry_genome`), not hidden winners.
-7. **Learning Decision Layer v1:** implemented; run the four frozen entry/exit evidence sources through the deterministic 3x3 matrix next. Zero-winner entry evidence and loss-only exit replay remain `INSUFFICIENT` rather than being forced into a failure label.
-8. **STOP and review the complete learning loop after the decision-layer run.**
-9. Only then resume selected large historical walk-forward validation.
+2. **Fixed-entry exit counterfactual replay:** complete.
+3. **Entry Failure Analyzer v1.1:** complete.
+4. **Entry Counterfactual Research v1:** complete; current eligible PAPER evidence has no winner cohort and is therefore insufficient for rule promotion.
+5. **Entry Baseline Exclusion Audit v1:** complete; exclusions are explained by historical persistence gaps.
+6. **Learning Decision Layer v1:** implemented and the loop has reached its explicit STOP/review boundary.
+7. **Sizing research:** blocked scale-in, staged-only attribution and whole-population staged-entry tooling are implemented as read-only diagnostics.
+8. **Profit-protection research:** the PAPER counterfactual layer is implemented and the `+1.0% activation / 0.5% trail` hypothesis is frozen for historical comparison.
+9. **Targeted historical validation:** run/complete the frozen Profit Protection baseline-vs-derived BTC/USD + ETH/USD walk-forward and review the result before considering any PAPER change.
+10. **Production staged-entry changes remain outside main:** the open staged-entry PAPER proposal is not current behavior and must not be treated as validated merely because the research tooling exists.
 
-No learning stage may silently create trading authority.
+No learning or research stage may silently create trading authority.
 
 ### Archived historical validation checkpoints
 
@@ -174,7 +158,7 @@ The dashboard consumes those endpoints under Research -> Challenger History. Wri
 
 ### Self-learning agent loop
 
-The controlled learning loop is now structurally implemented through Learning Decision Layer v1. The decision layer only joins frozen evidence and can return `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`; it cannot create candidates, select production thresholds, mutate PAPER/Risk Guard, start historical validation, promote a strategy or enable LIVE. The current frozen evidence still needs to be run through this final join before the explicit STOP/review point.
+The controlled learning loop is structurally implemented through Learning Decision Layer v1 and has reached its explicit STOP/review boundary. The decision layer only joins frozen evidence and can return `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`; it cannot create candidates, select production thresholds, mutate PAPER/Risk Guard, start historical validation, promote a strategy or enable LIVE. Post-review research is therefore kept in separate read-only counterfactual and historical-validation branches.
 
 The intended model is **free exploration, strict promotion**:
 
@@ -338,97 +322,54 @@ LEARNING_DECISION_BATCH_SIZE=200
 
 `LEARNING_ENABLED=true` is accepted only with `DATABASE_BACKEND=postgres`. Apply the local schema through `backend/postgres/migrations/002_learning_engine.sql` or later before enabling `tradingcenter-learning.service`.
 
-### Research Learning video pipeline
+### Research Learning multimodal pipeline
 
-Research Learning extends the existing learning/test/promotion architecture; it is not a second self-learning system. Video/course material is treated as a research source that may produce strategy candidates, but raw source claims cannot change PAPER or LIVE behavior directly.
+Research Learning extends the existing learning/test/promotion architecture; it is not a second self-learning system. Supported source types are:
 
-Current implemented flow:
+- direct video upload;
+- public HTTPS YouTube URL;
+- image upload (`JPEG`, `PNG`, `WebP`) with optional strategy notes;
+- text-only strategy/research input.
 
-~~~text
-Upload or public YouTube URL
-        |
-        v
-temporary VPS source storage
-        |
-        v
-timestamped transcription
-        |
-        +--> research_segments
-        |
-        v
-scene-change frames
-+ periodic frames
-+ transcript-triggered trading frames
-        |
-        +--> research_frames
-        |
-        v
-deterministic frame selection + dedupe
-        |
-        v
-Gemini vision analysis
-        |
-        +--> research_frames.metadata.vision
-        +--> research_segments.visual_summary
-        |
-        v
-DeepSeek concept/rule extraction
-        |
-        +--> research_segments.concepts
-        |
-        v
-Python rule/testability validation
-        |
-        +--> draft strategy_candidates
-        |
-        v
-deterministic contradiction / adapter gate
-        |
-        v
-historical preflight backtest
-        |
-        v
-chronological walk-forward
-+ buy-and-hold benchmark
-+ SMA-trend benchmark
-        |
-        v
-validated or rejected
-        |
-        +--> challenger_eligibility metadata
-             (no automatic PAPER promotion)
-
-Parallel advisory path:
-strategy_candidates
-        |
-        v
-separate Kimi review worker
-        |
-        +--> strategy_candidates.evidence.review
-~~~
-
-The deterministic rule adapter is now implemented:
+Source-aware routing prevents pointless media work:
 
 ~~~text
-price-action feature schema (price-action-v1)
-→ research_rule_spec_v1
-→ existing provider-free multitimeframe backtest engine
+video / YouTube
+  -> timestamped transcription
+  -> selected frames
+  -> Gemini vision
+  -> DeepSeek rule extraction
+
+image + optional notes
+  -> Gemini vision + visible-text extraction
+  -> DeepSeek rule extraction
+
+text only
+  -> DeepSeek rule extraction
 ~~~
 
-The adapter evaluates closed-candle rules with deterministic Python only. Entry rules use ALL semantics, exit rules use ANY semantics, and rule timeframes are derived from the candidate itself. The current execution/backtest broker is long spot only, so short/both video candidates remain blocked instead of being silently simulated as long trades.
+All three paths converge on the same deterministic boundary:
 
-Candidate orchestration is now automatic inside `tradingcenter-research.service`. Entry rules are first checked for deterministic impossibilities such as mutually exclusive pivot states, incompatible structure direction, conflicting equalities or empty numeric intersections. Blocked candidates are rejected before historical data is loaded.
+~~~text
+research_rule_spec_v1
+  -> deterministic feature/testability validation
+  -> contradiction gate
+  -> provider-free historical preflight
+  -> purged/embargoed walk-forward
+  -> buy-and-hold + SMA benchmark comparison
+  -> validated or rejected research candidate
+~~~
 
-Eligible long-only candidates receive a provider-free historical preflight and chronological walk-forward validation over the configured history range (default 2019-01-01 through 2026-07-01, clamped to the common candle coverage required by that candidate). Walk-forward defaults are 365 training days, 90 test days, a 1-day purge and a 7-day embargo. Every test window is compared with fee/slippage-aware buy-and-hold and a lookahead-free 4h SMA-trend benchmark.
+A validated candidate remains `research_only=true`. Research Learning cannot directly mutate PAPER, Risk Guard, Champion/Challenger state or LIVE execution.
 
-A candidate is marked `validated` only when the configured challenger gate passes. The default gate requires at least 4 walk-forward windows, at least 10 completed strategy trades, positive mean out-of-sample return, positive mean delta versus both benchmarks and worst maximum drawdown no greater than 20%. `validated` means challenger-eligible evidence only: `research_only=true` remains in the genome and automatic PAPER promotion is explicitly disabled.
-
-Repository defaults keep Research Learning disabled so a code pull cannot silently start media/API work:
+Repository defaults and relevant source limits:
 
 ~~~env
 RESEARCH_LEARNING_ENABLED=false
 RESEARCH_DATA_DIR=/opt/tradingcenter/data/research
 RESEARCH_MAX_UPLOAD_BYTES=8589934592
+RESEARCH_MAX_IMAGE_UPLOAD_BYTES=20971520
+RESEARCH_MAX_SOURCE_TEXT_CHARS=12000
 RESEARCH_WORKER_POLL_SECONDS=10
 RESEARCH_WORKER_LEASE_MINUTES=360
 RESEARCH_FAILED_RETENTION_HOURS=24
@@ -436,22 +377,13 @@ RESEARCH_TRANSCRIPTION_MODEL=whisper-1
 RESEARCH_AUDIO_CHUNK_SECONDS=900
 RESEARCH_TRANSCRIPTION_TIMEOUT_SECONDS=900
 RESEARCH_MEDIA_TIMEOUT_SECONDS=21600
-RESEARCH_SCENE_THRESHOLD=0.35
-RESEARCH_PERIODIC_FRAME_SECONDS=10
-RESEARCH_MAX_SCENE_FRAMES=500
-RESEARCH_MAX_PERIODIC_FRAMES=1200
-RESEARCH_MAX_TRIGGER_FRAMES=200
-RESEARCH_FRAME_WIDTH=1280
 RESEARCH_VISION_MAX_FRAMES=60
-RESEARCH_VISION_MAX_TRIGGER_FRAMES=30
-RESEARCH_VISION_MAX_SCENE_FRAMES=20
 RESEARCH_VISION_BATCH_SIZE=4
-RESEARCH_VISION_MIN_SPACING_SECONDS=2
 RESEARCH_RULE_MAX_EVIDENCE_CHARS=60000
 RESEARCH_RULE_MAX_CANDIDATES=6
+RESEARCH_RULE_REVIEW_ENABLED=true
 RESEARCH_VALIDATION_START_DATE=2019-01-01
 RESEARCH_VALIDATION_END_DATE=2026-07-01
-RESEARCH_BACKTEST_DAYS=180
 RESEARCH_WALK_FORWARD_TRAIN_DAYS=365
 RESEARCH_WALK_FORWARD_TEST_DAYS=90
 RESEARCH_WALK_FORWARD_PURGE_MINUTES=1440
@@ -459,25 +391,17 @@ RESEARCH_WALK_FORWARD_EMBARGO_DAYS=7
 RESEARCH_CHALLENGER_MIN_WINDOWS=4
 RESEARCH_CHALLENGER_MIN_TRADES=10
 RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT=20
-CORS_ALLOWED_ORIGINS=http://localhost:3000
 ~~~
 
-The VPS setup is idempotent:
+The current setup script applies the Research schemas through `026_research_multimodal_sources.sql`, prepares media directories, installs/restarts the research services and restarts the API.
 
-~~~bash
-cd /opt/tradingcenter/app
-git pull --ff-only origin main
-sudo bash deploy/setup-research-learning.sh
-~~~
+Relevant PostgreSQL schema layers:
 
-The setup script installs/updates backend dependencies, ensures FFmpeg is available, applies missing Research migrations, creates the media directories, writes the Research environment settings, installs/restarts `tradingcenter-research.service`, restarts the API and waits for `/health`.
+- `003_research_learning.sql`: research sources/jobs/segments, strategy candidates and Research AI-cost linkage.
+- `004_research_media.sql`: frame persistence and media indexes.
+- `026_research_multimodal_sources.sql`: adds `image` and `text` source types plus `multimodal_learning` jobs.
 
-Local PostgreSQL schema is split deliberately:
-
-- `003_research_learning.sql`: `research_sources`, `research_jobs`, `research_segments`, `strategy_candidates` and `ai_usage.research_job_id`.
-- `004_research_media.sql`: `research_frames` plus indexes for source-time lookup and unanalyzed frames.
-
-The authenticated/owner-scoped Research API is:
+Authenticated Research API:
 
 ~~~text
 GET  /v1/research/jobs
@@ -486,44 +410,24 @@ POST /v1/research/sources/upload
 POST /v1/research/sources/url
 ~~~
 
-Uploads are streamed directly to VPS disk rather than buffered into application memory. The initial URL implementation accepts public HTTPS YouTube hosts only and uses `yt-dlp`; it does not bypass authentication, DRM or access controls.
+The upload path routes video, image and text inputs into the appropriate source type. Public URL ingestion remains restricted to supported YouTube hosts and does not bypass authentication, DRM or access controls.
 
-The main Research worker is separate from the Post-Trade Learning Engine because media/vision/reasoning work is long-running and should not block trade-outcome labeling. It handles URL ingestion, transcription, frame extraction, deterministic vision-frame selection, Gemini vision batches, DeepSeek rule extraction, retry/lease recovery and cleanup. Kimi review runs in a second systemd worker, `tradingcenter-research-review.service`, so a slow Kimi request cannot stall ingestion, transcription, vision or candidate creation.
+Video sources use Whisper timestamped transcription plus deterministic frame selection before Gemini vision. Image sources skip Whisper/FFmpeg and reuse Gemini vision to inspect both chart content and visible text, avoiding a second OCR provider call. Text-only sources skip media and vision processing entirely.
 
-Transcription currently uses `whisper-1` because the implemented file-transcription path requires segment timestamps. The dependency is isolated in `research_media.py` so it can be replaced without changing the Research job/database state machine before the announced February 26, 2027 model shutdown.
+DeepSeek extracts concepts and deterministic rule hypotheses against the supported feature registry. Unsupported concepts are preserved as required features instead of being silently translated into invented indicators or thresholds.
 
-FFmpeg extracts mono 16 kHz audio in bounded chunks. Timestamped transcript segments are persisted in `research_segments`. Keyframe preparation combines three sources instead of relying on scene changes alone:
+Kimi research-rule review is currently enabled by default in repository/VPS configuration (`RESEARCH_RULE_REVIEW_ENABLED=true`) when credentials are available. It remains advisory: deterministic feature completeness, contradiction checks and broker capability decide adapter eligibility. Kimi disagreement cannot create or block trading authority.
 
-- scene-change frames;
-- periodic frames, default every 10 seconds;
-- transcript-triggered frames around trading terms such as entry, stop loss, support/resistance, liquidity, sweep, breakout, retest, RSI, MACD and VWAP.
-
-Frame metadata is stored in `research_frames`. Before vision calls, the worker deterministically prioritizes transcript-triggered frames, then scene-change frames, then periodic coverage; exact duplicate files and frames too close to a higher-priority timestamp are skipped. Defaults cap vision at 60 frames per source, with at most 30 transcript-triggered and 20 scene frames before periodic frames fill remaining coverage.
-
-Selected frames are sent to Gemini 3.8 Flash in small structured-output batches with nearby transcript context. Google Search is not enabled for Research vision. The model records visible chart state, labels, indicators, annotations, concepts, confidence and cautions without treating pixel-read prices as authoritative market data. Each successful batch is persisted immediately, so a retry only pays for still-pending selected frames. Gemini token cost is recorded in `ai_usage` with `purpose=research_vision`.
-
-Per-frame results are stored under `research_frames.metadata.vision`. Relevant nearby frame summaries are deterministically attached to `research_segments.visual_summary` with their source frame IDs. After all selected frames are complete, the worker advances the job to `status=ready_for_analysis`, `stage=extract_rules`, `progress_pct=70`.
-
-Rule extraction builds one bounded evidence bundle from timestamped transcript plus visual summaries. DeepSeek extracts source concepts and at most the configured number of candidate hypotheses. Python then normalizes rules against an explicit whitelist of already available closed-candle Quant/market-structure/price-action fields, supported timeframes and comparison operators. The `price-action-v1` schema adds candle geometry/direction, consecutive-candle state, confirmed swing relationships (HH/HL/LH/LL/equal highs/lows), structure direction and ATR contraction/expansion. Swing relationships reuse the exact confirmed-pivot detector behind `pivot-cluster-v1`; no second swing algorithm is maintained. Unsupported concepts such as a liquidity sweep or retest are preserved under `required_features` instead of being silently translated into invented indicators or thresholds. Cached DeepSeek/Kimi rule payloads are schema-versioned so a feature-schema change forces fresh extraction/review rather than reusing stale normalized rules.
-
-When `KIMI_API_KEY` is configured, Kimi independently reviews each extracted candidate for source support, contradictions, missing evidence and overclaim risk. This review is **advisory only**: deterministic feature completeness controls rule-adapter eligibility, so Kimi latency or disagreement cannot block `stage=backtest_candidates`. Candidates are first persisted with `review.status=pending`; the separate review worker later writes the completed Kimi review into candidate evidence. A cached Kimi review is accepted only when it contains exactly one usable review for every extracted candidate; incomplete/empty review payloads retry independently and do not roll back the main Research job.
-
-DeepSeek output is persisted before candidate creation, while Kimi output is persisted by the independent review worker. Their costs are recorded separately in `ai_usage` as `research_rule_extraction` and `research_rule_review`. Both workers reuse completed provider output on retries so a restart does not deliberately pay for the same successful call twice.
-
-Candidates use deterministic UUIDs per source/hypothesis and are initially upserted into `strategy_candidates` as `status=draft`, `strategy_type=research_rule_spec_v1`. Their genome contains a research-only declarative `rule_spec`; evidence stores source segments, concepts, advisory review state, deterministic-testability metadata and any logical contradictions found by Python. Adapter eligibility depends on deterministic feature completeness, logical consistency and current broker capability, not Kimi. When the source reaches `stage=backtest_candidates`, the Research worker claims the job, moves unfinished candidates through `queued_backtest` / `backtesting`, runs historical preflight plus walk-forward/benchmarks and ends each candidate as `validated` or `rejected`. Kimi may still review in parallel because its source-evidence review remains advisory only.
-
-Temporary files live under `RESEARCH_DATA_DIR` in `uploads/`, `downloads/`, `audio/`, `frames/` and `tmp/`. Audio chunks are removed after transcription. Failed jobs retain source material for the configured retry window before cleanup. The default source policy deletes raw media only after the full future Research pipeline reaches `completed`; `keep_24h` and `keep_source` remain available schema policies.
-
-Transcription cost is written to the existing `ai_usage` ledger through `research_job_id`; Research Learning does not maintain a second cost-accounting system.
+Provider outputs and AI cost are persisted so retries do not deliberately pay for the same successful work twice. Temporary media is cleaned according to the configured retention policy.
 
 ### Guardrails
 
 - PAPER entry/exit behavior remains unchanged until a deterministic rule survives independent historical validation.
 - Gemini Google Search/news discovery stays disabled during this deterministic strategy work.
 - Historical research scripts remain provider-free.
-- ATR/target-exit tuning stays frozen unless entry quality improves enough to justify reopening exit design.
+- No sizing or exit hypothesis changes PAPER until targeted historical/forward evidence supports the exact frozen rule.
 - Do not tune `ROOM_0.05pct` on Q1 after viewing its result.
-- Do not introduce ML because the current 18-trade sample is too small; first expand the labeled dataset.
+- Do not train local ML/meta-labeling from the current small PAPER sample; first collect materially more forward labeled data.
 - Keep global plus provider-specific AI spend limits active during unattended PAPER evaluation. Provider soft limits are warning-only; provider hard limits isolate the affected provider while role kill switches remain the explicit manual ON/OFF control.
 
 ### Python-chief deployment status
@@ -1352,24 +1256,54 @@ public.backtest_runs
 ```
 
 
-### Blocked scale-in research
+### Blocked scale-in and staged-entry research
 
-The read-only blocked scale-in diagnostic analyzes PAPER BUY decisions that were emitted while the same agent/symbol position episode was already open and then rejected by either `insufficient_risk_capacity` or `trade_cooldown`.
+The blocked scale-in diagnostic analyzes PAPER BUY decisions emitted while the same agent/symbol position was already open and then rejected by `insufficient_risk_capacity` or `trade_cooldown`.
 
-It deliberately keeps scale-in research separate from entry-quality and exit-quality research. Layer A reconstructs the historical saved state and persisted Risk Guard reason. Layer B runs staged sizing counterfactuals at 5%, 8% and 10% of remaining paper cash while preserving the genome cooldown, risk-based notional ceiling, per-symbol `max_position_pct` cap and colony exposure guard. The actual episode exit is frozen so this experiment isolates position sizing rather than silently turning into another exit experiment.
+It keeps three questions separate:
 
-Evidence is counted primarily by unique position episodes, not raw blocked-signal count. Multiple blocked BUY decisions inside one open position are therefore not treated as independent observations.
+1. **Why was an additional BUY blocked?** Reconstruct the historical Risk Guard state and capacity bottleneck.
+2. **What is the pure scale-in effect?** Compare identical staged initial sizing with and without the blocked scale-ins.
+3. **What is the initial-exposure effect across the whole population?** Replay 8% and 10% remaining-cash initial entries across both winners and losers, with no scale-ins.
 
-No migration or database writes are required. The runner reads existing immutable trades, agent decisions, risk snapshots and `decision_forward_outcomes`, makes zero AI-provider calls and does not change PAPER behavior.
+The actual historical episode exit is frozen in these sizing experiments. Evidence is counted primarily by unique position episode rather than raw blocked-signal count. Whole-population staged-entry research excludes multi-BUY historical episodes from the primary comparison so scale-in behavior is not smuggled into the initial-sizing result.
+
+All runners are read-only, make zero AI-provider calls and perform zero database writes.
 
 ~~~bash
 python scripts/analyze_blocked_scale_in_opportunities.py \
   --tranches 0.05,0.08,0.10 \
   --output /tmp/tradingcenter-blocked-scale-in-opportunities.json
+
+python scripts/analyze_staged_entry_population.py \
+  --tranches 0.08,0.10 \
+  --output /tmp/tradingcenter-staged-entry-population.json
 ~~~
 
-Optional `--since`, `--until` and `--symbols` filters limit which blocked decisions define the research sample. `--fee-bps` and `--slippage-bps` can freeze explicit cost assumptions; otherwise the runner records the current runtime PAPER settings and marks that historical fee/slippage settings were not separately snapshotted.
+The current `main` PAPER strategy does **not** use `entry_cash_pct`. A separate staged-entry PAPER proposal remains unmerged and must not be confused with the read-only research implementation.
 
+### Profit Protection research
+
+Profit Protection Research v1 replays trailing-stop activation/trail grids over comparable closed PAPER episodes whose actual final exit was `approved_exit`. It uses prior closed 1m candles only for activation/high-water state, conservative gap-through fills and explicit fee/slippage assumptions.
+
+The selected frozen hypothesis for historical testing is:
+
+~~~text
+activation = +1.0%
+trail      = 0.5%
+~~~
+
+The Historical Adapter compares that rule with the unchanged `momentum-day` baseline across BTC/USD and ETH/USD walk-forward history. The research exit policy is supplied explicitly; ordinary historical backtests and PAPER remain unchanged.
+
+~~~bash
+python scripts/analyze_profit_protection.py \
+  --output /tmp/tradingcenter-profit-protection-research.json
+
+python scripts/run_profit_protection_historical.py \
+  --workers 3
+~~~
+
+The historical runner is resumable/persisted, uses prepared Quant caches, makes zero AI calls and does not automatically start Historical Validation, Evidence Policy, candidate creation, Challenger/Champion transitions, PAPER mutation or LIVE execution.
 
 ## Dashboard
 

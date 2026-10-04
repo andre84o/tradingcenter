@@ -8,7 +8,11 @@ from uuid import uuid4
 from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
 from app.services.paper import execute_paper_order
 from app.services.market_regime import classify_point_in_time_regime
-from app.services.quant import compute_quant_snapshot
+from app.services.quant import (
+    compute_quant_snapshot,
+    compute_quant_snapshot_from_prepared_frame,
+    prepare_quant_frame,
+)
 from app.services.risk import RiskContext, evaluate_risk
 from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
@@ -731,6 +735,24 @@ def prepare_multitimeframe_backtest(
         for interval, candles in ordered_sets.items()
     }
 
+    # Historical preparation repeatedly evaluates overlapping rolling
+    # candle windows. Normalize each complete timeframe once, then slice the
+    # already-typed pandas frame for each Quant snapshot. If normalization
+    # would drop/reorder rows beyond the existing chronological ordering,
+    # fall back to the public per-snapshot path so semantics stay unchanged.
+    prepared_frames = {}
+    for interval, candles in ordered_sets.items():
+        frame = prepare_quant_frame(candles)
+        frame_open_times = [
+            value.to_pydatetime()
+            for value in frame["open_time"]
+        ]
+        if (
+            len(frame) == len(candles)
+            and frame_open_times == open_times[interval]
+        ):
+            prepared_frames[interval] = frame
+
     first_ready_at = max(
         open_times[interval][min_candles - 1]
         + timedelta(minutes=interval)
@@ -805,23 +827,46 @@ def prepare_multitimeframe_backtest(
             snapshot = snapshot_cache.get(cache_key)
             if snapshot is None:
                 start = max(0, end - history_candles)
-                snapshot = compute_quant_snapshot(
-                    candles=candles[start:end],
-                    order_book_imbalance=0.0,
-                    exchange="backtest",
-                    symbol=symbol,
-                    interval_minutes=interval,
-                    min_candles=min_candles,
-                    as_of=now,
-                    include_market_structure=(
-                        interval
-                        not in skip_market_structure
-                    ),
-                    include_price_action=(
-                        interval
-                        not in skip_price_action
-                    ),
+                prepared_frame = prepared_frames.get(
+                    interval
                 )
+                if prepared_frame is not None:
+                    snapshot = (
+                        compute_quant_snapshot_from_prepared_frame(
+                            frame=prepared_frame.iloc[start:end],
+                            order_book_imbalance=0.0,
+                            exchange="backtest",
+                            symbol=symbol,
+                            interval_minutes=interval,
+                            min_candles=min_candles,
+                            include_market_structure=(
+                                interval
+                                not in skip_market_structure
+                            ),
+                            include_price_action=(
+                                interval
+                                not in skip_price_action
+                            ),
+                        )
+                    )
+                else:
+                    snapshot = compute_quant_snapshot(
+                        candles=candles[start:end],
+                        order_book_imbalance=0.0,
+                        exchange="backtest",
+                        symbol=symbol,
+                        interval_minutes=interval,
+                        min_candles=min_candles,
+                        as_of=now,
+                        include_market_structure=(
+                            interval
+                            not in skip_market_structure
+                        ),
+                        include_price_action=(
+                            interval
+                            not in skip_price_action
+                        ),
+                    )
                 snapshot_cache[cache_key] = snapshot
                 quant_snapshot_computations += 1
 
