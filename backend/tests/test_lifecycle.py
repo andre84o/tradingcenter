@@ -22,6 +22,7 @@ def test_mutation_is_deterministic_and_bounded() -> None:
     genome = {
         "entry_threshold": 0.30,
         "risk_per_trade_pct": 0.01,
+        "entry_cash_pct": 0.08,
         "weights": {"quant": 1.0, "news": 1.0},
         "timeframe_weights": {
             "1": 0.4,
@@ -47,4 +48,21 @@ def test_mutation_is_deterministic_and_bounded() -> None:
     assert first != genome
     assert 0.05 <= first["entry_threshold"] <= 0.95
     assert 0.001 <= first["risk_per_trade_pct"] <= 0.05
+    assert first["entry_cash_pct"] in {0.076, 0.084}
+    assert 0.05 <= first["entry_cash_pct"] <= 0.10
     assert abs(sum(first["timeframe_weights"].values()) - 1.0) < 1e-9
+
+
+def test_mutation_does_not_add_entry_cash_pct_to_legacy_genome() -> None:
+    genome = {
+        "entry_threshold": 0.30,
+        "risk_per_trade_pct": 0.01,
+    }
+
+    mutated = mutate_genome(
+        genome,
+        parent_id="legacy-parent",
+        child_generation=1,
+    )
+
+    assert "entry_cash_pct" not in mutated
