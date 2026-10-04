@@ -21,6 +21,7 @@ def _snapshot(
     resistance_distance: str = "2",
     support_strength: str = "80",
     resistance_strength: str = "60",
+    volatility: str = "0.8",
 ) -> dict:
     return {
         "source_candle_open_time": (
@@ -34,7 +35,7 @@ def _snapshot(
         "macd_histogram": macd_histogram,
         "atr_14": "1",
         "vwap_20": "99",
-        "volatility_20_pct": "0.8",
+        "volatility_20_pct": volatility,
         "nearest_support_strength": support_strength,
         "nearest_support_distance_pct": "0.5",
         "nearest_resistance_strength": resistance_strength,
@@ -68,6 +69,18 @@ def _observation() -> dict:
                 momentum="0.1",
                 macd_histogram="0.1",
             ),
+            "240": _snapshot(
+                score="0.1",
+                momentum="0.1",
+                macd_histogram="0.1",
+                volatility="5",
+            ),
+            "1440": _snapshot(
+                score="0.1",
+                momentum="0.1",
+                macd_histogram="0.1",
+                volatility="5",
+            ),
         }
     }
     quant_context["BTC/USD"]["1"][
@@ -82,6 +95,12 @@ def _observation() -> dict:
     quant_context["BTC/USD"]["60"][
         "source_candle_open_time"
     ] = "2026-10-01T09:00:00+00:00"
+    quant_context["BTC/USD"]["240"][
+        "source_candle_open_time"
+    ] = "2026-10-01T06:00:00+00:00"
+    quant_context["BTC/USD"]["1440"][
+        "source_candle_open_time"
+    ] = "2026-09-30T10:00:00+00:00"
 
     return {
         "id": TRADE_ID,
@@ -194,7 +213,7 @@ def test_entry_features_are_cut_off_at_entry_and_signal_age_is_saved() -> None:
 
     assert result["future_fields_used_as_entry_features"] is False
     assert result["point_in_time_validation"] == {
-        "snapshots_checked": 4,
+        "snapshots_checked": 6,
         "future_snapshots": 0,
     }
     assert result["feature_cutoff_at"] == (
@@ -339,3 +358,194 @@ def test_future_quant_snapshot_is_rejected_fail_closed() -> None:
         raise AssertionError(
             "future quant snapshot must be rejected"
         )
+
+
+
+def _fresh_buy_history() -> list[dict]:
+    entry_at = datetime(
+        2026, 10, 1, 10, 0, tzinfo=timezone.utc
+    )
+    return [
+        {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "action": "hold",
+            "strategy_score": "0.20",
+            "created_at": entry_at - timedelta(minutes=15),
+        },
+        {
+            "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            "action": "buy",
+            "strategy_score": "0.30",
+            "created_at": entry_at,
+        },
+    ]
+
+
+def _remove_structure(snapshot: dict) -> None:
+    for key in (
+        "market_structure_version",
+        "support_levels",
+        "resistance_levels",
+        "nearest_support",
+        "nearest_support_strength",
+        "nearest_support_distance_pct",
+        "nearest_resistance",
+        "nearest_resistance_strength",
+        "nearest_resistance_distance_pct",
+    ):
+        snapshot.pop(key, None)
+
+
+def test_no_clear_requires_every_failure_family_to_be_testable() -> None:
+    result = analyze_entry_failure(
+        observation=_observation(),
+        source_trade=_source_trade(),
+        signal_history=_fresh_buy_history(),
+        pre_entry_candles=_candles(),
+        break_even_mfe_pct=Decimal("0.85363967"),
+    )
+
+    assert result["feature_coverage"] == "ENTRY_FEATURES_COMPLETE"
+    assert result["untestable_failure_families"] == []
+    assert result["primary_entry_failure"] == "NO_CLEAR_ENTRY_FAILURE"
+    assert result["diagnostic_tags"] == ["NO_CLEAR_ENTRY_FAILURE"]
+
+
+def test_partial_coverage_without_detected_failure_is_insufficient() -> None:
+    observation = _observation()
+    observation["entry_market_regime"] = {}
+    observation["entry_quant_context"]["BTC/USD"].pop("240")
+    observation["entry_quant_context"]["BTC/USD"].pop("1440")
+    for interval in ("5", "15", "60"):
+        _remove_structure(
+            observation["entry_quant_context"]["BTC/USD"][interval]
+        )
+
+    result = analyze_entry_failure(
+        observation=observation,
+        source_trade=_source_trade(),
+        signal_history=_fresh_buy_history(),
+        pre_entry_candles=[],
+        break_even_mfe_pct=Decimal("0.85363967"),
+    )
+
+    assert result["feature_coverage"] == "ENTRY_FEATURES_PARTIAL"
+    assert result["primary_entry_failure"] == (
+        "INSUFFICIENT_ENTRY_FEATURES"
+    )
+    assert "POOR_RESISTANCE_ROOM" in result[
+        "untestable_failure_families"
+    ]
+    assert "MOMENTUM_EXHAUSTION" in result[
+        "untestable_failure_families"
+    ]
+    assert "ADVERSE_REGIME" in result[
+        "untestable_failure_families"
+    ]
+    reasons = {
+        item["reason"]
+        for item in result["missing_features"]
+    }
+    assert "missing_historical_candles" in reasons
+    assert "missing_market_structure_snapshot" in reasons
+    assert "missing_regime_snapshot" in reasons
+
+
+def test_detected_failure_wins_even_when_coverage_is_partial() -> None:
+    observation = _observation()
+    observation["entry_market_regime"] = {}
+    observation["entry_quant_context"]["BTC/USD"].pop("240")
+    observation["entry_quant_context"]["BTC/USD"].pop("1440")
+    observation["entry_quant_context"]["BTC/USD"]["15"][
+        "nearest_resistance_distance_pct"
+    ] = "0.20"
+
+    result = analyze_entry_failure(
+        observation=observation,
+        source_trade=_source_trade(),
+        signal_history=_fresh_buy_history(),
+        pre_entry_candles=_candles(),
+        break_even_mfe_pct=Decimal("0.85363967"),
+    )
+
+    assert result["feature_coverage"] == "ENTRY_FEATURES_PARTIAL"
+    assert result["primary_entry_failure"] == (
+        "POOR_RESISTANCE_ROOM"
+    )
+    assert "ADVERSE_REGIME" in result[
+        "untestable_failure_families"
+    ]
+
+
+def test_regime_can_be_reconstructed_from_frozen_entry_quant_context() -> None:
+    observation = _observation()
+    observation["entry_market_regime"] = {}
+
+    result = analyze_entry_failure(
+        observation=observation,
+        source_trade=_source_trade(),
+        signal_history=_fresh_buy_history(),
+        pre_entry_candles=_candles(),
+        break_even_mfe_pct=Decimal("0.85363967"),
+    )
+
+    assert result["entry_features"]["primary_regime"] == "trend_up"
+    assert result["entry_features"]["volatility_state"] == "normal"
+    provenance = result["entry_features"]["regime_provenance"]
+    assert provenance["directional"] == (
+        "reconstructed_from_entry_quant_context"
+    )
+    assert provenance["volatility"] == (
+        "reconstructed_from_entry_quant_context"
+    )
+
+
+def test_missing_entry_threshold_is_reported_but_not_reconstructed() -> None:
+    observation = _observation()
+    observation["entry_genome"].pop("entry_threshold")
+
+    result = analyze_entry_failure(
+        observation=observation,
+        source_trade=_source_trade(),
+        signal_history=_fresh_buy_history(),
+        pre_entry_candles=_candles(),
+        break_even_mfe_pct=Decimal("0.85363967"),
+    )
+
+    assert result["entry_features"]["entry_threshold"] is None
+    assert {
+        "feature": "entry_threshold",
+        "reason": "not_recorded_at_entry",
+    } in result["missing_features"]
+
+
+def test_aggregate_reports_coverage_and_testability_counts() -> None:
+    observation = _observation()
+    result = analyze_entry_failures(
+        observations_by_id={TRADE_ID: observation},
+        source_trade_paths=[_source_trade()],
+        signal_history_by_trade_id={
+            TRADE_ID: _fresh_buy_history()
+        },
+        pre_entry_candles_by_trade_id={
+            TRADE_ID: _candles()
+        },
+        break_even_mfe_pct=Decimal("0.85363967"),
+        source_loss_path_run_id="source-run",
+        source_result_fingerprint="fingerprint",
+        lineage="momentum-day",
+    )
+
+    assert result["feature_coverage_counts"] == {
+        "ENTRY_FEATURES_COMPLETE": 1
+    }
+    assert result["untestable_failure_family_counts"] == {}
+    assert set(result["testable_failure_family_counts"]) == {
+        "POOR_RESISTANCE_ROOM",
+        "MOMENTUM_EXHAUSTION",
+        "ADVERSE_REGIME",
+        "HIGH_VOLATILITY_ENTRY",
+        "WEAK_SUPPORT_CONTEXT",
+        "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
+        "LATE_ENTRY",
+    }

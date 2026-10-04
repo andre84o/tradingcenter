@@ -5,10 +5,14 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
+from app.services.market_regime import (
+    classify_point_in_time_regime,
+)
 
-ANALYZER_VERSION = "entry-failure-analyzer-v1"
-ANALYSIS_POLICY_VERSION = "point-in-time-cost-aware-diagnostic-v1"
-FEATURE_REGISTRY_VERSION = "entry-context-features-v1"
+
+ANALYZER_VERSION = "entry-failure-analyzer-v1.1"
+ANALYSIS_POLICY_VERSION = "point-in-time-family-testability-v2"
+FEATURE_REGISTRY_VERSION = "entry-context-features-v1.1"
 MULTIPLE_COMPARISONS_METHOD = "not_applicable_diagnostic_v1"
 
 ZERO = Decimal("0")
@@ -68,6 +72,16 @@ PRIMARY_PRIORITY = (
     "LATE_ENTRY",
     "HIGH_VOLATILITY_ENTRY",
     "WEAK_SUPPORT_CONTEXT",
+)
+
+FAILURE_FAMILIES = (
+    "POOR_RESISTANCE_ROOM",
+    "MOMENTUM_EXHAUSTION",
+    "ADVERSE_REGIME",
+    "HIGH_VOLATILITY_ENTRY",
+    "WEAK_SUPPORT_CONTEXT",
+    "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
+    "LATE_ENTRY",
 )
 
 
@@ -482,12 +496,504 @@ def _poor_resistance_room(
     return minimum <= break_even_mfe_pct, minimum
 
 
-def _primary_failure(tags: list[str]) -> str:
+def _normalize_primary_regime(value: Any) -> str:
+    raw = str(value or "unknown").strip().lower()
+    return {
+        "trending_up": "trend_up",
+        "trending_down": "trend_down",
+        "ranging": "range",
+        "mixed": "transition",
+    }.get(raw, raw)
+
+
+def _valid_bias(snapshot: dict[str, Any]) -> bool:
+    return str(snapshot.get("bias") or "").strip().lower() in {
+        "bullish",
+        "neutral",
+        "bearish",
+    }
+
+
+def _has_numeric(
+    snapshot: dict[str, Any],
+    key: str,
+) -> bool:
+    return _d(snapshot.get(key)) is not None
+
+
+def _structure_context_recorded(
+    snapshot: dict[str, Any],
+) -> bool:
+    if snapshot.get("market_structure_version"):
+        return True
+    if any(
+        snapshot.get(key) is not None
+        for key in (
+            "nearest_support",
+            "nearest_support_strength",
+            "nearest_support_distance_pct",
+            "nearest_resistance",
+            "nearest_resistance_strength",
+            "nearest_resistance_distance_pct",
+        )
+    ):
+        return True
+    for key in ("support_levels", "resistance_levels"):
+        value = snapshot.get(key)
+        if isinstance(value, list) and bool(value):
+            return True
+    return False
+
+
+def _regime_context(
+    *,
+    recorded_regime: dict[str, Any],
+    quant_context: dict[str, Any],
+    symbol: str,
+) -> dict[str, Any]:
+    primary = _normalize_primary_regime(
+        recorded_regime.get("primary_regime")
+        or recorded_regime.get("regime")
+    )
+    volatility = str(
+        recorded_regime.get("volatility_state")
+        or "unknown"
+    ).strip().lower()
+
+    directional_source = (
+        "recorded_at_entry"
+        if primary != "unknown"
+        else "unavailable"
+    )
+    volatility_source = (
+        "recorded_at_entry"
+        if volatility != "unknown"
+        else "unavailable"
+    )
+
+    symbol_context = quant_context.get(symbol)
+    if not isinstance(symbol_context, dict):
+        symbol_context = {}
+
+    local_direction_available = any(
+        _valid_bias(_snapshot(quant_context, symbol, interval))
+        for interval in (60, 15, 5, 1)
+    )
+    macro_direction_available = any(
+        _valid_bias(_snapshot(quant_context, symbol, interval))
+        for interval in (240, 1440)
+    )
+    local_volatility_available = any(
+        _has_numeric(
+            _snapshot(quant_context, symbol, interval),
+            "volatility_20_pct",
+        )
+        for interval in (5, 15, 60)
+    )
+    baseline_volatility_available = any(
+        _has_numeric(
+            _snapshot(quant_context, symbol, interval),
+            "volatility_20_pct",
+        )
+        for interval in (240, 1440)
+    )
+
+    reconstructed: dict[str, Any] = {}
+    if (
+        primary == "unknown"
+        and local_direction_available
+        and macro_direction_available
+    ) or (
+        volatility == "unknown"
+        and local_volatility_available
+        and baseline_volatility_available
+    ):
+        reconstructed = classify_point_in_time_regime(
+            symbol_context
+        )
+
+    if (
+        primary == "unknown"
+        and local_direction_available
+        and macro_direction_available
+    ):
+        reconstructed_primary = _normalize_primary_regime(
+            reconstructed.get("primary_regime")
+            or reconstructed.get("regime")
+        )
+        if reconstructed_primary != "unknown":
+            primary = reconstructed_primary
+            directional_source = (
+                "reconstructed_from_entry_quant_context"
+            )
+
+    if (
+        volatility == "unknown"
+        and local_volatility_available
+        and baseline_volatility_available
+    ):
+        reconstructed_volatility = str(
+            reconstructed.get("volatility_state")
+            or "unknown"
+        ).strip().lower()
+        if reconstructed_volatility != "unknown":
+            volatility = reconstructed_volatility
+            volatility_source = (
+                "reconstructed_from_entry_quant_context"
+            )
+
+    return {
+        "primary_regime": primary,
+        "volatility_state": volatility,
+        "directional_testable": primary != "unknown",
+        "volatility_testable": volatility != "unknown",
+        "provenance": {
+            "directional": directional_source,
+            "volatility": volatility_source,
+        },
+        "reconstruction_inputs": {
+            "local_direction_available": (
+                local_direction_available
+            ),
+            "macro_direction_available": (
+                macro_direction_available
+            ),
+            "local_volatility_available": (
+                local_volatility_available
+            ),
+            "baseline_volatility_available": (
+                baseline_volatility_available
+            ),
+        },
+    }
+
+
+def _missing_feature(
+    feature: str,
+    reason: str,
+    *,
+    detail: str | None = None,
+) -> dict[str, str]:
+    row = {
+        "feature": feature,
+        "reason": reason,
+    }
+    if detail:
+        row["detail"] = detail
+    return row
+
+
+def _dedupe_missing_features(
+    rows: Iterable[dict[str, str]],
+) -> list[dict[str, str]]:
+    outputs: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        key = (
+            str(row.get("feature") or ""),
+            str(row.get("reason") or ""),
+            str(row.get("detail") or ""),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        outputs.append(dict(row))
+    return outputs
+
+
+def _runup_missing_reason(status: str) -> str:
+    if status in {
+        "missing_pre_entry_reference_candle",
+        "pre_entry_reference_gap",
+        "invalid_pre_entry_reference_price",
+    }:
+        return "missing_historical_candles"
+    return "not_recorded_at_entry"
+
+
+def _family_testability(
+    *,
+    quant_context: dict[str, Any],
+    symbol: str,
+    timeframe_features: dict[str, dict[str, Any]],
+    genome: dict[str, Any],
+    runup: Decimal | None,
+    runup_status: str,
+    signal: dict[str, Any],
+    confirmation: dict[str, Any],
+    regime_context: dict[str, Any],
+) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+
+    resistance_structure = any(
+        _structure_context_recorded(
+            _snapshot(quant_context, symbol, interval)
+        )
+        for interval in (5, 15, 60)
+    )
+    resistance_missing = (
+        []
+        if resistance_structure
+        else [
+            _missing_feature(
+                "5m_15m_60m_resistance_structure",
+                "missing_market_structure_snapshot",
+            )
+        ]
+    )
+    rows.append(
+        {
+            "family": "POOR_RESISTANCE_ROOM",
+            "testable": resistance_structure,
+            "required_features": [
+                "5m_15m_60m_resistance_structure"
+            ],
+            "missing_features": resistance_missing,
+        }
+    )
+
+    one_minute = timeframe_features.get("1") or {}
+    short_signal_available = any(
+        _d(one_minute.get(key)) is not None
+        for key in (
+            "momentum_10_pct",
+            "macd_histogram_pct",
+        )
+    )
+    exhaustion_missing: list[dict[str, str]] = []
+    if runup is None:
+        exhaustion_missing.append(
+            _missing_feature(
+                "pre_entry_runup_60m_pct",
+                _runup_missing_reason(runup_status),
+                detail=runup_status,
+            )
+        )
+    if not short_signal_available:
+        exhaustion_missing.append(
+            _missing_feature(
+                "1m_momentum_or_macd",
+                "not_recorded_at_entry",
+            )
+        )
+    rows.append(
+        {
+            "family": "MOMENTUM_EXHAUSTION",
+            "testable": (
+                runup is not None
+                and short_signal_available
+            ),
+            "required_features": [
+                "pre_entry_runup_60m_pct",
+                "1m_momentum_or_macd",
+            ],
+            "missing_features": exhaustion_missing,
+        }
+    )
+
+    directional_testable = bool(
+        regime_context.get("directional_testable")
+    )
+    rows.append(
+        {
+            "family": "ADVERSE_REGIME",
+            "testable": directional_testable,
+            "required_features": ["market_regime_direction"],
+            "missing_features": (
+                []
+                if directional_testable
+                else [
+                    _missing_feature(
+                        "market_regime_direction",
+                        "missing_regime_snapshot",
+                    )
+                ]
+            ),
+        }
+    )
+
+    volatility_testable = bool(
+        regime_context.get("volatility_testable")
+    )
+    rows.append(
+        {
+            "family": "HIGH_VOLATILITY_ENTRY",
+            "testable": volatility_testable,
+            "required_features": ["market_regime_volatility"],
+            "missing_features": (
+                []
+                if volatility_testable
+                else [
+                    _missing_feature(
+                        "market_regime_volatility",
+                        "missing_regime_snapshot",
+                    )
+                ]
+            ),
+        }
+    )
+
+    comparable_structure = any(
+        (
+            _d(
+                (timeframe_features.get(str(interval)) or {}).get(
+                    "nearest_support_strength"
+                )
+            )
+            is not None
+            and _d(
+                (timeframe_features.get(str(interval)) or {}).get(
+                    "nearest_resistance_strength"
+                )
+            )
+            is not None
+        )
+        for interval in (15, 60)
+    )
+    structure_recorded = any(
+        _structure_context_recorded(
+            _snapshot(quant_context, symbol, interval)
+        )
+        for interval in (15, 60)
+    )
+    support_missing = []
+    if not comparable_structure:
+        support_missing.append(
+            _missing_feature(
+                "15m_60m_support_resistance_strength",
+                (
+                    "insufficient_market_structure_levels"
+                    if structure_recorded
+                    else "missing_market_structure_snapshot"
+                ),
+            )
+        )
+    rows.append(
+        {
+            "family": "WEAK_SUPPORT_CONTEXT",
+            "testable": comparable_structure,
+            "required_features": [
+                "15m_60m_support_resistance_strength"
+            ],
+            "missing_features": support_missing,
+        }
+    )
+
+    weights = genome.get("timeframe_weights") or {}
+    expected_weighted = [
+        str(raw_interval)
+        for raw_interval, raw_weight in weights.items()
+        if (
+            _d(raw_weight) is not None
+            and _d(raw_weight) > ZERO
+        )
+    ]
+    observed_weighted = int(
+        confirmation.get("observed_timeframes") or 0
+    )
+    mtf_testable = (
+        bool(expected_weighted)
+        and observed_weighted == len(expected_weighted)
+    )
+    mtf_missing = []
+    if not expected_weighted:
+        mtf_missing.append(
+            _missing_feature(
+                "timeframe_weights",
+                "not_recorded_at_entry",
+            )
+        )
+    elif not mtf_testable:
+        mtf_missing.append(
+            _missing_feature(
+                "weighted_timeframe_scores",
+                "not_recorded_at_entry",
+            )
+        )
+    rows.append(
+        {
+            "family": "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
+            "testable": mtf_testable,
+            "required_features": [
+                "timeframe_weights",
+                "weighted_timeframe_scores",
+            ],
+            "missing_features": mtf_missing,
+        }
+    )
+
+    signal_direction = str(
+        signal.get("signal_change_direction") or ""
+    )
+    late_entry_testable = (
+        bool(signal.get("signal_history_available"))
+        and bool(signal_direction)
+        and not signal_direction.startswith("unknown_to_")
+    )
+    rows.append(
+        {
+            "family": "LATE_ENTRY",
+            "testable": late_entry_testable,
+            "required_features": [
+                "point_in_time_signal_change_history"
+            ],
+            "missing_features": (
+                []
+                if late_entry_testable
+                else [
+                    _missing_feature(
+                        "point_in_time_signal_change_history",
+                        "insufficient_signal_history",
+                    )
+                ]
+            ),
+        }
+    )
+
+    testable = [
+        str(row["family"])
+        for row in rows
+        if row["testable"]
+    ]
+    untestable = [
+        str(row["family"])
+        for row in rows
+        if not row["testable"]
+    ]
+    missing = _dedupe_missing_features(
+        item
+        for row in rows
+        for item in row["missing_features"]
+    )
+
+    if len(testable) == len(FAILURE_FAMILIES):
+        coverage = "ENTRY_FEATURES_COMPLETE"
+    elif testable:
+        coverage = "ENTRY_FEATURES_PARTIAL"
+    else:
+        coverage = "ENTRY_FEATURES_INSUFFICIENT"
+
+    return {
+        "feature_coverage": coverage,
+        "failure_family_testability": rows,
+        "testable_failure_families": testable,
+        "untestable_failure_families": untestable,
+        "missing_features": missing,
+    }
+
+
+def _primary_failure(
+    tags: list[str],
+    *,
+    all_failure_families_testable: bool,
+) -> str:
     tag_set = set(tags)
     for value in PRIMARY_PRIORITY:
         if value in tag_set:
             return value
-    return "NO_CLEAR_ENTRY_FAILURE"
+    if all_failure_families_testable:
+        return "NO_CLEAR_ENTRY_FAILURE"
+    return "INSUFFICIENT_ENTRY_FEATURES"
 
 
 def analyze_entry_failure(
@@ -603,14 +1109,17 @@ def analyze_entry_failure(
         )
     )
 
+    resolved_regime = _regime_context(
+        recorded_regime=regime,
+        quant_context=quant_context,
+        symbol=symbol,
+    )
     primary_regime = str(
-        regime.get("primary_regime")
-        or regime.get("regime")
-        or "unknown"
-    ).lower()
+        resolved_regime["primary_regime"]
+    )
     volatility_state = str(
-        regime.get("volatility_state") or "unknown"
-    ).lower()
+        resolved_regime["volatility_state"]
+    )
 
     late_entry = (
         str(observation.get("entry_action") or "buy").lower() == "buy"
@@ -622,23 +1131,55 @@ def analyze_entry_failure(
         timeframe_features
     )
 
+    coverage = _family_testability(
+        quant_context=quant_context,
+        symbol=symbol,
+        timeframe_features=timeframe_features,
+        genome=genome,
+        runup=runup,
+        runup_status=runup_status,
+        signal=signal,
+        confirmation=confirmation,
+        regime_context=resolved_regime,
+    )
+    testable = set(
+        coverage["testable_failure_families"]
+    )
+
     tags: list[str] = []
-    if primary_regime == "trend_down":
+    if (
+        "ADVERSE_REGIME" in testable
+        and primary_regime == "trend_down"
+    ):
         tags.append("ADVERSE_REGIME")
-    if poor_room:
+    if "POOR_RESISTANCE_ROOM" in testable and poor_room:
         tags.append("POOR_RESISTANCE_ROOM")
-    if exhaustion:
+    if "MOMENTUM_EXHAUSTION" in testable and exhaustion:
         tags.append("MOMENTUM_EXHAUSTION")
-    if confirmation["weak_multi_timeframe_confirmation"]:
+    if (
+        "WEAK_MULTI_TIMEFRAME_CONFIRMATION" in testable
+        and confirmation["weak_multi_timeframe_confirmation"]
+    ):
         tags.append("WEAK_MULTI_TIMEFRAME_CONFIRMATION")
-    if late_entry:
+    if "LATE_ENTRY" in testable and late_entry:
         tags.append("LATE_ENTRY")
-    if volatility_state == "expanded":
+    if (
+        "HIGH_VOLATILITY_ENTRY" in testable
+        and volatility_state == "expanded"
+    ):
         tags.append("HIGH_VOLATILITY_ENTRY")
-    if weak_support:
+    if "WEAK_SUPPORT_CONTEXT" in testable and weak_support:
         tags.append("WEAK_SUPPORT_CONTEXT")
+
+    all_families_testable = (
+        len(testable) == len(FAILURE_FAMILIES)
+    )
+    primary_failure = _primary_failure(
+        tags,
+        all_failure_families_testable=all_families_testable,
+    )
     if not tags:
-        tags.append("NO_CLEAR_ENTRY_FAILURE")
+        tags.append(primary_failure)
 
     quant_symbol_context = quant_context.get(symbol)
     context_status = (
@@ -673,7 +1214,32 @@ def analyze_entry_failure(
         "entry_context_status": context_status,
         "future_fields_used_as_entry_features": False,
         "point_in_time_validation": point_in_time_validation,
-        "primary_entry_failure": _primary_failure(tags),
+        "feature_coverage": coverage["feature_coverage"],
+        "testable_failure_families": coverage[
+            "testable_failure_families"
+        ],
+        "untestable_failure_families": coverage[
+            "untestable_failure_families"
+        ],
+        "failure_family_testability": coverage[
+            "failure_family_testability"
+        ],
+        "missing_features": _dedupe_missing_features(
+            [
+                *coverage["missing_features"],
+                *(
+                    [
+                        _missing_feature(
+                            "entry_threshold",
+                            "not_recorded_at_entry",
+                        )
+                    ]
+                    if entry_threshold is None
+                    else []
+                ),
+            ]
+        ),
+        "primary_entry_failure": primary_failure,
         "diagnostic_tags": tags,
         "outcome_label": {
             "source_primary_failure": "NO_OPPORTUNITY_LOSS",
@@ -719,6 +1285,12 @@ def analyze_entry_failure(
             ],
             "primary_regime": primary_regime,
             "volatility_state": volatility_state,
+            "regime_provenance": resolved_regime[
+                "provenance"
+            ],
+            "regime_reconstruction_inputs": resolved_regime[
+                "reconstruction_inputs"
+            ],
             "weighted_confirmation": confirmation,
             "minimum_resistance_room_pct": _metric(minimum_room),
             "break_even_mfe_pct": _metric(break_even_mfe_pct),
@@ -840,6 +1412,42 @@ def analyze_entry_failures(
         for row in trade_results
         if row["entry_context_status"] == "complete"
     )
+    coverage_counts = Counter(
+        str(row["feature_coverage"])
+        for row in trade_results
+    )
+    testable_family_counts = Counter(
+        family
+        for row in trade_results
+        for family in row["testable_failure_families"]
+    )
+    untestable_family_counts = Counter(
+        family
+        for row in trade_results
+        for family in row["untestable_failure_families"]
+    )
+    missing_reason_counts = Counter(
+        str(item["reason"])
+        for row in trade_results
+        for item in row["missing_features"]
+    )
+    reconstructed_regime_count = sum(
+        1
+        for row in trade_results
+        if (
+            row["entry_features"]["regime_provenance"][
+                "directional"
+            ]
+            == "reconstructed_from_entry_quant_context"
+            or row["entry_features"]["regime_provenance"][
+                "volatility"
+            ]
+            == "reconstructed_from_entry_quant_context"
+        )
+    )
+    total_testable_family_checks = sum(
+        testable_family_counts.values()
+    )
 
     times = [
         row["entry_decision_at"]
@@ -866,7 +1474,9 @@ def analyze_entry_failures(
             MULTIPLE_COMPARISONS_METHOD
         ),
         "evidence_quality": (
-            "weak" if context_complete else "insufficient"
+            "weak"
+            if total_testable_family_checks > 0
+            else "insufficient"
         ),
         "source_loss_path_run_id": source_loss_path_run_id,
         "source_result_fingerprint": source_result_fingerprint,
@@ -875,6 +1485,21 @@ def analyze_entry_failures(
         "entry_context_complete_count": context_complete,
         "entry_context_incomplete_count": (
             len(trade_results) - context_complete
+        ),
+        "feature_coverage_counts": dict(
+            sorted(coverage_counts.items())
+        ),
+        "testable_failure_family_counts": dict(
+            sorted(testable_family_counts.items())
+        ),
+        "untestable_failure_family_counts": dict(
+            sorted(untestable_family_counts.items())
+        ),
+        "missing_feature_reason_counts": dict(
+            sorted(missing_reason_counts.items())
+        ),
+        "reconstructed_entry_regime_count": (
+            reconstructed_regime_count
         ),
         "primary_failure_counts": dict(
             sorted(primary_counts.items())
@@ -895,9 +1520,13 @@ def analyze_entry_failures(
         },
         "next_stage": "entry_counterfactual_research",
         "warnings": [
-            "Entry Failure Analyzer v1 is descriptive and diagnostic only; primary labels are not causal proof.",
+            "Entry Failure Analyzer v1.1 is descriptive and diagnostic only; primary labels are not causal proof.",
             "Only information available at or before the entry decision is used as an entry feature.",
             "Future path fields are retained only as the NO_OPPORTUNITY outcome label and are never used to classify entry context.",
+            "NO_CLEAR_ENTRY_FAILURE is emitted only when every supported failure family is testable and none is detected; otherwise an undiagnosed trade is INSUFFICIENT_ENTRY_FEATURES.",
+            "Coverage status and primary diagnosis are separate dimensions: a trade can have a diagnosed failure while other families remain untestable.",
+            "Missing features include explicit reasons so absent historical data is not treated as evidence that a failure was absent.",
+            "Market regime may be reconstructed only from the exact persisted entry quant_context using the deterministic point-in-time regime classifier; current AI/model outputs are never replayed.",
             "Post-entry signal deterioration is intentionally excluded from the entry-feature registry because it is future information.",
             "weak means hypothesis discovery only, not strategy mutation or validation.",
             "No candidate, experiment, strategy version, promotion, or PAPER mutation is started automatically.",
