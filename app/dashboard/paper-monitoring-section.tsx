@@ -1,4 +1,3 @@
-import { AccuracyCard } from "./accuracy-card";
 import { providerDotClass } from "./provider-colors";
 
 export type PaperMonitoring = {
@@ -185,14 +184,6 @@ export function PaperMonitoringSection({
 
   const risk = monitoring.risk;
   const budget = monitoring.ai_budget;
-  const shadowRows = monitoring.shadow_summary.filter(
-    (row) =>
-      [15, 60, 1440].includes(row.horizon_minutes)
-      && (
-        row.provider !== "kimi"
-        || row.role === "macro"
-      ),
-  );
 
   return (
     <section className="mt-4 space-y-4">
@@ -326,7 +317,6 @@ export function PaperMonitoringSection({
         </div>
       </article>
 
-      <AccuracyCard shadowRows={shadowRows} />
     </section>
   );
 }

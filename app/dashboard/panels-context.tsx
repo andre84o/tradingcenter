@@ -20,6 +20,15 @@ export function PanelsProvider({ children }: { children: ReactNode }) {
     return () => { document.body.style.overflow = ""; };
   }, [active]);
 
+  useEffect(() => {
+    if (!active) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setActive(null);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [active]);
+
   return (
     <PanelsContext.Provider value={{ active, open: setActive, close: () => setActive(null) }}>
       {children}

@@ -757,7 +757,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   </div>
                   <div className="overflow-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                     <table className="min-w-[1040px] w-full text-left text-xs">
-                      <thead className="sticky top-0 bg-[#0d0f1a] text-slate-300">
+                      <thead className="bg-white/[0.025] text-slate-300">
                         <tr>
                           {[
                             "Feature",

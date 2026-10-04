@@ -11,6 +11,7 @@ export function DashboardViewShell({
   research,
   agents,
   sidebar,
+  panels,
   headerLeft,
   headerRight,
   statusBar,
@@ -20,6 +21,7 @@ export function DashboardViewShell({
   research: ReactNode;
   agents: ReactNode;
   sidebar?: ReactNode;
+  panels?: ReactNode;
   headerLeft: ReactNode;
   headerRight: ReactNode;
   statusBar?: ReactNode;
@@ -135,6 +137,7 @@ export function DashboardViewShell({
         </div>
         {sidebar}
       </div>
+      {panels}
     </PanelsProvider>
   );
 }

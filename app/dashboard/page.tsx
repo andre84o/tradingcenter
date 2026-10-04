@@ -13,6 +13,7 @@ import {
 import { SystemSidebar } from "./system-sidebar";
 import { QuantCard } from "./quant-card";
 import { DecisionsCard } from "./decisions-card";
+import { AccuracyCard } from "./accuracy-card";
 import { BacktestSection } from "./backtest-section";
 
 const modules = [
@@ -213,6 +214,12 @@ export default async function DashboardPage({
     reproductions: 0,
   };
 
+  const shadowRows = (overview?.monitoring?.shadow_summary ?? []).filter(
+    (row) =>
+      [15, 60, 1440].includes(row.horizon_minutes) &&
+      (row.provider !== "kimi" || row.role === "macro"),
+  );
+
   return (
     <main className="relative min-h-screen overflow-hidden">
       <div className="market-backdrop" aria-hidden="true" />
@@ -255,6 +262,13 @@ export default async function DashboardPage({
               <form action={logout}>
                 <button type="submit" className="secondary-button">Sign out</button>
               </form>
+            </>
+          }
+          panels={
+            <>
+              <AccuracyCard shadowRows={shadowRows} />
+              <QuantCard quantRows={overview?.latest_quant ?? []} />
+              <DecisionsCard decisions={overview?.recent_decisions ?? []} />
             </>
           }
         >
@@ -448,9 +462,6 @@ export default async function DashboardPage({
           )}
           </article>
         </section>
-
-        <QuantCard quantRows={overview?.latest_quant ?? []} />
-        <DecisionsCard decisions={overview?.recent_decisions ?? []} />
 
         {(overview?.recent_backtests?.length ?? 0) > 0 && (
           <BacktestSection runs={overview!.recent_backtests} />
