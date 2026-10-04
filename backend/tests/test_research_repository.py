@@ -269,3 +269,131 @@ async def _exercise_candidate_replacement() -> None:
                     """,
                     (source_id,),
                 )
+
+
+def test_worker_restart_recovers_unexpired_backtest_lease() -> None:
+    asyncio.run(_exercise_worker_restart_recovery())
+
+
+async def _exercise_worker_restart_recovery() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+    worker_id = "pytest-host-research"
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="restart-recovery.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="test",
+    )
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[
+                _candidate(
+                    candidate_id,
+                    "Restart recovery candidate",
+                )
+            ],
+        )
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_jobs
+                       set status = 'backtesting',
+                           stage = 'backtest_candidates',
+                           progress_pct = 82,
+                           attempt_count = 1,
+                           claimed_at = now(),
+                           lease_until = now() + interval '6 hours',
+                           worker_id = %s
+                     where source_id = %s
+                    """,
+                    (worker_id, source_id),
+                )
+                await cur.execute(
+                    """
+                    update public.research_sources
+                       set status = 'ready_for_analysis'
+                     where id = %s
+                    """,
+                    (source_id,),
+                )
+                await cur.execute(
+                    """
+                    update public.strategy_candidates
+                       set status = 'backtesting'
+                     where id = %s
+                    """,
+                    (candidate_id,),
+                )
+
+        recovered = await repository.release_worker_leases(
+            worker_id=worker_id
+        )
+        assert recovered == 1
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select
+                      status,
+                      stage,
+                      attempt_count,
+                      lease_until,
+                      worker_id,
+                      error
+                    from public.research_jobs
+                    where source_id = %s
+                    """,
+                    (source_id,),
+                )
+                job = dict(await cur.fetchone())
+                await cur.execute(
+                    """
+                    select status
+                    from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
+                source = dict(await cur.fetchone())
+                await cur.execute(
+                    """
+                    select status
+                    from public.strategy_candidates
+                    where id = %s
+                    """,
+                    (candidate_id,),
+                )
+                candidate = dict(await cur.fetchone())
+
+        assert job["status"] == "ready_for_analysis"
+        assert job["stage"] == "backtest_candidates"
+        assert job["attempt_count"] == 0
+        assert job["lease_until"] is None
+        assert job["worker_id"] is None
+        assert job["error"] == "worker restarted during active job"
+        assert source["status"] == "ready_for_analysis"
+        assert candidate["status"] == "queued_backtest"
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
