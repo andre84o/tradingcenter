@@ -141,7 +141,7 @@ export function OverviewContent({
           <div>
               <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
                 {stats.map((stat) => (
-                  <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
+                  <div key={stat.label} className="group flex items-center gap-3 rounded-[1.4rem] border border-white/[0.07] bg-white/[0.025] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] transition-colors hover:border-white/[0.13] hover:bg-white/[0.045] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
                     <div className="min-w-0">
                       <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-400 truncate">{stat.label}</p>
                       <div className="flex items-baseline gap-1.5">
