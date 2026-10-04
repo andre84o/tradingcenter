@@ -284,15 +284,14 @@ The old ROOM_0.05pct discovery and the BTC/ETH `trend-pullback-v1` walk-forward 
 The current sequence is:
 
 1. Keep completed historical BTC/ETH experiments immutable; do not tune around their OOS results.
-2. Keep Evidence Policy blocked at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists. Cross-symbol evidence does not replace the required non-overlapping same-symbol replication.
-3. Preserve the implemented exit-learning branch: Loss/Path diagnosis -> Fixed-Entry Counterfactual Replay -> replay-derived TP hypothesis. The large historical TP adapter run remains parked.
-4. Preserve Entry Failure Analyzer v1.1 as the point-in-time entry diagnostic. Coverage status and failure diagnosis remain separate, and missing features never count as evidence that a failure was absent.
-5. Implement Entry Counterfactual Research v1 next. Evaluate frozen resistance-room rules against all comparable completed `momentum-day` PAPER entries with known outcomes, not only selected losing trades.
-6. Report explicit context coverage/exclusions, coverage bias, controlling resistance timeframe/room/strength, accepted/blocked outcomes and undefined denominator semantics.
-7. Enforce monotonicity checks on the frozen distance/strength grid and classify rule evidence as `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` or `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
-8. Build the Learning Decision Layer after entry counterfactual evaluation and combine entry/exit evidence into `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`.
-9. Stop and review the completed learning loop before starting another large historical walk-forward.
-10. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
+2. Keep Evidence Policy blocked at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists.
+3. Preserve the implemented exit-learning branch. The large historical TP adapter run remains parked.
+4. Preserve Entry Failure Analyzer v1.1 as the point-in-time entry diagnostic.
+5. Preserve the completed Entry Counterfactual Research v1 result: 30 frozen resistance variants evaluated, all currently `RULE_CANNOT_BE_RELIABLY_EVALUATED` because the eligible PAPER sample contains no winners.
+6. Run Entry Baseline Exclusion Audit v1 over the same completed `momentum-day` PAPER universe. Inspect baseline verification reasons and included/excluded outcome composition by symbol, calendar period and recorded regime without changing counterfactual eligibility.
+7. Keep Learning Decision Layer parked until the baseline exclusion audit has been reviewed.
+8. Stop and review the completed learning loop before starting another large historical walk-forward.
+9. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
 
 No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.
 
