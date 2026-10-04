@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from app.config import Settings
 from app.services.research_validation import (
     _run_preflight_with_progress,
