@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "cross-env TAURI_BUILD=1 tauri build",
+    "tauri:prepare": "node scripts/prepare-tauri.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -24,6 +25,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "cross-env": "^10.1.0",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0"
   }

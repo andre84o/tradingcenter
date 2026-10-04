@@ -2,38 +2,30 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "TradingCenter",
   "version": "0.1.0",
-  "identifier": "com.tradingcenter.app",
+  "identifier": "com.tradingcenter.desktop",
   "build": {
-    "frontendDist": "../out",
+    "frontendDist": "../desktop-dist",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm run build"
+    "beforeBuildCommand": "npm run build && npm run tauri:prepare"
   },
   "app": {
-    "windows": [
-      {
-        "title": "TradingCenter",
-        "width": 1440,
-        "height": 900,
-        "minWidth": 1024,
-        "minHeight": 600,
-        "resizable": true,
-        "fullscreen": false,
-        "decorations": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "resources/server/**/*": "server/"
+    }
   }
 }

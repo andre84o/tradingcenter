@@ -22,3 +22,7 @@ backend/.ruff_cache/
 
 .vercel
 .env*
+
+# Tauri generated resources (built during tauri:build)
+src-tauri/resources/
+src-tauri/target/
