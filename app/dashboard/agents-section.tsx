@@ -216,9 +216,11 @@ const colorMap: Record<AgentColor, { badge: string; source: string; bar: string;
   },
 };
 
-function AgentCard({ node }: { node: SystemAgent }) {
+function AgentCard({ node, index }: { node: SystemAgent; index: number }) {
   const t = useT();
   const c = colorMap[node.color];
+  const role = t.agentsSection.nodeRoles[index] ?? node.role;
+  const description = t.agentsSection.nodeDescriptions[index] ?? node.description;
   return (
     <article className="glass-card no-lift flex h-[340px] w-56 flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
@@ -226,12 +228,12 @@ function AgentCard({ node }: { node: SystemAgent }) {
           <span className={`module-code ${c.text}`}>{node.code}</span>
           <div>
             <p className="text-sm font-semibold leading-tight text-white">{node.name}</p>
-            <p className="text-xs text-slate-200">{node.role}</p>
+            <p className="text-xs text-slate-200">{role}</p>
           </div>
         </div>
       </div>
 
-      <p className="flex-1 text-xs leading-relaxed text-white/90">{node.description}</p>
+      <p className="flex-1 text-xs leading-relaxed text-white/90">{description}</p>
 
       <div className="flex flex-wrap gap-1.5">
         {node.sources.map((s) => (
@@ -277,22 +279,24 @@ function WeightBar({ label, value, color }: { label: string; value: number; colo
   );
 }
 
-function ArchetypeCard({ a }: { a: Archetype }) {
+function ArchetypeCard({ a, index }: { a: Archetype; index: number }) {
   const t = useT();
   const c = colorMap[a.color];
+  const style = t.agentsSection.archetypeStyles[index] ?? a.style;
+  const description = t.agentsSection.archetypeDescriptions[index] ?? a.description;
   return (
     <article className="glass-card no-lift flex flex-col gap-4 p-4">
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm font-semibold text-white">{a.name}</p>
         <div className="flex shrink-0 gap-1.5">
-          <span className={`status-pill ${c.badge}`}>{a.style}</span>
+          <span className={`status-pill ${c.badge}`}>{style}</span>
           <span className="status-pill border-white/10 bg-white/[0.04] text-slate-200">
             {a.timeframes}
           </span>
         </div>
       </div>
 
-      <p className="text-xs leading-relaxed text-white/90">{a.description}</p>
+      <p className="text-xs leading-relaxed text-white/90">{description}</p>
 
       <div className="space-y-2 border-t border-white/[0.06] pt-3">
         <WeightBar label={t.agentsSection.quantLabel} value={a.weights.quant} color={a.color} />
@@ -319,8 +323,8 @@ export function AgentsSection() {
         </div>
 
         <div className="mx-auto flex flex-wrap justify-center gap-4 [max-width:74rem]">
-          {PIPELINE.flatMap((stage) => stage.nodes).map((node) => (
-            <AgentCard key={node.code} node={node} />
+          {PIPELINE.flatMap((stage) => stage.nodes).map((node, idx) => (
+            <AgentCard key={node.code} node={node} index={idx} />
           ))}
         </div>
       </section>
@@ -336,8 +340,8 @@ export function AgentsSection() {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5 2xl:grid-cols-6 3xl:grid-cols-8">
-          {ARCHETYPES.map((a) => (
-            <ArchetypeCard key={a.id} a={a} />
+          {ARCHETYPES.map((a, idx) => (
+            <ArchetypeCard key={a.id} a={a} index={idx} />
           ))}
         </div>
       </section>
