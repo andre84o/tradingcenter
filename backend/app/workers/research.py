@@ -900,10 +900,60 @@ async def _process_candidate_validation(
                     "paper_promotion_allowed": False,
                 },
             )
+            resumed_checkpoint_count = 0
+
+            async def report_candidate_progress(
+                detail: dict,
+            ) -> None:
+                nonlocal resumed_checkpoint_count
+                if detail.get("resumed_from_checkpoint"):
+                    resumed_checkpoint_count = max(
+                        resumed_checkpoint_count,
+                        int(
+                            detail.get("checkpoint_count")
+                            or 1
+                        ),
+                    )
+                local_fraction = float(
+                    detail.get("fraction") or 0.0
+                )
+                local_fraction = max(
+                    0.0,
+                    min(1.0, local_fraction),
+                )
+                candidate_total = max(1, len(targets))
+                overall_fraction = (
+                    (index - 1) + local_fraction
+                ) / candidate_total
+                progress = 82 + int(
+                    16 * overall_fraction
+                )
+                progress_detail = {
+                    **detail,
+                    "candidate_id": str(candidate_id),
+                    "candidate_index": index,
+                    "candidate_total": len(targets),
+                }
+                if resumed_checkpoint_count:
+                    progress_detail[
+                        "resumed_from_checkpoint"
+                    ] = True
+                    progress_detail[
+                        "checkpoint_count"
+                    ] = resumed_checkpoint_count
+                await repository.update_validation_job_progress(
+                    job_id=job_id,
+                    status="backtesting",
+                    progress_pct=min(98, progress),
+                    progress_detail=progress_detail,
+                )
+
             status, summary = await validate_strategy_candidate(
                 candidate=candidate,
                 settings=settings,
                 backtest_repository=backtest_repository,
+                progress_callback=report_candidate_progress,
+                checkpoint_repository=repository,
             )
             await repository.update_strategy_candidate_validation(
                 candidate_id=candidate_id,
@@ -924,7 +974,38 @@ async def _process_candidate_validation(
                 job_id=job_id,
                 status="validating",
                 progress_pct=progress,
+                progress_detail={
+                    "phase": "candidate_complete",
+                    "candidate_id": str(candidate_id),
+                    "candidate_index": index,
+                    "candidate_total": len(targets),
+                    "candidate_status": status,
+                },
             )
+            checkpointing = (
+                summary.get("checkpointing")
+                if isinstance(
+                    summary.get("checkpointing"),
+                    dict,
+                )
+                else {}
+            )
+            reused_preflights = int(
+                checkpointing.get("reused_preflights") or 0
+            )
+            reused_windows = int(
+                checkpointing.get("reused_windows") or 0
+            )
+            if reused_preflights or reused_windows:
+                print(
+                    "[research] validation_resumed "
+                    f"candidate_id={candidate_id} "
+                    f"preflights={reused_preflights} "
+                    f"windows={reused_windows} "
+                    "resumed_from_checkpoint=true",
+                    flush=True,
+                )
+
             eligibility = (
                 summary.get("challenger_eligibility")
                 if isinstance(

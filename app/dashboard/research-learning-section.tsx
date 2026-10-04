@@ -52,6 +52,23 @@ type ResearchJob = {
   status: string;
   stage: string;
   progress_pct: number;
+  progress_detail?: {
+    phase?: string;
+    symbol?: string;
+    symbol_index?: number;
+    symbol_total?: number;
+    window_index?: number;
+    window_total?: number;
+    window_status?: string;
+    engine_phase?: string;
+    engine_percent?: number;
+    candidate_id?: string;
+    candidate_index?: number;
+    candidate_total?: number;
+    candidate_status?: string;
+    resumed_from_checkpoint?: boolean;
+    checkpoint_count?: number;
+  };
   error?: string | null;
   source_type?: string;
   source_url?: string | null;
@@ -593,6 +610,102 @@ export function ResearchLearningSection({
               );
             })}
           </div>
+
+          {activeJob && (
+            <div className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4">
+              <div className="flex items-center justify-between gap-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+                  {t.learningSource.validationProgress}
+                </p>
+                <span className="text-sm font-semibold tabular-nums text-cyan-100">
+                  {activeJob.progress_pct ?? 0}%
+                </span>
+              </div>
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                <div
+                  className="h-full rounded-full bg-cyan-300/80 transition-[width] duration-500"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, activeJob.progress_pct ?? 0),
+                    )}%`,
+                  }}
+                />
+              </div>
+
+              {activeJob.progress_detail?.phase && (
+                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+                  <span className="font-medium text-white">
+                    {activeJob.progress_detail.phase === "historical_preflight"
+                      ? t.learningSource.validationPreflight
+                      : activeJob.progress_detail.phase === "historical_preflight_complete"
+                        ? t.learningSource.validationPreflightComplete
+                        : activeJob.progress_detail.phase === "walk_forward"
+                          ? t.learningSource.validationWalkForward
+                          : activeJob.progress_detail.phase === "challenger_eligibility"
+                            ? t.learningSource.validationEligibility
+                            : activeJob.progress_detail.phase === "candidate_complete"
+                              ? t.learningSource.validationCandidateComplete
+                              : activeJob.progress_detail.phase === "complete"
+                                ? t.learningSource.done
+                                : activeJob.progress_detail.phase}
+                  </span>
+                  {activeJob.progress_detail.symbol && (
+                    <span>
+                      {t.learningSource.validationSymbol}:{" "}
+                      <span className="font-medium text-slate-100">
+                        {activeJob.progress_detail.symbol}
+                      </span>
+                    </span>
+                  )}
+                  {activeJob.progress_detail.window_index != null &&
+                    activeJob.progress_detail.window_total != null && (
+                      <span>
+                        {t.learningSource.validationWindow}:{" "}
+                        <span className="font-medium tabular-nums text-slate-100">
+                          {activeJob.progress_detail.window_index} /{" "}
+                          {activeJob.progress_detail.window_total}
+                        </span>
+                      </span>
+                    )}
+                  {activeJob.progress_detail.candidate_index != null &&
+                    activeJob.progress_detail.candidate_total != null && (
+                      <span>
+                        {t.learningSource.validationCandidate}:{" "}
+                        <span className="font-medium tabular-nums text-slate-100">
+                          {activeJob.progress_detail.candidate_index} /{" "}
+                          {activeJob.progress_detail.candidate_total}
+                        </span>
+                      </span>
+                    )}
+                  {activeJob.progress_detail.resumed_from_checkpoint && (
+                    <span className="font-medium text-emerald-200">
+                      {t.learningSource.validationResumed}
+                      {activeJob.progress_detail.checkpoint_count != null && (
+                        <span className="ml-1 tabular-nums">
+                          ({activeJob.progress_detail.checkpoint_count})
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {activeJob.progress_detail.engine_phase && (
+                    <span>
+                      {activeJob.progress_detail.engine_phase === "quant_precompute"
+                        ? t.learningSource.validationQuant
+                        : activeJob.progress_detail.engine_phase === "strategy_replay"
+                          ? t.learningSource.validationReplay
+                          : activeJob.progress_detail.engine_phase}
+                      {activeJob.progress_detail.engine_percent != null && (
+                        <span className="ml-1 font-medium tabular-nums text-slate-100">
+                          {Math.round(activeJob.progress_detail.engine_percent)}%
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {activeJob?.error && (
             <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] p-4 text-sm text-rose-100">

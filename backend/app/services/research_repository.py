@@ -517,6 +517,7 @@ class PostgresResearchRepository:
                             j.status,
                             j.stage,
                             j.progress_pct,
+                            j.progress_detail,
                             j.attempt_count,
                             j.max_attempts,
                             j.error,
@@ -1717,6 +1718,7 @@ class PostgresResearchRepository:
                         update public.research_jobs j
                            set status = 'backtesting',
                                progress_pct = 82,
+                               progress_detail = '{}'::jsonb,
                                attempt_count = j.attempt_count + 1,
                                claimed_at = now(),
                                lease_until = now()
@@ -1840,17 +1842,149 @@ class PostgresResearchRepository:
                 f"Research candidate validation save failed: {exc}"
             ) from exc
 
+    async def prune_validation_checkpoints(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+    ) -> int:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        delete from public.research_validation_checkpoints
+                        where candidate_id = %s
+                          and validation_fingerprint <> %s
+                        """,
+                        (
+                            candidate_id,
+                            validation_fingerprint,
+                        ),
+                    )
+                    return int(cur.rowcount or 0)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation checkpoint prune failed: {exc}"
+            ) from exc
+
+    async def get_validation_checkpoints(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            symbol,
+                            checkpoint_kind,
+                            window_index,
+                            payload,
+                            created_at,
+                            updated_at
+                        from public.research_validation_checkpoints
+                        where candidate_id = %s
+                          and validation_fingerprint = %s
+                        order by
+                            symbol,
+                            checkpoint_kind,
+                            window_index
+                        """,
+                        (
+                            candidate_id,
+                            validation_fingerprint,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation checkpoint read failed: {exc}"
+            ) from exc
+
+    async def save_validation_checkpoint(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+        symbol: str,
+        checkpoint_kind: str,
+        window_index: int,
+        payload: dict[str, Any],
+    ) -> None:
+        if checkpoint_kind not in {
+            "preflight",
+            "walk_forward",
+        }:
+            raise ValueError(
+                "Unsupported validation checkpoint kind"
+            )
+        if window_index < 0:
+            raise ValueError(
+                "Validation checkpoint window index must be non-negative"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_validation_checkpoints (
+                            candidate_id,
+                            validation_fingerprint,
+                            symbol,
+                            checkpoint_kind,
+                            window_index,
+                            payload
+                        )
+                        values (%s, %s, %s, %s, %s, %s)
+                        on conflict (
+                            candidate_id,
+                            validation_fingerprint,
+                            symbol,
+                            checkpoint_kind,
+                            window_index
+                        )
+                        do update
+                           set payload = excluded.payload,
+                               updated_at = now()
+                        """,
+                        (
+                            candidate_id,
+                            validation_fingerprint,
+                            symbol,
+                            checkpoint_kind,
+                            window_index,
+                            Jsonb(payload),
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research validation checkpoint save failed: {exc}"
+            ) from exc
+
     async def update_validation_job_progress(
         self,
         *,
         job_id: UUID,
         status: str,
         progress_pct: int,
+        progress_detail: dict[str, Any] | None = None,
     ) -> None:
         if status not in {"backtesting", "validating"}:
             raise ValueError(
                 "Validation job status must be backtesting or validating"
             )
+        detail = (
+            progress_detail
+            if isinstance(progress_detail, dict)
+            else {}
+        )
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -1859,12 +1993,14 @@ class PostgresResearchRepository:
                         update public.research_jobs
                            set status = %s,
                                progress_pct = %s,
+                               progress_detail = %s,
                                updated_at = now()
                          where id = %s
                         """,
                         (
                             status,
                             max(0, min(100, progress_pct)),
+                            Jsonb(detail),
                             job_id,
                         ),
                     )
@@ -1906,6 +2042,7 @@ class PostgresResearchRepository:
                            set status = 'completed',
                                stage = 'candidate_validation',
                                progress_pct = 100,
+                               progress_detail = %s,
                                attempt_count = 0,
                                lease_until = null,
                                worker_id = null,
@@ -1914,7 +2051,26 @@ class PostgresResearchRepository:
                                updated_at = now()
                          where id = %s
                         """,
-                        (job_id,),
+                        (
+                            Jsonb(
+                                {
+                                    "phase": "complete",
+                                    "candidate_count": summary.get(
+                                        "candidate_count", 0
+                                    ),
+                                    "validated": summary.get(
+                                        "validated", 0
+                                    ),
+                                    "needs_feature": summary.get(
+                                        "needs_feature", 0
+                                    ),
+                                    "rejected": summary.get(
+                                        "rejected", 0
+                                    ),
+                                }
+                            ),
+                            job_id,
+                        ),
                     )
         except Exception as exc:
             raise ResearchRepositoryError(
