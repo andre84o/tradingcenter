@@ -15,7 +15,7 @@ type ResearchArea =
   | "analysis"
   | "learning";
 
-type DetailTab = "overview" | "windows" | "regimes" | "benchmarks";
+type DetailTab = "resultat" | "perioder" | "jämförelse";
 
 type SummaryMetric = {
   windows?: number;
@@ -129,10 +129,9 @@ const areaTabs: Array<{ id: ResearchArea; label: string }> = [
 ];
 
 const detailTabs: Array<{ id: DetailTab; label: string }> = [
-  { id: "overview", label: "Overview" },
-  { id: "windows", label: "Windows" },
-  { id: "regimes", label: "Regimes" },
-  { id: "benchmarks", label: "Benchmarks" },
+  { id: "resultat", label: "Resultat" },
+  { id: "perioder", label: "Varje period" },
+  { id: "jämförelse", label: "Jämförelse" },
 ];
 
 function numberValue(value: string | number | null | undefined) {
@@ -162,6 +161,24 @@ function dateRange(start: string, end: string) {
       timeZone: "UTC",
     }).format(new Date(value));
   return `${format(start)} – ${format(end)}`;
+}
+
+function statusDot(status: ResearchExperiment["status"]) {
+  if (status === "completed")   return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
+  if (status === "running")     return "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.45)]";
+  if (status === "interrupted") return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
+  return "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]";
+}
+
+function returnColor(value: string | null | undefined) {
+  const n = numberValue(value);
+  if (n === null) return "text-slate-400";
+  return n >= 0 ? "text-emerald-300" : "text-rose-300";
+}
+
+function returnBarWidth(value: string | null | undefined) {
+  const n = Math.abs(numberValue(value) ?? 0);
+  return `${Math.min(n * 4, 100)}%`;
 }
 
 function statusClass(status: ResearchExperiment["status"]) {
@@ -242,18 +259,33 @@ function Metric({
   label,
   value,
   hint,
+  tooltip,
 }: {
   label: string;
   value: string | number;
   hint?: string;
+  tooltip?: string;
 }) {
+  const [show, setShow] = useState(false);
   return (
-    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
-      <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-300">
-        {label}
-      </p>
+    <div
+      className="relative rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4"
+      onMouseEnter={() => setShow(true)}
+      onMouseLeave={() => setShow(false)}
+    >
+      <div className="flex items-center gap-1.5">
+        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-300">{label}</p>
+        {tooltip && (
+          <span className="flex h-3.5 w-3.5 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.12] text-[8px] font-bold text-slate-500">?</span>
+        )}
+      </div>
+      {show && tooltip && (
+        <div className="absolute left-0 top-full z-50 mt-2 w-56 rounded-xl border border-white/[0.09] bg-[#0a0c14] px-3 py-2 text-[11px] leading-relaxed text-slate-300 shadow-xl">
+          {tooltip}
+        </div>
+      )}
       <p className="mt-2 text-xl font-semibold tracking-tight text-white">{value}</p>
-      {hint ? <p className="mt-1 text-xs text-slate-300">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-xs text-slate-400">{hint}</p> : null}
     </div>
   );
 }
@@ -368,7 +400,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     const exists = visibleExperiments.some((item) => item.id === selectedId);
     const nextId = exists ? selectedId : visibleExperiments[0]?.id ?? null;
     setSelectedId(nextId);
-    setDetailTab("overview");
+    setDetailTab("resultat");
     if (!nextId) {
       setDetail(null);
       setWindows([]);
@@ -382,14 +414,13 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
   function selectExperiment(id: string) {
     setSelectedId(id);
-    setDetailTab("overview");
+    setDetailTab("resultat");
     loadExperiment(id).catch((reason) => {
       setDetailLoading(false);
       setError(reason instanceof Error ? reason.message : "Research experiment unavailable");
     });
   }
 
-  const regimes = useMemo(() => aggregateRegimes(windows), [windows]);
   const summary = detail?.summary ?? {};
   const strategy = summary.strategy ?? {};
   const buyHold = summary.buy_and_hold ?? {};
@@ -476,7 +507,10 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                   </p>
                 </div>
                 <div className="space-y-2">
-                  {visibleExperiments.map((experiment) => (
+                  {visibleExperiments.map((experiment) => {
+                    const ret = experiment.summary?.strategy?.compound_return_pct;
+                    const winRate = experiment.summary?.strategy?.win_rate_pct;
+                    return (
                     <button
                       key={experiment.id}
                       type="button"
@@ -488,31 +522,40 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                           : "border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.045]")
                       }
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-white">
-                            {experiment.lineage}
-                          </p>
-                          <p className="mt-1 text-xs text-slate-300">{experiment.symbol}</p>
-                        </div>
-                        <span
-                          className={
-                            "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
-                            statusClass(experiment.status)
-                          }
-                        >
-                          {experiment.status}
-                        </span>
+                      {/* Namn + statuslampa */}
+                      <div className="flex items-center gap-2">
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot(experiment.status)}`} />
+                        <p className="truncate text-sm font-semibold text-white">{experiment.lineage}</p>
                       </div>
-                      <p className="mt-3 text-[11px] text-slate-300">
+                      <p className="mt-0.5 pl-4 text-[11px] text-slate-500">{experiment.symbol}</p>
+
+                      {/* Stor avkastningssiffra */}
+                      <div className="mt-3">
+                        <p className={`text-2xl font-bold tabular-nums ${returnColor(ret)}`}>
+                          {pct(ret)}
+                        </p>
+                        <p className="text-[10px] text-slate-500">Total avkastning</p>
+                      </div>
+
+                      {/* Avkastningsbar */}
+                      <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]">
+                        <div
+                          className={`h-full rounded-full transition-all ${(numberValue(ret) ?? 0) >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`}
+                          style={{ width: returnBarWidth(ret) }}
+                        />
+                      </div>
+
+                      {/* Sekundär info */}
+                      <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
+                        <span>Vann {pct(winRate)} av affärerna</span>
+                        <span>{experiment.window_count} testperioder</span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-600">
                         {dateRange(experiment.evaluation_start, experiment.evaluation_end)}
                       </p>
-                      <div className="mt-2 flex items-center justify-between text-[11px] text-slate-300">
-                        <span>{experiment.window_count} windows</span>
-                        <span>{pct(experiment.summary?.strategy?.compound_return_pct)}</span>
-                      </div>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </aside>
 
@@ -572,150 +615,75 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       experimentId={detail.id}
                     />
 
-                    {detailTab === "overview" ? (
-                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                        <Metric label="Windows" value={summary.window_count ?? detail.window_count} />
-                        <Metric label="Total trades" value={strategy.trade_count ?? 0} />
-                        <Metric label="Win rate" value={pct(strategy.win_rate_pct)} />
-                        <Metric label="Compound return" value={pct(strategy.compound_return_pct)} />
-                        <Metric label="Mean return" value={pct(strategy.mean_return_pct)} />
-                        <Metric label="Worst drawdown" value={pct(strategy.worst_max_drawdown_pct)} />
-                        <Metric label="Profit factor" value={plain(strategy.profit_factor)} />
-                        <Metric
-                          label="Positive windows"
-                          value={strategy.positive_windows ?? 0}
-                          hint={
-                            summary.window_count
-                              ? `${strategy.positive_windows ?? 0} / ${summary.window_count}`
-                              : undefined
-                          }
-                        />
-                        <Metric
-                          label="Cache hit rate"
-                          value={pct(cache.hit_rate_pct)}
-                          hint={
-                            cache.cache_hits !== undefined
-                              ? `${cache.cache_hits} hits · ${cache.cache_misses ?? 0} misses`
-                              : undefined
-                          }
-                        />
-                        <Metric label="Train window" value={detail.train_days ? `${detail.train_days}d` : "—"} />
-                        <Metric label="Test window" value={detail.test_days ? `${detail.test_days}d` : "—"} />
-                        <Metric
-                          label="Purge / embargo"
-                          value={`${detail.purge_minutes ?? 0}m / ${detail.embargo_days ?? 0}d`}
-                        />
-                      </div>
+                    {detailTab === "resultat" ? (
+                      <>
+                        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300">
+                          Strategin gick med vinst i{" "}
+                          <strong className="text-white">
+                            {strategy.positive_windows ?? 0} av {summary.window_count ?? detail.window_count} testperioder
+                          </strong>{" "}
+                          — snittavkastning{" "}
+                          <span className={returnColor(strategy.mean_return_pct)}>
+                            {pct(strategy.mean_return_pct)}
+                          </span>{" "}
+                          per period.
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                          <Metric
+                            label="Total avkastning"
+                            value={pct(strategy.compound_return_pct)}
+                            tooltip="Den sammanlagda avkastningen om vinster återinvesterades hela vägen. Positivt = strategin tjänade pengar."
+                          />
+                          <Metric
+                            label="Vinstfrekvens"
+                            value={pct(strategy.win_rate_pct)}
+                            tooltip="Andelen affärer som gick med vinst. 50% = hälften lönsamma, 100% = alla lönsamma."
+                          />
+                          <Metric
+                            label="Max förlust"
+                            value={pct(strategy.worst_max_drawdown_pct)}
+                            tooltip="Den värsta tillfälliga nedgången under en testperiod. Lägre är bättre — visar hur mycket kapital som riskeras i ett dåligt läge."
+                          />
+                          <Metric
+                            label="Lönsamma perioder"
+                            value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`}
+                            hint="perioder med vinst"
+                            tooltip="Antal testperioder där strategin gick med vinst — av totalt antal perioder."
+                          />
+                        </div>
+                      </>
                     ) : null}
 
-                    {detailTab === "benchmarks" ? (
+                    {detailTab === "perioder" ? (
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
-                          <p className="eyebrow">Neutral comparison</p>
-                          <h3 className="mt-1 text-lg font-semibold text-white">Benchmarks</h3>
+                          <h3 className="text-base font-semibold text-white">Testperioder</h3>
+                          <p className="mt-0.5 text-xs text-slate-400">
+                            Varje rad är en period som strategin testades på — data den aldrig tränat på.
+                          </p>
                         </div>
-                        <div className="overflow-x-auto">
-                          <table className="min-w-full text-left text-xs">
+                        <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                          <table className="w-full text-left text-xs">
                             <thead className="bg-white/[0.025] text-slate-300">
                               <tr>
-                                {[
-                                  "Series",
-                                  "Compound",
-                                  "Mean",
-                                  "Drawdown",
-                                  "Trades",
-                                  "Win rate",
-                                  "Profit factor",
-                                  "Strategy delta",
-                                ].map((heading) => (
-                                  <th key={heading} className="px-4 py-3 font-medium">
-                                    {heading}
-                                  </th>
+                                {["#", "Datum", "Avkastning", "Affärer", "Vann / Förlorade"].map((h) => (
+                                  <th key={h} className="px-4 py-3 font-medium">{h}</th>
                                 ))}
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-white/[0.06] text-slate-100">
-                              {[
-                                {
-                                  name: "Strategy",
-                                  data: strategy,
-                                  delta: "—",
-                                },
-                                {
-                                  name: "Buy & Hold",
-                                  data: buyHold,
-                                  delta: pct(deltas.strategy_minus_buy_and_hold_mean_pct),
-                                },
-                                {
-                                  name: "SMA Trend",
-                                  data: sma,
-                                  delta: pct(deltas.strategy_minus_sma_trend_mean_pct),
-                                },
-                              ].map((row) => (
-                                <tr key={row.name}>
-                                  <td className="px-4 py-3 font-medium text-white">{row.name}</td>
-                                  <td className="px-4 py-3">{pct(row.data.compound_return_pct)}</td>
-                                  <td className="px-4 py-3">{pct(row.data.mean_return_pct)}</td>
-                                  <td className="px-4 py-3">{pct(row.data.worst_max_drawdown_pct)}</td>
-                                  <td className="px-4 py-3">{row.data.trade_count ?? 0}</td>
-                                  <td className="px-4 py-3">{pct(row.data.win_rate_pct)}</td>
-                                  <td className="px-4 py-3">{plain(row.data.profit_factor)}</td>
-                                  <td className="px-4 py-3">{row.delta}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {detailTab === "windows" ? (
-                      <div className="glass-panel overflow-hidden">
-                        <div className="border-b border-white/[0.07] px-5 py-4">
-                          <p className="eyebrow">Out-of-sample partitions</p>
-                          <h3 className="mt-1 text-lg font-semibold text-white">Windows</h3>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="min-w-[980px] w-full text-left text-xs">
-                            <thead className="bg-white/[0.025] text-slate-300">
-                              <tr>
-                                {[
-                                  "#",
-                                  "Test period",
-                                  "Strategy",
-                                  "Buy & Hold",
-                                  "SMA",
-                                  "Drawdown",
-                                  "Trades",
-                                  "W/L",
-                                  "Win rate",
-                                  "Profit factor",
-                                  "Regime",
-                                ].map((heading) => (
-                                  <th key={heading} className="px-3 py-3 font-medium">
-                                    {heading}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/[0.06] text-slate-100">
-                              {windows.map((window) => (
-                                <tr key={window.id} className="hover:bg-white/[0.025]">
-                                  <td className="px-3 py-3 text-slate-300">{window.window_index}</td>
-                                  <td className="px-3 py-3">{dateRange(window.test_start, window.test_end)}</td>
-                                  <td className="px-3 py-3">{pct(window.strategy_return_pct)}</td>
-                                  <td className="px-3 py-3">{pct(window.buy_hold_return_pct)}</td>
-                                  <td className="px-3 py-3">{pct(window.sma_return_pct)}</td>
-                                  <td className="px-3 py-3">{pct(window.max_drawdown_pct)}</td>
-                                  <td className="px-3 py-3">{window.trade_count}</td>
-                                  <td className="px-3 py-3">{window.wins}/{window.losses}</td>
-                                  <td className="px-3 py-3">{pct(window.win_rate_pct)}</td>
-                                  <td className="px-3 py-3">{plain(window.profit_factor)}</td>
-                                  <td className="px-3 py-3">
-                                    <span className="text-white">{window.trend_regime ?? "—"}</span>
-                                    <span className="ml-1 text-slate-300">
-                                      · {window.volatility_regime ?? "unclassified"}
-                                    </span>
+                            <tbody className="divide-y divide-white/[0.06]">
+                              {windows.map((w) => (
+                                <tr key={w.id} className="hover:bg-white/[0.025]">
+                                  <td className="px-4 py-3 text-slate-500">{w.window_index}</td>
+                                  <td className="px-4 py-3 text-slate-300">{dateRange(w.test_start, w.test_end)}</td>
+                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(w.strategy_return_pct)}`}>
+                                    {pct(w.strategy_return_pct)}
+                                  </td>
+                                  <td className="px-4 py-3 tabular-nums text-slate-300">{w.trade_count}</td>
+                                  <td className="px-4 py-3 tabular-nums">
+                                    <span className="text-emerald-300">{w.wins}</span>
+                                    <span className="text-slate-500"> / </span>
+                                    <span className="text-rose-300">{w.losses}</span>
                                   </td>
                                 </tr>
                               ))}
@@ -725,63 +693,45 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       </div>
                     ) : null}
 
-                    {detailTab === "regimes" ? (
-                      regimes.length === 0 ? (
-                        <EmptyState
-                          title="No regime metadata"
-                          body="Regime analysis will appear when persisted windows contain retrospective regime metadata."
-                        />
-                      ) : (
-                        <div className="glass-panel overflow-hidden">
-                          <div className="border-b border-white/[0.07] px-5 py-4">
-                            <p className="eyebrow">Analysis only</p>
-                            <h3 className="mt-1 text-lg font-semibold text-white">Regime breakdown</h3>
-                            <p className="mt-1 text-xs text-slate-300">
-                              These labels are observational and do not activate or route strategies.
-                            </p>
-                          </div>
-                          <div className="overflow-x-auto">
-                            <table className="min-w-[900px] w-full text-left text-xs">
-                              <thead className="bg-white/[0.025] text-slate-300">
-                                <tr>
-                                  {[
-                                    "Trend",
-                                    "Volatility",
-                                    "Windows",
-                                    "Trades",
-                                    "Compound",
-                                    "Mean",
-                                    "Drawdown",
-                                    "Win rate",
-                                    "Δ Buy & Hold",
-                                    "Δ SMA",
-                                  ].map((heading) => (
-                                    <th key={heading} className="px-3 py-3 font-medium">
-                                      {heading}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-white/[0.06] text-slate-100">
-                                {regimes.map((row) => (
-                                  <tr key={row.key}>
-                                    <td className="px-3 py-3 font-medium text-white">{row.trend}</td>
-                                    <td className="px-3 py-3">{row.volatility}</td>
-                                    <td className="px-3 py-3">{row.windows}</td>
-                                    <td className="px-3 py-3">{row.trades}</td>
-                                    <td className="px-3 py-3">{pct(row.compoundReturn)}</td>
-                                    <td className="px-3 py-3">{pct(row.meanReturn)}</td>
-                                    <td className="px-3 py-3">{pct(row.drawdown)}</td>
-                                    <td className="px-3 py-3">{pct(row.winRate)}</td>
-                                    <td className="px-3 py-3">{pct(row.minusBuyHold)}</td>
-                                    <td className="px-3 py-3">{pct(row.minusSma)}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
+                    {detailTab === "jämförelse" ? (
+                      <div className="glass-panel overflow-hidden">
+                        <div className="border-b border-white/[0.07] px-5 py-4">
+                          <h3 className="text-base font-semibold text-white">Jämförelse mot benchmark</h3>
+                          <p className="mt-0.5 text-xs text-slate-400">
+                            Hur strategin presterade jämfört med att bara hålla tillgången eller följa en enkel trendregel.
+                          </p>
                         </div>
-                      )
+                        <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-white/[0.025] text-slate-300">
+                              <tr>
+                                {["", "Total avkastning", "Vinstfrekvens", "Max förlust", "Strategi-fördel"].map((h) => (
+                                  <th key={h} className="px-4 py-3 font-medium">{h}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/[0.06]">
+                              {[
+                                { name: "Strategi", data: strategy, rawDelta: null },
+                                { name: "Köp & håll", data: buyHold, rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                                { name: "SMA Trend", data: sma, rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                              ].map((row) => (
+                                <tr key={row.name} className="hover:bg-white/[0.025]">
+                                  <td className="px-4 py-3 font-semibold text-white">{row.name}</td>
+                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>
+                                    {pct(row.data.compound_return_pct)}
+                                  </td>
+                                  <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.win_rate_pct)}</td>
+                                  <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.worst_max_drawdown_pct)}</td>
+                                  <td className={`px-4 py-3 tabular-nums ${row.rawDelta === null ? "text-slate-500" : returnColor(row.rawDelta)}`}>
+                                    {row.rawDelta === null ? "—" : pct(row.rawDelta)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
                     ) : null}
                   </>
                 )}
