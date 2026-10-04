@@ -498,6 +498,7 @@ openai_called=False
 In that path, the cycle uses fresh DeepSeek Quant, reuses only a matching Claude Sonnet 5 Macro cache, skips the separate Claude Critic when DeepSeek/Claude Macro agree, skips OpenAI synthesis, and leaves BUY/SELL/HOLD authority with deterministic Python. Provider/JSON failures no longer switch the worker into one-minute retries; failed Intelligence cycles wait the normal configured Intelligence cadence before trying again.
 
 ### Market-event/news deployment status
+
 The deterministic external-news layer is implemented in the repository and merged to `main`.
 
 Current source set:
@@ -997,6 +998,7 @@ PAPER_SLIPPAGE_BPS=5
 ```
 
 Systemd service:
+
 ```text
 deploy/systemd/tradingcenter-colony.service
 ```
@@ -1400,6 +1402,7 @@ REALTIME_PRICE_STALE_SECONDS=5
 ~~~
 
 The VPS deployment is installed by `deploy/setup-realtime-execution.sh`, which applies PostgreSQL migration `027_realtime_execution.sql`, installs the systemd unit and enables it without starting it automatically. The validated PAPER VPS currently overrides `REALTIME_PRICE_STALE_SECONDS=30`; BBO can remain unchanged for more than five seconds even while the WebSocket connection is healthy, so quote age alone must not be treated as proof of a disconnected socket.
+
 ## Execution modes
 
 TradingCenter has three explicit modes:
