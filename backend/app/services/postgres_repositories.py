@@ -1186,7 +1186,7 @@ class PostgresColonyRepository(_PostgresBase):
                         lineage = str(genome["lineage"])
                         await cur.execute(
                             """
-                            select id, genome
+                            select id, genome, birth_capital_usd
                               from public.agents
                              where lineage = %s and generation = 0
                              limit 1
@@ -1236,7 +1236,7 @@ class PostgresColonyRepository(_PostgresBase):
                                 values (%s, %s)
                                 on conflict (agent_id) do nothing
                                 """,
-                                (agent_id, birth_capital_usd),
+                                (agent_id, existing["birth_capital_usd"]),
                             )
                             continue
 
