@@ -19,6 +19,7 @@ type ResearchCandidate = {
   id: string;
   status: string;
   strategy_type?: string;
+  created_at?: string;
   genome?: {
     rule_spec?: {
       direction?: string;
@@ -361,8 +362,8 @@ export function ResearchLearningSection({
                   type="url"
                   value={sourceUrl}
                   onChange={(event) => setSourceUrl(event.target.value)}
-                  placeholder="https://www.youtube.com/watch?v=..."
-                  className="mt-3 w-full rounded-xl border border-white/[0.09] bg-black/20 px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
+                  placeholder="Klistra in YouTube-länk…"
+                  className="mt-3 w-full rounded-xl border border-white/[0.09] bg-black/15 px-4 py-3 text-sm text-white outline-none transition shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)] placeholder:italic placeholder:text-slate-400/60 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
                 />
                 <p className="mt-3 text-xs leading-5 text-slate-300">
                   {t.learningSource.urlHint}
@@ -456,6 +457,12 @@ export function ResearchLearningSection({
                       </p>
                       <p className="mt-0.5 text-xs text-slate-300">
                         {job.source_type} · {job.status}
+                        {job.created_at && (
+                          <span suppressHydrationWarning>
+                            {" · "}
+                            {new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short" }).format(new Date(job.created_at))}
+                          </span>
+                        )}
                       </p>
                     </div>
                     <span className="text-xs font-medium text-cyan-200">
@@ -484,7 +491,7 @@ export function ResearchLearningSection({
             <span className="module-code">RL</span>
           </div>
 
-          <div className="mt-5 space-y-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             {t.learningSource.pipelineSteps.map((step, index) => {
               const done =
                 activeJob?.status === "completed" ||
@@ -498,31 +505,23 @@ export function ResearchLearningSection({
                 index === currentStage &&
                 !["completed", "failed"].includes(activeJob?.status ?? "");
 
+              const dotClass = done
+                ? "bg-emerald-400 shadow-[0_0_6px_2px_rgba(52,211,153,0.45)]"
+                : active
+                  ? "bg-cyan-400 shadow-[0_0_6px_2px_rgba(34,211,238,0.45)]"
+                  : next
+                    ? "bg-[#FFE46B] shadow-[0_0_6px_2px_rgba(255,228,107,0.4)]"
+                    : "bg-slate-600";
+
               return (
-                <div key={step} className="environment-row">
-                  <span className="environment-icon border-cyan-300/10 bg-cyan-300/[0.06] text-cyan-100">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-white">{step}</p>
-                    <p className="mt-0.5 text-xs text-slate-300">
-                      {t.learningSource.stepDescriptions[index]}
-                    </p>
-                  </div>
-                  <span
-                    className={
-                      "text-[11px] font-medium " +
-                      (done
-                        ? "text-emerald-200"
-                        : active
-                          ? "text-cyan-200"
-                          : next
-                            ? "text-amber-200"
-                            : "text-slate-500")
-                    }
-                  >
-                    {done ? t.learningSource.done : active ? t.learningSource.active : next ? t.learningSource.next : t.learningSource.pending}
-                  </span>
+                <div
+                  key={step}
+                  title={step}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5"
+                >
+                  <span className="text-[11px] font-semibold text-slate-300">{index + 1}</span>
+                  <span className="text-[11px] font-light text-slate-300">{step}</span>
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
                 </div>
               );
             })}
@@ -539,7 +538,7 @@ export function ResearchLearningSection({
               <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
                 {t.learningSource.strategyCandidates}
               </p>
-              <div className="space-y-2">
+              <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-1">
                 {activeJob?.candidates?.map((candidate) => {
                   const summary = candidate.validation_summary;
                   const eligibility = summary?.challenger_eligibility;
@@ -555,54 +554,51 @@ export function ResearchLearningSection({
                   const direction =
                     candidate.genome?.rule_spec?.direction ?? "unknown";
 
+                  const statusDot =
+                    candidate.status === "validated"
+                      ? "bg-emerald-400 shadow-[0_0_6px_2px_rgba(52,211,153,0.45)]"
+                      : candidate.status === "rejected"
+                        ? "bg-rose-400 shadow-[0_0_6px_2px_rgba(251,113,133,0.4)]"
+                        : "bg-[#FFE46B] shadow-[0_0_6px_2px_rgba(255,228,107,0.4)]";
+
                   return (
                     <div
                       key={candidate.id}
-                      className="rounded-2xl border border-white/[0.07] bg-black/15 p-4"
+                      className="flex items-start gap-3 border-b border-white/[0.05] py-2.5 last:border-0"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-medium text-white">
+                      <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                          <p className="text-xs font-medium text-white">
                             {candidate.strategy_type || "Research strategy"}
+                            <span className="ml-1.5 font-light text-slate-300">{direction.toUpperCase()}</span>
                           </p>
-                          <p className="mt-1 text-xs text-slate-300">
-                            {direction.toUpperCase()} · {candidate.id.slice(0, 8)}
-                          </p>
+                          {candidate.created_at && (
+                            <span className="text-[10px] text-slate-300" suppressHydrationWarning>
+                              {new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short" }).format(new Date(candidate.created_at))}
+                            </span>
+                          )}
                         </div>
-                        <span
-                          className={
-                            "status-pill " +
-                            (candidate.status === "validated"
-                              ? "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200"
-                              : candidate.status === "rejected"
-                                ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-200"
-                                : "border-amber-300/20 bg-amber-300/[0.08] text-amber-200")
-                          }
-                        >
-                          {candidate.status}
-                        </span>
+                        <p className="mt-0.5 text-[11px] text-slate-300">
+                          {reason}
+                        </p>
+                        {failedChecks.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {failedChecks.map(([name, check]) => {
+                              const actual = check.actual_pct ?? check.actual ?? "n/a";
+                              const target = check.required ?? check.maximum_pct ?? "n/a";
+                              return (
+                                <span
+                                  key={name}
+                                  className="rounded border border-rose-300/10 bg-rose-300/[0.05] px-1.5 py-0.5 text-[10px] text-rose-200"
+                                >
+                                  {name}: {String(actual)}/{String(target)}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <p className="mt-3 text-xs leading-5 text-slate-300">
-                        {t.learningSource.candidateReason} <span className="text-slate-100">{reason}</span>
-                      </p>
-                      {failedChecks.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          {failedChecks.map(([name, check]) => {
-                            const actual =
-                              check.actual_pct ?? check.actual ?? "n/a";
-                            const target =
-                              check.required ?? check.maximum_pct ?? "n/a";
-                            return (
-                              <span
-                                key={name}
-                                className="rounded-lg border border-rose-300/10 bg-rose-300/[0.05] px-2.5 py-1.5 text-[11px] text-rose-100"
-                              >
-                                {name}: {String(actual)} / {String(target)}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
                   );
                 })}
