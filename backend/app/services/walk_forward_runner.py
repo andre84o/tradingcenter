@@ -145,11 +145,18 @@ def build_feature_profile(
         if lean_trend_pullback
         else set()
     )
-    if structure_cache_mode == "require":
+    cache_backed_structure_safe = (
+        lean_trend_pullback
+        or definition.strategy_type == "weighted_signal_v1"
+    )
+    if (
+        structure_cache_mode == "require"
+        and cache_backed_structure_safe
+    ):
         # In require mode these intervals are guaranteed to be replaced by
         # exact, versioned point-in-time rows from historical_market_structure.
-        # Computing the same structure from candles first is pure duplicate
-        # work, so every strategy can safely skip it on cache-backed intervals.
+        # Limit the optimization to strategies whose decision score does not
+        # read the raw structure fields before the cache overlay.
         skip_market_structure_intervals |= (
             set(strategy_timeframes)
             & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
