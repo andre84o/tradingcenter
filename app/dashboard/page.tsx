@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { DashboardViewShell } from "./dashboard-view-shell";
 import { ResearchSection } from "./research-section";
 import { AgentsSection } from "./agents-section";
+import { TradingChartSection } from "./trading-chart-section";
 import { PaperMonitoringSection, type PaperMonitoring } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
 import { QuantCard } from "./quant-card";
@@ -158,7 +159,7 @@ type ResearchStatus = {
   experiment: RunningResearchExperiment | null;
 };
 
-const VALID_VIEWS = ["overview", "research", "agents"] as const;
+const VALID_VIEWS = ["overview", "research", "agents", "chart"] as const;
 type DashboardView = (typeof VALID_VIEWS)[number];
 
 export default async function DashboardPage({
@@ -266,6 +267,7 @@ export default async function DashboardPage({
           initialView={initialView}
           research={<ResearchSection apiUrl={apiUrl ?? ""} />}
           agents={<AgentsSection />}
+          chart={<TradingChartSection apiUrl={apiUrl ?? ""} />}
           sidebar={
             <SystemSidebar
               monitoring={overview?.monitoring}

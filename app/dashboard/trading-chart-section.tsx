@@ -1,0 +1,890 @@
+"use client";
+
+import {
+  CandlestickSeries,
+  ColorType,
+  LineStyle,
+  createChart,
+  createSeriesMarkers,
+  type SeriesMarker,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { createClient } from "@/lib/supabase/client";
+import { useT } from "@/app/i18n/useT";
+
+type EpisodeSummary = {
+  id: string;
+  agent_id: string;
+  lineage: string;
+  generation: number;
+  symbol: string;
+  opened_at: string;
+  closed_at: string;
+  holding_minutes: number;
+  average_entry_price_usd: string;
+  average_exit_price_usd: string;
+  net_trade_pnl_usd: string;
+  net_return_pct: string;
+  outcome: string;
+  exit_reason: string;
+};
+
+type Candle = {
+  time: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume_base?: string | null;
+  trade_count?: number;
+};
+
+type Decision = {
+  id: string;
+  agent_id: string;
+  lineage?: string | null;
+  generation?: number | null;
+  time: string | null;
+  action: string;
+  confidence: string | null;
+  strategy_score: string | null;
+  rationale: string | null;
+  risk_approved: boolean | null;
+  risk_reason: string | null;
+  stop_loss_price_usd: string | null;
+  take_profit_price_usd: string | null;
+  market_price_usd: string | null;
+  regime: string | null;
+  components: Record<string, number>;
+  critic_risk_level?: string | null;
+  critic_block_entry?: boolean;
+  critic_warning?: string | null;
+  event_risk?: number | string | null;
+};
+
+type StructureLevel = {
+  kind: "support" | "resistance";
+  timeframe_minutes: number;
+  price_usd: string;
+  strength: string | null;
+  distance_pct: string | null;
+};
+
+type ResearchTarget = {
+  variant_id: string;
+  research_only: boolean;
+  break_even_mfe_pct: string;
+  target_multiplier: string;
+  target_return_pct: string;
+  target_price_usd: string;
+  semantics: string;
+};
+
+type EpisodeReplay = {
+  version: string;
+  mode: "replay";
+  episode: {
+    id: string;
+    agent_id: string;
+    agent_label: string;
+    lineage: string;
+    generation: number;
+    symbol: string;
+    opened_at: string;
+    closed_at: string;
+    holding_minutes: number;
+    entry_price_usd: string;
+    exit_price_usd: string;
+    net_return_pct: string;
+    net_pnl_usd: string;
+    outcome: string;
+    exit_reason: string;
+    entry_score: string | null;
+    entry_confidence: string | null;
+    entry_rationale: string | null;
+    exit_score: string | null;
+    exit_confidence: string | null;
+    exit_rationale: string | null;
+    entry_regime: string | null;
+  };
+  interval_minutes: number;
+  candles: Candle[];
+  decisions: Decision[];
+  price_lines: {
+    actual_stop_loss_usd: string | null;
+    actual_take_profit_usd: string | null;
+    research_take_profit: ResearchTarget | null;
+    structure_levels: StructureLevel[];
+  };
+};
+
+type LivePosition = {
+  agent_id: string;
+  agent_label: string;
+  lineage: string;
+  generation: number;
+  symbol: string;
+  quantity: string | null;
+  entry_price_usd: string | null;
+  stop_loss_price_usd: string | null;
+  take_profit_price_usd: string | null;
+  opened_at: string | null;
+  max_exit_at: string | null;
+};
+
+type LiveReplay = {
+  version: string;
+  mode: "live";
+  symbol: string;
+  interval_minutes: number;
+  generated_at: string;
+  candles: Candle[];
+  decisions: Decision[];
+  positions: LivePosition[];
+};
+
+type ReplayPayload = EpisodeReplay | LiveReplay;
+type Mode = "live" | "replay";
+
+const TIMEFRAMES = [1, 5, 15, 60] as const;
+const SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
+
+function numberValue(value: string | number | null | undefined) {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function price(value: string | number | null | undefined) {
+  const parsed = numberValue(value);
+  if (parsed === null) return "—";
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(parsed);
+}
+
+function pct(value: string | number | null | undefined) {
+  const parsed = numberValue(value);
+  return parsed === null ? "—" : `${parsed.toFixed(2)}%`;
+}
+
+function score(value: string | number | null | undefined) {
+  const parsed = numberValue(value);
+  return parsed === null ? "—" : parsed.toFixed(3);
+}
+
+function utcTime(iso: string): UTCTimestamp {
+  return Math.floor(new Date(iso).getTime() / 1000) as UTCTimestamp;
+}
+
+function bucketTime(iso: string, intervalMinutes: number): UTCTimestamp {
+  const seconds = Math.floor(new Date(iso).getTime() / 1000);
+  const bucket = intervalMinutes * 60;
+  return (Math.floor(seconds / bucket) * bucket) as UTCTimestamp;
+}
+
+function localTime(iso: string | null | undefined) {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat("sv-SE", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+function outcomeClass(value: string | undefined) {
+  if (value === "win") return "text-emerald-300";
+  if (value === "loss") return "text-rose-300";
+  return "text-slate-300";
+}
+
+function actionClass(action: string) {
+  if (action === "buy") return "text-emerald-300";
+  if (["sell", "close", "reduce"].includes(action)) return "text-rose-300";
+  return "text-slate-300";
+}
+
+function AgentChart({
+  payload,
+  activeDecision,
+}: {
+  payload: ReplayPayload;
+  activeDecision: Decision | null;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element || payload.candles.length === 0) return;
+
+    const chart = createChart(element, {
+      width: element.clientWidth,
+      height: 520,
+      layout: {
+        background: {
+          type: ColorType.Solid,
+          color: "rgba(3, 7, 18, 0)",
+        },
+        textColor: "#94a3b8",
+        attributionLogo: true,
+      },
+      grid: {
+        vertLines: { color: "rgba(148,163,184,0.07)" },
+        horzLines: { color: "rgba(148,163,184,0.07)" },
+      },
+      rightPriceScale: {
+        borderColor: "rgba(148,163,184,0.16)",
+      },
+      timeScale: {
+        borderColor: "rgba(148,163,184,0.16)",
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 4,
+      },
+      crosshair: {
+        vertLine: { color: "rgba(148,163,184,0.35)" },
+        horzLine: { color: "rgba(148,163,184,0.35)" },
+      },
+    });
+
+    const candles = chart.addSeries(CandlestickSeries, {
+      upColor: "#34d399",
+      downColor: "#fb7185",
+      borderUpColor: "#34d399",
+      borderDownColor: "#fb7185",
+      wickUpColor: "#6ee7b7",
+      wickDownColor: "#fda4af",
+      priceLineVisible: false,
+      lastValueVisible: true,
+    });
+
+    const seriesData = payload.candles
+      .map((row) => ({
+        time: utcTime(row.time),
+        open: Number(row.open),
+        high: Number(row.high),
+        low: Number(row.low),
+        close: Number(row.close),
+      }))
+      .filter(
+        (row) =>
+          Number.isFinite(row.open) &&
+          Number.isFinite(row.high) &&
+          Number.isFinite(row.low) &&
+          Number.isFinite(row.close),
+      )
+      .sort((a, b) => Number(a.time) - Number(b.time));
+
+    candles.setData(seriesData);
+    const availableTimes = new Set(seriesData.map((row) => Number(row.time)));
+    const markers: SeriesMarker<UTCTimestamp>[] = [];
+
+    for (const decision of payload.decisions) {
+      if (!decision.time || decision.action === "hold") continue;
+      const time = bucketTime(decision.time, payload.interval_minutes);
+      if (!availableTimes.has(Number(time))) continue;
+      const isBuy = decision.action === "buy";
+      markers.push({
+        time,
+        position: isBuy ? "belowBar" : "aboveBar",
+        color: isBuy ? "#34d399" : "#fb7185",
+        shape: isBuy ? "arrowUp" : "arrowDown",
+        text: decision.action.toUpperCase(),
+      });
+    }
+
+    if (payload.mode === "replay") {
+      const entryTime = bucketTime(
+        payload.episode.opened_at,
+        payload.interval_minutes,
+      );
+      const exitTime = bucketTime(
+        payload.episode.closed_at,
+        payload.interval_minutes,
+      );
+      if (availableTimes.has(Number(entryTime))) {
+        markers.push({
+          time: entryTime,
+          position: "belowBar",
+          color: "#22d3ee",
+          shape: "arrowUp",
+          text: "ENTRY",
+        });
+      }
+      if (availableTimes.has(Number(exitTime))) {
+        markers.push({
+          time: exitTime,
+          position: "aboveBar",
+          color: "#f472b6",
+          shape: "arrowDown",
+          text: "EXIT",
+        });
+      }
+
+      const addLine = (
+        raw: string | null,
+        title: string,
+        color: string,
+        lineStyle: LineStyle,
+      ) => {
+        const value = numberValue(raw);
+        if (value === null) return;
+        candles.createPriceLine({
+          price: value,
+          color,
+          lineWidth: 1,
+          lineStyle,
+          axisLabelVisible: true,
+          title,
+        });
+      };
+
+      addLine(
+        payload.price_lines.actual_stop_loss_usd,
+        "SL",
+        "#fb7185",
+        LineStyle.Dashed,
+      );
+      addLine(
+        payload.price_lines.actual_take_profit_usd,
+        "TP",
+        "#34d399",
+        LineStyle.Dashed,
+      );
+      addLine(
+        payload.price_lines.research_take_profit?.target_price_usd ?? null,
+        "Research TP t1.50",
+        "#22d3ee",
+        LineStyle.Dotted,
+      );
+
+      for (const level of payload.price_lines.structure_levels) {
+        addLine(
+          level.price_usd,
+          `${level.kind === "support" ? "S" : "R"} ${level.timeframe_minutes}m`,
+          level.kind === "support" ? "#a78bfa" : "#f59e0b",
+          LineStyle.SparseDotted,
+        );
+      }
+    } else {
+      for (const position of payload.positions) {
+        const suffix = position.agent_label;
+        const addLiveLine = (
+          raw: string | null,
+          title: string,
+          color: string,
+          style: LineStyle,
+        ) => {
+          const value = numberValue(raw);
+          if (value === null) return;
+          candles.createPriceLine({
+            price: value,
+            color,
+            lineWidth: 1,
+            lineStyle: style,
+            axisLabelVisible: true,
+            title: `${title} · ${suffix}`,
+          });
+        };
+        addLiveLine(position.entry_price_usd, "ENTRY", "#22d3ee", LineStyle.Dotted);
+        addLiveLine(position.stop_loss_price_usd, "SL", "#fb7185", LineStyle.Dashed);
+        addLiveLine(position.take_profit_price_usd, "TP", "#34d399", LineStyle.Dashed);
+      }
+    }
+
+    if (activeDecision?.time) {
+      const activeTime = bucketTime(
+        activeDecision.time,
+        payload.interval_minutes,
+      );
+      if (availableTimes.has(Number(activeTime))) {
+        markers.push({
+          time: activeTime,
+          position: "aboveBar",
+          color: "#ffffff",
+          shape: "circle",
+          text: "SELECTED",
+        });
+      }
+    }
+
+    createSeriesMarkers(
+      candles,
+      markers.sort((a, b) => Number(a.time) - Number(b.time)),
+    );
+    chart.timeScale().fitContent();
+
+    const resize = new ResizeObserver(() => {
+      chart.applyOptions({
+        width: element.clientWidth,
+      });
+    });
+    resize.observe(element);
+
+    return () => {
+      resize.disconnect();
+      chart.remove();
+    };
+  }, [payload, activeDecision]);
+
+  return <div ref={host} className="h-[520px] w-full" />;
+}
+
+function Metric({
+  label,
+  value,
+  valueClass = "text-white",
+}: {
+  label: string;
+  value: string;
+  valueClass?: string;
+}) {
+  return (
+    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2.5">
+      <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+        {label}
+      </p>
+      <p className={`mt-1 text-sm font-semibold ${valueClass}`}>{value}</p>
+    </div>
+  );
+}
+
+export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const supabase = useMemo(() => createClient(), []);
+  const [mode, setMode] = useState<Mode>("live");
+  const [symbol, setSymbol] = useState<(typeof SYMBOLS)[number]>("BTC/USD");
+  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>(1);
+  const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
+  const [episodeId, setEpisodeId] = useState("");
+  const [payload, setPayload] = useState<ReplayPayload | null>(null);
+  const [activeDecision, setActiveDecision] = useState<Decision | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function accessToken() {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      throw new Error("Authentication session is missing");
+    }
+    return session.access_token;
+  }
+
+  async function apiFetch(path: string) {
+    if (!apiUrl) throw new Error("Trading API URL is not configured");
+    const token = await accessToken();
+    const response = await fetch(`${apiUrl}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail ?? `Request failed (${response.status})`);
+    }
+    return response;
+  }
+
+  async function loadEpisodes() {
+    const response = await apiFetch(
+      `/v1/agent-replay/trades?symbol=${encodeURIComponent(symbol)}&limit=40`,
+    );
+    const data = (await response.json()) as { episodes?: EpisodeSummary[] };
+    const rows = data.episodes ?? [];
+    setEpisodes(rows);
+    setEpisodeId((current) => {
+      if (current && rows.some((row) => row.id === current)) return current;
+      return rows[0]?.id ?? "";
+    });
+  }
+
+  async function loadLive() {
+    const response = await apiFetch(
+      `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${timeframe}&minutes=240`,
+    );
+    const next = (await response.json()) as LiveReplay;
+    setPayload(next);
+    setActiveDecision(next.decisions.at(-1) ?? null);
+  }
+
+  async function loadReplay() {
+    if (!episodeId) {
+      setPayload(null);
+      return;
+    }
+    const response = await apiFetch(
+      `/v1/agent-replay/trades/${episodeId}?interval_minutes=${timeframe}&padding_minutes=60`,
+    );
+    const next = (await response.json()) as EpisodeReplay;
+    setPayload(next);
+    const entryDecision =
+      next.decisions.find((row) => row.action === "buy") ??
+      next.decisions[0] ??
+      null;
+    setActiveDecision(entryDecision);
+  }
+
+  useEffect(() => {
+    loadEpisodes().catch((reason) => {
+      setError(reason instanceof Error ? reason.message : "Replay list unavailable");
+    });
+  }, [apiUrl, symbol]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+
+    const run = async () => {
+      try {
+        if (mode === "live") {
+          await loadLive();
+        } else {
+          await loadReplay();
+        }
+      } catch (reason) {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : "Chart data unavailable");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    run();
+
+    if (mode !== "live") {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setInterval(run, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [apiUrl, mode, symbol, timeframe, episodeId]);
+
+  const replayEpisode = payload?.mode === "replay" ? payload.episode : null;
+  const replayPriceLines = payload?.mode === "replay" ? payload.price_lines : null;
+  const livePositions = payload?.mode === "live" ? payload.positions : [];
+  const decisions = payload?.decisions ?? [];
+  const researchTarget =
+    payload?.mode === "replay" ? payload.price_lines.research_take_profit : null;
+
+  return (
+    <section className="space-y-4">
+      <div className="glass-panel overflow-hidden">
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.06] px-4 py-3 sm:px-5">
+          <div className="mr-auto">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-cyan-300/80">
+              {t.tradingChart.eyebrow}
+            </p>
+            <h2 className="mt-1 text-lg font-semibold text-white">
+              {t.tradingChart.title}
+            </h2>
+          </div>
+
+          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
+            {(["live", "replay"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setMode(item)}
+                className={
+                  "rounded-lg px-3 py-1.5 text-xs font-medium transition " +
+                  (mode === item
+                    ? "bg-cyan-400/[0.14] text-cyan-100"
+                    : "text-slate-400 hover:text-white")
+                }
+              >
+                {item === "live" ? t.tradingChart.live : t.tradingChart.replay}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={symbol}
+            onChange={(event) =>
+              setSymbol(event.target.value as (typeof SYMBOLS)[number])
+            }
+            className="rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
+          >
+            {SYMBOLS.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+
+          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
+            {TIMEFRAMES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setTimeframe(item)}
+                className={
+                  "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
+                  (timeframe === item
+                    ? "bg-white/[0.10] text-white"
+                    : "text-slate-500 hover:text-slate-200")
+                }
+              >
+                {item < 60 ? `${item}m` : "1h"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {mode === "replay" && (
+          <div className="border-b border-white/[0.06] px-4 py-3 sm:px-5">
+            <select
+              value={episodeId}
+              onChange={(event) => setEpisodeId(event.target.value)}
+              className="w-full rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
+            >
+              {episodes.length === 0 && (
+                <option value="">{t.tradingChart.noTrades}</option>
+              )}
+              {episodes.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.symbol} · {row.lineage} · {localTime(row.opened_at)} · {pct(row.net_return_pct)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {error && (
+          <div className="border-b border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+            {error}
+          </div>
+        )}
+
+        <div className="grid min-h-[560px] lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 border-b border-white/[0.06] lg:border-b-0 lg:border-r">
+            {loading && !payload ? (
+              <div className="flex h-[520px] items-center justify-center text-sm text-slate-500">
+                {t.tradingChart.loading}
+              </div>
+            ) : payload?.candles.length ? (
+              <>
+                <AgentChart payload={payload} activeDecision={activeDecision} />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-500">
+                  <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
+                  <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
+                  <span className="text-rose-300">--- SL</span>
+                  <span className="text-emerald-300">--- TP</span>
+                  {mode === "replay" && (
+                    <span className="text-cyan-300">··· Research TP t1.50</span>
+                  )}
+                  <a
+                    href="https://www.tradingview.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-auto text-slate-600 hover:text-slate-300"
+                  >
+                    Charts by TradingView
+                  </a>
+                </div>
+              </>
+            ) : (
+              <div className="flex h-[520px] items-center justify-center text-sm text-slate-500">
+                {t.tradingChart.noCandles}
+              </div>
+            )}
+          </div>
+
+          <aside className="p-4">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+              {t.tradingChart.agentDecision}
+            </p>
+
+            {activeDecision ? (
+              <div className="mt-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className={`text-base font-semibold uppercase ${actionClass(activeDecision.action)}`}>
+                    {activeDecision.action}
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    {localTime(activeDecision.time)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <Metric label="Score" value={score(activeDecision.strategy_score)} />
+                  <Metric label={t.tradingChart.confidence} value={score(activeDecision.confidence)} />
+                  <Metric label="Regime" value={activeDecision.regime ?? "—"} />
+                  <Metric
+                    label="Risk Guard"
+                    value={activeDecision.risk_reason ?? "—"}
+                    valueClass={
+                      activeDecision.risk_approved === false
+                        ? "text-rose-300"
+                        : "text-emerald-300"
+                    }
+                  />
+                </div>
+
+                <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                    {t.tradingChart.why}
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                    {activeDecision.rationale || "—"}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  {Object.entries(activeDecision.components ?? {}).map(([key, value]) => (
+                    <div key={key} className="flex items-center justify-between text-xs">
+                      <span className="capitalize text-slate-500">{key}</span>
+                      <span className={numberValue(value) !== null && Number(value) >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                        {score(value)}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-500">Event risk</span>
+                    <span className="text-slate-300">{score(activeDecision.event_risk)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-500">Critic</span>
+                    <span className={activeDecision.critic_block_entry ? "text-rose-300" : "text-slate-300"}>
+                      {activeDecision.critic_risk_level ?? "—"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-slate-500">
+                {t.tradingChart.noDecision}
+              </p>
+            )}
+
+            <div className="mt-5 border-t border-white/[0.06] pt-4">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+                {mode === "live" ? t.tradingChart.openPositions : t.tradingChart.tradeResult}
+              </p>
+
+              {mode === "live" ? (
+                <div className="mt-3 space-y-2">
+                  {livePositions.length === 0 && (
+                    <p className="text-xs text-slate-500">{t.tradingChart.noOpenPositions}</p>
+                  )}
+                  {livePositions.map((position) => (
+                    <div key={position.agent_id} className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                      <div className="flex justify-between text-xs">
+                        <span className="font-medium text-white">{position.agent_label}</span>
+                        <span className="text-cyan-300">{price(position.entry_price_usd)}</span>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
+                        <span className="text-slate-500">SL <strong className="text-rose-300">{price(position.stop_loss_price_usd)}</strong></span>
+                        <span className="text-slate-500">TP <strong className="text-emerald-300">{price(position.take_profit_price_usd)}</strong></span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : replayEpisode ? (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Metric label="Entry" value={price(replayEpisode.entry_price_usd)} />
+                  <Metric label="Exit" value={price(replayEpisode.exit_price_usd)} />
+                  <Metric
+                    label={t.tradingChart.return}
+                    value={pct(replayEpisode.net_return_pct)}
+                    valueClass={outcomeClass(replayEpisode.outcome)}
+                  />
+                  <Metric label="Regime" value={replayEpisode.entry_regime ?? "—"} />
+                  <Metric
+                    label="SL"
+                    value={price(replayPriceLines?.actual_stop_loss_usd)}
+                    valueClass="text-rose-300"
+                  />
+                  <Metric
+                    label="TP"
+                    value={price(replayPriceLines?.actual_take_profit_usd)}
+                    valueClass="text-emerald-300"
+                  />
+                </div>
+              ) : null}
+
+              {mode === "replay" && researchTarget && (
+                <div className="mt-3 rounded-xl border border-cyan-300/15 bg-cyan-300/[0.05] p-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[10px] font-semibold text-cyan-100">
+                      Research · {researchTarget.variant_id}
+                    </p>
+                    <span className="rounded-full border border-cyan-300/20 px-2 py-0.5 text-[9px] text-cyan-200">
+                      {t.tradingChart.researchOnly}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xl font-semibold text-cyan-200">
+                    {price(researchTarget.target_price_usd)}
+                  </p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                    {pct(researchTarget.target_return_pct)} från entry-fill. {t.tradingChart.notProductionTp}
+                  </p>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <div className="glass-panel p-4 sm:p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+              {t.tradingChart.timeline}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {t.tradingChart.timelineHint}
+            </p>
+          </div>
+          {mode === "live" && payload?.mode === "live" && (
+            <span className="text-[10px] text-emerald-300">
+              ● {t.tradingChart.autoRefresh}
+            </span>
+          )}
+        </div>
+
+        <div className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.05]">
+          {decisions.length === 0 ? (
+            <p className="p-4 text-xs text-slate-500">{t.tradingChart.noDecision}</p>
+          ) : (
+            decisions.slice().reverse().map((decision) => (
+              <button
+                key={decision.id}
+                type="button"
+                onClick={() => setActiveDecision(decision)}
+                className={
+                  "grid w-full grid-cols-[82px_68px_70px_70px_1fr] items-center gap-2 border-b border-white/[0.04] px-3 py-2 text-left text-[11px] transition last:border-0 " +
+                  (activeDecision?.id === decision.id
+                    ? "bg-white/[0.06]"
+                    : "hover:bg-white/[0.03]")
+                }
+              >
+                <span className="text-slate-500">{localTime(decision.time)}</span>
+                <span className={`font-semibold uppercase ${actionClass(decision.action)}`}>
+                  {decision.action}
+                </span>
+                <span className="font-mono text-slate-300">{score(decision.strategy_score)}</span>
+                <span className="text-slate-400">{decision.regime ?? "—"}</span>
+                <span className="truncate text-slate-500">{decision.rationale ?? "—"}</span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
