@@ -52,6 +52,10 @@ from app.services.research_validation import (
     ResearchValidationError,
     validate_strategy_candidate,
 )
+from app.services.strategy_proposal import (
+    PostgresStrategyProposalService,
+    StrategyProposalError,
+)
 
 
 def _retry_delay(attempt: int) -> int:
@@ -1004,6 +1008,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "visualized": 0,
             "rules_extracted": 0,
             "candidates_validated": 0,
+            "challengers_created": 0,
             "cleaned": 0,
             "recovered": 0,
         }
@@ -1078,6 +1083,35 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             )
         )
 
+    challengers_created = 0
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+        and not rules_extracted
+        and not candidates_validated
+    ):
+        proposal_service = PostgresStrategyProposalService(
+            database_url=settings.database_url
+        )
+        proposal = (
+            await proposal_service.create_next_validated_candidate()
+        )
+        if proposal is not None:
+            challengers_created = int(
+                bool(proposal.get("created"))
+            )
+            print(
+                "[research] challenger_created "
+                f"candidate_id={proposal['candidate_id']} "
+                f"strategy_version_id={proposal['strategy_version_id']} "
+                f"challenger_id={proposal['challenger_id']} "
+                f"created={proposal['created']} "
+                "execution_authority=false",
+                flush=True,
+            )
+
     cleaned = 0
     cleanup_rows = await repository.get_sources_due_cleanup(
         failed_before=failed_cleanup_cutoff(
@@ -1125,6 +1159,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "visualized": visualized,
         "rules_extracted": rules_extracted,
         "candidates_validated": candidates_validated,
+        "challengers_created": challengers_created,
         "cleaned": cleaned,
         "recovered": recovered,
     }
@@ -1153,6 +1188,7 @@ async def run_forever() -> None:
                     f"visualized={result['visualized']} "
                     f"rules={result['rules_extracted']} "
                     f"validation={result['candidates_validated']} "
+                    f"challengers={result['challengers_created']} "
                     f"cleaned={result['cleaned']} "
                     f"recovered={result['recovered']}",
                     flush=True,
@@ -1163,6 +1199,7 @@ async def run_forever() -> None:
             ResearchVisionError,
             ResearchRuleError,
             ResearchValidationError,
+            StrategyProposalError,
         ) as exc:
             print(
                 f"[research] processing_error={exc}",
@@ -1200,6 +1237,7 @@ def main() -> None:
             f"visualized={result['visualized']} "
             f"rules={result['rules_extracted']} "
             f"validation={result['candidates_validated']} "
+            f"challengers={result['challengers_created']} "
             f"cleaned={result['cleaned']} "
             f"recovered={result['recovered']}",
             flush=True,
