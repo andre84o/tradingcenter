@@ -292,10 +292,9 @@ def apply_historical_structure_cache(
                     )
                 )
             )
-            snapshots[interval] = {
+            restored_snapshot = {
                 **snapshot,
                 **rebased,
-                "support_resistance": support_resistance,
                 "market_structure_source": (
                     "historical_market_structure_cache"
                 ),
@@ -318,6 +317,14 @@ def apply_historical_structure_cache(
                     decision_price
                 ),
             }
+            if (
+                "support_resistance" not in restored_snapshot
+                and "candle_direction" in restored_snapshot
+            ):
+                restored_snapshot["support_resistance"] = (
+                    support_resistance
+                )
+            snapshots[interval] = restored_snapshot
             cache_hits += 1
             counters[str(interval)]["hits"] += 1
 
