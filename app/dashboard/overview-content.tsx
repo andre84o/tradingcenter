@@ -86,6 +86,12 @@ function pct(value: string | number | null | undefined, digits = 2) {
   return `${Number.isFinite(parsed) ? parsed.toFixed(digits) : "0.00"}%`;
 }
 
+function optionalPct(value: string | number | null | undefined, digits = 2) {
+  if (value === null || value === undefined) return "—";
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? `${parsed.toFixed(digits)}%` : "—";
+}
+
 function durationFromMinutes(value: number | null | undefined) {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return value % 60 === 0 ? `${value / 60}h` : `${value}m`;
@@ -109,7 +115,7 @@ function dateTime(value: string | null | undefined) {
   if (!value) return "—";
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return "—";
-  return new Intl.DateTimeFormat("sv-SE", {
+  return new Intl.DateTimeFormat(undefined, {
     dateStyle: "short",
     timeStyle: "short",
   }).format(parsed);
@@ -358,7 +364,7 @@ export function OverviewContent({
                     </div>
                     <div>
                       <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.drawdown}</p>
-                      <p className="text-[10px] font-medium text-slate-200">{pct(agent.current_drawdown_pct)}</p>
+                      <p className="text-[10px] font-medium text-slate-200">{optionalPct(agent.current_drawdown_pct)}</p>
                     </div>
                     <div>
                       <p className="text-[8px] uppercase tracking-wide text-slate-400">{t.overview.riskCap}</p>
@@ -488,7 +494,9 @@ export function OverviewContent({
                         <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.lifecyclePolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.lifecycle_policy_version ?? "—"}</dd></div>
                         <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.riskPolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.risk_policy_version ?? "—"}</dd></div>
                         <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.probationStarted}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.probation_started_at)}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.probationEvidence}</dt><dd className="text-right text-slate-200">{selectedAgent.probation_evidence_status ?? "—"}</dd></div>
                         <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.reactivated}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.reactivated_at)}</dd></div>
+                        <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.recoveryEpisodes}</dt><dd className="text-right text-slate-200">{selectedAgent.reactivation_completed_episodes ?? "—"}</dd></div>
                         <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.haltReason}</dt><dd className="text-right text-slate-200">{selectedAgent.execution_halt_reason ?? "—"}</dd></div>
                         <div className="flex justify-between gap-4"><dt className="text-slate-400">{t.overview.deathReason}</dt><dd className="text-right text-slate-200">{selectedAgent.death_reason ?? "—"}</dd></div>
                       </dl>
