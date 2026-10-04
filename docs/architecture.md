@@ -577,13 +577,13 @@ Loss/Path Failure Analyzer v1
         Entry Counterfactual Research v1 [DONE]
             |
             v
-        Entry Baseline Exclusion Audit v1 [CURRENT]
+        Entry Baseline Exclusion Audit v1 [DONE]
             |
             v
-        Learning Decision Layer [PARKED]
+        Learning Decision Layer v1 [IMPLEMENTED / RUN NEXT]
             |
             v
-           STOP
+           STOP / REVIEW
 ~~~
 
 Entry Failure Analyzer v1.1 separates feature coverage from primary diagnosis and stores per-family testability plus explicit missing reasons. The current 14 complete `NO_OPPORTUNITY_LOSS` episodes classify as 6 `POOR_RESISTANCE_ROOM`, 1 `LATE_ENTRY` and 7 `INSUFFICIENT_ENTRY_FEATURES`; no episode is currently `NO_CLEAR_ENTRY_FAILURE`.
@@ -672,7 +672,7 @@ Immediate next work:
 4. Preserve undefined rates as `null` when winner/loser denominators are absent.
 5. Fail the experiment on monotonicity violations that indicate an implementation bug.
 6. Classify each frozen rule as `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` or `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
-7. Build the deterministic Learning Decision Layer only after counterfactual entry evaluation is complete.
+7. Run the implemented deterministic Learning Decision Layer v1 after entry counterfactual evaluation and baseline-exclusion review are complete.
 8. Keep the replay-derived take-profit historical adapter parked and avoid new large walk-forward runs until the self-learning loop reaches its explicit STOP/review point.
 9. Keep LLM outputs in observation/shadow evaluation and do not increase deterministic decision authority.
 10. Resume selected historical validation only for hypotheses emitted by the completed learning loop; same-symbol replication still requires genuinely non-overlapping evidence.
