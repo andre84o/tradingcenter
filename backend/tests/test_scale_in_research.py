@@ -6,6 +6,7 @@ from app.services.scale_in_research import (
     capacity_diagnostic,
     reconstruct_position_episodes,
     replay_scale_in_episode,
+    run_scale_in_counterfactuals,
 )
 
 
@@ -401,4 +402,156 @@ def test_counterfactual_rechecks_cooldown_after_simulated_fill() -> None:
     assert (
         blocked["skip_reason"]
         == "counterfactual_trade_cooldown"
+    )
+
+
+
+def test_paired_counterfactual_isolates_scale_in_effect() -> None:
+    entry_trade_at = START + timedelta(seconds=1)
+    blocked_at = START + timedelta(minutes=15)
+    exit_at = START + timedelta(hours=1)
+    trades = [
+        _trade(
+            trade_id="entry-trade",
+            decision_id="entry-decision",
+            side="buy",
+            quantity="0.25",
+            price="100",
+            at=entry_trade_at,
+        ),
+        _trade(
+            trade_id="exit-trade",
+            decision_id="exit-decision",
+            side="sell",
+            quantity="0.25",
+            price="120",
+            at=exit_at,
+        ),
+    ]
+    episodes = reconstruct_position_episodes(trades)
+    signals = [
+        _signal(
+            decision_id="entry-decision",
+            at=START,
+            market_price="100",
+            cash="100",
+            net_equity="100",
+            position_quantity="0",
+            risk_reason="approved_entry",
+            max_position_pct="0.50",
+            cooldown_minutes=10,
+        ),
+        _signal(
+            decision_id="blocked-1",
+            at=blocked_at,
+            market_price="110",
+            cash="75",
+            net_equity="102.5",
+            position_quantity="0.25",
+            risk_reason="insufficient_risk_capacity",
+            max_position_pct="0.50",
+            cooldown_minutes=10,
+        ),
+    ]
+    diagnostics = [{
+        "parent_entry_trade_id": "entry-trade",
+    }]
+
+    result = run_scale_in_counterfactuals(
+        episodes=episodes,
+        signals=signals,
+        blocked_diagnostics=diagnostics,
+        tranche_pcts=(Decimal("0.10"),),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+
+    variant = result["variants"]["10.00pct"]
+    assert variant["evaluation_status"] == "RULE_TESTED"
+    assert (
+        variant["staged_only"]["summary"][
+            "total_extra_scale_in_fills"
+        ]
+        == 0
+    )
+    assert (
+        variant["staged_plus_scale_in"]["summary"][
+            "total_extra_scale_in_fills"
+        ]
+        == 1
+    )
+    assert (
+        variant["attribution"][
+            "pure_scale_in_effect_total_usd"
+        ]
+        == "0.81818182"
+    )
+
+
+def test_variant_is_not_evaluable_when_initial_entry_is_below_minimum() -> None:
+    entry_trade_at = START + timedelta(seconds=1)
+    exit_at = START + timedelta(hours=1)
+    trades = [
+        _trade(
+            trade_id="entry-trade",
+            decision_id="entry-decision",
+            side="buy",
+            quantity="0.25",
+            price="100",
+            at=entry_trade_at,
+        ),
+        _trade(
+            trade_id="exit-trade",
+            decision_id="exit-decision",
+            side="sell",
+            quantity="0.25",
+            price="90",
+            at=exit_at,
+        ),
+    ]
+    episodes = reconstruct_position_episodes(trades)
+    signal = _signal(
+        decision_id="entry-decision",
+        at=START,
+        market_price="100",
+        cash="100",
+        net_equity="100",
+        position_quantity="0",
+        risk_reason="approved_entry",
+        max_position_pct="0.50",
+        cooldown_minutes=10,
+    )
+    signal["strategy_snapshot"]["agent_genome"][
+        "min_notional_usd"
+    ] = "5"
+
+    result = run_scale_in_counterfactuals(
+        episodes=episodes,
+        signals=[signal],
+        blocked_diagnostics=[{
+            "parent_entry_trade_id": "entry-trade",
+        }],
+        tranche_pcts=(Decimal("0.049"),),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+
+    variant = result["variants"]["4.900pct"]
+    assert (
+        variant["evaluation_status"]
+        == "RULE_CANNOT_BE_RELIABLY_EVALUATED"
+    )
+    assert (
+        variant["evaluation_reason"]
+        == "INITIAL_ENTRY_BELOW_MIN_NOTIONAL"
+    )
+    assert (
+        variant["staged_only"]["summary"][
+            "counterfactual_total_net_pnl_usd"
+        ]
+        == "0.00000000"
+    )
+    assert (
+        variant["attribution"]["paired_closed_episodes"]
+        == 0
     )

@@ -673,6 +673,7 @@ def _candidate_signals_for_episode(
     *,
     episode: dict[str, Any],
     signals: Iterable[dict[str, Any]],
+    include_blocked_scale_ins: bool = True,
 ) -> list[dict[str, Any]]:
     actual_buy_decisions = set(
         episode["entry_decision_ids"]
@@ -721,13 +722,11 @@ def _candidate_signals_for_episode(
         reason = str(
             signal.get("risk_reason") or ""
         )
-        if (
-            decision_id
-            not in actual_buy_decisions
-            and reason
-            not in TARGET_REPLAY_REASONS
-        ):
-            continue
+        if decision_id not in actual_buy_decisions:
+            if not include_blocked_scale_ins:
+                continue
+            if reason not in TARGET_REPLAY_REASONS:
+                continue
         result.append(signal)
 
     return sorted(
@@ -796,6 +795,7 @@ def replay_scale_in_episode(
     tranche_pct: Decimal,
     fee_bps: Decimal,
     slippage_bps: Decimal,
+    include_blocked_scale_ins: bool = True,
 ) -> dict[str, Any]:
     """Replay staged sizing while keeping the historical exit frozen.
 
@@ -817,6 +817,9 @@ def replay_scale_in_episode(
         _candidate_signals_for_episode(
             episode=episode,
             signals=signals,
+            include_blocked_scale_ins=(
+                include_blocked_scale_ins
+            ),
         )
     )
     actual_buy_decisions = set(
@@ -1443,6 +1446,47 @@ def replay_scale_in_episode(
         )
     )
 
+    initial_decision_id = (
+        str(episode["entry_decision_ids"][0])
+        if episode.get("entry_decision_ids")
+        else None
+    )
+    initial_fill = next(
+        (
+            fill
+            for fill in fills
+            if (
+                initial_decision_id is not None
+                and fill.get("decision_id")
+                == initial_decision_id
+            )
+        ),
+        None,
+    )
+    initial_entry_filled = bool(
+        initial_fill
+        and initial_fill.get("filled") is True
+    )
+    evaluation_status = (
+        "RULE_TESTED"
+        if initial_entry_filled
+        else "RULE_CANNOT_BE_RELIABLY_EVALUATED"
+    )
+    evaluation_reason = None
+    if not initial_entry_filled:
+        skip_reason = (
+            initial_fill.get("skip_reason")
+            if initial_fill
+            else "initial_entry_missing"
+        )
+        evaluation_reason = (
+            "INITIAL_ENTRY_BELOW_MIN_NOTIONAL"
+            if skip_reason == "below_min_notional"
+            else f"INITIAL_ENTRY_{str(skip_reason).upper()}"
+        )
+        counterfactual_pnl = None
+        improvement = None
+
     return {
         "parent_entry_trade_id": (
             episode[
@@ -1474,6 +1518,14 @@ def replay_scale_in_episode(
         "tranche_pct": _metric(
             tranche_pct
         ),
+        "mode": (
+            "staged_plus_scale_in"
+            if include_blocked_scale_ins
+            else "staged_only"
+        ),
+        "evaluation_status": evaluation_status,
+        "evaluation_reason": evaluation_reason,
+        "initial_entry_filled": initial_entry_filled,
         "candidate_buy_signals": len(
             candidate_signals
         ),
@@ -1534,137 +1586,150 @@ def summarize_replay_variant(
     rows: Iterable[dict[str, Any]],
 ) -> dict[str, Any]:
     items = list(rows)
-    closed = [
+    evaluable = [
         row
         for row in items
-        if (
-            row[
-                "counterfactual_net_pnl_usd"
-            ]
-            is not None
-        )
+        if row.get("evaluation_status") == "RULE_TESTED"
+    ]
+    closed = [
+        row
+        for row in evaluable
+        if row["counterfactual_net_pnl_usd"] is not None
     ]
     actual_total = sum(
-        (
-            _d(
-                row[
-                    "actual_net_pnl_usd"
-                ]
-            )
-            for row in closed
-        ),
+        (_d(row["actual_net_pnl_usd"]) for row in closed),
         ZERO,
     )
     counterfactual_total = sum(
-        (
-            _d(
-                row[
-                    "counterfactual_net_pnl_usd"
-                ]
-            )
-            for row in closed
-        ),
+        (_d(row["counterfactual_net_pnl_usd"]) for row in closed),
         ZERO,
     )
     improvements = [
-        _d(
-            row[
-                "improvement_usd"
-            ]
-        )
+        _d(row["counterfactual_net_pnl_usd"])
+        - _d(row["actual_net_pnl_usd"])
         for row in closed
     ]
-    improved = sum(
-        1
-        for value in improvements
-        if value > ZERO
-    )
-    worsened = sum(
-        1
-        for value in improvements
-        if value < ZERO
-    )
-    unchanged = (
-        len(improvements)
-        - improved
-        - worsened
+    improved = sum(1 for value in improvements if value > ZERO)
+    worsened = sum(1 for value in improvements if value < ZERO)
+    reasons = Counter(
+        str(row.get("evaluation_reason"))
+        for row in items
+        if row.get("evaluation_status")
+        != "RULE_TESTED"
     )
     return {
         "episodes_total": len(items),
-        "episodes_closed_evaluated": (
-            len(closed)
-        ),
-        "episodes_open_incomplete": (
-            len(items)
-            - len(closed)
-        ),
+        "episodes_evaluable": len(evaluable),
+        "episodes_not_evaluable": len(items) - len(evaluable),
+        "not_evaluable_reasons": dict(sorted(reasons.items())),
+        "episodes_closed_evaluated": len(closed),
+        "episodes_open_incomplete": len(evaluable) - len(closed),
         "episodes_with_extra_fill": sum(
-            1
-            for row in items
-            if (
-                row[
-                    "extra_scale_in_fills"
-                ]
-                > 0
-            )
+            1 for row in evaluable
+            if row["extra_scale_in_fills"] > 0
         ),
         "total_counterfactual_fills": sum(
-            int(
-                row[
-                    "counterfactual_fills"
-                ]
-            )
-            for row in items
+            int(row["counterfactual_fills"])
+            for row in evaluable
         ),
         "total_extra_scale_in_fills": sum(
-            int(
-                row[
-                    "extra_scale_in_fills"
-                ]
-            )
-            for row in items
+            int(row["extra_scale_in_fills"])
+            for row in evaluable
         ),
-        "actual_total_net_pnl_usd": (
-            _metric(actual_total)
+        "actual_total_net_pnl_usd": _metric(actual_total),
+        "counterfactual_total_net_pnl_usd": _metric(
+            counterfactual_total
         ),
-        "counterfactual_total_net_pnl_usd": (
-            _metric(
-                counterfactual_total
-            )
-        ),
-        "total_improvement_usd": (
-            _metric(
-                counterfactual_total
-                - actual_total
-            )
+        "total_improvement_usd": _metric(
+            counterfactual_total - actual_total
         ),
         "improved_episodes": improved,
         "worsened_episodes": worsened,
-        "unchanged_episodes": unchanged,
+        "unchanged_episodes": (
+            len(improvements) - improved - worsened
+        ),
         "actual_winning_episodes": sum(
-            1
-            for row in closed
-            if (
-                _d(
-                    row[
-                        "actual_net_pnl_usd"
-                    ]
-                )
-                > ZERO
-            )
+            1 for row in closed
+            if _d(row["actual_net_pnl_usd"]) > ZERO
         ),
         "counterfactual_winning_episodes": sum(
-            1
-            for row in closed
-            if (
-                _d(
-                    row[
-                        "counterfactual_net_pnl_usd"
-                    ]
-                )
-                > ZERO
-            )
+            1 for row in closed
+            if _d(row["counterfactual_net_pnl_usd"]) > ZERO
         ),
+    }
+
+
+def _paired_attribution(
+    *,
+    staged_only: list[dict[str, Any]],
+    staged_plus_scale_in: list[dict[str, Any]],
+) -> dict[str, Any]:
+    only_by_id = {
+        row["parent_entry_trade_id"]: row
+        for row in staged_only
+    }
+    plus_by_id = {
+        row["parent_entry_trade_id"]: row
+        for row in staged_plus_scale_in
+    }
+    common_ids = sorted(
+        set(only_by_id) & set(plus_by_id)
+    )
+    pairs: list[dict[str, Any]] = []
+    for episode_id in common_ids:
+        only = only_by_id[episode_id]
+        plus = plus_by_id[episode_id]
+        if (
+            only.get("evaluation_status") != "RULE_TESTED"
+            or plus.get("evaluation_status") != "RULE_TESTED"
+            or only.get("counterfactual_net_pnl_usd") is None
+            or plus.get("counterfactual_net_pnl_usd") is None
+        ):
+            continue
+        actual = _d(only["actual_net_pnl_usd"])
+        only_pnl = _d(only["counterfactual_net_pnl_usd"])
+        plus_pnl = _d(plus["counterfactual_net_pnl_usd"])
+        pairs.append(
+            {
+                "parent_entry_trade_id": episode_id,
+                "actual_net_pnl_usd": _metric(actual),
+                "staged_only_net_pnl_usd": _metric(only_pnl),
+                "staged_plus_scale_in_net_pnl_usd": _metric(plus_pnl),
+                "staged_sizing_effect_usd": _metric(
+                    only_pnl - actual
+                ),
+                "pure_scale_in_effect_usd": _metric(
+                    plus_pnl - only_pnl
+                ),
+            }
+        )
+
+    sizing_effects = [
+        _d(row["staged_sizing_effect_usd"])
+        for row in pairs
+    ]
+    scale_in_effects = [
+        _d(row["pure_scale_in_effect_usd"])
+        for row in pairs
+    ]
+    return {
+        "paired_closed_episodes": len(pairs),
+        "staged_sizing_effect_total_usd": _metric(
+            sum(sizing_effects, ZERO)
+        ),
+        "pure_scale_in_effect_total_usd": _metric(
+            sum(scale_in_effects, ZERO)
+        ),
+        "scale_in_improved_episodes": sum(
+            1 for value in scale_in_effects if value > ZERO
+        ),
+        "scale_in_worsened_episodes": sum(
+            1 for value in scale_in_effects if value < ZERO
+        ),
+        "scale_in_unchanged_episodes": sum(
+            1 for value in scale_in_effects if value == ZERO
+        ),
+        "episodes": pairs,
     }
 
 
@@ -1680,60 +1745,104 @@ def run_scale_in_counterfactuals(
     slippage_bps: Decimal,
 ) -> dict[str, Any]:
     episode_ids = {
-        row[
-            "parent_entry_trade_id"
-        ]
+        row["parent_entry_trade_id"]
         for row in blocked_diagnostics
     }
     relevant_episodes = [
         episode
         for episode in episodes
-        if (
-            episode[
-                "parent_entry_trade_id"
-            ]
-            in episode_ids
-        )
+        if episode["parent_entry_trade_id"] in episode_ids
     ]
     all_signals = list(signals)
 
     variants: dict[str, Any] = {}
     for tranche_pct in tranche_pcts:
-        rows = [
+        staged_only = [
             replay_scale_in_episode(
                 episode=episode,
                 signals=all_signals,
-                tranche_pct=(
-                    tranche_pct
-                ),
+                tranche_pct=tranche_pct,
                 fee_bps=fee_bps,
-                slippage_bps=(
-                    slippage_bps
-                ),
+                slippage_bps=slippage_bps,
+                include_blocked_scale_ins=False,
             )
             for episode in relevant_episodes
         ]
-        key = (
-            f"{(tranche_pct * Decimal('100')).normalize()}pct"
+        staged_plus_scale_in = [
+            replay_scale_in_episode(
+                episode=episode,
+                signals=all_signals,
+                tranche_pct=tranche_pct,
+                fee_bps=fee_bps,
+                slippage_bps=slippage_bps,
+                include_blocked_scale_ins=True,
+            )
+            for episode in relevant_episodes
+        ]
+        only_summary = summarize_replay_variant(
+            staged_only
         )
-        variants[key] = {
-            "summary": (
-                summarize_replay_variant(
-                    rows
+        plus_summary = summarize_replay_variant(
+            staged_plus_scale_in
+        )
+        attribution = _paired_attribution(
+            staged_only=staged_only,
+            staged_plus_scale_in=staged_plus_scale_in,
+        )
+        key = (
+            f"{format(tranche_pct * Decimal('100'), 'f')}pct"
+        )
+
+        not_evaluable = max(
+            only_summary["episodes_not_evaluable"],
+            plus_summary["episodes_not_evaluable"],
+        )
+        if not_evaluable == len(relevant_episodes):
+            evaluation_status = (
+                "RULE_CANNOT_BE_RELIABLY_EVALUATED"
+            )
+            reasons = Counter()
+            reasons.update(
+                only_summary["not_evaluable_reasons"]
+            )
+            reasons.update(
+                plus_summary["not_evaluable_reasons"]
+            )
+            evaluation_reason = (
+                "INITIAL_ENTRY_BELOW_MIN_NOTIONAL"
+                if reasons.get(
+                    "INITIAL_ENTRY_BELOW_MIN_NOTIONAL"
                 )
-            ),
-            "episodes": rows,
+                else "NO_EVALUABLE_POSITION_EPISODES"
+            )
+        else:
+            evaluation_status = "RULE_TESTED"
+            evaluation_reason = None
+
+        variants[key] = {
+            "evaluation_status": evaluation_status,
+            "evaluation_reason": evaluation_reason,
+            "staged_only": {
+                "summary": only_summary,
+                "episodes": staged_only,
+            },
+            "staged_plus_scale_in": {
+                "summary": plus_summary,
+                "episodes": staged_plus_scale_in,
+            },
+            "attribution": attribution,
         }
 
     return {
         "scope": (
             "position_sizing_only_actual_exit_frozen"
         ),
-        "evidence_unit": (
-            "position_episode"
-        ),
+        "evidence_unit": "position_episode",
         "cooldown_policy": (
             "preserved_from_historical_genome"
+        ),
+        "comparison_design": (
+            "actual_vs_staged_only_vs_staged_plus_scale_in"
         ),
         "variants": variants,
     }
