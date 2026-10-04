@@ -29,6 +29,84 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Profit Protection Historical Adapter v1 freezes the selected `+1.0% activation / 0.5% trail` hypothesis and compares it with the unchanged `momentum-day` seed baseline across full BTC/USD and ETH/USD walk-forward history. The historical engine uses prior closed 1m highs only, conservative gap-through fills, the source research fee/slippage snapshot, resumable persisted windows and shared prepared-Quant caches. The exit policy is passed only as an explicit research parameter; default backtests and PAPER remain unchanged. The adapter creates no candidate, Evidence Policy evaluation, strategy version, Challenger/Champion transition, PAPER mutation or LIVE authority.
 - Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready, but its large baseline/derived walk-forward is intentionally parked until the self-learning loop is structurally complete. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
 - Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the deterministic validation/walk-forward chain. Unknown source concepts are preserved as `needs_feature` research candidates instead of being rejected: the candidate records the missing deterministic features, matching source concept evidence, the required adapter action and a re-extraction resume policy. Only hard-invalid candidates such as contradictory rules or unsupported trading direction are rejected. Kimi review remains advisory only.
+
+### Planned: automatic Feature Builder self-learning loop
+
+`needs_feature` is a **research backlog state, not a terminal failure**. The intended self-learning loop is:
+
+~~~text
+video / image / text
+        |
+        v
+rule + concept extraction
+        |
+        v
+known deterministic feature?
+   | yes                 | no
+   v                     v
+reuse registry      Feature Builder
+                         |
+                         +--> already supported under another name -> map/alias
+                         |
+                         +--> derivable from existing features -> build deterministic adapter
+                         |
+                         +--> genuinely new measurable concept -> generate feature spec + implementation + tests
+                         |
+                         +--> not a trading feature / source commentary -> preserve as information only
+                                      |
+                                      v
+                         isolated research verification
+                                      |
+                         deterministic tests + no-lookahead checks
+                         reproducibility + historical fixtures
+                                      |
+                                      v
+                         versioned Feature Registry
+                                      |
+                                      v
+                         re-extract / recompile affected source
+                                      |
+                                      v
+                         historical preflight
+                                      |
+                                      v
+                         walk-forward validation
+                                      |
+                                      v
+                         eligible Challenger
+~~~
+
+The user must **not** need to manually translate every new trading term into internal feature keys. The Feature Builder should consume the `needs_feature` backlog automatically and decide whether each concept can be mapped, derived, implemented or ignored as non-executable information.
+
+Planned Feature Builder responsibilities:
+
+1. **Concept Resolver**: normalize synonyms and map source language to existing deterministic features before creating anything new.
+2. **Derived Feature Builder**: compose new deterministic features from already trusted inputs where possible, for example triangle boundaries from swing highs/lows or a midline from those boundaries.
+3. **Feature Spec Generator**: for genuinely new concepts, create an auditable specification containing inputs, lookback, timeframe semantics, deterministic formula/state machine, expected outputs, source evidence and explicit no-lookahead constraints.
+4. **Isolated implementation + tests**: generated adapters must run outside PAPER/LIVE authority and pass deterministic unit tests, historical fixtures, reproducibility checks and lookahead checks before registration.
+5. **Versioned Feature Registry gate**: only verified features may enter the registry. A registry/version change must remain auditable and reproducible.
+6. **Automatic resume**: after support is registered, affected `needs_feature` candidates are re-extracted/recompiled and sent back through the normal provider-free historical validation and walk-forward chain.
+7. **Dashboard observability**: show backlog state, concept classification, generated spec, verification result, registry version and whether the source has resumed validation.
+
+Hard authority boundary:
+
+~~~text
+Feature Builder may propose/build/test research features.
+Feature Builder may NOT grant PAPER/LIVE authority.
+Feature Builder may NOT bypass deterministic validation.
+Feature Builder may NOT silently mutate active strategy/risk code.
+~~~
+
+Implementation order after the current real Learning Source end-to-end validation is completed:
+
+1. Feature-gap backlog/API + canonical concept identities.
+2. Concept Resolver and alias/derivation detection.
+3. Feature Spec Generator.
+4. Isolated adapter builder + deterministic test harness.
+5. Feature Registry verification/promotion gate.
+6. Automatic re-extraction/revalidation of affected sources.
+7. Dashboard controls and audit history.
+
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
