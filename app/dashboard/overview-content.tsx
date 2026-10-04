@@ -142,12 +142,12 @@ export function OverviewContent({
             <div className="flex flex-1 justify-center">
               <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
                 {stats.map((stat) => (
-                  <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
+                  <div key={stat.label} className="group flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4 transition-colors hover:border-white/[0.13] hover:bg-white/[0.045]">
                     <div className="min-w-0">
-                      <p className="text-[10px] text-slate-400 truncate">{stat.label}</p>
+                      <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-400 truncate">{stat.label}</p>
                       <div className="flex items-baseline gap-1.5">
-                        <p className="text-sm font-semibold text-white">{stat.value}</p>
-                        <p className="text-[10px] text-slate-300">{stat.tag}</p>
+                        <p className="text-sm 2xl:text-base 3xl:text-lg font-semibold text-white">{stat.value}</p>
+                        <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-300">{stat.tag}</p>
                       </div>
                     </div>
                     <span className="ml-auto flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-slate-600 opacity-0 transition-all group-hover:border-white/[0.09] group-hover:text-slate-400 group-hover:opacity-100">
