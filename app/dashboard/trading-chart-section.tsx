@@ -232,9 +232,11 @@ function actionClass(action: string) {
 function AgentChart({
   payload,
   activeDecision,
+  fillHeight = false,
 }: {
   payload: ReplayPayload;
   activeDecision: Decision | null;
+  fillHeight?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
 
@@ -244,7 +246,7 @@ function AgentChart({
 
     const chart = createChart(element, {
       width: element.clientWidth,
-      height: 520,
+      height: fillHeight ? element.clientHeight : 520,
       layout: {
         background: {
           type: ColorType.Solid,
@@ -442,6 +444,7 @@ function AgentChart({
     const resize = new ResizeObserver(() => {
       chart.applyOptions({
         width: element.clientWidth,
+        ...(fillHeight ? { height: element.clientHeight } : {}),
       });
     });
     resize.observe(element);
@@ -452,7 +455,7 @@ function AgentChart({
     };
   }, [payload, activeDecision]);
 
-  return <div ref={host} className="h-[520px] w-full" />;
+  return <div ref={host} className={`${fillHeight ? "h-full" : "h-[520px]"} w-full`} />;
 }
 
 function Metric({
@@ -556,6 +559,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [sideOpen, setSideOpen] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
 
   async function accessToken() {
     const {
@@ -814,6 +818,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   }
 
   return (
+    <>
     <section className="space-y-4">
       <div className="glass-panel overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.06] px-4 py-3 sm:px-5">
@@ -825,6 +830,17 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               {t.tradingChart.title}
             </h2>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setFullscreen(true)}
+            className="rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            title="Fullskärm"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none">
+              <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
 
           <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
             {(["live", "replay"] as const).map((item) => (
@@ -932,7 +948,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                     "rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " +
                     (rangeMinutes === item.minutes
                       ? "bg-cyan-400/[0.12] text-cyan-100"
-                      : "text-slate-300 hover:text-slate-100")
+                      : "text-slate-300 hover:text-white")
                   }
                 >
                   {item.label}
@@ -1267,5 +1283,93 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         </div>
       </div>
     </section>
+
+    {fullscreen && (<>
+      <div className="fixed inset-0 z-50 flex flex-col bg-[#060d1f] text-white">
+        <div className="relative flex items-center justify-between border-b border-white/[0.06] px-4 py-2">
+          <p className="text-sm font-semibold text-white">{t.tradingChart.title}</p>
+          {activeDecision && (
+            <div className="pointer-events-none absolute inset-x-0 flex justify-center">
+              <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-0.5 text-[11px] text-cyan-200">
+                {activeDecision.lineage ?? activeDecision.agent_id.slice(0, 8)}
+                {activeDecision.generation != null && ` · G${activeDecision.generation}`}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setFullscreen(false)}
+            className="rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            title="Stäng fullskärm"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none">
+              <path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="min-w-0 flex-1 overflow-hidden border-r border-white/[0.06]">
+            {chartPayload?.candles.length ? (
+              <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight />
+            ) : (
+              <div className="flex h-full items-center justify-center text-sm text-slate-300">
+                {loading ? t.tradingChart.loading : t.tradingChart.noCandles}
+              </div>
+            )}
+          </div>
+          <div className="flex w-[380px] shrink-0 flex-col overflow-hidden text-white">
+            <div className="border-b border-white/[0.08] bg-white/[0.03] px-4 py-3">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+                {t.tradingChart.timeline}
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {decisions.length === 0 ? (
+                <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
+              ) : (
+                decisions.map((decision) => {
+                  const isHold = decision.action === "hold";
+                  return (
+                    <div
+                      key={decision.id}
+                      onClick={() => setActiveDecision(decision)}
+                      className={
+                        "w-full cursor-pointer border-b border-white/[0.06] px-4 py-3 transition last:border-0 " +
+                        (activeDecision?.id === decision.id
+                          ? "bg-white/[0.08]"
+                          : isHold
+                            ? "opacity-50 hover:opacity-70"
+                            : "hover:bg-white/[0.05]")
+                      }
+                    >
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className={`text-xs font-bold uppercase ${actionClass(decision.action)}`}>
+                          {decision.action}
+                        </span>
+                        <span className="text-[11px] text-white">{localTime(decision.time)}</span>
+                        <span className="rounded border border-white/[0.1] bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-white">
+                          {score(decision.strategy_score)}
+                        </span>
+                        {decision.regime && (
+                          <span className="rounded border border-white/[0.09] px-1.5 py-0.5 text-[10px] text-white">
+                            {decision.regime}
+                          </span>
+                        )}
+                      </div>
+                      {decision.rationale && (
+                        <p className="mt-1.5 text-xs leading-relaxed text-white">
+                          {decision.rationale}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </> )}
+    </>
   );
 }
