@@ -197,6 +197,7 @@ def build_evidence_bundle(
     segments: list[dict[str, Any]],
     *,
     max_chars: int,
+    source_notes: str = "",
 ) -> str:
     if max_chars < 1000:
         raise ValueError(
@@ -205,6 +206,18 @@ def build_evidence_bundle(
 
     parts: list[str] = []
     used = 0
+
+    notes = source_notes.strip()
+    if notes:
+        block = (
+            "SOURCE NOTES (user-provided context; not independently "
+            "verified):\n"
+            f"{notes}\n"
+        )
+        block = block[:max_chars]
+        parts.append(block)
+        used += len(block)
+
     for segment in segments:
         transcript = str(
             segment.get("transcript") or ""
@@ -214,6 +227,31 @@ def build_evidence_bundle(
         ).strip()
         if not transcript and not visual:
             continue
+
+        metadata = (
+            segment.get("metadata")
+            if isinstance(
+                segment.get("metadata"),
+                dict,
+            )
+            else {}
+        )
+        source_kind = str(
+            metadata.get("source_kind") or ""
+        )
+        manual_text = bool(
+            metadata.get("manual_text")
+        )
+        transcript_limit = (
+            12000
+            if manual_text
+            else 900
+        )
+        visual_limit = (
+            4000
+            if source_kind == "image"
+            else 900
+        )
 
         index = int(
             segment.get("segment_index") or 0
@@ -226,8 +264,10 @@ def build_evidence_bundle(
         )
         block = (
             f"SEGMENT {index} [{start:.1f}-{end:.1f}s]\n"
-            f"TRANSCRIPT: {transcript[:900] or '(none)'}\n"
-            f"VISUAL: {visual[:900] or '(none)'}\n"
+            f"TRANSCRIPT_OR_NOTES: "
+            f"{transcript[:transcript_limit] or '(none)'}\n"
+            f"VISUAL_EVIDENCE: "
+            f"{visual[:visual_limit] or '(none)'}\n"
         )
         remaining = max_chars - used
         if remaining <= 0:

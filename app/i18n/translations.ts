@@ -321,14 +321,18 @@ export const translations = {
 
     learningSource: {
       eyebrow: "Research & Lärande",
-      title: "Lär kolonin från video",
+      title: "Lär kolonin från video, bild eller text",
       description:
-        "Ladda upp handelslärande eller kön en YouTube-källa. Råmaterialet förblir isolerat från PAPER tills deterministisk validering godkänner den extraherade strategin.",
+        "Ladda upp handelslärande som video eller bild, skriv strategin som text eller använd en YouTube-källa. Råmaterialet förblir isolerat från PAPER tills deterministisk validering godkänner den extraherade strategin.",
       researchOnly: "Enbart research",
-      uploadTab: "Ladda upp video",
+      uploadTab: "Fil eller text",
       urlTab: "YouTube URL",
-      dropzoneLabel: "Välj en handelsvideo",
-      dropzoneHint: "MP4, MOV, WebM, MKV eller M4V. Källan är tillfällig.",
+      dropzoneLabel: "Välj en handelsvideo eller bild",
+      dropzoneHint: "Video: MP4, MOV, WebM, MKV, M4V. Bild: JPG, PNG, WebP.",
+      notesLabel: "Strategibeskrivning",
+      notesPlaceholder: "Beskriv reglerna, entry, exit, risk eller vad bilden visar…",
+      notesHint:
+        "Valfritt med bild/video. Utan fil behandlas texten som en egen research-källa.",
       urlLabel: "YouTube URL",
       urlHint:
         "Denna första inmatningsversion accepterar offentliga HTTPS YouTube-länkar. Den kringgår inte inloggning, DRM eller åtkomstkontroller.",
@@ -349,13 +353,26 @@ export const translations = {
       pipelineTitle: "Från källa till validerad kunskap",
       safetyGateTitle: "Säkerhetsgrind",
       safetyGateBody:
-        "Råa kursanspråk når aldrig exekvering. Video-härledda regler blir strategikandidater och måste överleva deterministiska backtests och walk-forward-validering innan de kan nå PAPER.",
+        "Råa källanspråk når aldrig exekvering. Regler från video, bild och text blir strategikandidater och måste överleva deterministiska backtests och walk-forward-validering innan de kan nå PAPER.",
       strategyCandidates: "Strategikandidater",
       pipelineSteps: [
         "Importera källa",
         "Transkribera",
         "Identifiera scener",
         "Analysera diagram",
+        "Extrahera regler",
+        "Backtest",
+        "Validera",
+      ],
+      pipelineStepsImage: [
+        "Importera bild",
+        "Analysera bild + bildtext",
+        "Extrahera regler",
+        "Backtest",
+        "Validera",
+      ],
+      pipelineStepsText: [
+        "Importera text",
         "Extrahera regler",
         "Backtest",
         "Validera",
@@ -938,14 +955,18 @@ export const translations = {
 
     learningSource: {
       eyebrow: "Research Learning",
-      title: "Teach the colony from video",
+      title: "Teach the colony from video, image or text",
       description:
-        "Upload trading education or queue a YouTube source. The raw material stays isolated from PAPER until deterministic validation approves the extracted strategy.",
+        "Upload trading education as video or image, describe a strategy in text, or queue a YouTube source. Raw material stays isolated from PAPER until deterministic validation approves the extracted strategy.",
       researchOnly: "Research only",
-      uploadTab: "Upload video",
+      uploadTab: "File or text",
       urlTab: "YouTube URL",
-      dropzoneLabel: "Choose a trading video",
-      dropzoneHint: "MP4, MOV, WebM, MKV or M4V. The source is temporary.",
+      dropzoneLabel: "Choose a trading video or image",
+      dropzoneHint: "Video: MP4, MOV, WebM, MKV, M4V. Image: JPG, PNG, WebP.",
+      notesLabel: "Strategy notes",
+      notesPlaceholder: "Describe the rules, entry, exit, risk, or what the image shows…",
+      notesHint:
+        "Optional with an image/video. Without a file, the text becomes its own research source.",
       urlLabel: "YouTube URL",
       urlHint:
         "This first ingestion version accepts public HTTPS YouTube links. It does not bypass login, DRM or access controls.",
@@ -966,13 +987,26 @@ export const translations = {
       pipelineTitle: "From source to validated knowledge",
       safetyGateTitle: "Safety gate",
       safetyGateBody:
-        "Raw course claims never reach execution. Video-derived rules become strategy candidates and must survive deterministic backtests and walk-forward validation before they can reach PAPER.",
+        "Raw source claims never reach execution. Video-, image-, and text-derived rules become strategy candidates and must survive deterministic backtests and walk-forward validation before they can reach PAPER.",
       strategyCandidates: "Strategy candidates",
       pipelineSteps: [
         "Ingest source",
         "Transcribe",
         "Detect scenes",
         "Analyze charts",
+        "Extract rules",
+        "Backtest",
+        "Validate",
+      ],
+      pipelineStepsImage: [
+        "Ingest image",
+        "Analyze image + embedded text",
+        "Extract rules",
+        "Backtest",
+        "Validate",
+      ],
+      pipelineStepsText: [
+        "Ingest text",
         "Extract rules",
         "Backtest",
         "Validate",

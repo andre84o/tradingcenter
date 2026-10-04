@@ -27,6 +27,18 @@ ALLOWED_VIDEO_MIME_TYPES = {
     "video/x-m4v",
     "application/octet-stream",
 }
+ALLOWED_IMAGE_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+}
+ALLOWED_IMAGE_MIME_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/octet-stream",
+}
 YOUTUBE_HOSTS = {
     "youtube.com",
     "www.youtube.com",
@@ -48,6 +60,50 @@ class StoredVideo:
     mime_type: str | None
     title: str | None = None
     duration_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class StoredImage:
+    storage_key: str
+    content_sha256: str
+    size_bytes: int
+    mime_type: str | None
+
+
+def validate_source_notes(
+    value: str | None,
+    *,
+    max_chars: int,
+) -> str:
+    text = (value or "").strip()
+    if len(text) > max_chars:
+        raise ResearchIngestionError(
+            f"Strategy notes exceed the configured limit of {max_chars} characters"
+        )
+    return text
+
+
+def classify_upload(
+    filename: str | None,
+    content_type: str | None,
+) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    normalized_type = (
+        content_type.split(";", 1)[0].strip().lower()
+        if content_type
+        else None
+    )
+    if suffix in ALLOWED_VIDEO_EXTENSIONS:
+        return "video"
+    if suffix in ALLOWED_IMAGE_EXTENSIONS:
+        return "image"
+    if normalized_type in ALLOWED_VIDEO_MIME_TYPES:
+        return "video"
+    if normalized_type in ALLOWED_IMAGE_MIME_TYPES:
+        return "image"
+    raise ResearchIngestionError(
+        "Unsupported research upload format"
+    )
 
 
 def validate_youtube_url(value: str) -> str:
@@ -106,9 +162,12 @@ def resolve_storage_key(
 def _extension(
     filename: str | None,
     content_type: str | None,
+    *,
+    allowed_extensions: set[str],
+    kind: str,
 ) -> str:
     suffix = Path(filename or "").suffix.lower()
-    if suffix in ALLOWED_VIDEO_EXTENSIONS:
+    if suffix in allowed_extensions:
         return suffix
 
     guessed = mimetypes.guess_extension(
@@ -116,39 +175,45 @@ def _extension(
     )
     if guessed == ".qt":
         guessed = ".mov"
-    if guessed in ALLOWED_VIDEO_EXTENSIONS:
+    if guessed == ".jpe":
+        guessed = ".jpg"
+    if guessed in allowed_extensions:
         return guessed
 
     raise ResearchIngestionError(
-        "Unsupported video format"
+        f"Unsupported {kind} format"
     )
 
 
-async def store_uploaded_video(
+async def _store_uploaded_media(
     *,
     upload: UploadFile,
     data_dir: str,
     source_id: UUID,
     max_bytes: int,
-) -> StoredVideo:
+    allowed_extensions: set[str],
+    allowed_mime_types: set[str],
+    kind: str,
+) -> tuple[str, str, int, str | None]:
     content_type = (
-        upload.content_type.lower()
+        upload.content_type.split(";", 1)[0].strip().lower()
         if upload.content_type
         else None
     )
     if (
         content_type
-        and content_type not in ALLOWED_VIDEO_MIME_TYPES
+        and content_type not in allowed_mime_types
     ):
         raise ResearchIngestionError(
-            "Unsupported video content type"
+            f"Unsupported {kind} content type"
         )
 
     extension = _extension(
         upload.filename,
         content_type,
+        allowed_extensions=allowed_extensions,
+        kind=kind,
     )
-    root = research_root(data_dir)
     relative = Path("uploads") / str(source_id) / (
         "source" + extension
     )
@@ -175,7 +240,7 @@ async def store_uploaded_video(
                 size += len(chunk)
                 if size > max_bytes:
                     raise ResearchIngestionError(
-                        "Video exceeds the configured upload limit"
+                        f"{kind.capitalize()} exceeds the configured upload limit"
                     )
                 digest.update(chunk)
                 handle.write(chunk)
@@ -188,9 +253,61 @@ async def store_uploaded_video(
     finally:
         await upload.close()
 
+    return (
+        relative.as_posix(),
+        digest.hexdigest(),
+        size,
+        content_type,
+    )
+
+
+async def store_uploaded_video(
+    *,
+    upload: UploadFile,
+    data_dir: str,
+    source_id: UUID,
+    max_bytes: int,
+) -> StoredVideo:
+    storage_key, digest, size, content_type = (
+        await _store_uploaded_media(
+            upload=upload,
+            data_dir=data_dir,
+            source_id=source_id,
+            max_bytes=max_bytes,
+            allowed_extensions=ALLOWED_VIDEO_EXTENSIONS,
+            allowed_mime_types=ALLOWED_VIDEO_MIME_TYPES,
+            kind="video",
+        )
+    )
     return StoredVideo(
-        storage_key=relative.as_posix(),
-        content_sha256=digest.hexdigest(),
+        storage_key=storage_key,
+        content_sha256=digest,
+        size_bytes=size,
+        mime_type=content_type,
+    )
+
+
+async def store_uploaded_image(
+    *,
+    upload: UploadFile,
+    data_dir: str,
+    source_id: UUID,
+    max_bytes: int,
+) -> StoredImage:
+    storage_key, digest, size, content_type = (
+        await _store_uploaded_media(
+            upload=upload,
+            data_dir=data_dir,
+            source_id=source_id,
+            max_bytes=max_bytes,
+            allowed_extensions=ALLOWED_IMAGE_EXTENSIONS,
+            allowed_mime_types=ALLOWED_IMAGE_MIME_TYPES,
+            kind="image",
+        )
+    )
+    return StoredImage(
+        storage_key=storage_key,
+        content_sha256=digest,
         size_bytes=size,
         mime_type=content_type,
     )
