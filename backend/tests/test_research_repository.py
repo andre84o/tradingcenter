@@ -95,6 +95,21 @@ async def _exercise_candidate_validation_claim() -> None:
 
         await repository.update_strategy_candidate_validation(
             candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={
+                "final_status": "needs_feature",
+                "feature_gap": {
+                    "required_features": ["liquidity_sweep"],
+                },
+            },
+        )
+        candidates = await repository.get_strategy_candidates(
+            source_id=source_id
+        )
+        assert candidates[0]["status"] == "needs_feature"
+
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
             status="rejected",
             validation_summary={"reason": "test"},
         )
