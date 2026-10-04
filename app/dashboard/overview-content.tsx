@@ -149,11 +149,6 @@ export function OverviewContent({
                         <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-300">{stat.tag}</p>
                       </div>
                     </div>
-                    <span className="ml-auto flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-slate-600 opacity-0 transition-all group-hover:border-white/[0.09] group-hover:text-slate-400 group-hover:opacity-100">
-                      <svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none">
-                        <path d="M7.5 2.5 9.5 4.5l-6 6H1.5v-2l6-6Zm1-1 1 1a.7.7 0 0 1 0 1l-1-1a.7.7 0 0 1 0-1Z" fill="currentColor" />
-                      </svg>
-                    </span>
                   </div>
                 ))}
               </div>
