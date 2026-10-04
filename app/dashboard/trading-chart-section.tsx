@@ -614,19 +614,25 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     }
   }, [liveAgents, mode, selectedAgentId]);
 
-  const livePositions =
-    mode === "live" && selectedAgentId !== "all"
-      ? rawLivePositions.filter(
-          (position) => position.agent_id === selectedAgentId,
-        )
-      : rawLivePositions;
+  const livePositions = useMemo(
+    () =>
+      mode === "live" && selectedAgentId !== "all"
+        ? rawLivePositions.filter(
+            (position) => position.agent_id === selectedAgentId,
+          )
+        : rawLivePositions,
+    [mode, rawLivePositions, selectedAgentId],
+  );
 
-  const decisions =
-    mode === "live" && selectedAgentId !== "all"
-      ? rawDecisions.filter(
-          (decision) => decision.agent_id === selectedAgentId,
-        )
-      : rawDecisions;
+  const decisions = useMemo(
+    () =>
+      mode === "live" && selectedAgentId !== "all"
+        ? rawDecisions.filter(
+            (decision) => decision.agent_id === selectedAgentId,
+          )
+        : rawDecisions,
+    [mode, rawDecisions, selectedAgentId],
+  );
 
   const chartPayload = useMemo<ReplayPayload | null>(() => {
     if (!payload) return null;
