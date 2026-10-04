@@ -1,12 +1,12 @@
 # Risk Guard Recovery Policy v1
 
-Status: **SPECIFICATION FROZEN — NOT YET IMPLEMENTED**
+Status: **SPECIFICATION FROZEN — IMPLEMENTATION AVAILABLE AS OPT-IN, NOT ACTIVATED**
 
 Policy identifier: `risk-guard-recovery-v1`
 
 This document is the normative specification for recovery-compatible PAPER entry sizing required by `lifecycle-policy-v1`.
 
-The current runtime still uses the legacy hard genome-controlled `max_drawdown_pct` BUY rejection in `app/services/risk.py`. Nothing in this document changes runtime behavior until a separate implementation is reviewed, tested, merged, deployed, and explicitly activated.
+The default PAPER runtime still uses the legacy hard genome-controlled `max_drawdown_pct` BUY rejection. The recovery-aware implementation is opt-in through `risk_policy_version`; existing agents remain on `legacy-risk-v0` until a later explicit compatible Lifecycle/Risk Guard migration activates `risk-guard-recovery-v1`.
 
 ---
 
