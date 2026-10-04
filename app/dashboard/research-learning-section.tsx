@@ -543,19 +543,16 @@ export function ResearchLearningSection({
         </div>
 
         <div className="glass-panel p-5 sm:p-6">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="eyebrow">{t.learningSource.pipelineEyebrow}</p>
-              <h3 className="mt-1 text-lg font-semibold tracking-tight text-white">
-                {t.learningSource.pipelineTitle}
-              </h3>
-              {activeJob && (
-                <p className="mt-2 text-xs text-slate-300">
-                  {jobLabel(activeJob)} · {activeJob.status}
-                </p>
-              )}
-            </div>
-            <span className="module-code">RL</span>
+          <div>
+            <p className="eyebrow">{t.learningSource.pipelineEyebrow}</p>
+            <h3 className="mt-1 text-lg font-semibold tracking-tight text-white">
+              {t.learningSource.pipelineTitle}
+            </h3>
+            {activeJob && (
+              <p className="mt-2 text-xs text-slate-300">
+                {jobLabel(activeJob)} · {activeJob.status}
+              </p>
+            )}
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
