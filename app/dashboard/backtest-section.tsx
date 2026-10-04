@@ -16,7 +16,7 @@ function TitleTip({ tip }: { tip: string }) {
         <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
       </svg>
       {show && (
-        <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-72 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
+        <span className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
           {tip}
         </span>
       )}
@@ -60,7 +60,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
           {t.backtest.title}<TitleTip tip={t.backtest.titleTip} />
         </h2>
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+      <div className="relative z-0 overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-300">
