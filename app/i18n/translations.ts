@@ -11,6 +11,7 @@ export const translations = {
       overview: "Översikt",
       research: "Research",
       agents: "Agenter",
+      chart: "Trading Chart",
     },
 
     sidebar: {
@@ -66,6 +67,29 @@ export const translations = {
         confidence: "Agentens säkerhetsnivå",
         when: "Tidpunkt för signalen",
       },
+    },
+
+    tradingChart: {
+      eyebrow: "Agent replay · PAPER",
+      title: "Trading Chart",
+      live: "Live",
+      replay: "Replay",
+      loading: "Laddar chart-data…",
+      noCandles: "Inga candles finns för det valda intervallet.",
+      noTrades: "Inga avslutade PAPER-trades",
+      agentDecision: "Agentens beslut",
+      confidence: "Säkerhet",
+      why: "Varför?",
+      noDecision: "Inget agentbeslut i den här vyn.",
+      openPositions: "Öppna positioner",
+      noOpenPositions: "Inga öppna PAPER-positioner för symbolen.",
+      tradeResult: "Trade-resultat",
+      return: "Avkastning",
+      researchOnly: "Research only",
+      notProductionTp: "Detta är inte agentens produktions-TP.",
+      timeline: "Beslutstidslinje",
+      timelineHint: "Klicka på ett beslut för att se score, regime, risk och rationale.",
+      autoRefresh: "uppdateras var 15:e sekund",
     },
 
     accuracy: {
@@ -594,6 +618,7 @@ export const translations = {
       overview: "Overview",
       research: "Research",
       agents: "Agents",
+      chart: "Trading Chart",
     },
 
     sidebar: {
@@ -649,6 +674,29 @@ export const translations = {
         confidence: "Agent confidence level",
         when: "Timestamp of the signal",
       },
+    },
+
+    tradingChart: {
+      eyebrow: "Agent replay · PAPER",
+      title: "Trading Chart",
+      live: "Live",
+      replay: "Replay",
+      loading: "Loading chart data…",
+      noCandles: "No candles are available for the selected interval.",
+      noTrades: "No completed PAPER trades",
+      agentDecision: "Agent decision",
+      confidence: "Confidence",
+      why: "Why?",
+      noDecision: "No agent decision in this view.",
+      openPositions: "Open positions",
+      noOpenPositions: "No open PAPER positions for this symbol.",
+      tradeResult: "Trade result",
+      return: "Return",
+      researchOnly: "Research only",
+      notProductionTp: "This is not the agent's production TP.",
+      timeline: "Decision timeline",
+      timelineHint: "Click a decision to inspect score, regime, risk and rationale.",
+      autoRefresh: "refreshes every 15 seconds",
     },
 
     accuracy: {

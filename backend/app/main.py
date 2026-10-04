@@ -40,6 +40,14 @@ from app.domain.research import (
     ResearchExperimentType,
     ResearchExperimentWindowsResponse,
 )
+from app.services.agent_replay import (
+    build_episode_replay,
+    build_live_replay,
+)
+from app.services.agent_replay_repository import (
+    AgentReplayRepositoryError,
+    PostgresAgentReplayRepository,
+)
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.auth import (
     AuthenticationError,
@@ -250,6 +258,181 @@ async def dashboard_overview():
         ) from exc
 
 
+@protected_api.get("/agent-replay/trades")
+async def agent_replay_trades(
+    lineage: str | None = None,
+    symbol: str | None = None,
+    limit: int = 25,
+):
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 100",
+        )
+
+    settings = get_settings()
+    normalized_symbol = (
+        symbol.strip().upper()
+        if symbol and symbol.strip()
+        else None
+    )
+    if (
+        normalized_symbol is not None
+        and normalized_symbol not in settings.market_data_symbol_list
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported symbol",
+        )
+
+    repository = _require_agent_replay_repository()
+    try:
+        episodes = await repository.list_closed_episodes(
+            lineage=(
+                lineage.strip()
+                if lineage and lineage.strip()
+                else None
+            ),
+            symbol=normalized_symbol,
+            limit=limit,
+        )
+    except AgentReplayRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent replay episodes unavailable",
+        ) from exc
+    return {"episodes": episodes}
+
+
+@protected_api.get("/agent-replay/trades/{episode_id}")
+async def agent_replay_trade_detail(
+    episode_id: UUID,
+    interval_minutes: int = 1,
+    padding_minutes: int = 60,
+):
+    settings = get_settings()
+    if interval_minutes not in settings.analysis_timeframe_list:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported timeframe",
+        )
+    if not 0 <= padding_minutes <= 720:
+        raise HTTPException(
+            status_code=400,
+            detail="padding_minutes must be between 0 and 720",
+        )
+
+    repository = _require_agent_replay_repository()
+    try:
+        episode = await repository.get_closed_episode(
+            episode_id=episode_id
+        )
+        if episode is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Replay episode not found",
+            )
+
+        start = episode["opened_at"] - timedelta(
+            minutes=padding_minutes
+        )
+        end = episode["closed_at"] + timedelta(
+            minutes=padding_minutes + interval_minutes
+        )
+        candles, decisions = await asyncio.gather(
+            repository.get_candles(
+                exchange=settings.market_data_provider.lower(),
+                symbol=str(episode["symbol"]),
+                interval_minutes=interval_minutes,
+                start=start,
+                end=end,
+            ),
+            repository.get_decisions(
+                agent_id=episode["agent_id"],
+                symbol=str(episode["symbol"]),
+                start=start,
+                end=end,
+            ),
+        )
+    except HTTPException:
+        raise
+    except AgentReplayRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent replay detail unavailable",
+        ) from exc
+
+    return build_episode_replay(
+        episode=episode,
+        candles=candles,
+        decisions=decisions,
+        interval_minutes=interval_minutes,
+        fee_bps=settings.paper_fee_bps,
+        slippage_bps=settings.paper_slippage_bps,
+    )
+
+
+@protected_api.get("/agent-replay/live")
+async def agent_replay_live(
+    symbol: str = "BTC/USD",
+    interval_minutes: int = 1,
+    minutes: int = 240,
+):
+    settings = get_settings()
+    normalized_symbol = symbol.strip().upper()
+    if normalized_symbol not in settings.market_data_symbol_list:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported symbol",
+        )
+    if interval_minutes not in settings.analysis_timeframe_list:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported timeframe",
+        )
+    if not 60 <= minutes <= 1440:
+        raise HTTPException(
+            status_code=400,
+            detail="minutes must be between 60 and 1440",
+        )
+
+    repository = _require_agent_replay_repository()
+    end = datetime.now(timezone.utc) + timedelta(
+        minutes=interval_minutes
+    )
+    start = end - timedelta(minutes=minutes)
+    try:
+        candles, decisions, positions = await asyncio.gather(
+            repository.get_candles(
+                exchange=settings.market_data_provider.lower(),
+                symbol=normalized_symbol,
+                interval_minutes=interval_minutes,
+                start=start,
+                end=end,
+            ),
+            repository.get_recent_decisions(
+                symbol=normalized_symbol,
+                start=start,
+            ),
+            repository.get_open_positions(
+                symbol=normalized_symbol,
+            ),
+        )
+    except AgentReplayRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Live agent replay unavailable",
+        ) from exc
+
+    return build_live_replay(
+        symbol=normalized_symbol,
+        interval_minutes=interval_minutes,
+        candles=candles,
+        decisions=decisions,
+        positions=positions,
+    )
+
+
 @protected_api.get("/learning/ai-shadow")
 async def learning_ai_shadow():
     settings = get_settings()
@@ -273,6 +456,27 @@ async def learning_ai_shadow():
         "horizons_minutes": settings.learning_horizon_list,
         "summary": summary,
     }
+
+
+def _require_agent_replay_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Agent replay requires PostgreSQL",
+        )
+    try:
+        return PostgresAgentReplayRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent replay database is unavailable",
+        ) from exc
 
 
 def _require_learning_analysis_repository():
