@@ -276,6 +276,16 @@ def _decision_rows(
     return result
 
 
+
+def build_decision_timeline(
+    *,
+    decisions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "version": REPLAY_CHART_VERSION,
+        "decisions": _decision_rows(decisions),
+    }
+
 def build_episode_replay(
     *,
     episode: dict[str, Any],
