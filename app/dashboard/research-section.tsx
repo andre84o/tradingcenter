@@ -276,7 +276,7 @@ function Metric({
       <div className="flex items-center gap-1.5">
         <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-300">{label}</p>
         {tooltip && (
-          <span className="flex h-3.5 w-3.5 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.12] text-[8px] font-bold text-slate-500">?</span>
+          <span className="flex h-3.5 w-3.5 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.12] text-[8px] font-bold text-slate-500">!</span>
         )}
       </div>
       {show && tooltip && (
