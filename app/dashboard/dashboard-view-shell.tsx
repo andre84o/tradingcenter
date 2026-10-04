@@ -1,10 +1,11 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { PanelsProvider } from "./panels-context";
 import { LanguageProvider, useLang } from "@/app/i18n/context";
 import { useT } from "@/app/i18n/useT";
+import { logout } from "@/app/actions";
 
 type DashboardView = "overview" | "research" | "agents" | "chart";
 
@@ -37,6 +38,16 @@ function ShellInner({
   const [activeView, setActiveView] = useState<DashboardView>(initialView);
   const t = useT();
   const { lang, setLang } = useLang();
+
+  // Listen for logout event from Tauri native menu
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/event").then(({ listen }) => {
+      listen("menu-logout", () => { logout(); }).then((fn) => { unlisten = fn; });
+    });
+    return () => { unlisten?.(); };
+  }, []);
 
   function navigate(view: DashboardView) {
     setActiveView(view);

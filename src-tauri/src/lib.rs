@@ -1,6 +1,52 @@
-use tauri::Manager;
+use tauri::{
+  menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+  Manager,
+};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+
+fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWindow> {
+  // Build "Fil" menu
+  let minimize = MenuItem::with_id(app, "minimize", "Minimera", true, None::<&str>)?;
+  let fullscreen = MenuItem::with_id(app, "fullscreen", "Fullskärm", true, None::<&str>)?;
+  let separator = PredefinedMenuItem::separator(app)?;
+  let logout = MenuItem::with_id(app, "logout", "Logga ut", true, None::<&str>)?;
+  let close = PredefinedMenuItem::close_window(app, Some("Stäng"))?;
+
+  let fil = Submenu::with_items(app, "Fil", true, &[
+    &minimize,
+    &fullscreen,
+    &separator,
+    &logout,
+    &close,
+  ])?;
+
+  let menu = Menu::with_items(app, &[&fil])?;
+
+  let window = tauri::WebviewWindowBuilder::new(
+    app,
+    "main",
+    tauri::WebviewUrl::External(url.parse().unwrap()),
+  )
+  .title("TradingCenter")
+  .inner_size(1440.0, 900.0)
+  .min_inner_size(1024.0, 600.0)
+  .menu(menu)
+  .build()?;
+
+  // Handle menu events
+  let win = window.clone();
+  window.on_menu_event(move |_window, event| {
+    match event.id().as_ref() {
+      "minimize"   => { let _ = win.minimize(); }
+      "fullscreen" => { let _ = win.set_fullscreen(!win.is_fullscreen().unwrap_or(false)); }
+      "logout"     => { let _ = win.emit("menu-logout", ()); }
+      _ => {}
+    }
+  });
+
+  Ok(window)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -12,17 +58,7 @@ pub fn run() {
             .level(log::LevelFilter::Info)
             .build(),
         )?;
-
-        // Dev: open window pointing to Next.js dev server
-        tauri::WebviewWindowBuilder::new(
-          app,
-          "main",
-          tauri::WebviewUrl::External("http://localhost:3000".parse().unwrap()),
-        )
-        .title("TradingCenter")
-        .inner_size(1440.0, 900.0)
-        .min_inner_size(1024.0, 600.0)
-        .build()?;
+        build_window(app, "http://localhost:3000")?;
       } else {
         // Production: start bundled Next.js server then open window
         let resource_dir = app.path().resource_dir()
@@ -36,10 +72,9 @@ pub fn run() {
             .current_dir(&server_dir)
             .env("PORT", "3000")
             .env("HOSTNAME", "127.0.0.1")
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW — no console popup
+            .creation_flags(0x08000000)
             .spawn();
 
-          // Wait for Next.js to be ready
           let mut ready = false;
           for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(500));
@@ -53,15 +88,7 @@ pub fn run() {
           }
         }
 
-        tauri::WebviewWindowBuilder::new(
-          app,
-          "main",
-          tauri::WebviewUrl::External("http://localhost:3000".parse().unwrap()),
-        )
-        .title("TradingCenter")
-        .inner_size(1440.0, 900.0)
-        .min_inner_size(1024.0, 600.0)
-        .build()?;
+        build_window(app, "http://localhost:3000")?;
       }
 
       Ok(())
