@@ -238,7 +238,7 @@ def test_position_capacity_bottleneck_is_audited() -> None:
         result.audit_snapshot["base_notional_bottleneck"]
         == "POSITION_CAPACITY"
     )
-    assert result.audit_snapshot["base_notional_usd"] == "20.00"
+    assert Decimal(result.audit_snapshot["base_notional_usd"]) == Decimal("20")
 
 
 def test_risk_based_notional_bottleneck_is_audited() -> None:
@@ -278,7 +278,7 @@ def test_entry_cash_capacity_bottleneck_is_audited() -> None:
         result.audit_snapshot["base_notional_bottleneck"]
         == "ENTRY_CASH_CAPACITY"
     )
-    assert result.audit_snapshot["base_notional_usd"] == "4.00"
+    assert Decimal(result.audit_snapshot["base_notional_usd"]) == Decimal("4")
 
 
 def test_equal_base_limits_are_audited() -> None:
@@ -321,7 +321,7 @@ def test_below_min_notional_keeps_full_recovery_audit() -> None:
     assert result.reason == "risk_policy_below_min_notional"
     assert result.audit_snapshot["lifecycle_state"] == "PROBATION"
     assert result.audit_snapshot["lifecycle_cap"] == "0.25"
-    assert result.audit_snapshot["post_cap_notional_usd"] == "5.00"
+    assert Decimal(result.audit_snapshot["post_cap_notional_usd"]) == Decimal("5")
 
 
 def test_critic_block_remains_hard_veto_under_recovery_policy() -> None:
