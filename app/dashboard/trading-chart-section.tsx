@@ -464,6 +464,8 @@ function AgentChart({
     }
 
     commitPositionDrawing(null);
+    const activeSide: Exclude<PositionToolMode, "off"> =
+      positionToolMode === "long" ? "long" : "short";
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     function pointPrice(param: any) {
@@ -525,7 +527,7 @@ function AgentChart({
       const current = positionDrawingRef.current;
 
       if (!current || current.locked) {
-        const side = positionToolMode;
+        const side = activeSide;
         const initialDistance = clickPrice * 0.005;
         const target =
           side === "long"
