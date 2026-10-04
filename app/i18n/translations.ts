@@ -409,6 +409,11 @@ export const translations = {
       next: "Nästa",
       pending: "Väntande",
       candidateReason: "Orsak:",
+      needsFeatureLabel: "Behöver feature-stöd",
+      needsFeatureBody:
+        "Tipset är sparat, men innehåller koncept som systemet ännu inte kan mäta deterministiskt. Det är inte avvisat.",
+      featureConcept: "Koncept",
+      featureNextAction: "Nästa steg",
     },
 
     paperMonitoring: {
@@ -1088,6 +1093,11 @@ export const translations = {
       next: "Next",
       pending: "Pending",
       candidateReason: "Reason:",
+      needsFeatureLabel: "Needs feature support",
+      needsFeatureBody:
+        "The tip is saved, but it contains concepts the system cannot measure deterministically yet. It has not been rejected.",
+      featureConcept: "Concept",
+      featureNextAction: "Next step",
     },
 
     paperMonitoring: {

@@ -125,3 +125,119 @@ def test_candidate_validation_rejects_contradiction_before_data_access() -> None
         "contradictory_entry_rules"
     )
     assert summary["logical_consistency"]["passed"] is False
+
+
+def test_candidate_validation_preserves_unknown_features_for_learning() -> None:
+    class NoDataRepository:
+        async def get_historical_candle_bounds(self, **kwargs):
+            raise AssertionError(
+                "Feature-gap candidate must wait before historical reads"
+            )
+
+    candidate = {
+        "id": "e67144e5-ee4c-5649-a24c-51c3695f4186",
+        "lineage": "research-video-feature-gap",
+        "strategy_type": "research_rule_spec_v1",
+        "hypothesis": {
+            "statement": "Buy after a liquidity sweep and reclaim."
+        },
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "day",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "long",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": ["liquidity_sweep"],
+                "entry_rules": [],
+                "exit_rules": [],
+            },
+        },
+        "evidence": {
+            "concepts": [
+                {
+                    "name": "liquidity_sweep",
+                    "description": (
+                        "Price sweeps a prior low before reclaiming."
+                    ),
+                    "confidence": 0.91,
+                }
+            ]
+        },
+    }
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=Settings(),
+            backtest_repository=NoDataRepository(),
+        )
+    )
+
+    assert status == "needs_feature"
+    assert summary["final_status"] == "needs_feature"
+    assert summary["feature_gap"]["required_features"] == [
+        "liquidity_sweep"
+    ]
+    assert summary["feature_gap"]["next_action"] == (
+        "implement_feature_adapter"
+    )
+    assert summary["feature_gap"]["concept_evidence"][0]["name"] == (
+        "liquidity_sweep"
+    )
+    assert summary["challenger_eligibility"]["eligible"] is False
+    assert summary.get("rejection_reason") is None
+
+
+def test_candidate_with_contradiction_is_rejected_even_with_feature_gap() -> None:
+    class NoDataRepository:
+        async def get_historical_candle_bounds(self, **kwargs):
+            raise AssertionError(
+                "Contradictory candidate must stop before data reads"
+            )
+
+    candidate = {
+        "id": "f67144e5-ee4c-5649-a24c-51c3695f4186",
+        "lineage": "research-video-invalid-feature-gap",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "day",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "long",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": ["liquidity_sweep"],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "candle_color",
+                        "operator": "eq",
+                        "value": "bullish",
+                    },
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "candle_color",
+                        "operator": "eq",
+                        "value": "bearish",
+                    },
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=Settings(),
+            backtest_repository=NoDataRepository(),
+        )
+    )
+
+    assert status == "rejected"
+    assert summary["rejection_reason"] == "contradictory_entry_rules"

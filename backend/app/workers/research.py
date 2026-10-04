@@ -881,6 +881,7 @@ async def _process_candidate_validation(
         )
 
         validated = 0
+        needs_feature = 0
         rejected = 0
         for index, candidate in enumerate(
             targets,
@@ -911,6 +912,8 @@ async def _process_candidate_validation(
             )
             if status == "validated":
                 validated += 1
+            elif status == "needs_feature":
+                needs_feature += 1
             else:
                 rejected += 1
 
@@ -941,7 +944,7 @@ async def _process_candidate_validation(
                 if isinstance(value, dict)
                 and value.get("passed") is False
             ]
-            rejection_reason = str(
+            validation_reason = str(
                 summary.get("rejection_reason")
                 or eligibility.get("reason")
                 or "none"
@@ -952,7 +955,7 @@ async def _process_candidate_validation(
                 f"status={status} "
                 "challenger_eligible="
                 f"{bool(eligibility.get('eligible'))} "
-                f"reason={rejection_reason} "
+                f"reason={validation_reason} "
                 "failed_checks="
                 f"{','.join(failed_checks) if failed_checks else 'none'}",
                 flush=True,
@@ -962,6 +965,7 @@ async def _process_candidate_validation(
             "validation_version": "research-validation-v1",
             "candidate_count": len(targets),
             "validated": validated,
+            "needs_feature": needs_feature,
             "rejected": rejected,
             "provider_calls": 0,
             "paper_promotion_allowed": False,
@@ -976,6 +980,7 @@ async def _process_candidate_validation(
             f"job_id={job_id} "
             f"candidates={len(targets)} "
             f"validated={validated} "
+            f"needs_feature={needs_feature} "
             f"rejected={rejected}",
             flush=True,
         )
