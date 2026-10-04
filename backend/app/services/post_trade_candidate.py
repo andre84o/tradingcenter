@@ -4,40 +4,16 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.services.post_trade_parameter_policy import (
+    mapped_parameter_for_feature,
+)
+from app.services.strategy_baseline import get_strategy_baseline
 from app.services.strategy_candidate_repository import (
     PostgresStrategyCandidateRepository,
 )
 
 
-POST_TRADE_CANDIDATE_VERSION = "post-trade-candidate-v1"
-
-FEATURE_PARAMETER_MAP: dict[str, str] = {
-    "entry_strategy_score": "entry_threshold",
-    "entry_confidence": "min_confidence",
-    "trend_pullback_htf_240m": (
-        "trend_pullback.min_higher_timeframe_score"
-    ),
-    "trend_pullback_htf_1440m": (
-        "trend_pullback.min_higher_timeframe_score"
-    ),
-    "support_15m_strength": "trend_pullback.min_support_strength",
-    "support_60m_strength": "trend_pullback.min_support_strength",
-    "support_15m_distance_pct": (
-        "trend_pullback.max_support_distance_pct"
-    ),
-    "support_60m_distance_pct": (
-        "trend_pullback.max_support_distance_pct"
-    ),
-    "resistance_room_5m_pct": (
-        "trend_pullback.min_room_to_resistance_pct"
-    ),
-    "resistance_room_15m_pct": (
-        "trend_pullback.min_room_to_resistance_pct"
-    ),
-    "bounce_confirmation_count": (
-        "trend_pullback.min_total_bounce_confirmations"
-    ),
-}
+POST_TRADE_CANDIDATE_VERSION = "post-trade-candidate-v2"
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -52,7 +28,9 @@ def _decimal(value: Any) -> Decimal | None:
 
 def _candidate_finding(
     analysis: dict[str, Any],
-) -> dict[str, Any] | None:
+    *,
+    baseline_genome: dict[str, Any],
+) -> tuple[dict[str, Any], str] | None:
     ranked: list[tuple[Decimal, Decimal, int, dict[str, Any]]] = []
     for raw in analysis.get("feature_findings") or []:
         if not isinstance(raw, dict):
@@ -67,13 +45,20 @@ def _candidate_finding(
         loser_samples = int(raw.get("loser_samples") or 0)
         if winner_samples <= 0 or loser_samples <= 0:
             continue
+        feature = str(raw.get("feature") or "")
+        parameter = mapped_parameter_for_feature(
+            feature=feature,
+            genome=baseline_genome,
+        )
+        if parameter is None:
+            continue
         consistency = _decimal(raw.get("direction_consistency"))
         ranked.append(
             (
                 abs(effect),
                 consistency if consistency is not None else Decimal("-1"),
                 winner_samples + loser_samples,
-                raw,
+                {**raw, "_mapped_parameter": parameter},
             )
         )
 
@@ -84,7 +69,9 @@ def _candidate_finding(
         key=lambda item: (item[0], item[1], item[2]),
         reverse=True,
     )
-    return dict(ranked[0][3])
+    selected = dict(ranked[0][3])
+    parameter = str(selected.pop("_mapped_parameter"))
+    return selected, parameter
 
 
 def build_post_trade_candidate(
@@ -94,14 +81,28 @@ def build_post_trade_candidate(
 ) -> dict[str, Any] | None:
     if analysis.get("data_source") != "paper":
         return None
-
-    finding = _candidate_finding(analysis)
-    if finding is None:
+    if str(analysis.get("evidence_quality") or "") not in {
+        "weak",
+        "medium",
+        "strong",
+    }:
         return None
 
+    lineage = str(analysis.get("lineage") or "").strip()
+    baseline = get_strategy_baseline(lineage)
+    if baseline is None:
+        return None
+
+    selected = _candidate_finding(
+        analysis,
+        baseline_genome=baseline.genome,
+    )
+    if selected is None:
+        return None
+
+    finding, parameter = selected
     feature = str(finding["feature"])
     direction = str(finding["direction"])
-    parameter = FEATURE_PARAMETER_MAP.get(feature)
 
     hypothesis = {
         "schema_version": POST_TRADE_CANDIDATE_VERSION,
@@ -154,6 +155,8 @@ def build_post_trade_candidate(
         "winner_count": int(analysis.get("winner_count") or 0),
         "loser_count": int(analysis.get("loser_count") or 0),
         "selected_feature_finding": finding,
+        "baseline_source": baseline.source,
+        "baseline_strategy_type": baseline.strategy_type,
         "provenance": {
             "created_by": POST_TRADE_CANDIDATE_VERSION,
             "execution_authority": False,
@@ -166,8 +169,8 @@ def build_post_trade_candidate(
         "title": (
             f"Post-trade hypothesis: {feature} {direction}"
         ),
-        "strategy_type": None,
-        "lineage": analysis.get("lineage"),
+        "strategy_type": baseline.strategy_type,
+        "lineage": baseline.lineage,
         "hypothesis": hypothesis,
         "genome": {},
         "evidence": evidence,

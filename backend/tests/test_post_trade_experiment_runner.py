@@ -17,6 +17,7 @@ from app.services.post_trade_experiment_runner import (
 )
 from app.services.walk_forward_runner import (
     _evaluate_window_job,
+    execute_walk_forward,
     persist_research_window,
 )
 
@@ -144,3 +145,21 @@ def test_experiment_identity_verification_rejects_tampering() -> None:
             experiment=experiment,
             plan=plan,
         )
+
+
+
+def test_shared_runner_accepts_explicit_backtest_mode() -> None:
+    source = inspect.getsource(execute_walk_forward)
+
+    assert "backtest_mode: BacktestMode | str" in source
+    assert "BacktestMode(str(backtest_mode))" in source
+
+
+def test_post_trade_orchestrator_uses_frozen_experiment_mode() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    source = (
+        backend_root
+        / "app/services/post_trade_experiment_runner.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'backtest_mode=str(experiment["mode"])' in source

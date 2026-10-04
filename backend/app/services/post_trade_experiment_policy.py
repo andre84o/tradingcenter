@@ -9,29 +9,21 @@ from typing import Any
 from uuid import UUID
 
 from app.config import Settings
-from app.services.strategy_registry import (
-    get_research_strategy_genome,
+from app.services.post_trade_parameter_policy import (
+    decimal_parameter_value,
+    parameter_sweep_policy,
 )
+from app.services.strategy_baseline import get_strategy_baseline
 from app.services.walk_forward_runner import (
     build_walk_forward_execution_protocol,
 )
 
 
-EXPERIMENT_POLICY_VERSION = "trend-pullback-parameter-sweep-v1"
+EXPERIMENT_POLICY_VERSION = "post-trade-parameter-sweep-v2"
 GENERATION_MODE = "deterministic"
 BENCHMARK_INTERVAL_MINUTES = 240
 BENCHMARK_SMA_LOOKBACK = 20
 STRUCTURE_CACHE_MODE = "require"
-
-_PARAMETER_POLICY: dict[str, dict[str, Any]] = {
-    "trend_pullback.min_support_strength": {
-        "step_size": Decimal("5"),
-        "hard_min": Decimal("0"),
-        "hard_max": Decimal("100"),
-        "opposite_direction_steps": 1,
-        "observed_direction_steps": 3,
-    },
-}
 
 
 class PostTradeExperimentPolicyError(RuntimeError):
@@ -180,8 +172,8 @@ def _sweep_values(
     baseline: Decimal,
     direction: str,
     parameter: str,
-) -> tuple[Decimal, Decimal, list[Decimal]]:
-    policy = _PARAMETER_POLICY.get(parameter)
+) -> tuple[Decimal, Decimal, list[Decimal], Decimal]:
+    policy = parameter_sweep_policy(parameter)
     if policy is None:
         raise PostTradeExperimentPolicyError(
             f"No deterministic experiment policy for parameter={parameter}"
@@ -191,7 +183,15 @@ def _sweep_values(
             f"Unsupported hypothesis direction={direction or 'missing'}"
         )
 
-    step = _decimal(policy["step_size"])
+    if policy.get("step_size") is not None:
+        step = _decimal(policy["step_size"])
+    else:
+        step_fraction = _decimal(policy.get("step_fraction"))
+        step = baseline * step_fraction
+    if step <= 0:
+        raise PostTradeExperimentPolicyError(
+            f"Experiment step must be positive for parameter={parameter}"
+        )
     hard_min = _decimal(policy["hard_min"])
     hard_max = _decimal(policy["hard_max"])
     opposite_steps = int(policy["opposite_direction_steps"])
@@ -219,7 +219,7 @@ def _sweep_values(
     if baseline not in values:
         values.append(baseline)
     values = sorted(set(values))
-    return lower, upper, values
+    return lower, upper, values, step
 
 
 def _validation_protocol(
@@ -292,24 +292,30 @@ def build_post_trade_experiment_plans(
             "Post-trade candidate has no mapped experiment parameter"
         )
 
-    baseline_genome = get_research_strategy_genome(lineage)
-    if baseline_genome is None:
+    baseline = get_strategy_baseline(lineage)
+    if baseline is None:
         raise PostTradeExperimentPolicyError(
-            f"No research baseline genome for lineage={lineage}"
+            f"No strategy baseline genome for lineage={lineage}"
         )
-    baseline_snapshot = deepcopy(baseline_genome)
-    strategy_type = str(
-        baseline_snapshot.get("strategy_type") or ""
-    ).strip()
-    if not strategy_type:
-        raise PostTradeExperimentPolicyError(
-            "Baseline genome is missing strategy_type"
-        )
+    baseline_snapshot = deepcopy(baseline.genome)
+    strategy_type = baseline.strategy_type
 
-    baseline = _decimal(_get_path(baseline_snapshot, parameter))
+    baseline_value = decimal_parameter_value(
+        baseline_snapshot,
+        parameter,
+    )
+    if baseline_value is None:
+        raise PostTradeExperimentPolicyError(
+            f"Baseline genome has no numeric parameter {parameter}"
+        )
+    if parameter_sweep_policy(parameter) is None:
+        raise PostTradeExperimentPolicyError(
+            f"No deterministic experiment policy for parameter={parameter}"
+        )
+    baseline_number = _decimal(baseline_value)
     genome_fingerprint = fingerprint_payload(baseline_snapshot)
-    lower, upper, sweep = _sweep_values(
-        baseline=baseline,
+    lower, upper, sweep, step = _sweep_values(
+        baseline=baseline_number,
         direction=direction,
         parameter=parameter,
     )
@@ -329,13 +335,16 @@ def build_post_trade_experiment_plans(
     )
 
     sweep_strings = [_number_string(value) for value in sweep]
-    baseline_string = _number_string(baseline)
+    baseline_string = _number_string(baseline_number)
     allowed_range = [
         _number_string(lower),
         _number_string(upper),
     ]
-    step_size = _number_string(
-        _PARAMETER_POLICY[parameter]["step_size"]
+    step_size = _number_string(step)
+    experiment_mode = (
+        "faithful"
+        if baseline.source == "seed"
+        else "research"
     )
 
     plans: list[dict[str, Any]] = []
@@ -357,6 +366,7 @@ def build_post_trade_experiment_plans(
             "baseline": baseline_string,
             "sweep": sweep_strings,
             "variant_value": _number_string(value),
+            "backtest_mode": experiment_mode,
             "execution_protocol": execution_protocol,
             **protocol,
         }
@@ -369,6 +379,7 @@ def build_post_trade_experiment_plans(
             "baseline": baseline_string,
             "baseline_source": {
                 "lineage": lineage,
+                "source": baseline.source,
                 "strategy_type": strategy_type,
                 "genome_fingerprint": genome_fingerprint,
             },
@@ -382,6 +393,7 @@ def build_post_trade_experiment_plans(
             "step_size": step_size,
             "sweep": sweep_strings,
             "validation_protocol": protocol,
+            "backtest_mode": experiment_mode,
             "execution_protocol": execution_protocol,
             "generation_mode": GENERATION_MODE,
             "experiment_identity": identity,
@@ -400,7 +412,7 @@ def build_post_trade_experiment_plans(
                 "symbol": protocol["symbol"],
                 "lineage": lineage,
                 "strategy_type": strategy_type,
-                "mode": "research",
+                "mode": experiment_mode,
                 "evaluation_start": datetime.fromisoformat(
                     protocol["evaluation_start"]
                 ),
