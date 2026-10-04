@@ -288,8 +288,8 @@ The current sequence is:
 3. Preserve the implemented exit-learning branch. The large historical TP adapter run remains parked.
 4. Preserve Entry Failure Analyzer v1.1 as the point-in-time entry diagnostic.
 5. Preserve the completed Entry Counterfactual Research v1 result: 30 frozen resistance variants evaluated, all currently `RULE_CANNOT_BE_RELIABLY_EVALUATED` because the eligible PAPER sample contains no winners.
-6. Run Entry Baseline Exclusion Audit v1 over the same completed `momentum-day` PAPER universe. Inspect baseline verification reasons and included/excluded outcome composition by symbol, calendar period and recorded regime without changing counterfactual eligibility.
-7. Keep Learning Decision Layer parked until the baseline exclusion audit has been reviewed.
+6. Preserve the completed Entry Baseline Exclusion Audit v1 result: all 24 completed `momentum-day` PAPER episodes are losses; the 13 excluded episodes are `missing_entry_genome` cases concentrated before the late-September persistence cutover, not hidden winners.
+7. Build the Learning Decision Layer next. Entry evidence with no winner sample must be allowed to resolve to `INSUFFICIENT_DATA` rather than forcing an entry-failure conclusion.
 8. Stop and review the completed learning loop before starting another large historical walk-forward.
 9. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
 
