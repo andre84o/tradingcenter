@@ -302,28 +302,49 @@ def _print_summary(
     )
 
     print(
-        "\n=== STATEFUL SIZING COUNTERFACTUAL ===",
+        "\n=== STATEFUL SIZING ATTRIBUTION ===",
         flush=True,
     )
     for name, variant in (
         layer_b["variants"].items()
     ):
-        summary = variant["summary"]
+        if (
+            variant["evaluation_status"]
+            != "RULE_TESTED"
+        ):
+            print(
+                f"{name}: "
+                f"status={variant['evaluation_status']} "
+                f"reason={variant['evaluation_reason']}",
+                flush=True,
+            )
+            continue
+        only = variant[
+            "staged_only"
+        ]["summary"]
+        plus = variant[
+            "staged_plus_scale_in"
+        ]["summary"]
+        attr = variant["attribution"]
         print(
             f"{name}: "
-            "closed_episodes="
-            f"{summary['episodes_closed_evaluated']} "
-            "extra_fills="
-            f"{summary['total_extra_scale_in_fills']} "
+            "paired_closed="
+            f"{attr['paired_closed_episodes']} "
             "actual_pnl="
-            f"{summary['actual_total_net_pnl_usd']} "
-            "counterfactual_pnl="
-            f"{summary['counterfactual_total_net_pnl_usd']} "
-            "improvement="
-            f"{summary['total_improvement_usd']} "
-            "improved/worsened="
-            f"{summary['improved_episodes']}/"
-            f"{summary['worsened_episodes']}",
+            f"{only['actual_total_net_pnl_usd']} "
+            "staged_only_pnl="
+            f"{only['counterfactual_total_net_pnl_usd']} "
+            "staged_plus_scale_in_pnl="
+            f"{plus['counterfactual_total_net_pnl_usd']} "
+            "staged_sizing_effect="
+            f"{attr['staged_sizing_effect_total_usd']} "
+            "pure_scale_in_effect="
+            f"{attr['pure_scale_in_effect_total_usd']} "
+            "scale_in_improved/worsened="
+            f"{attr['scale_in_improved_episodes']}/"
+            f"{attr['scale_in_worsened_episodes']} "
+            "extra_fills="
+            f"{plus['total_extra_scale_in_fills']}",
             flush=True,
         )
 
@@ -525,7 +546,7 @@ def main() -> None:
     )
     result = {
         "research_type": (
-            "blocked_scale_in_opportunities_v1"
+            "blocked_scale_in_opportunities_v2"
         ),
         "generated_at": (
             datetime.now(
@@ -596,10 +617,11 @@ def main() -> None:
                 "persisted Risk Guard reason."
             ),
             "counterfactual": (
-                "Layer B re-sizes the first actual "
-                "BUY and later qualifying BUY "
-                "signals using 5/8/10% style "
-                "remaining-cash tranches."
+                "Layer B runs paired counterfactuals: "
+                "staged-only sizing versus the same "
+                "staged sizing plus eligible blocked "
+                "scale-ins. Their difference isolates "
+                "the pure scale-in effect."
             ),
             "cooldown": (
                 "The historical genome cooldown is "
