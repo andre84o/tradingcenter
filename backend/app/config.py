@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     research_vision_min_spacing_seconds: float = 2.0
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
-    research_rule_review_enabled: bool = False
+    research_rule_review_enabled: bool = True
     research_validation_start_date: str = "2019-01-01"
     research_validation_end_date: str = "2026-07-01"
     research_backtest_days: int = 180
