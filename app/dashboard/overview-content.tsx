@@ -141,7 +141,7 @@ export function OverviewContent({
           <div>
               <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
                 {stats.map((stat) => (
-                  <div key={stat.label} className="group relative flex items-center gap-3 overflow-hidden rounded-[1.4rem] border border-white/[0.09] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4 shadow-[0_2px_8px_rgba(0,0,0,0.4)] transition-all hover:border-white/[0.15] hover:shadow-[0_4px_12px_rgba(0,0,0,0.45)]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}>
+                  <div key={stat.label} className="relative flex items-center gap-3 overflow-hidden rounded-[1.4rem] border border-white/[0.09] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4 shadow-[0_2px_8px_rgba(0,0,0,0.4)]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}>
                     <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.4rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
                     <div className="min-w-0">
                       <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-400 truncate">{stat.label}</p>
