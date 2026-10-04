@@ -1172,12 +1172,23 @@ async def run_research_ingest_cycle() -> dict[str, int]:
 
 async def run_forever() -> None:
     settings = get_settings()
+    worker_id = f"{socket.gethostname()}-research"
+    recovered_on_start = 0
+    if settings.research_learning_enabled:
+        repository = PostgresResearchRepository(
+            database_url=settings.database_url
+        )
+        recovered_on_start = await repository.release_worker_leases(
+            worker_id=worker_id
+        )
+
     print(
         "[research] started "
         f"enabled={settings.research_learning_enabled} "
         f"poll_seconds={settings.research_worker_poll_seconds} "
         f"data_dir={settings.research_data_dir} "
-        f"transcription_model={settings.research_transcription_model}",
+        f"transcription_model={settings.research_transcription_model} "
+        f"restart_recovered={recovered_on_start}",
         flush=True,
     )
 
