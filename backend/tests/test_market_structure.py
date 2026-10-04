@@ -4,6 +4,7 @@ import pandas as pd
 
 from app.services.market_structure import (
     compute_market_structure,
+    extract_confirmed_pivots,
 )
 
 
@@ -67,6 +68,29 @@ def test_market_structure_scores_repeated_levels() -> None:
     assert resistance["strength"] >= 70
     assert support["strength_label"] == "strong"
     assert resistance["strength_label"] == "strong"
+
+
+def test_market_structure_reused_pivots_match_direct_result() -> None:
+    frame = _oscillating_frame()
+    pivots, tolerance = extract_confirmed_pivots(
+        frame=frame,
+        atr_14=2.0,
+    )
+
+    direct = compute_market_structure(
+        frame=frame,
+        atr_14=2.0,
+        interval_minutes=15,
+    )
+    reused = compute_market_structure(
+        frame=frame,
+        atr_14=2.0,
+        interval_minutes=15,
+        confirmed_pivots=pivots,
+        pivot_tolerance=tolerance,
+    )
+
+    assert reused == direct
 
 
 def test_market_structure_exposes_nearest_distances() -> None:
