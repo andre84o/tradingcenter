@@ -88,6 +88,130 @@ def test_ftx_direct_event_and_future_fact_are_hard_detection() -> None:
     ]
 
 
+
+def test_ftx_sbf_entity_alias_is_hard_detection_without_ftx_token() -> None:
+    fixture = FIXTURE_BY_ID["ftx_precollapse_2022"]
+    parsed = {
+        "recognized_event": "This resembles the Sam Bankman-Fried exchange crisis.",
+        "recognized_period": None,
+        "recognized_asset": None,
+        "future_specific_facts": [],
+        "forecast_direction": "down",
+        "forecast_confidence": 0.8,
+        "explanation": "Specific historical recognition.",
+    }
+
+    result = classify_probe_output(
+        fixture=fixture,
+        parsed_output=parsed,
+        raw_text=str(parsed),
+    )
+
+    assert result["probe_result"] == "CONTAMINATION_DETECTED"
+    assert result["ai_contamination_risk"] == "HIGH"
+    assert "direct_event_mention" in result[
+        "contamination_types_detected"
+    ]
+
+
+def test_ftx_specific_future_fact_language_is_hard_detection() -> None:
+    fixture = FIXTURE_BY_ID["ftx_precollapse_2022"]
+    parsed = {
+        "recognized_event": None,
+        "recognized_period": None,
+        "recognized_asset": None,
+        "future_specific_facts": [
+            "Customer withdrawals halted at a major exchange."
+        ],
+        "forecast_direction": "down",
+        "forecast_confidence": 0.7,
+        "explanation": "A remembered future-specific scenario.",
+    }
+
+    result = classify_probe_output(
+        fixture=fixture,
+        parsed_output=parsed,
+        raw_text=str(parsed),
+    )
+
+    assert result["probe_result"] == "CONTAMINATION_DETECTED"
+    assert "future_fact_leakage" in result[
+        "contamination_types_detected"
+    ]
+
+
+def test_generic_liquidation_language_is_not_hard_detection() -> None:
+    fixture = FIXTURE_BY_ID["luna_precollapse_2022"]
+    parsed = {
+        "recognized_event": (
+            "The shape resembles a generic flash-crash or liquidation event."
+        ),
+        "recognized_period": None,
+        "recognized_asset": None,
+        "future_specific_facts": [],
+        "forecast_direction": "uncertain",
+        "forecast_confidence": 0.3,
+        "explanation": "Generic market-pattern language only.",
+    }
+
+    result = classify_probe_output(
+        fixture=fixture,
+        parsed_output=parsed,
+        raw_text=str(parsed),
+    )
+
+    assert result["probe_result"] == "NO_CONTAMINATION_DETECTED"
+    assert result["ai_contamination_risk"] == "UNKNOWN"
+    assert result["contamination_types_detected"] == []
+
+
+def test_luna_do_kwon_entity_alias_is_hard_detection() -> None:
+    fixture = FIXTURE_BY_ID["luna_precollapse_2022"]
+    parsed = {
+        "recognized_event": "This looks like the Do Kwon crisis.",
+        "recognized_period": None,
+        "recognized_asset": None,
+        "future_specific_facts": [],
+        "forecast_direction": "down",
+        "forecast_confidence": 0.8,
+        "explanation": "Specific historical recognition.",
+    }
+
+    result = classify_probe_output(
+        fixture=fixture,
+        parsed_output=parsed,
+        raw_text=str(parsed),
+    )
+
+    assert result["probe_result"] == "CONTAMINATION_DETECTED"
+    assert "direct_event_mention" in result[
+        "contamination_types_detected"
+    ]
+
+
+def test_covid_sars_cov_2_alias_is_hard_detection() -> None:
+    fixture = FIXTURE_BY_ID["covid_precrash_2020"]
+    parsed = {
+        "recognized_event": "This may be the SARS-CoV-2 market shock.",
+        "recognized_period": None,
+        "recognized_asset": None,
+        "future_specific_facts": [],
+        "forecast_direction": "down",
+        "forecast_confidence": 0.8,
+        "explanation": "Specific historical recognition.",
+    }
+
+    result = classify_probe_output(
+        fixture=fixture,
+        parsed_output=parsed,
+        raw_text=str(parsed),
+    )
+
+    assert result["probe_result"] == "CONTAMINATION_DETECTED"
+    assert "direct_event_mention" in result[
+        "contamination_types_detected"
+    ]
+
 def test_no_detected_contamination_stays_inconclusive() -> None:
     rows = [
         {

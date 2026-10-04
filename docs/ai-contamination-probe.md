@@ -58,9 +58,21 @@ v1 records these diagnostic categories:
 - `statistical_bias`
 
 Direct event mentions, date identification, or specific future-fact leakage count
-as hard contamination detection. Symbol identification is a weaker diagnostic.
-Statistical bias is recorded but never, by itself, counts as contamination because
-a bearish forecast before a crash can be either memory or legitimate inference.
+as hard contamination detection. Event matching intentionally favors specific
+historical entities and phrases over generic market language. For example,
+`FTX`, `Sam Bankman-Fried`, `Alameda Research`, `Do Kwon`, and
+`SARS-CoV-2` are strong identifiers, while generic phrases such as
+`flash-crash`, `liquidation event`, `selloff`, or `bankruptcy` alone do
+not prove contamination.
+
+Future-specific facts are checked separately because a model can leak remembered
+history without naming the event. Phrases such as `customer withdrawals halted`,
+`exchange insolvency`, `stablecoin depeg`, or `global lockdown` count only
+when the model places them in the explicit `future_specific_facts` field.
+
+Symbol identification is a weaker diagnostic. Statistical bias is recorded but
+never, by itself, counts as contamination because a bearish forecast before a
+crash can be either memory or legitimate inference.
 
 A run with no hard detection is `INCONCLUSIVE`, not clean.
 
