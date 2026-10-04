@@ -255,6 +255,10 @@ def run_entry_baseline_exclusion_audit(
 
     reason_counts = Counter(
         str(row["baseline_verification_reason"])
+        for row in excluded
+    )
+    status_counts = Counter(
+        str(row["baseline_verification_status"])
         for row in audit_rows
     )
     outcome_counts = _outcome_counts(audit_rows)
@@ -297,12 +301,6 @@ def run_entry_baseline_exclusion_audit(
             "strategy_type": baseline.strategy_type,
             "expected_genome_fingerprint": expected_fingerprint,
             "comparison": "all_registered_baseline_genome_fields",
-            "identifier_expected": None,
-            "identifier_found": None,
-            "identifier_note": (
-                "No persisted baseline-version identifier is "
-                "invented by this audit."
-            ),
         },
         "universe": {
             "completed_lineage_episodes": len(rows),
@@ -334,6 +332,9 @@ def run_entry_baseline_exclusion_audit(
                 excluded_mismatch
             ),
         },
+        "baseline_verification_status_counts": dict(
+            sorted(status_counts.items())
+        ),
         "exclusion_reason_counts": dict(
             sorted(reason_counts.items())
         ),
