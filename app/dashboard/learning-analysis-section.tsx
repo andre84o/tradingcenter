@@ -667,20 +667,24 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Strategi</p>
-                      <p className="mt-1 text-sm font-medium text-white">{detail.lineage ?? "—"}</p>
-                      <p className="mt-0.5 text-xs text-slate-400">{detail.symbol ?? "Alla symboler"}</p>
+                      <p className="mt-2 text-xl font-semibold text-white">{detail.lineage ?? "—"}</p>
+                      <p className="mt-1 text-xs text-slate-400">{detail.symbol ?? "Alla symboler"}</p>
                     </div>
                     <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Datakälla</p>
-                      <p className="mt-1 text-sm font-medium text-white capitalize">{dataSourceSwedish(detail.data_source)}</p>
-                      <p className="mt-0.5 text-xs text-slate-400">{detail.sample_size} prover · {detail.windows_observed} fönster</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Prover &amp; fönster</p>
+                      <p className="mt-2 text-xl font-semibold text-white">{detail.sample_size}</p>
+                      <p className="mt-1 text-xs text-slate-400">{detail.windows_observed} fönster · {dataSourceSwedish(detail.data_source)}</p>
                     </div>
                     <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Datakvalitet</p>
-                      <p className={`mt-1 text-sm font-medium ${evidenceTextClass(detail.evidence_quality)}`}>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Vinnare / Förlorare</p>
+                      <p className="mt-2 text-xl font-semibold text-white">
+                        <span className="text-emerald-300">{detail.winner_count}</span>
+                        <span className="text-slate-500"> / </span>
+                        <span className="text-rose-300">{detail.loser_count}</span>
+                      </p>
+                      <p className={`mt-1 text-xs font-medium ${evidenceTextClass(detail.evidence_quality)}`}>
                         {evidenceSwedish(detail.evidence_quality)}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-400">{detail.winner_count} vinnare · {detail.loser_count} förlorare · {detail.flat_count} flat</p>
                     </div>
                   </div>
                 </div>
@@ -689,8 +693,8 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 <div className="glass-panel p-5">
                   <p className="eyebrow">Block 2 av 3</p>
                   <h3 className="mt-1 text-lg font-semibold text-white">Vad hittades?</h3>
-                  <p className="mt-1 text-sm text-slate-400">
-                    {findings.filter((f) => f.status === "signal").length} av {findings.length} testade features visade en signal.
+                  <p className="mt-1 text-sm text-slate-300">
+                    <span className="text-emerald-300 font-semibold">{findings.filter((f) => f.status === "signal").length}</span> av <span className="text-white font-semibold">{findings.length}</span> testade features visade en signal.
                   </p>
                   {findings.length === 0 ? (
                     <p className="mt-4 text-sm text-slate-400">Inga fynd sparade för denna analys.</p>
