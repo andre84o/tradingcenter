@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -17,6 +18,11 @@ from app.services.walk_forward import (
 )
 
 ZERO = Decimal("0")
+
+ValidationProgressCallback = Callable[
+    [dict[str, Any]],
+    Awaitable[None],
+]
 
 
 class ResearchValidationError(RuntimeError):
@@ -415,6 +421,7 @@ async def validate_strategy_candidate(
     candidate: dict[str, Any],
     settings: Settings,
     backtest_repository: Any,
+    progress_callback: ValidationProgressCallback | None = None,
 ) -> tuple[str, dict[str, Any]]:
     candidate_id = UUID(str(candidate["id"]))
     genome = candidate.get("genome") or {}
@@ -534,6 +541,37 @@ async def validate_strategy_candidate(
             },
         }
 
+    async def emit_progress(
+        *,
+        phase: str,
+        fraction: float,
+        symbol: str | None = None,
+        symbol_index: int | None = None,
+        symbol_total: int | None = None,
+        window_index: int | None = None,
+        window_total: int | None = None,
+        window_status: str | None = None,
+    ) -> None:
+        if progress_callback is None:
+            return
+        payload: dict[str, Any] = {
+            "phase": phase,
+            "fraction": max(0.0, min(1.0, fraction)),
+        }
+        if symbol is not None:
+            payload["symbol"] = symbol
+        if symbol_index is not None:
+            payload["symbol_index"] = symbol_index
+        if symbol_total is not None:
+            payload["symbol_total"] = symbol_total
+        if window_index is not None:
+            payload["window_index"] = window_index
+        if window_total is not None:
+            payload["window_total"] = window_total
+        if window_status is not None:
+            payload["window_status"] = window_status
+        await progress_callback(payload)
+
     exchange = settings.market_data_provider.lower()
     benchmark_interval = 240
     validation_timeframes = (
@@ -542,7 +580,9 @@ async def validate_strategy_candidate(
     )
     per_symbol: dict[str, dict[str, Any]] = {}
 
-    for symbol in settings.market_data_symbol_list:
+    symbol_plans: list[dict[str, Any]] = []
+    symbols = list(settings.market_data_symbol_list)
+    for symbol in symbols:
         bounds = await _common_history_bounds(
             repository=backtest_repository,
             exchange=exchange,
@@ -551,9 +591,74 @@ async def validate_strategy_candidate(
             settings=settings,
         )
         if bounds is None:
+            symbol_plans.append(
+                {
+                    "symbol": symbol,
+                    "bounds": None,
+                    "windows": [],
+                }
+            )
+            continue
+
+        history_start, history_end = bounds
+        windows = build_walk_forward_windows(
+            evaluation_start=history_start,
+            evaluation_end=history_end,
+            train_days=(
+                settings.research_walk_forward_train_days
+            ),
+            test_days=(
+                settings.research_walk_forward_test_days
+            ),
+            purge_minutes=(
+                settings.research_walk_forward_purge_minutes
+            ),
+            embargo_minutes=(
+                settings.research_walk_forward_embargo_days
+                * 24
+                * 60
+            ),
+        )
+        symbol_plans.append(
+            {
+                "symbol": symbol,
+                "bounds": bounds,
+                "windows": windows,
+            }
+        )
+
+    total_units = max(
+        1,
+        sum(
+            1 + len(plan["windows"])
+            for plan in symbol_plans
+        ),
+    )
+    completed_units = 0
+    symbol_total = len(symbol_plans)
+
+    for symbol_index, plan in enumerate(
+        symbol_plans,
+        start=1,
+    ):
+        symbol = str(plan["symbol"])
+        bounds = plan["bounds"]
+        windows = list(plan["windows"])
+
+        if bounds is None:
             per_symbol[symbol] = {
                 "status": "insufficient_history",
             }
+            completed_units += 1
+            await emit_progress(
+                phase="symbol_complete",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_total=0,
+                window_status="insufficient_history",
+            )
             continue
 
         history_start, history_end = bounds
@@ -565,6 +670,17 @@ async def validate_strategy_candidate(
                 days=settings.research_backtest_days
             ),
         )
+
+        await emit_progress(
+            phase="historical_preflight",
+            fraction=completed_units / total_units,
+            symbol=symbol,
+            symbol_index=symbol_index,
+            symbol_total=symbol_total,
+            window_total=len(windows),
+            window_status="running",
+        )
+
         strategy_candles = await _load_candle_sets(
             repository=backtest_repository,
             exchange=exchange,
@@ -602,27 +718,33 @@ async def validate_strategy_candidate(
             result=preflight,
         )
 
-        windows = build_walk_forward_windows(
-            evaluation_start=history_start,
-            evaluation_end=history_end,
-            train_days=(
-                settings.research_walk_forward_train_days
-            ),
-            test_days=(
-                settings.research_walk_forward_test_days
-            ),
-            purge_minutes=(
-                settings.research_walk_forward_purge_minutes
-            ),
-            embargo_minutes=(
-                settings.research_walk_forward_embargo_days
-                * 24
-                * 60
-            ),
+        completed_units += 1
+        await emit_progress(
+            phase="historical_preflight_complete",
+            fraction=completed_units / total_units,
+            symbol=symbol,
+            symbol_index=symbol_index,
+            symbol_total=symbol_total,
+            window_total=len(windows),
+            window_status="completed",
         )
 
         window_results: list[dict[str, Any]] = []
-        for window in windows:
+        for window_index, window in enumerate(
+            windows,
+            start=1,
+        ):
+            await emit_progress(
+                phase="walk_forward",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_index=window_index,
+                window_total=len(windows),
+                window_status="running",
+            )
+
             candle_sets = await _load_candle_sets(
                 repository=backtest_repository,
                 exchange=exchange,
@@ -661,6 +783,17 @@ async def validate_strategy_candidate(
                     benchmark_sma_lookback=20,
                 )
             )
+            completed_units += 1
+            await emit_progress(
+                phase="walk_forward",
+                fraction=completed_units / total_units,
+                symbol=symbol,
+                symbol_index=symbol_index,
+                symbol_total=symbol_total,
+                window_index=window_index,
+                window_total=len(windows),
+                window_status="completed",
+            )
 
         per_symbol[symbol] = {
             "status": (
@@ -685,6 +818,21 @@ async def validate_strategy_candidate(
             ),
         }
 
+        await emit_progress(
+            phase="symbol_complete",
+            fraction=completed_units / total_units,
+            symbol=symbol,
+            symbol_index=symbol_index,
+            symbol_total=symbol_total,
+            window_total=len(windows),
+            window_status="completed",
+        )
+
+    await emit_progress(
+        phase="challenger_eligibility",
+        fraction=1.0,
+        symbol_total=symbol_total,
+    )
     eligibility = challenger_eligibility(
         per_symbol=per_symbol,
         settings=settings,
