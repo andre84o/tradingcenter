@@ -180,6 +180,7 @@ def _candle_rows(
                 "trade_count": int(
                     candle.get("trade_count") or 0
                 ),
+                "source": candle.get("source_kind"),
             }
         )
     return result
@@ -374,7 +375,10 @@ def build_episode_replay(
             "structure_levels": _structure_levels(episode),
         },
         "provenance": {
-            "candles": "public.market_candles",
+            "candles": (
+                "public.historical_candles + public.market_candles "
+                "(live wins on overlap)"
+            ),
             "episode": "public.trade_learning_outcomes",
             "decisions": "public.agent_decisions",
             "risk_plan": "public.risk_evaluations",
@@ -436,7 +440,10 @@ def build_live_replay(
             for row in positions
         ],
         "provenance": {
-            "candles": "public.market_candles",
+            "candles": (
+                "public.historical_candles + public.market_candles "
+                "(live wins on overlap)"
+            ),
             "decisions": "public.agent_decisions",
             "positions": "public.paper_positions",
         },
