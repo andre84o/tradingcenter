@@ -6,6 +6,9 @@ from decimal import Decimal
 import pytest
 
 from app.ai.providers import ProviderResult
+from app.services.agent_replay_repository import (
+    PostgresAgentReplayRepository,
+)
 from app.services.postgres_repositories import (
     PostgresBacktestRepository,
     PostgresColonyRepository,
@@ -51,6 +54,9 @@ async def _exercise_repositories() -> None:
         database_url=DATABASE_URL
     )
     dashboard = PostgresDashboardRepository(
+        database_url=DATABASE_URL
+    )
+    replay = PostgresAgentReplayRepository(
         database_url=DATABASE_URL
     )
 
@@ -110,6 +116,51 @@ async def _exercise_repositories() -> None:
     )
     assert len(candles) == 1
     assert Decimal(str(candles[0]["close"])) == Decimal("100")
+
+    await historical.upsert_candles(
+        [
+            {
+                "exchange": "kraken",
+                "symbol": "BTC/USD",
+                "interval_minutes": 1,
+                "open_time": (
+                    candle_time - timedelta(minutes=1)
+                ).isoformat(),
+                "open": "97",
+                "high": "99",
+                "low": "96",
+                "close": "98",
+                "volume_base": "2",
+                "trade_count": 8,
+                "source": "test",
+            },
+            {
+                "exchange": "kraken",
+                "symbol": "BTC/USD",
+                "interval_minutes": 1,
+                "open_time": candle_time.isoformat(),
+                "open": "90",
+                "high": "91",
+                "low": "89",
+                "close": "90",
+                "volume_base": "1",
+                "trade_count": 4,
+                "source": "test-overlap",
+            },
+        ]
+    )
+    chart_candles = await replay.get_candles(
+        exchange="kraken",
+        symbol="BTC/USD",
+        interval_minutes=1,
+        start=candle_time - timedelta(minutes=2),
+        end=now,
+    )
+    assert len(chart_candles) == 2
+    assert chart_candles[0]["source_kind"] == "historical"
+    assert Decimal(str(chart_candles[0]["close"])) == Decimal("98")
+    assert chart_candles[1]["source_kind"] == "live"
+    assert Decimal(str(chart_candles[1]["close"])) == Decimal("100")
 
     order_book = await quant.get_latest_order_book(
         exchange="kraken",
