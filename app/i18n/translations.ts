@@ -76,6 +76,7 @@ export const translations = {
       replay: "Replay",
       agentFilter: "Agentfilter",
       allAgents: "Alla agenter",
+      range: "Tidsintervall",
       loading: "Laddar chart-data…",
       noCandles: "Inga candles finns för det valda intervallet.",
       noTrades: "Inga avslutade PAPER-trades",
@@ -98,7 +99,7 @@ export const translations = {
       entryOpened: "Position öppnad",
       exitClosed: "Position stängd",
       result: "Resultat",
-      autoRefresh: "uppdateras var 15:e sekund",
+      autoRefresh: "uppdateras automatiskt",
     },
 
     accuracy: {
@@ -692,6 +693,7 @@ export const translations = {
       replay: "Replay",
       agentFilter: "Agent filter",
       allAgents: "All agents",
+      range: "Time range",
       loading: "Loading chart data…",
       noCandles: "No candles are available for the selected interval.",
       noTrades: "No completed PAPER trades",
@@ -714,7 +716,7 @@ export const translations = {
       entryOpened: "Entry opened",
       exitClosed: "Exit closed",
       result: "Result",
-      autoRefresh: "refreshes every 15 seconds",
+      autoRefresh: "refreshes automatically",
     },
 
     accuracy: {
