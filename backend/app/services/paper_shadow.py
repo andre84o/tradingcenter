@@ -1,0 +1,966 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.domain.models import TradeAction
+from app.services.agent_strategy import evaluate_agent_signal
+from app.services.market_regime import classify_point_in_time_regime
+from app.services.strategy_registry import (
+    WEIGHTED_SIGNAL_V1,
+    evaluate_registered_strategy,
+    get_strategy_definition,
+    reference_price_from_snapshots,
+)
+
+
+ZERO = Decimal("0")
+HUNDRED = Decimal("100")
+SHADOW_POLICY_VERSION = "paper-shadow-v1"
+SHADOW_EVALUATOR_VERSION = "paper-shadow-signal-quality-v1"
+
+
+class PaperShadowError(RuntimeError):
+    pass
+
+
+def _d(value: Any, default: str = "0") -> Decimal:
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return Decimal(default)
+
+
+def _metric(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _signal_payload(signal: Any, reference_price: Decimal) -> dict[str, Any]:
+    action = (
+        signal.action.value
+        if isinstance(signal.action, TradeAction)
+        else str(signal.action)
+    )
+    return {
+        "action": action,
+        "confidence": _metric(_d(signal.confidence)),
+        "score": _metric(_d(signal.score)),
+        "rationale": str(signal.rationale),
+        "snapshot": signal.snapshot,
+        "reference_price_usd": _metric(reference_price),
+    }
+
+
+def evaluate_shadow_signal(
+    *,
+    genome: dict[str, Any],
+    symbol: str,
+    intelligence_run: dict[str, Any],
+) -> dict[str, Any]:
+    """Evaluate a strategy without granting execution authority."""
+
+    quant_context = intelligence_run.get("quant_context") or {}
+    snapshots = quant_context.get(symbol) or {}
+    if not isinstance(snapshots, dict) or not snapshots:
+        raise PaperShadowError(
+            f"Shadow evaluation is missing quant context for {symbol}"
+        )
+
+    reference_price = reference_price_from_snapshots(snapshots)
+    if reference_price <= ZERO:
+        raise PaperShadowError(
+            f"Shadow evaluation has no positive reference price for {symbol}"
+        )
+
+    definition = get_strategy_definition(genome)
+    if definition.strategy_type == WEIGHTED_SIGNAL_V1.strategy_type:
+        signal = evaluate_agent_signal(
+            genome=genome,
+            symbol=symbol,
+            intelligence_run=intelligence_run,
+        )
+    else:
+        signal = evaluate_registered_strategy(
+            genome=genome,
+            snapshots=snapshots,
+            current_price=reference_price,
+        )
+        if signal is None:
+            raise PaperShadowError(
+                f"No shadow evaluator for {definition.strategy_type}"
+            )
+
+    return _signal_payload(signal, reference_price)
+
+
+def _mean(values: list[Decimal]) -> Decimal | None:
+    if not values:
+        return None
+    return sum(values, ZERO) / Decimal(len(values))
+
+
+def signal_quality_metrics(
+    rows: list[dict[str, Any]],
+    *,
+    decision_key: str,
+) -> dict[str, Any]:
+    action_counts = {
+        "BUY": 0,
+        "SELL": 0,
+        "HOLD": 0,
+    }
+    action_quality: list[Decimal] = []
+    buy_returns: list[Decimal] = []
+    sell_avoided_returns: list[Decimal] = []
+    hold_returns: list[Decimal] = []
+    positive_actions = 0
+
+    for row in rows:
+        decision = row.get(decision_key) or {}
+        action = str(decision.get("action") or "HOLD").upper()
+        if action not in action_counts:
+            action = "HOLD"
+        action_counts[action] += 1
+
+        forward_return = _d(row.get("forward_return_pct"))
+        if action == "BUY":
+            quality = forward_return
+            buy_returns.append(forward_return)
+        elif action == "SELL":
+            quality = -forward_return
+            sell_avoided_returns.append(-forward_return)
+        else:
+            hold_returns.append(forward_return)
+            continue
+
+        action_quality.append(quality)
+        if quality > ZERO:
+            positive_actions += 1
+
+    quality_mean = _mean(action_quality)
+    buy_mean = _mean(buy_returns)
+    sell_mean = _mean(sell_avoided_returns)
+    hold_mean = _mean(hold_returns)
+    actionable = len(action_quality)
+
+    return {
+        "observation_count": len(rows),
+        "buy_signals": action_counts["BUY"],
+        "sell_signals": action_counts["SELL"],
+        "hold_signals": action_counts["HOLD"],
+        "actionable_signals": actionable,
+        "action_quality_sample_size": actionable,
+        "mean_action_quality_pct": (
+            _metric(quality_mean)
+            if quality_mean is not None
+            else None
+        ),
+        "positive_action_rate_pct": (
+            _metric(
+                Decimal(positive_actions)
+                / Decimal(actionable)
+                * HUNDRED
+            )
+            if actionable
+            else None
+        ),
+        "mean_forward_return_on_buy_pct": (
+            _metric(buy_mean)
+            if buy_mean is not None
+            else None
+        ),
+        "mean_avoided_return_on_sell_pct": (
+            _metric(sell_mean)
+            if sell_mean is not None
+            else None
+        ),
+        "mean_forward_return_on_hold_pct": (
+            _metric(hold_mean)
+            if hold_mean is not None
+            else None
+        ),
+    }
+
+
+def compare_signal_quality(
+    rows: list[dict[str, Any]],
+    *,
+    champion_metrics: dict[str, Any],
+    challenger_metrics: dict[str, Any],
+) -> dict[str, Any]:
+    disagreements = 0
+    for row in rows:
+        champion = str(
+            (row.get("champion_decision") or {}).get("action") or "HOLD"
+        ).upper()
+        challenger = str(
+            (row.get("challenger_decision") or {}).get("action") or "HOLD"
+        ).upper()
+        if champion != challenger:
+            disagreements += 1
+
+    def delta(key: str) -> str | None:
+        left = challenger_metrics.get(key)
+        right = champion_metrics.get(key)
+        if left is None or right is None:
+            return None
+        return _metric(_d(left) - _d(right))
+
+    return {
+        "observation_count": len(rows),
+        "disagreement_count": disagreements,
+        "disagreement_rate_pct": (
+            _metric(
+                Decimal(disagreements)
+                / Decimal(len(rows))
+                * HUNDRED
+            )
+            if rows
+            else "0.00000000"
+        ),
+        "mean_action_quality_delta_pct": delta(
+            "mean_action_quality_pct"
+        ),
+        "positive_action_rate_delta_pct": delta(
+            "positive_action_rate_pct"
+        ),
+        "actionable_signal_count_delta": (
+            int(challenger_metrics["actionable_signals"])
+            - int(champion_metrics["actionable_signals"])
+        ),
+        "descriptive_only": True,
+        "promotion_authority": False,
+        "automatic_winner_selection": False,
+    }
+
+
+class PostgresPaperShadowRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError("DATABASE_URL is required for PAPER Shadow")
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(
+        self,
+    ) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def ensure_incumbent_champion(
+        self,
+    ) -> dict[str, Any] | None:
+        """Seed the first Champion from the best normalized active PAPER agent."""
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock(hashtext(%s))",
+                        ("paper-shadow-champion-seed-v1",),
+                    )
+                    await cur.execute(
+                        """
+                        select
+                          sv.*,
+                          ch.id as champion_history_id,
+                          ch.action as champion_action,
+                          ch.created_at as champion_since
+                        from public.champion_history ch
+                        join public.strategy_versions sv
+                          on sv.id = ch.strategy_version_id
+                        order by ch.created_at desc, ch.id desc
+                        limit 1
+                        """
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        return dict(existing)
+
+                    await cur.execute(
+                        """
+                        select *
+                        from public.agents
+                        where status = 'active'
+                          and execution_mode = 'paper'
+                          and coalesce(execution_halted, false) = false
+                          and coalesce(lifecycle_state, 'ACTIVE') = 'ACTIVE'
+                        order by
+                          (
+                            net_equity_usd
+                            / nullif(birth_capital_usd, 0)
+                          ) desc,
+                          born_at asc,
+                          id asc
+                        limit 1
+                        """
+                    )
+                    agent = await cur.fetchone()
+                    if agent is None:
+                        return None
+                    agent = dict(agent)
+                    genome = (
+                        agent.get("genome")
+                        if isinstance(agent.get("genome"), dict)
+                        else {}
+                    )
+                    if not genome:
+                        raise PaperShadowError(
+                            "Incumbent PAPER agent has no genome"
+                        )
+                    strategy_type = get_strategy_definition(
+                        genome
+                    ).strategy_type
+                    lineage = (
+                        "paper-incumbent:"
+                        + str(agent.get("lineage") or agent["id"])
+                    )
+                    version = f"agent-{agent['id']}"
+                    provenance = {
+                        "shadow_policy_version": SHADOW_POLICY_VERSION,
+                        "seed_source": "active_paper_agent",
+                        "source_agent_id": str(agent["id"]),
+                        "source_agent_lineage": str(
+                            agent.get("lineage") or ""
+                        ),
+                        "birth_capital_usd": str(
+                            agent.get("birth_capital_usd")
+                        ),
+                        "net_equity_usd": str(
+                            agent.get("net_equity_usd")
+                        ),
+                        "normalized_net_equity": str(
+                            _d(agent.get("net_equity_usd"))
+                            / _d(agent.get("birth_capital_usd"), "1")
+                        ),
+                        "selection_rule": (
+                            "highest_normalized_net_equity_"
+                            "active_unhalted_paper_agent"
+                        ),
+                        "execution_authority": False,
+                    }
+
+                    await cur.execute(
+                        """
+                        insert into public.strategy_versions (
+                          lineage,
+                          version,
+                          strategy_type,
+                          config_snapshot,
+                          provenance
+                        )
+                        values (%s, %s, %s, %s, %s)
+                        on conflict (lineage, version) do nothing
+                        returning *
+                        """,
+                        (
+                            lineage,
+                            version,
+                            strategy_type,
+                            Jsonb(genome),
+                            Jsonb(provenance),
+                        ),
+                    )
+                    strategy_version = await cur.fetchone()
+                    if strategy_version is None:
+                        await cur.execute(
+                            """
+                            select *
+                            from public.strategy_versions
+                            where lineage = %s and version = %s
+                            """,
+                            (lineage, version),
+                        )
+                        strategy_version = await cur.fetchone()
+                    if strategy_version is None:
+                        raise PaperShadowError(
+                            "Incumbent Strategy Version was not persisted"
+                        )
+                    strategy_version = dict(strategy_version)
+
+                    await cur.execute(
+                        """
+                        insert into public.champion_history (
+                          strategy_version_id,
+                          action,
+                          reason_code,
+                          reason_details,
+                          provenance
+                        )
+                        values (%s, 'seeded', 'paper_incumbent_seed', %s, %s)
+                        returning id, created_at
+                        """,
+                        (
+                            strategy_version["id"],
+                            Jsonb(
+                                {
+                                    "source_agent_id": str(agent["id"]),
+                                    "selection_rule": provenance[
+                                        "selection_rule"
+                                    ],
+                                }
+                            ),
+                            Jsonb(provenance),
+                        ),
+                    )
+                    history = await cur.fetchone()
+                    return {
+                        **strategy_version,
+                        "champion_history_id": history["id"],
+                        "champion_action": "seeded",
+                        "champion_since": history["created_at"],
+                    }
+        except PaperShadowError:
+            raise
+        except Exception as exc:
+            raise PaperShadowError(
+                f"Champion seed/read failed: {exc}"
+            ) from exc
+
+    async def start_next_shadow_run(
+        self,
+        *,
+        champion_strategy_version_id: UUID,
+        symbols: list[str],
+        forward_horizon_minutes: int,
+        min_observations: int,
+        challenger_id: UUID | None = None,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock(hashtext(%s))",
+                        ("paper-shadow-start-v1",),
+                    )
+                    candidate_filter = (
+                        "and c.id = %s"
+                        if challenger_id is not None
+                        else ""
+                    )
+                    params: tuple[Any, ...] = (
+                        (challenger_id,)
+                        if challenger_id is not None
+                        else ()
+                    )
+                    await cur.execute(
+                        f"""
+                        select
+                          c.id as challenger_id,
+                          c.strategy_version_id,
+                          c.provenance as challenger_provenance,
+                          sv.config_snapshot as challenger_config,
+                          sv.strategy_type as challenger_strategy_type
+                        from public.challengers c
+                        join public.strategy_versions sv
+                          on sv.id = c.strategy_version_id
+                        join lateral (
+                          select ce.event_type
+                          from public.challenger_events ce
+                          where ce.challenger_id = c.id
+                          order by ce.created_at desc, ce.id desc
+                          limit 1
+                        ) latest on true
+                        where latest.event_type = 'marked_eligible'
+                          and not exists (
+                            select 1
+                            from public.paper_shadow_runs psr
+                            where psr.challenger_id = c.id
+                          )
+                          {candidate_filter}
+                        order by c.created_at asc, c.id asc
+                        for update of c skip locked
+                        limit 1
+                        """,
+                        params,
+                    )
+                    candidate = await cur.fetchone()
+                    if candidate is None:
+                        return None
+                    candidate = dict(candidate)
+
+                    config_snapshot = {
+                        "shadow_policy_version": SHADOW_POLICY_VERSION,
+                        "evaluator_version": SHADOW_EVALUATOR_VERSION,
+                        "symbols": symbols,
+                        "forward_horizon_minutes": (
+                            forward_horizon_minutes
+                        ),
+                        "min_observations": min_observations,
+                        "result_semantics": "signal_quality_descriptive_only",
+                    }
+                    provenance = {
+                        "execution_authority": False,
+                        "additional_ai_provider_calls": 0,
+                        "automatic_promotion": False,
+                        "challenger_provenance": (
+                            candidate.get("challenger_provenance") or {}
+                        ),
+                    }
+                    await cur.execute(
+                        """
+                        insert into public.paper_shadow_runs (
+                          challenger_id,
+                          champion_strategy_version_id,
+                          challenger_strategy_version_id,
+                          execution_authority,
+                          config_snapshot,
+                          provenance
+                        )
+                        values (%s, %s, %s, false, %s, %s)
+                        returning *
+                        """,
+                        (
+                            candidate["challenger_id"],
+                            champion_strategy_version_id,
+                            candidate["strategy_version_id"],
+                            Jsonb(config_snapshot),
+                            Jsonb(provenance),
+                        ),
+                    )
+                    run = dict(await cur.fetchone())
+
+                    await cur.execute(
+                        """
+                        insert into public.paper_shadow_events (
+                          paper_shadow_run_id,
+                          event_type,
+                          details
+                        )
+                        values (%s, 'started', %s)
+                        """,
+                        (
+                            run["id"],
+                            Jsonb(
+                                {
+                                    "shadow_policy_version": (
+                                        SHADOW_POLICY_VERSION
+                                    ),
+                                    "execution_authority": False,
+                                }
+                            ),
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.challenger_events (
+                          challenger_id,
+                          event_type,
+                          source,
+                          source_ref,
+                          reason_details
+                        )
+                        values (%s, 'shadow_started', 'paper_shadow', %s, %s)
+                        """,
+                        (
+                            candidate["challenger_id"],
+                            Jsonb(
+                                {
+                                    "paper_shadow_run_id": str(run["id"]),
+                                }
+                            ),
+                            Jsonb(
+                                {
+                                    "execution_authority": False,
+                                    "automatic_promotion": False,
+                                }
+                            ),
+                        ),
+                    )
+                    return run
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow start failed: {exc}"
+            ) from exc
+
+    async def list_active_runs(self) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          psr.*,
+                          csv.config_snapshot as challenger_config,
+                          csv.strategy_type as challenger_strategy_type,
+                          psv.config_snapshot as champion_config,
+                          psv.strategy_type as champion_strategy_type
+                        from public.paper_shadow_runs psr
+                        join public.strategy_versions csv
+                          on csv.id = psr.challenger_strategy_version_id
+                        join public.strategy_versions psv
+                          on psv.id = psr.champion_strategy_version_id
+                        join lateral (
+                          select pe.event_type
+                          from public.paper_shadow_events pe
+                          where pe.paper_shadow_run_id = psr.id
+                          order by pe.created_at desc, pe.id desc
+                          limit 1
+                        ) latest on true
+                        where latest.event_type = 'started'
+                        order by psr.created_at asc, psr.id asc
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise PaperShadowError(
+                f"Active PAPER Shadow read failed: {exc}"
+            ) from exc
+
+    async def append_observation_if_new(
+        self,
+        *,
+        paper_shadow_run_id: UUID,
+        intelligence_run_id: UUID,
+        observed_at: datetime,
+        symbol: str,
+        market_regime: dict[str, Any],
+        champion_decision: dict[str, Any],
+        challenger_decision: dict[str, Any],
+        cost_snapshot: dict[str, Any],
+        provenance: dict[str, Any],
+    ) -> bool:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.paper_shadow_observations (
+                          paper_shadow_run_id,
+                          intelligence_run_id,
+                          observed_at,
+                          symbol,
+                          market_regime,
+                          champion_decision,
+                          challenger_decision,
+                          realized_outcome,
+                          cost_snapshot,
+                          provenance
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, '{}'::jsonb, %s, %s)
+                        on conflict (
+                          paper_shadow_run_id,
+                          intelligence_run_id,
+                          symbol
+                        ) where intelligence_run_id is not null
+                        do nothing
+                        returning id
+                        """,
+                        (
+                            paper_shadow_run_id,
+                            intelligence_run_id,
+                            observed_at,
+                            symbol,
+                            Jsonb(market_regime),
+                            Jsonb(champion_decision),
+                            Jsonb(challenger_decision),
+                            Jsonb(cost_snapshot),
+                            Jsonb(provenance),
+                        ),
+                    )
+                    return await cur.fetchone() is not None
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow observation persistence failed: {exc}"
+            ) from exc
+
+    async def build_result_if_ready(
+        self,
+        *,
+        paper_shadow_run_id: UUID,
+        forward_horizon_minutes: int,
+        min_observations: int,
+    ) -> dict[str, Any] | None:
+        if forward_horizon_minutes <= 0 or min_observations <= 0:
+            raise ValueError(
+                "PAPER Shadow horizon and observation minimum must be positive"
+            )
+
+        cutoff = (
+            datetime.now(timezone.utc)
+            - timedelta(minutes=forward_horizon_minutes)
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.paper_shadow_observations
+                        where paper_shadow_run_id = %s
+                          and observed_at <= %s
+                        order by observed_at asc, id asc
+                        limit %s
+                        """,
+                        (
+                            paper_shadow_run_id,
+                            cutoff,
+                            min_observations,
+                        ),
+                    )
+                    observations = [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+                    if len(observations) < min_observations:
+                        return None
+
+                    matured: list[dict[str, Any]] = []
+                    for observation in observations:
+                        target = (
+                            observation["observed_at"]
+                            + timedelta(
+                                minutes=forward_horizon_minutes
+                            )
+                        )
+                        await cur.execute(
+                            """
+                            select id, completed_at, quant_context
+                            from public.intelligence_runs
+                            where status = 'completed'
+                              and completed_at >= %s
+                              and %s = any(symbols)
+                            order by completed_at asc, id asc
+                            limit 1
+                            """,
+                            (target, observation["symbol"]),
+                        )
+                        forward_run = await cur.fetchone()
+                        if forward_run is None:
+                            return None
+                        quant_context = (
+                            forward_run.get("quant_context") or {}
+                        )
+                        snapshots = quant_context.get(
+                            observation["symbol"]
+                        ) or {}
+                        if not isinstance(snapshots, dict):
+                            return None
+                        forward_price = reference_price_from_snapshots(
+                            snapshots
+                        )
+                        current_price = _d(
+                            (
+                                observation.get("challenger_decision")
+                                or {}
+                            ).get("reference_price_usd")
+                        )
+                        if current_price <= ZERO or forward_price <= ZERO:
+                            return None
+                        forward_return = (
+                            (forward_price / current_price) - Decimal("1")
+                        ) * HUNDRED
+                        matured.append(
+                            {
+                                **observation,
+                                "forward_intelligence_run_id": (
+                                    str(forward_run["id"])
+                                ),
+                                "forward_observed_at": (
+                                    forward_run["completed_at"]
+                                ),
+                                "forward_price_usd": _metric(
+                                    forward_price
+                                ),
+                                "forward_return_pct": _metric(
+                                    forward_return
+                                ),
+                            }
+                        )
+
+                    champion_metrics = signal_quality_metrics(
+                        matured,
+                        decision_key="champion_decision",
+                    )
+                    challenger_metrics = signal_quality_metrics(
+                        matured,
+                        decision_key="challenger_decision",
+                    )
+                    comparison = compare_signal_quality(
+                        matured,
+                        champion_metrics=champion_metrics,
+                        challenger_metrics=challenger_metrics,
+                    )
+                    return {
+                        "champion_metrics": champion_metrics,
+                        "challenger_metrics": challenger_metrics,
+                        "comparison_metrics": {
+                            **comparison,
+                            "forward_horizon_minutes": (
+                                forward_horizon_minutes
+                            ),
+                        },
+                        "observation_start": matured[0]["observed_at"],
+                        "observation_end": matured[-1]["observed_at"],
+                        "provenance": {
+                            "shadow_policy_version": SHADOW_POLICY_VERSION,
+                            "evaluator_version": SHADOW_EVALUATOR_VERSION,
+                            "forward_horizon_minutes": (
+                                forward_horizon_minutes
+                            ),
+                            "observation_ids": [
+                                row["id"] for row in matured
+                            ],
+                            "forward_intelligence_run_ids": [
+                                row["forward_intelligence_run_id"]
+                                for row in matured
+                            ],
+                            "descriptive_only": True,
+                            "promotion_authority": False,
+                            "additional_ai_provider_calls": 0,
+                        },
+                    }
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow result evaluation failed: {exc}"
+            ) from exc
+
+    async def complete_run(
+        self,
+        *,
+        paper_shadow_run_id: UUID,
+        result: dict[str, Any],
+    ) -> bool:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select challenger_id
+                        from public.paper_shadow_runs
+                        where id = %s
+                        """,
+                        (paper_shadow_run_id,),
+                    )
+                    run = await cur.fetchone()
+                    if run is None:
+                        raise PaperShadowError(
+                            "PAPER Shadow run is missing"
+                        )
+
+                    await cur.execute(
+                        """
+                        insert into public.paper_shadow_results (
+                          paper_shadow_run_id,
+                          evaluator_version,
+                          observation_start,
+                          observation_end,
+                          champion_metrics,
+                          challenger_metrics,
+                          comparison_metrics,
+                          provenance
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
+                        on conflict (
+                          paper_shadow_run_id,
+                          evaluator_version
+                        ) do nothing
+                        returning id
+                        """,
+                        (
+                            paper_shadow_run_id,
+                            SHADOW_EVALUATOR_VERSION,
+                            result["observation_start"],
+                            result["observation_end"],
+                            Jsonb(result["champion_metrics"]),
+                            Jsonb(result["challenger_metrics"]),
+                            Jsonb(result["comparison_metrics"]),
+                            Jsonb(result["provenance"]),
+                        ),
+                    )
+                    inserted = await cur.fetchone() is not None
+
+                    await cur.execute(
+                        """
+                        insert into public.paper_shadow_events (
+                          paper_shadow_run_id,
+                          event_type,
+                          details
+                        )
+                        select %s, 'completed', %s
+                        where not exists (
+                          select 1
+                          from public.paper_shadow_events
+                          where paper_shadow_run_id = %s
+                            and event_type = 'completed'
+                        )
+                        """,
+                        (
+                            paper_shadow_run_id,
+                            Jsonb(
+                                {
+                                    "evaluator_version": (
+                                        SHADOW_EVALUATOR_VERSION
+                                    ),
+                                    "descriptive_only": True,
+                                    "automatic_promotion": False,
+                                }
+                            ),
+                            paper_shadow_run_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.challenger_events (
+                          challenger_id,
+                          event_type,
+                          source,
+                          source_ref,
+                          reason_details
+                        )
+                        select %s, 'shadow_completed', 'paper_shadow', %s, %s
+                        where not exists (
+                          select 1
+                          from public.challenger_events
+                          where challenger_id = %s
+                            and event_type = 'shadow_completed'
+                        )
+                        """,
+                        (
+                            run["challenger_id"],
+                            Jsonb(
+                                {
+                                    "paper_shadow_run_id": str(
+                                        paper_shadow_run_id
+                                    ),
+                                    "evaluator_version": (
+                                        SHADOW_EVALUATOR_VERSION
+                                    ),
+                                }
+                            ),
+                            Jsonb(
+                                {
+                                    "descriptive_only": True,
+                                    "automatic_promotion": False,
+                                }
+                            ),
+                            run["challenger_id"],
+                        ),
+                    )
+                    return inserted
+        except PaperShadowError:
+            raise
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow completion failed: {exc}"
+            ) from exc
