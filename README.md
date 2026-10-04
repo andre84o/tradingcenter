@@ -119,8 +119,8 @@ The order is intentionally fixed:
 4. **Entry Failure Analyzer v1.1:** complete.
 5. **Entry Counterfactual Research v1:** complete; current PAPER evidence is insufficient because the eligible sample has no winners.
 6. **Entry Baseline Exclusion Audit v1:** complete; the 13 exclusions are historical persistence gaps (`missing_entry_genome`), not hidden winners.
-7. **Learning Decision Layer:** next; it must be able to return `INSUFFICIENT_DATA` when entry evidence lacks winners.
-8. **STOP and review the complete learning loop.**
+7. **Learning Decision Layer v1:** implemented; run the four frozen entry/exit evidence sources through the deterministic 3x3 matrix next. Zero-winner entry evidence and loss-only exit replay remain `INSUFFICIENT` rather than being forced into a failure label.
+8. **STOP and review the complete learning loop after the decision-layer run.**
 9. Only then resume selected large historical walk-forward validation.
 
 No learning stage may silently create trading authority.
@@ -170,7 +170,7 @@ The dashboard consumes those endpoints under Research -> Challenger History. Wri
 
 ### Self-learning agent loop
 
-The loop is now partially implemented: outcome labeling, post-trade reconstruction, loss/path diagnosis, exit counterfactual replay and entry failure diagnosis v1.1 exist. Entry Counterfactual Research and the Learning Decision Layer remain the two structural pieces needed before the loop is considered complete. Strategy evolution still follows controlled experience rather than direct live self-modification.
+The controlled learning loop is now structurally implemented through Learning Decision Layer v1. The decision layer only joins frozen evidence and can return `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`; it cannot create candidates, select production thresholds, mutate PAPER/Risk Guard, start historical validation, promote a strategy or enable LIVE. The current frozen evidence still needs to be run through this final join before the explicit STOP/review point.
 
 The intended model is **free exploration, strict promotion**:
 

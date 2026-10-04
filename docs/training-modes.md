@@ -289,8 +289,8 @@ The current sequence is:
 4. Preserve Entry Failure Analyzer v1.1 as the point-in-time entry diagnostic.
 5. Preserve the completed Entry Counterfactual Research v1 result: 30 frozen resistance variants evaluated, all currently `RULE_CANNOT_BE_RELIABLY_EVALUATED` because the eligible PAPER sample contains no winners.
 6. Preserve the completed Entry Baseline Exclusion Audit v1 result: all 24 completed `momentum-day` PAPER episodes are losses; the 13 excluded episodes are `missing_entry_genome` cases concentrated before the late-September persistence cutover, not hidden winners.
-7. Build the Learning Decision Layer next. Entry evidence with no winner sample must be allowed to resolve to `INSUFFICIENT_DATA` rather than forcing an entry-failure conclusion.
-8. Stop and review the completed learning loop before starting another large historical walk-forward.
+7. Learning Decision Layer v1 is implemented. Run the frozen Entry Counterfactual, Entry Baseline Exclusion Audit, Loss/Path and Fixed-Entry Replay sources through the deterministic 3x3 join. Entry evidence with no winner sample and the loss-only exit replay remain `INSUFFICIENT` rather than being forced into a failure conclusion.
+8. Stop and review the completed learning loop after that decision-layer run before starting another large historical walk-forward.
 9. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
 
 No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.
