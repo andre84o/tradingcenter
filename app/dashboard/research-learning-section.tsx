@@ -27,6 +27,17 @@ type ResearchCandidate = {
   };
   validation_summary?: {
     rejection_reason?: string;
+    feature_gap?: {
+      reason?: string;
+      required_features?: string[];
+      concept_evidence?: Array<{
+        name?: string;
+        description?: string;
+        confidence?: number;
+      }>;
+      next_action?: string;
+      resume_policy?: string;
+    };
     challenger_eligibility?: {
       eligible?: boolean;
       reason?: string;
@@ -609,12 +620,17 @@ export function ResearchLearningSection({
                   const failedChecks = Object.entries(
                     eligibility?.checks ?? {},
                   ).filter(([, check]) => check?.passed === false);
+                  const featureGap = summary?.feature_gap;
+                  const requiredFeatures =
+                    featureGap?.required_features ?? [];
                   const reason =
-                    summary?.rejection_reason ||
-                    eligibility?.reason ||
-                    (candidate.status === "validated"
-                      ? "all_challenger_gates_passed"
-                      : "Awaiting validation");
+                    candidate.status === "needs_feature"
+                      ? t.learningSource.needsFeatureLabel
+                      : summary?.rejection_reason ||
+                        eligibility?.reason ||
+                        (candidate.status === "validated"
+                          ? "all_challenger_gates_passed"
+                          : "Awaiting validation");
                   const direction =
                     candidate.genome?.rule_spec?.direction ?? "unknown";
 
@@ -646,6 +662,45 @@ export function ResearchLearningSection({
                         <p className="mt-0.5 text-[11px] text-slate-300">
                           {reason}
                         </p>
+                        {candidate.status === "needs_feature" && (
+                          <div className="mt-2 rounded-lg border border-amber-300/15 bg-amber-300/[0.05] p-2.5">
+                            <p className="text-[11px] leading-5 text-amber-100">
+                              {t.learningSource.needsFeatureBody}
+                            </p>
+                            {requiredFeatures.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {requiredFeatures.map((feature) => (
+                                  <span
+                                    key={feature}
+                                    className="rounded border border-amber-300/15 bg-amber-300/[0.07] px-1.5 py-0.5 text-[10px] font-medium text-amber-100"
+                                  >
+                                    {feature}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {(featureGap?.concept_evidence?.length ?? 0) > 0 && (
+                              <div className="mt-2 space-y-1.5">
+                                {featureGap?.concept_evidence?.map((item) => (
+                                  <p
+                                    key={item.name || item.description}
+                                    className="text-[10px] leading-4 text-slate-300"
+                                  >
+                                    <span className="font-medium text-slate-200">
+                                      {item.name || t.learningSource.featureConcept}:
+                                    </span>{" "}
+                                    {item.description}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+                            <p className="mt-2 text-[10px] text-slate-400">
+                              {t.learningSource.featureNextAction}:{" "}
+                              {featureGap?.next_action ??
+                                "implement_feature_adapter"}
+                            </p>
+                          </div>
+                        )}
                         {failedChecks.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {failedChecks.map(([name, check]) => {

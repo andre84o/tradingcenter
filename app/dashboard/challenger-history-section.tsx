@@ -64,7 +64,21 @@ type ShadowRun = {
   challenger_strategy_version: string;
   current_status: string;
   latest_event_at?: string | null;
+  observation_count: number;
+  config_snapshot: Record<string, unknown>;
   latest_result?: ShadowResult | null;
+};
+
+type PromotionGateDecision = {
+  id: number;
+  policy_version: string;
+  decision: "PROMOTED" | "REJECTED";
+  reason_code: string;
+  execution_authority: boolean;
+  policy_snapshot: Record<string, unknown>;
+  metrics_snapshot: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+  created_at: string;
 };
 
 type ChallengerDetail = ChallengerSummary & {
@@ -77,6 +91,7 @@ type ChallengerDetail = ChallengerSummary & {
   events: ChallengerEvent[];
   research_experiments: ResearchExperiment[];
   paper_shadow_runs: ShadowRun[];
+  promotion_gate_decisions: PromotionGateDecision[];
 };
 
 type ChampionHistory = {
@@ -270,6 +285,7 @@ export function ChallengerHistorySection({
           </div>
         </div>
 
+        <CurrentChampionCard history={history} />
         {history.length > 0 ? (
           <ChampionHistoryTable history={history} />
         ) : null}
@@ -295,6 +311,8 @@ export function ChallengerHistorySection({
           </div>
         </div>
       </div>
+
+      <CurrentChampionCard history={history} />
 
       <div className="grid gap-5 lg:grid-cols-[330px_minmax(0,1fr)]">
         <aside className="glass-panel h-fit p-3">
@@ -501,65 +519,259 @@ export function ChallengerHistorySection({
                 ) : (
                   <div className="divide-y divide-white/[0.06]">
                     {detail.paper_shadow_runs.map((run) => (
-                      <div key={run.id} className="px-5 py-4">
-                        <div className="flex flex-wrap items-start justify-between gap-4">
-                          <div>
-                            <p className="text-sm font-medium text-white">
-                              {run.champion_strategy_version} vs{" "}
-                              {run.challenger_strategy_version}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-400">
-                              {run.current_status} · {t.challenger.detail.executionAuthority}{" "}
-                              {String(run.execution_authority)}
-                            </p>
-                          </div>
-                          <p className="text-xs text-slate-400">
-                            {dateTime(run.created_at)}
-                          </p>
-                        </div>
-                        {run.latest_result ? (
-                          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                            <Metric
-                              label={t.challenger.detail.championReturn}
-                              value={metric(
-                                run.latest_result.champion_metrics,
-                                "return_pct",
-                              )}
-                            />
-                            <Metric
-                              label={t.challenger.detail.challengerReturn}
-                              value={metric(
-                                run.latest_result.challenger_metrics,
-                                "return_pct",
-                              )}
-                            />
-                            <Metric
-                              label={t.challenger.detail.championDrawdown}
-                              value={metric(
-                                run.latest_result.champion_metrics,
-                                "max_drawdown_pct",
-                              )}
-                            />
-                            <Metric
-                              label={t.challenger.detail.challengerDrawdown}
-                              value={metric(
-                                run.latest_result.challenger_metrics,
-                                "max_drawdown_pct",
-                              )}
-                            />
-                          </div>
-                        ) : null}
-                      </div>
+                      <ShadowRunCard key={run.id} run={run} />
                     ))}
                   </div>
                 )}
               </div>
+
+              <PromotionGatePanel
+                decisions={detail.promotion_gate_decisions}
+              />
             </>
           )}
         </div>
       </div>
 
       <ChampionHistoryTable history={history} />
+    </div>
+  );
+}
+
+function CurrentChampionCard({
+  history,
+}: {
+  history: ChampionHistory[];
+}) {
+  const t = useT();
+  const current = history[0];
+
+  return (
+    <div className="glass-panel p-5">
+      <p className="eyebrow">{t.challenger.detail.currentChampionEyebrow}</p>
+      {current ? (
+        <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h3 className="text-xl font-semibold text-white">
+              {current.strategy_version}
+            </h3>
+            <p className="mt-1 text-sm text-slate-300">{current.lineage}</p>
+          </div>
+          <div className="text-right text-xs text-slate-400">
+            <p>{t.challenger.detail.currentChampionAction} {current.action}</p>
+            <p className="mt-1">{dateTime(current.created_at)}</p>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-slate-300">
+          {t.challenger.detail.noCurrentChampion}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ShadowRunCard({ run }: { run: ShadowRun }) {
+  const t = useT();
+  const targetRaw = run.config_snapshot?.min_observations;
+  const target =
+    typeof targetRaw === "number"
+      ? targetRaw
+      : Number(targetRaw ?? 192) || 192;
+  const observations = run.observation_count ?? 0;
+  const progress = Math.min(
+    100,
+    Math.max(0, (observations / Math.max(1, target)) * 100),
+  );
+  const result = run.latest_result;
+
+  return (
+    <div className="px-5 py-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-white">
+            {run.champion_strategy_version} vs {run.challenger_strategy_version}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            {run.current_status} · {t.challenger.detail.executionAuthority}{" "}
+            {String(run.execution_authority)}
+          </p>
+        </div>
+        <p className="text-xs text-slate-400">{dateTime(run.created_at)}</p>
+      </div>
+
+      <div className="mt-4">
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-slate-300">
+            {t.challenger.detail.shadowProgress}
+          </span>
+          <span className="font-semibold tabular-nums text-white">
+            {observations} / {target}
+          </span>
+        </div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+          <div
+            className="h-full rounded-full bg-cyan-300 transition-[width]"
+            style={{ width: progress + "%" }}
+          />
+        </div>
+      </div>
+
+      {result ? (
+        <>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            <Metric
+              label={t.challenger.detail.championActionQuality}
+              value={metric(
+                result.champion_metrics,
+                "mean_action_quality_pct",
+              )}
+            />
+            <Metric
+              label={t.challenger.detail.challengerActionQuality}
+              value={metric(
+                result.challenger_metrics,
+                "mean_action_quality_pct",
+              )}
+            />
+            <Metric
+              label={t.challenger.detail.actionQualityDelta}
+              value={metric(
+                result.comparison_metrics,
+                "mean_action_quality_delta_pct",
+              )}
+            />
+            <Metric
+              label={t.challenger.detail.championPositiveRate}
+              value={metric(
+                result.champion_metrics,
+                "positive_action_rate_pct",
+              )}
+            />
+            <Metric
+              label={t.challenger.detail.challengerPositiveRate}
+              value={metric(
+                result.challenger_metrics,
+                "positive_action_rate_pct",
+              )}
+            />
+            <Metric
+              label={t.challenger.detail.positiveRateDelta}
+              value={metric(
+                result.comparison_metrics,
+                "positive_action_rate_delta_pct",
+              )}
+            />
+          </div>
+          <p className="mt-3 text-xs text-slate-400">
+            {t.challenger.detail.actionableSignals}{" "}
+            {metric(result.champion_metrics, "actionable_signals")} /{" "}
+            {metric(result.challenger_metrics, "actionable_signals")}
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function PromotionGatePanel({
+  decisions,
+}: {
+  decisions: PromotionGateDecision[];
+}) {
+  const t = useT();
+
+  return (
+    <div className="glass-panel overflow-hidden">
+      <Header
+        eyebrow={t.challenger.detail.promotionEyebrow}
+        title={t.challenger.detail.promotionTitle}
+        body={t.challenger.detail.promotionBody}
+      />
+      {decisions.length === 0 ? (
+        <EmptyText text={t.challenger.detail.noPromotionDecision} />
+      ) : (
+        <div className="divide-y divide-white/[0.06]">
+          {decisions.map((decision) => {
+            const checks =
+              (
+                decision.provenance?.policy_result as
+                  | { checks?: Record<string, unknown> }
+                  | undefined
+              )?.checks ?? {};
+            return (
+              <div key={decision.id} className="px-5 py-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <span
+                      className={
+                        "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
+                        (decision.decision === "PROMOTED"
+                          ? "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200"
+                          : "border-rose-300/20 bg-rose-300/[0.08] text-rose-100")
+                      }
+                    >
+                      {decision.decision}
+                    </span>
+                    <p className="mt-2 text-sm font-medium text-white">
+                      {decision.reason_code.replaceAll("_", " ")}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {decision.policy_version} ·{" "}
+                      {t.challenger.detail.executionAuthority}{" "}
+                      {String(decision.execution_authority)}
+                    </p>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {dateTime(decision.created_at)}
+                  </p>
+                </div>
+
+                <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                      {t.challenger.detail.promotionRules}
+                    </p>
+                    <KeyValueGrid values={decision.policy_snapshot} />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                      {t.challenger.detail.promotionChecks}
+                    </p>
+                    <KeyValueGrid values={checks} />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KeyValueGrid({
+  values,
+}: {
+  values: Record<string, unknown>;
+}) {
+  return (
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      {Object.entries(values).map(([key, value]) => (
+        <div
+          key={key}
+          className="rounded-xl border border-white/[0.06] bg-black/15 p-3"
+        >
+          <p className="break-words text-[10px] uppercase tracking-[0.08em] text-slate-500">
+            {key.replaceAll("_", " ")}
+          </p>
+          <p className="mt-1 break-words text-xs font-medium text-slate-200">
+            {typeof value === "object"
+              ? JSON.stringify(value)
+              : String(value)}
+          </p>
+        </div>
+      ))}
     </div>
   );
 }
