@@ -30,6 +30,8 @@ def _episode() -> dict:
         "net_return_pct": "-1.2",
         "outcome": "loss",
         "exit_reason": "signal_exit",
+        "entry_decision_id": "33333333-3333-4333-8333-333333333333",
+        "exit_decision_id": "44444444-4444-4444-8444-444444444444",
         "entry_strategy_score": "0.78",
         "entry_confidence": "0.81",
         "entry_rationale_summary": "test rationale",
@@ -104,6 +106,13 @@ def _decisions() -> list[dict]:
             "risk_reason": "approved_entry",
             "stop_loss_price_usd": "98",
             "take_profit_price_usd": "104",
+            "executed_trade_id": "55555555-5555-4555-8555-555555555555",
+            "executed_side": "buy",
+            "execution_price_usd": "100.25",
+            "execution_at": datetime(
+                2026, 10, 1, 10, 0, 2, tzinfo=timezone.utc
+            ),
+            "execution_realized_pnl_usd": "0",
         }
     ]
 
@@ -184,4 +193,41 @@ def test_live_payload_uses_persisted_position_risk_lines() -> None:
     )
     assert result["positions"][0]["take_profit_price_usd"] == (
         "104.00000000"
+    )
+
+
+def test_decision_payload_exposes_actual_execution_link() -> None:
+    result = build_live_replay(
+        symbol="BTC/USD",
+        interval_minutes=1,
+        candles=_candles(),
+        decisions=_decisions(),
+        positions=[],
+    )
+
+    decision = result["decisions"][0]
+    assert decision["risk_approved"] is True
+    assert decision["executed_trade_id"] == (
+        "55555555-5555-4555-8555-555555555555"
+    )
+    assert decision["executed_side"] == "buy"
+    assert decision["execution_price_usd"] == "100.25000000"
+    assert decision["execution_at"] == "2026-10-01T10:00:02+00:00"
+
+
+def test_replay_episode_exposes_exact_entry_exit_decision_ids() -> None:
+    result = build_episode_replay(
+        episode=_episode(),
+        candles=_candles(),
+        decisions=_decisions(),
+        interval_minutes=1,
+        fee_bps=Decimal("40"),
+        slippage_bps=Decimal("5"),
+    )
+
+    assert result["episode"]["entry_decision_id"] == (
+        "33333333-3333-4333-8333-333333333333"
+    )
+    assert result["episode"]["exit_decision_id"] == (
+        "44444444-4444-4444-8444-444444444444"
     )
