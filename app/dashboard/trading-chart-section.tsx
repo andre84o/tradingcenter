@@ -235,10 +235,12 @@ function AgentChart({
   payload,
   activeDecision,
   fillHeight = false,
+  measureMode = false,
 }: {
   payload: ReplayPayload;
   activeDecision: Decision | null;
   fillHeight?: boolean;
+  measureMode?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -252,6 +254,11 @@ function AgentChart({
   const intervalRef = useRef<number>(1);
   const availableTimesRef = useRef<Set<number>>(new Set());
   const fittedRef = useRef(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const measureLinePriceRef = useRef<any>(null);
+  const measureStartPriceRef = useRef<number | null>(null);
+  const measureLockedRef = useRef(false);
+  const measurePanelRef = useRef<HTMLDivElement>(null);
 
   // Effect 1 — create chart once; only rebuild if fillHeight prop changes
   useEffect(() => {
@@ -429,7 +436,121 @@ function AgentChart({
     api.setMarkers(all.sort((a, b) => Number(a.time) - Number(b.time)));
   }, [activeDecision]);
 
-  return <div ref={host} className={`${fillHeight ? "h-full" : "h-[520px]"} w-full`} />;
+  // Effect 4 — measure tool
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const panel = measurePanelRef.current;
+    if (!chart || !series || !panel) return;
+
+    if (!measureMode) {
+      panel.style.display = "none";
+      if (measureLinePriceRef.current) {
+        series.removePriceLine(measureLinePriceRef.current);
+        measureLinePriceRef.current = null;
+      }
+      measureStartPriceRef.current = null;
+      measureLockedRef.current = false;
+      return;
+    }
+
+    panel.style.display = "flex";
+    panel.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
+
+    function fmtPrice(n: number) {
+      return n >= 10000 ? n.toFixed(0) : n >= 100 ? n.toFixed(1) : n.toFixed(2);
+    }
+
+    function updatePanel(currentPrice: number) {
+      const startPrice = measureStartPriceRef.current;
+      if (startPrice == null) {
+        panel!.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
+        return;
+      }
+      const pct = ((currentPrice - startPrice) / startPrice) * 100;
+      const usd = currentPrice - startPrice;
+      const sign = pct >= 0 ? "+" : "";
+      const color = pct >= 0 ? "#34d399" : "#fb7185";
+      panel!.innerHTML = `
+        <span style="color:${color};font-weight:700;font-size:13px;letter-spacing:-0.01em">${sign}${pct.toFixed(2)}%</span>
+        <span style="color:rgba(148,163,184,0.3);margin:0 8px">|</span>
+        <span style="color:${color};font-weight:600">${sign}$${Math.abs(usd).toFixed(usd < 100 ? 2 : 0)}</span>
+        <span style="color:rgba(148,163,184,0.3);margin:0 8px">|</span>
+        <span style="color:rgba(148,163,184,0.55);font-size:10px">${fmtPrice(startPrice)} → ${fmtPrice(currentPrice)}</span>
+      `;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function handleCrosshair(param: any) {
+      if (measureLockedRef.current || !param.point) return;
+      const p = series.coordinateToPrice(param.point.y);
+      if (p == null) return;
+      updatePanel(Number(p));
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function handleClick(param: any) {
+      if (!param.point) return;
+      const p = series.coordinateToPrice(param.point.y);
+      if (p == null) return;
+      const clickPrice = Number(p);
+
+      if (measureLockedRef.current) {
+        // Third click — reset
+        measureLockedRef.current = false;
+        if (measureLinePriceRef.current) {
+          series.removePriceLine(measureLinePriceRef.current);
+          measureLinePriceRef.current = null;
+        }
+        measureStartPriceRef.current = null;
+        panel!.innerHTML = `<span style="color:rgba(148,163,184,0.7)">Klicka för att sätta startpunkt</span>`;
+        return;
+      }
+
+      if (measureStartPriceRef.current == null) {
+        // First click — set start
+        measureStartPriceRef.current = clickPrice;
+        measureLinePriceRef.current = series.createPriceLine({
+          price: clickPrice,
+          color: "rgba(148,163,184,0.5)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "START",
+        });
+      } else {
+        // Second click — lock measurement
+        measureLockedRef.current = true;
+        updatePanel(clickPrice);
+      }
+    }
+
+    chart.subscribeCrosshairMove(handleCrosshair);
+    chart.subscribeClick(handleClick);
+
+    return () => {
+      chart.unsubscribeCrosshairMove(handleCrosshair);
+      chart.unsubscribeClick(handleClick);
+      if (panel) panel.style.display = "none";
+      if (measureLinePriceRef.current && series) {
+        series.removePriceLine(measureLinePriceRef.current);
+        measureLinePriceRef.current = null;
+      }
+      measureStartPriceRef.current = null;
+      measureLockedRef.current = false;
+    };
+  }, [measureMode]);
+
+  return (
+    <div className={`relative ${fillHeight ? "h-full" : "h-[520px]"} w-full`}>
+      <div ref={host} className="h-full w-full" />
+      <div
+        ref={measurePanelRef}
+        className="pointer-events-none absolute bottom-10 left-1/2 hidden -translate-x-1/2 items-center gap-1 rounded-xl border border-white/[0.12] bg-[#060d1f]/90 px-4 py-2 text-xs backdrop-blur-sm"
+        style={{ display: "none" }}
+      />
+    </div>
+  );
 }
 
 function Metric({
@@ -534,6 +655,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [error, setError] = useState("");
   const [sideOpen, setSideOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const [measureMode, setMeasureMode] = useState(false);
 
   async function accessToken() {
     const {
@@ -807,7 +929,19 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
           <button
             type="button"
-            onClick={() => setFullscreen(true)}
+            onClick={() => setMeasureMode((v) => !v)}
+            className={"rounded-lg border p-2 transition " + (measureMode ? "border-cyan-300/30 bg-cyan-300/[0.1] text-cyan-200" : "border-white/[0.08] text-slate-300 hover:bg-white/[0.06] hover:text-white")}
+            title="Mätverktyg"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="1" y="5" width="14" height="6" rx="1"/>
+              <path d="M4 5v2M7 5v3M10 5v2M13 5v3"/>
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setFullscreen(true); setMeasureMode(false); }}
             className="rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
             title="Fullskärm"
           >
@@ -963,7 +1097,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               </div>
             ) : chartPayload?.candles.length ? (
               <>
-                <AgentChart payload={chartPayload} activeDecision={activeDecision} />
+                <AgentChart payload={chartPayload} activeDecision={activeDecision} measureMode={measureMode} />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-300">
                   <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
                   <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
@@ -1353,7 +1487,19 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
           <button
             type="button"
-            onClick={() => setFullscreen(false)}
+            onClick={() => setMeasureMode((v) => !v)}
+            className={"rounded-lg border p-2 transition " + (measureMode ? "border-cyan-300/30 bg-cyan-300/[0.1] text-cyan-200" : "border-white/[0.08] text-slate-300 hover:bg-white/[0.06] hover:text-white")}
+            title="Mätverktyg"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="1" y="5" width="14" height="6" rx="1"/>
+              <path d="M4 5v2M7 5v3M10 5v2M13 5v3"/>
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setFullscreen(false); setMeasureMode(false); }}
             className="ml-auto rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
             title="Stäng fullskärm"
           >
@@ -1365,7 +1511,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="min-w-0 flex-1 overflow-hidden border-r border-white/[0.06]">
             {chartPayload?.candles.length ? (
-              <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight />
+              <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight measureMode={measureMode} />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-slate-300">
                 {loading ? t.tradingChart.loading : t.tradingChart.noCandles}
