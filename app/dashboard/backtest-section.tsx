@@ -54,7 +54,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
   const t = useT();
   return (
     <section className="mt-4 glass-panel p-4">
-      <div className="mb-3">
+      <div className="relative z-10 mb-3">
         <p className="eyebrow">{t.backtest.eyebrow}</p>
         <h2 className="mt-0.5 inline-flex items-center gap-1 text-base font-semibold text-white">
           {t.backtest.title}<TitleTip tip={t.backtest.titleTip} />
