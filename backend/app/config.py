@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     market_data_candle_write_limit: int = 5
     market_data_order_book_levels: int = 10
     kraken_api_url: str = "https://api.kraken.com/0"
+    kraken_websocket_url: str = "wss://ws.kraken.com/v2"
+    realtime_execution_enabled: bool = False
+    realtime_price_persist_seconds: float = 1.0
+    realtime_position_refresh_seconds: float = 1.0
+    realtime_price_stale_seconds: int = 5
 
     quant_poll_seconds: int = 60
     quant_history_candles: int = 120
@@ -351,6 +356,20 @@ class Settings(BaseSettings):
 
         if self.market_data_poll_seconds < 10:
             raise ValueError("MARKET_DATA_POLL_SECONDS must be at least 10")
+
+        if self.realtime_price_persist_seconds <= 0:
+            raise ValueError("REALTIME_PRICE_PERSIST_SECONDS must be positive")
+        if self.realtime_position_refresh_seconds <= 0:
+            raise ValueError("REALTIME_POSITION_REFRESH_SECONDS must be positive")
+        if self.realtime_price_stale_seconds < 2:
+            raise ValueError("REALTIME_PRICE_STALE_SECONDS must be at least 2")
+        if self.realtime_execution_enabled:
+            if backend != "postgres":
+                raise ValueError("REALTIME_EXECUTION_ENABLED requires DATABASE_BACKEND=postgres")
+            if self.market_data_provider.lower() != "kraken":
+                raise ValueError("Realtime execution currently requires Kraken market data")
+            if not self.kraken_websocket_url.startswith(("ws://", "wss://")):
+                raise ValueError("KRAKEN_WEBSOCKET_URL must be a WebSocket URL")
 
         if self.market_data_candle_interval_minutes not in {
             1,

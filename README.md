@@ -740,6 +740,36 @@ Systemd service template:
 deploy/systemd/tradingcenter-market-data.service
 ```
 
+### Realtime execution price path
+
+The REST market-data worker remains responsible for candles, order-book snapshots
+and durable market history. Realtime PAPER execution uses a separate Kraken Spot
+WebSocket v2 ticker stream so protective exits do not wait for the 60-second REST
+poll. The WebSocket subscribes to BTC/USD and ETH/USD level-1 ticker updates and
+uses the executable bid as the long-position protective trigger/reference price.
+
+The realtime worker receives Kraken ticker updates continuously, evaluates PAPER
+stop-loss, take-profit and maximum-holding exits from the live stream, persists
+only the latest quote per symbol, refreshes open positions independently from the
+strategy/AI cadence, and leaves LIVE order execution locked.
+
+Realtime execution is opt-in and disabled until migration/service deployment:
+
+```env
+KRAKEN_WEBSOCKET_URL=wss://ws.kraken.com/v2
+REALTIME_EXECUTION_ENABLED=false
+REALTIME_PRICE_PERSIST_SECONDS=1
+REALTIME_POSITION_REFRESH_SECONDS=1
+REALTIME_PRICE_STALE_SECONDS=5
+```
+
+Systemd service template and installer:
+
+```text
+deploy/systemd/tradingcenter-realtime-execution.service
+deploy/setup-realtime-execution.sh
+```
+
 ## Quant engine
 
 Quant Engine reads shared market data from the configured TradingCenter data backend and calculates deterministic indicators before any AI model sees the market state. Trading calculations use 1m, 5m, 15m and 60m. Separate 4h and 1d snapshots provide higher-timeframe market-structure context.

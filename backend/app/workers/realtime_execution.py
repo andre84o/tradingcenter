@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+
+from app.config import get_settings
+from app.domain.models import ExecutionMode
+from app.services.market_data.kraken_websocket import (
+    KrakenTicker,
+    KrakenWebSocketError,
+    stream_kraken_tickers,
+)
+from app.services.paper_protective_execution import (
+    execute_paper_protective_exit,
+    protective_exit_reason,
+)
+from app.services.repository_factory import (
+    create_colony_repository,
+    create_market_data_repository,
+)
+
+
+class RealtimePaperExecutionWorker:
+    def __init__(
+        self,
+        *,
+        settings: Any,
+        market_repository: Any,
+        colony_repository: Any,
+    ) -> None:
+        self.settings = settings
+        self.market_repository = market_repository
+        self.colony_repository = colony_repository
+        self._last_persisted: dict[str, float] = {}
+        self._last_position_refresh: dict[str, float] = {}
+        self._positions: dict[str, list[dict[str, Any]]] = {}
+
+    async def _persist_if_due(
+        self,
+        ticker: KrakenTicker,
+        monotonic_now: float,
+    ) -> None:
+        last = self._last_persisted.get(ticker.symbol)
+        if (
+            last is not None
+            and monotonic_now - last
+            < self.settings.realtime_price_persist_seconds
+        ):
+            return
+        await self.market_repository.upsert_realtime_price(
+            ticker.as_record()
+        )
+        self._last_persisted[ticker.symbol] = monotonic_now
+
+    async def _positions_for_symbol(
+        self,
+        *,
+        symbol: str,
+        monotonic_now: float,
+    ) -> list[dict[str, Any]]:
+        last = self._last_position_refresh.get(symbol)
+        if (
+            last is None
+            or monotonic_now - last
+            >= self.settings.realtime_position_refresh_seconds
+        ):
+            self._positions[symbol] = (
+                await self.colony_repository.get_realtime_open_positions(
+                    symbol=symbol,
+                )
+            )
+            self._last_position_refresh[symbol] = monotonic_now
+        return self._positions.get(symbol, [])
+
+    async def handle_ticker(self, ticker: KrakenTicker) -> int:
+        monotonic_now = time.monotonic()
+        await self._persist_if_due(ticker, monotonic_now)
+
+        positions = await self._positions_for_symbol(
+            symbol=ticker.symbol,
+            monotonic_now=monotonic_now,
+        )
+        if not positions:
+            return 0
+
+        # PAPER models a long-position market exit. Kraken's best bid is
+        # the executable side, so both the trigger and execution reference
+        # use bid before the existing PAPER slippage model is applied.
+        trigger_price = ticker.bid_price
+        execution_price = ticker.bid_price
+        closed_agent_ids: set[str] = set()
+
+        for row in list(positions):
+            if protective_exit_reason(
+                position=row,
+                trigger_price=trigger_price,
+                now=ticker.observed_at,
+            ) is None:
+                continue
+
+            if await execute_paper_protective_exit(
+                repository=self.colony_repository,
+                agent=row,
+                position=row,
+                exchange="kraken",
+                trigger_price=trigger_price,
+                execution_price=execution_price,
+                settings=self.settings,
+                now=ticker.observed_at,
+                source="kraken_ws_v2",
+            ):
+                closed_agent_ids.add(str(row["agent_id"]))
+
+        if closed_agent_ids:
+            self._positions[ticker.symbol] = [
+                row
+                for row in positions
+                if str(row["agent_id"]) not in closed_agent_ids
+            ]
+            self._last_position_refresh[ticker.symbol] = 0.0
+
+        return len(closed_agent_ids)
+
+
+async def run_connection(
+    worker: RealtimePaperExecutionWorker,
+) -> None:
+    settings = worker.settings
+    async for ticker in stream_kraken_tickers(
+        url=settings.kraken_websocket_url,
+        symbols=settings.market_data_symbol_list,
+    ):
+        closed = await worker.handle_ticker(ticker)
+        if closed:
+            print(
+                "[realtime-execution] protective_exit "
+                f"symbol={ticker.symbol} "
+                f"bid={ticker.bid_price} closed={closed}",
+                flush=True,
+            )
+
+
+async def run_forever() -> None:
+    settings = get_settings()
+    if not settings.realtime_execution_enabled:
+        raise RuntimeError(
+            "Realtime execution worker requires "
+            "REALTIME_EXECUTION_ENABLED=true"
+        )
+    if settings.database_backend != "postgres":
+        raise RuntimeError(
+            "Realtime execution worker requires PostgreSQL"
+        )
+    if settings.execution_mode != ExecutionMode.PAPER:
+        raise RuntimeError(
+            "Realtime execution v1 currently supports PAPER only; "
+            "LIVE order execution remains locked"
+        )
+
+    worker = RealtimePaperExecutionWorker(
+        settings=settings,
+        market_repository=create_market_data_repository(settings),
+        colony_repository=create_colony_repository(settings),
+    )
+
+    print(
+        "[realtime-execution] started "
+        f"symbols={','.join(settings.market_data_symbol_list)} "
+        f"url={settings.kraken_websocket_url} "
+        f"persist_seconds={settings.realtime_price_persist_seconds} "
+        f"position_refresh_seconds="
+        f"{settings.realtime_position_refresh_seconds}",
+        flush=True,
+    )
+
+    backoff_seconds = 1.0
+    while True:
+        try:
+            await run_connection(worker)
+            backoff_seconds = 1.0
+        except asyncio.CancelledError:
+            raise
+        except (KrakenWebSocketError, OSError, RuntimeError) as exc:
+            print(
+                "[realtime-execution] reconnect "
+                f"error={type(exc).__name__}: {exc} "
+                f"backoff_seconds={backoff_seconds:.1f}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(
+                "[realtime-execution] unexpected_error "
+                f"error={type(exc).__name__}: {exc} "
+                f"backoff_seconds={backoff_seconds:.1f}",
+                flush=True,
+            )
+
+        await asyncio.sleep(backoff_seconds)
+        backoff_seconds = min(backoff_seconds * 2, 30.0)
+
+
+if __name__ == "__main__":
+    asyncio.run(run_forever())
