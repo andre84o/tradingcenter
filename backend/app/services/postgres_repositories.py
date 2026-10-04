@@ -100,6 +100,43 @@ class _PostgresBase:
 
 
 class PostgresMarketDataRepository(_PostgresBase):
+    async def upsert_realtime_price(
+        self,
+        price: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.realtime_market_prices (
+                    exchange, symbol, observed_at, last_price,
+                    bid_price, ask_price, source
+                )
+                values (%s, %s, %s, %s, %s, %s, %s)
+                on conflict (exchange, symbol)
+                do update set
+                    observed_at = excluded.observed_at,
+                    last_price = excluded.last_price,
+                    bid_price = excluded.bid_price,
+                    ask_price = excluded.ask_price,
+                    source = excluded.source
+                where excluded.observed_at >=
+                      public.realtime_market_prices.observed_at
+                """,
+                (
+                    price["exchange"],
+                    price["symbol"],
+                    price["observed_at"],
+                    price["last_price"],
+                    price["bid_price"],
+                    price["ask_price"],
+                    price.get("source", "kraken_ws_v2"),
+                ),
+            )
+        except Exception as exc:
+            raise MarketDataRepositoryError(
+                f"Postgres realtime-price upsert failed: {exc}"
+            ) from exc
+
     async def upsert_candles(
         self,
         candles: list[dict[str, Any]],
@@ -1488,6 +1525,68 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Postgres open-position read failed: {exc}"
             ) from exc
 
+    async def get_realtime_open_positions(
+        self,
+        *,
+        symbol: str,
+    ) -> list[dict[str, Any]]:
+        try:
+            return await self._fetchall(
+                """
+                select
+                    p.agent_id, p.symbol, p.quantity,
+                    p.average_entry_price_usd, p.opened_at,
+                    p.max_exit_at, p.stop_loss_price_usd,
+                    p.take_profit_price_usd,
+                    p.updated_at as position_updated_at,
+                    a.id, a.lineage, a.generation,
+                    a.net_equity_usd, a.peak_net_equity_usd,
+                    a.status, a.genome, a.trading_style,
+                    a.max_holding_minutes
+                  from public.paper_positions p
+                  join public.agents a on a.id = p.agent_id
+                 where p.symbol = %s
+                   and p.quantity > 0
+                   and a.status = 'active'
+                   and a.execution_mode = 'paper'
+                 order by p.opened_at asc
+                """,
+                (symbol,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres realtime-position read failed: {exc}"
+            ) from exc
+
+    async def realtime_prices_fresh(
+        self,
+        *,
+        exchange: str,
+        symbols: list[str],
+        max_age_seconds: int,
+    ) -> bool:
+        unique_symbols = list(dict.fromkeys(symbols))
+        if not unique_symbols:
+            return False
+        try:
+            row = await self._fetchone(
+                """
+                select count(*) as fresh_count
+                  from public.realtime_market_prices
+                 where exchange = %s
+                   and symbol = any(%s::text[])
+                   and observed_at >= (
+                       now() - make_interval(secs => %s)
+                   )
+                """,
+                (exchange, unique_symbols, max_age_seconds),
+            )
+            return int(row["fresh_count"] if row else 0) == len(unique_symbols)
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres realtime-price freshness read failed: {exc}"
+            ) from exc
+
     async def get_latest_market_price(
         self,
         *,
@@ -1498,12 +1597,19 @@ class PostgresColonyRepository(_PostgresBase):
             row = await self._fetchone(
                 """
                 select last_price
-                  from public.market_snapshots
-                 where exchange = %s and symbol = %s
+                  from (
+                        select last_price, observed_at
+                          from public.realtime_market_prices
+                         where exchange = %s and symbol = %s
+                        union all
+                        select last_price, observed_at
+                          from public.market_snapshots
+                         where exchange = %s and symbol = %s
+                  ) prices
                  order by observed_at desc
                  limit 1
                 """,
-                (exchange, symbol),
+                (exchange, symbol, exchange, symbol),
             )
             if row is None:
                 raise ColonyRepositoryError(
@@ -1833,10 +1939,30 @@ class PostgresColonyRepository(_PostgresBase):
                         select *
                           from public.paper_positions
                          where agent_id = %s and symbol = %s
+                         for update
                         """,
                         (agent_id, fill.symbol),
                     )
                     existing = await cur.fetchone()
+
+                    if fill.action in {
+                        TradeAction.SELL,
+                        TradeAction.CLOSE,
+                    }:
+                        if existing is None:
+                            raise ColonyRepositoryError(
+                                "Stale paper fill: position is already closed"
+                            )
+                        current_quantity = Decimal(
+                            str(existing["quantity"])
+                        )
+                        if (
+                            current_quantity != fill.position_quantity_before
+                            or fill.quantity > current_quantity
+                        ):
+                            raise ColonyRepositoryError(
+                                "Stale paper fill: position quantity changed"
+                            )
 
                     if fill.position_quantity_after > 0:
                         opened_at = (

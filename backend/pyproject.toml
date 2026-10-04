@@ -9,6 +9,7 @@ dependencies = [
   "pydantic>=2.11,<3",
   "pydantic-settings>=2.10,<3",
   "httpx>=0.28,<1",
+  "websockets>=15,<16",
   "numpy>=2.3,<3",
   "pandas>=2.3,<3",
   "psycopg[binary]>=3.2,<4",
