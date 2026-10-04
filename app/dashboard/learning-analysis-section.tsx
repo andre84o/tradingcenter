@@ -232,6 +232,79 @@ function EmptyState({ title, body }: { title: string; body: string }) {
   );
 }
 
+function evidenceSwedish(v: EvidenceQuality) {
+  if (v === "strong") return "Stark evidens";
+  if (v === "medium") return "Medel evidens";
+  if (v === "weak") return "Svag evidens";
+  return "Otillräcklig";
+}
+
+function evidenceDotClass(v: EvidenceQuality) {
+  if (v === "strong") return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
+  if (v === "medium") return "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.45)]";
+  if (v === "weak") return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
+  return "bg-slate-500";
+}
+
+function evidenceTextClass(v: EvidenceQuality) {
+  if (v === "strong") return "text-emerald-300";
+  if (v === "medium") return "text-cyan-300";
+  if (v === "weak") return "text-amber-300";
+  return "text-slate-400";
+}
+
+function dataSourceSwedish(v: DataSource) {
+  if (v === "historical_discovery") return "Historisk sökning";
+  if (v === "historical_validation") return "Historisk validering";
+  if (v === "paper") return "Paper trading";
+  return v;
+}
+
+function findingDotClass(status: Finding["status"]) {
+  if (status === "signal") return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
+  if (status === "no_signal") return "bg-slate-600";
+  return "bg-slate-700";
+}
+
+function directionSwedish(v: string | null | undefined) {
+  if (v === "higher_in_wins") return "Högre vid vinst";
+  if (v === "lower_in_wins") return "Lägre vid vinst";
+  if (v === "equal") return "Ingen skillnad";
+  return "";
+}
+
+function policyLabelSwedish(v: EvidencePolicyStatus) {
+  if (v === "EVIDENCE_SUPPORTED") return "Godkänd";
+  if (v === "NOT_ENOUGH_EVIDENCE") return "Ej tillräcklig evidens";
+  if (v === "DATA_QUALITY_BLOCKED") return "Blockerad — datakvalitet";
+  return "Ej utvärderad";
+}
+
+function policyExplanation(v: EvidencePolicyStatus) {
+  if (v === "EVIDENCE_SUPPORTED") return "Tillräckligt många oberoende test bekräftar mönstret.";
+  if (v === "NOT_ENOUGH_EVIDENCE") return "Fler replikeringar krävs innan mönstret anses tillförlitligt.";
+  if (v === "DATA_QUALITY_BLOCKED") return "Datakvaliteten uppfyller inte kraven för en giltig bedömning.";
+  return "Ingen bedömning har körts ännu.";
+}
+
+function policyBgClass(v: EvidencePolicyStatus) {
+  if (v === "EVIDENCE_SUPPORTED") return "border-emerald-400/30 bg-emerald-400/10";
+  if (v === "DATA_QUALITY_BLOCKED") return "border-rose-400/30 bg-rose-400/10";
+  return "border-amber-400/30 bg-amber-400/10";
+}
+
+function policyDotClass(v: EvidencePolicyStatus) {
+  if (v === "EVIDENCE_SUPPORTED") return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
+  if (v === "DATA_QUALITY_BLOCKED") return "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]";
+  return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
+}
+
+function policyTextClass(v: EvidencePolicyStatus) {
+  if (v === "EVIDENCE_SUPPORTED") return "text-emerald-300";
+  if (v === "DATA_QUALITY_BLOCKED") return "text-rose-300";
+  return "text-amber-300";
+}
+
 function FilterSelect({
   value,
   onChange,
@@ -464,16 +537,14 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       <div className="glass-panel p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="eyebrow">Read-only interpretation layer</p>
+            <p className="eyebrow">Lärlingsanalys · observatör</p>
             <h2 className="mt-1 text-xl font-semibold text-white">Learning Analysis</h2>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-              Inspect what the Learning Analyzer observed across persisted research or PAPER data.
-              This view can report patterns and failure modes, but it cannot create proposals,
-              challengers, mutations, promotions, or trading actions.
+              Visar vad systemet lärde sig från historiska test eller paper trading. Kan inte påverka handel — bara observera och rapportera.
             </p>
           </div>
           <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-100">
-            descriptive-v1 · observation only
+            Observatör · kan ej handla
           </div>
         </div>
 
@@ -520,14 +591,14 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       ) : null}
 
       {loading ? (
-        <EmptyState title="Loading learning analyses" body="Reading immutable analyzer runs." />
+        <EmptyState title="Laddar analyser" body="Läser sparade analyskörningar." />
       ) : visibleAnalyses.length === 0 ? (
         <EmptyState
-          title="No learning analyses match"
+          title="Inga analyser matchar"
           body={
             analyses.length === 0
-              ? "Learning Analysis will populate after an analyzer run has been persisted."
-              : "Adjust the filters to show another persisted analysis."
+              ? "Analyser visas här efter att en analyskörning sparats."
+              : "Justera filtren för att se andra analyser."
           }
         />
       ) : (
@@ -535,378 +606,157 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
           <aside className="glass-panel h-fit p-3">
             <div className="px-2 pb-3 pt-1">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-                Latest analyses
+                Analyser
               </p>
-              <p className="mt-1 text-[11px] text-slate-400">Newest first</p>
             </div>
             <div className="space-y-2">
-              {visibleAnalyses.map((analysis) => (
-                <button
-                  key={analysis.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(analysis.id);
-                    loadDetail(analysis.id).catch((reason) => {
-                      setDetailLoading(false);
-                      setError(
-                        reason instanceof Error ? reason.message : "Learning analysis unavailable",
-                      );
-                    });
-                  }}
-                  className={
-                    "w-full rounded-2xl border p-3 text-left transition " +
-                    (selectedId === analysis.id
-                      ? "border-cyan-300/20 bg-cyan-300/[0.07]"
-                      : "border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.045]")
-                  }
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+              {visibleAnalyses.map((analysis) => {
+                const eColor = evidenceDotClass(analysis.evidence_quality);
+                const signals = analysis.winner_count;
+                return (
+                  <button
+                    key={analysis.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(analysis.id);
+                      loadDetail(analysis.id).catch((reason) => {
+                        setDetailLoading(false);
+                        setError(reason instanceof Error ? reason.message : "Learning analysis unavailable");
+                      });
+                    }}
+                    className={
+                      "w-full rounded-2xl border p-3 text-left transition " +
+                      (selectedId === analysis.id
+                        ? "border-cyan-300/20 bg-cyan-300/[0.07]"
+                        : "border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.045]")
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${eColor}`} />
                       <p className="truncate text-sm font-semibold text-white">
-                        {analysis.lineage ?? "Unassigned lineage"}
+                        {analysis.lineage ?? "Utan strategi"}
                       </p>
-                      <p className="mt-1 text-xs text-slate-300">{analysis.symbol ?? "All symbols"}</p>
                     </div>
-                    <span
-                      className={
-                        "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
-                        evidenceClass(analysis.evidence_quality)
-                      }
-                    >
-                      {analysis.evidence_quality}
-                    </span>
-                  </div>
-                  <p className="mt-3 text-[11px] capitalize text-slate-300">
-                    {sourceLabel(analysis.data_source)}
-                  </p>
-                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-300">
-                    <span>{analysis.sample_size} samples</span>
-                    <span>{analysis.windows_observed} windows</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-slate-400">{dateTime(analysis.created_at)}</p>
-                </button>
-              ))}
+                    <p className="mt-0.5 pl-4 text-[11px] text-slate-500">
+                      {analysis.symbol ?? "Alla symboler"}
+                    </p>
+                    <div className="mt-2 pl-4 flex items-center justify-between">
+                      <span className={`text-xs font-medium ${evidenceTextClass(analysis.evidence_quality)}`}>
+                        {evidenceSwedish(analysis.evidence_quality)}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        <span className="text-white">{signals}</span> signaler
+                      </span>
+                    </div>
+                    <p className="mt-1.5 pl-4 text-[10px] text-slate-600">{dateTime(analysis.created_at)}</p>
+                  </button>
+                );
+              })}
             </div>
           </aside>
 
           <div className="min-w-0 space-y-4">
             {detailLoading || !detail ? (
-              <EmptyState title="Loading analysis" body="Reading findings and provenance." />
+              <EmptyState title="Laddar analys" body="Läser fynd och bedömning." />
             ) : (
               <>
+                {/* BLOCK 1: Vad analyserades? */}
                 <div className="glass-panel p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-medium capitalize text-cyan-200">
-                          {sourceLabel(detail.data_source)}
-                        </span>
-                        <span
-                          className={
-                            "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
-                            evidenceClass(detail.evidence_quality)
-                          }
-                        >
-                          {detail.evidence_quality}
-                        </span>
-                      </div>
-                      <h3 className="mt-2 text-xl font-semibold text-white">
-                        {detail.lineage ?? "Learning analysis"}
-                      </h3>
-                      <p className="mt-1 text-sm text-slate-300">
-                        {detail.symbol ?? "All symbols"} · {dateTime(detail.observation_start)} → {dateTime(detail.observation_end)}
+                  <p className="eyebrow">Block 1 av 3</p>
+                  <h3 className="mt-1 text-lg font-semibold text-white">Vad analyserades?</h3>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Strategi</p>
+                      <p className="mt-1 text-sm font-medium text-white">{detail.lineage ?? "—"}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">{detail.symbol ?? "Alla symboler"}</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Datakälla</p>
+                      <p className="mt-1 text-sm font-medium text-white capitalize">{dataSourceSwedish(detail.data_source)}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">{detail.sample_size} prover · {detail.windows_observed} fönster</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Datakvalitet</p>
+                      <p className={`mt-1 text-sm font-medium ${evidenceTextClass(detail.evidence_quality)}`}>
+                        {evidenceSwedish(detail.evidence_quality)}
                       </p>
-                    </div>
-                    <div className="text-right text-xs text-slate-300">
-                      <p>Run {shortId(detail.id)}</p>
-                      <p className="mt-1">{dateTime(detail.created_at)}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">{detail.winner_count} vinnare · {detail.loser_count} förlorare · {detail.flat_count} flat</p>
                     </div>
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  <Metric label="Samples" value={detail.sample_size} />
-                  <Metric
-                    label="Wins / losses"
-                    value={`${detail.winner_count} / ${detail.loser_count}`}
-                    hint={detail.flat_count ? `${detail.flat_count} flat` : undefined}
-                  />
-                  <Metric label="Windows observed" value={detail.windows_observed} />
-                  <Metric
-                    label="Feature comparisons"
-                    value={detail.comparisons_performed}
-                    hint={`${detail.features_tested} registered features`}
-                  />
-                </div>
-
+                {/* BLOCK 2: Vad hittades? */}
                 <div className="glass-panel p-5">
-                  <p className="eyebrow">Provenance</p>
-                  <h3 className="mt-1 text-lg font-semibold text-white">Where this result came from</h3>
-                  <div className="mt-4 grid gap-2 md:grid-cols-4">
-                    {[
-                      {
-                        label: "Research Experiment",
-                        value:
-                          detail.research_experiment_name ??
-                          shortId(detail.research_experiment_id),
-                        hint: detail.research_experiment_status ?? "not linked",
-                      },
-                      {
-                        label: "Validation source",
-                        value: sourceLabel(detail.data_source),
-                        hint: "read-only input",
-                      },
-                      {
-                        label: "Learning Analysis Run",
-                        value: shortId(detail.id),
-                        hint: detail.analysis_policy_version,
-                      },
-                      {
-                        label: "Findings",
-                        value: findings.length,
-                        hint: "persisted feature rows",
-                      },
-                    ].map((step, index) => (
-                      <div key={step.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
-                        <p className="text-[10px] font-semibold tracking-[0.14em] text-cyan-200">
-                          {String(index + 1).padStart(2, "0")}
-                        </p>
-                        <p className="mt-2 text-xs text-slate-300">{step.label}</p>
-                        <p className="mt-1 break-words text-sm font-medium text-white">{step.value}</p>
-                        <p className="mt-1 text-[11px] text-slate-400">{step.hint}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {detail.research_experiment_id ? (
-                    <p className="mt-3 break-all text-[10px] text-slate-400">
-                      Experiment ID: {detail.research_experiment_id}
-                    </p>
-                  ) : null}
+                  <p className="eyebrow">Block 2 av 3</p>
+                  <h3 className="mt-1 text-lg font-semibold text-white">Vad hittades?</h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    {findings.filter((f) => f.status === "signal").length} av {findings.length} testade features visade en signal.
+                  </p>
+                  {findings.length === 0 ? (
+                    <p className="mt-4 text-sm text-slate-400">Inga fynd sparade för denna analys.</p>
+                  ) : (
+                    <div className="mt-4 space-y-1.5">
+                      {[...findings]
+                        .sort((a, b) => {
+                          const order = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
+                          return (order[a.status] ?? 9) - (order[b.status] ?? 9);
+                        })
+                        .map((finding) => (
+                          <div
+                            key={finding.id}
+                            className="flex items-center gap-3 rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2"
+                          >
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${findingDotClass(finding.status)}`} />
+                            <span className="flex-1 text-xs text-slate-300 capitalize">
+                              {finding.feature_name.replaceAll("_", " ")}
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              {directionSwedish(finding.direction)}
+                            </span>
+                            <span className={`text-[11px] font-medium ${finding.status === "signal" ? "text-emerald-300" : "text-slate-500"}`}>
+                              {finding.status === "signal" ? "Signal" : finding.status === "no_signal" ? "Ingen signal" : "—"}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
 
+                {/* BLOCK 3: Godkänd? */}
                 <div className="glass-panel p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <p className="eyebrow">Evidence Policy</p>
-                      <h3 className="mt-1 text-lg font-semibold text-white">
-                        Replication gate
-                      </h3>
-                      <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-300">
-                        evidence-policy-v1 requires independent same-symbol replication and
-                        cross-symbol confirmation before descriptive findings can be marked
-                        supported. Numeric thresholds remain intentionally unset in v1.
-                      </p>
-                    </div>
-                    {policyEvaluation ? (
-                      <span
-                        className={
-                          "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
-                          policyStatusClass(policyEvaluation.status)
-                        }
-                      >
-                        {policyEvaluation.status.replaceAll("_", " ")}
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-slate-300/15 bg-slate-300/[0.06] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-300">
-                        Not evaluated
-                      </span>
-                    )}
-                  </div>
-
+                  <p className="eyebrow">Block 3 av 3</p>
+                  <h3 className="mt-1 text-lg font-semibold text-white">Godkänd för vidare test?</h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Systemet kontrollerar om tillräckligt många oberoende test bekräftar samma mönster.
+                  </p>
                   {!policyEvaluation ? (
-                    <div className="mt-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 text-sm text-slate-300">
-                      No immutable evidence-policy evaluation has been saved for this Learning Analysis yet.
+                    <div className="mt-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300">
+                      Ingen bedömning har sparats för denna analys ännu.
                     </div>
                   ) : (
                     <>
-                      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                        <Metric
-                          label="Same-symbol replications"
-                          value={policyMetrics?.same_symbol_replications ?? 0}
-                        />
-                        <Metric
-                          label="Cross-symbol confirmations"
-                          value={policyMetrics?.cross_symbol_confirmations ?? 0}
-                        />
-                        <Metric
-                          label="Supported features"
-                          value={policyMetrics?.supported_feature_count ?? 0}
-                        />
+                      <div className={`mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3 ${policyBgClass(policyEvaluation.status)}`}>
+                        <span className={`h-3 w-3 shrink-0 rounded-full ${policyDotClass(policyEvaluation.status)}`} />
+                        <div>
+                          <p className={`text-sm font-semibold ${policyTextClass(policyEvaluation.status)}`}>
+                            {policyLabelSwedish(policyEvaluation.status)}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-400">
+                            {policyExplanation(policyEvaluation.status)}
+                          </p>
+                        </div>
                       </div>
-
                       {policyReasons.length > 0 ? (
-                        <div className="mt-4 space-y-2">
+                        <div className="mt-3 space-y-2">
                           {policyReasons.map((reason) => (
-                            <div
-                              key={reason.code}
-                              className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2"
-                            >
-                              <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-400">
-                                {reason.code.replaceAll("_", " ")}
-                              </p>
-                              <p className="mt-1 text-xs leading-5 text-slate-200">
-                                {reason.message}
-                              </p>
+                            <div key={reason.code} className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2">
+                              <p className="text-xs leading-5 text-slate-300">{reason.message}</p>
                             </div>
                           ))}
                         </div>
                       ) : null}
-
-                      <p className="mt-4 text-[11px] leading-5 text-slate-400">
-                        This evaluation is observation-only. It has no Strategy Proposal,
-                        Challenger, PAPER, Risk Guard, Champion, promotion or LIVE authority.
-                      </p>
                     </>
                   )}
-                </div>
-
-                <div className="glass-panel overflow-hidden">
-                  <div className="border-b border-white/[0.07] px-5 py-4">
-                    <p className="eyebrow">First-class diagnostic</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">Failure Modes</h3>
-                    <p className="mt-1 text-xs text-slate-300">
-                      Descriptive observations only. Nothing here can disable, mutate, or route a strategy.
-                    </p>
-                  </div>
-                  {failureModes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-300">
-                      No negative regime failure modes were recorded for this run.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="min-w-[760px] w-full text-left text-xs">
-                        <thead className="bg-white/[0.025] text-slate-300">
-                          <tr>
-                            {["Regime", "Volatility", "Samples", "Wins", "Losses", "Win rate", "Mean return"].map(
-                              (heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>,
-                            )}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/[0.06] text-slate-100">
-                          {failureModes.map((row, index) => (
-                            <tr key={`${row.primary_regime ?? "unknown"}:${row.volatility_state ?? "unknown"}:${index}`}>
-                              <td className="px-4 py-3 font-medium text-white">{row.primary_regime ?? "unknown"}</td>
-                              <td className="px-4 py-3">{row.volatility_state ?? "unknown"}</td>
-                              <td className="px-4 py-3">{row.samples ?? 0}</td>
-                              <td className="px-4 py-3">{row.wins ?? 0}</td>
-                              <td className="px-4 py-3">{row.losses ?? 0}</td>
-                              <td className="px-4 py-3">{pct(row.win_rate_pct)}</td>
-                              <td className="px-4 py-3">{pct(row.mean_return_pct)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-
-                <div className="glass-panel overflow-hidden">
-                  <div className="border-b border-white/[0.07] px-5 py-4">
-                    <p className="eyebrow">Decision-time context</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">Regime Summaries</h3>
-                  </div>
-                  {regimes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-300">No regime summaries recorded.</div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="min-w-[900px] w-full text-left text-xs">
-                        <thead className="bg-white/[0.025] text-slate-300">
-                          <tr>
-                            {[
-                              "Regime",
-                              "Volatility",
-                              "Samples",
-                              "W/L",
-                              "Win rate",
-                              "Mean return",
-                              "Mean MFE",
-                              "Mean MAE",
-                            ].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/[0.06] text-slate-100">
-                          {regimes.map((row, index) => (
-                            <tr key={`${row.primary_regime ?? "unknown"}:${row.volatility_state ?? "unknown"}:${index}`}>
-                              <td className="px-4 py-3 font-medium text-white">{row.primary_regime ?? "unknown"}</td>
-                              <td className="px-4 py-3">{row.volatility_state ?? "unknown"}</td>
-                              <td className="px-4 py-3">{row.samples ?? 0}</td>
-                              <td className="px-4 py-3">{row.wins ?? 0}/{row.losses ?? 0}</td>
-                              <td className="px-4 py-3">{pct(row.win_rate_pct)}</td>
-                              <td className="px-4 py-3">{pct(row.mean_return_pct)}</td>
-                              <td className="px-4 py-3">{pct(row.mean_mfe_pct)}</td>
-                              <td className="px-4 py-3">{pct(row.mean_mae_pct)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-
-                <div className="glass-panel overflow-hidden">
-                  <div className="border-b border-white/[0.07] px-5 py-4">
-                    <p className="eyebrow">Winner vs loser comparison</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">Feature Comparisons</h3>
-                    <p className="mt-1 text-xs text-slate-300">
-                      v1 findings remain descriptive/unscored. Effect size is not a promotion signal.
-                    </p>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="min-w-[1040px] w-full text-left text-xs">
-                      <thead className="bg-white/[0.025] text-slate-300">
-                        <tr>
-                          {[
-                            "Feature",
-                            "Status",
-                            "Winner mean",
-                            "Loser mean",
-                            "Effect",
-                            "Direction",
-                            "Consistency",
-                            "Partitions",
-                            "Samples W/L",
-                          ].map((heading) => <th key={heading} className="px-3 py-3 font-medium">{heading}</th>)}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06] text-slate-100">
-                        {findings.map((finding) => (
-                          <tr key={finding.id} className="hover:bg-white/[0.025]">
-                            <td className="px-3 py-3 font-medium text-white">{finding.feature_name}</td>
-                            <td className="px-3 py-3">{finding.status}</td>
-                            <td className="px-3 py-3">{fixed(finding.winner_mean, 4)}</td>
-                            <td className="px-3 py-3">{fixed(finding.loser_mean, 4)}</td>
-                            <td className="px-3 py-3">{fixed(finding.effect_size, 3)}</td>
-                            <td className="px-3 py-3">{directionLabel(finding.direction)}</td>
-                            <td className="px-3 py-3">{consistency(finding.direction_consistency)}</td>
-                            <td className="px-3 py-3">{finding.partitions_observed}</td>
-                            <td className="px-3 py-3">{finding.winner_samples}/{finding.loser_samples}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div className="glass-panel p-5">
-                  <p className="eyebrow">Versioned semantics</p>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <Metric label="Analyzer" value={detail.analyzer_version} />
-                    <Metric label="Policy" value={detail.analysis_policy_version} />
-                    <Metric label="Feature registry" value={detail.feature_registry_version} />
-                    <Metric label="Strategy version" value={detail.strategy_version} />
-                  </div>
-                  <p className="mt-4 text-xs text-slate-300">
-                    Multiple comparisons: {detail.multiple_comparisons_method}. Existing analysis runs are immutable;
-                    changed analyzer, policy, or feature-registry semantics require a new version/run.
-                  </p>
-                  {warnings.length > 0 ? (
-                    <div className="mt-4 rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-100">Analyzer warnings</p>
-                      <ul className="mt-2 space-y-1 text-xs leading-5 text-slate-300">
-                        {warnings.map((warning) => <li key={warning}>• {warning}</li>)}
-                      </ul>
-                    </div>
-                  ) : null}
                 </div>
               </>
             )}
