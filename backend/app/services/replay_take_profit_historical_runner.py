@@ -23,6 +23,7 @@ from app.services.research_results_repository import (
     ResearchResultsRepositoryError,
 )
 from app.services.strategy_registry import required_timeframes_for_genome
+from app.services.walk_forward import build_walk_forward_windows
 from app.services.walk_forward_runner import (
     WalkForwardExecutionInterrupted,
     execute_walk_forward,
@@ -240,7 +241,54 @@ def _comparison_rows(
     return comparisons
 
 
-async def _assert_full_history_coverage(
+def _execution_history_bounds(
+    *,
+    validation: dict[str, Any],
+    execution: dict[str, Any],
+    interval_minutes: int,
+) -> tuple[datetime, datetime]:
+    windows = build_walk_forward_windows(
+        evaluation_start=_time(validation["evaluation_start"]),
+        evaluation_end=_time(validation["evaluation_end"]),
+        train_days=int(validation["train_days"]),
+        test_days=int(validation["test_days"]),
+        purge_minutes=int(validation["purge_minutes"]),
+        embargo_minutes=(
+            int(validation["embargo_days"]) * 24 * 60
+        ),
+    )
+    if not windows:
+        raise ReplayTakeProfitHistoricalRunnerError(
+            "Configured validation protocol produces no "
+            "complete walk-forward windows"
+        )
+
+    history_candles = int(execution["history_candles"])
+    benchmark_interval = int(
+        validation["benchmark_interval_minutes"]
+    )
+    benchmark_lookback = int(
+        validation["benchmark_sma_lookback"]
+    )
+    warmup_bars = max(
+        history_candles,
+        (
+            benchmark_lookback + 5
+            if interval_minutes == benchmark_interval
+            else 0
+        ),
+    )
+    required_start = (
+        windows[0].test_start
+        - timedelta(
+            minutes=interval_minutes * (warmup_bars + 2)
+        )
+    )
+    required_end = windows[-1].test_end
+    return required_start, required_end
+
+
+async def _assert_execution_history_coverage(
     *,
     plans: list[dict[str, Any]],
     settings: Settings,
@@ -292,23 +340,36 @@ async def _assert_full_history_coverage(
                 _time(bounds["last_open_time"])
                 + timedelta(minutes=interval)
             )
+            required_start, required_end = (
+                _execution_history_bounds(
+                    validation=validation,
+                    execution=execution,
+                    interval_minutes=interval,
+                )
+            )
             full = (
-                first <= requested_start
-                and last_end >= requested_end
+                first <= required_start
+                and last_end >= required_end
             )
             checked.append(
                 {
                     "symbol": symbol,
                     "interval_minutes": interval,
                     "status": (
-                        "full_coverage"
+                        "execution_coverage"
                         if full
                         else "partial_coverage"
                     ),
                     "first_open_time": first.isoformat(),
                     "last_candle_end": last_end.isoformat(),
-                    "requested_start": requested_start.isoformat(),
-                    "requested_end": requested_end.isoformat(),
+                    "configured_start": requested_start.isoformat(),
+                    "configured_end": requested_end.isoformat(),
+                    "required_execution_start": (
+                        required_start.isoformat()
+                    ),
+                    "required_execution_end": (
+                        required_end.isoformat()
+                    ),
                 }
             )
             if not full:
@@ -316,7 +377,10 @@ async def _assert_full_history_coverage(
                     f"{symbol} {interval}m "
                     f"coverage={first.isoformat()}.."
                     f"{last_end.isoformat()} "
-                    f"required={requested_start.isoformat()}.."
+                    f"required_execution="
+                    f"{required_start.isoformat()}.."
+                    f"{required_end.isoformat()} "
+                    f"configured={requested_start.isoformat()}.."
                     f"{requested_end.isoformat()}"
                 )
 
@@ -374,7 +438,7 @@ async def run_replay_take_profit_historical(
         symbols=symbols,
     )
     replay_fingerprint = fingerprint_source_result(replay_result)
-    coverage_preflight = await _assert_full_history_coverage(
+    coverage_preflight = await _assert_execution_history_coverage(
         plans=plans,
         settings=settings,
     )

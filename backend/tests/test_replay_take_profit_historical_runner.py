@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from app.services.replay_take_profit_historical import (
 from app.services.replay_take_profit_historical_runner import (
     ReplayTakeProfitExperimentIdentityMismatch,
     _comparison_rows,
+    _execution_history_bounds,
     verify_replay_take_profit_experiment_identity,
 )
 
@@ -182,3 +184,66 @@ def test_comparison_reports_derived_minus_baseline() -> None:
     assert delta["wins"] == 4
     assert delta["losses"] == 0
     assert delta["worst_max_drawdown_pct"] == "-8"
+
+
+
+def test_coverage_requirement_matches_actual_first_and_last_test_windows() -> None:
+    validation = {
+        "evaluation_start": "2019-01-01T00:00:00+00:00",
+        "evaluation_end": "2026-07-01T00:00:00+00:00",
+        "train_days": 365,
+        "test_days": 90,
+        "purge_minutes": 1440,
+        "embargo_days": 7,
+        "benchmark_interval_minutes": 240,
+        "benchmark_sma_lookback": 20,
+    }
+    execution = {
+        "history_candles": 120,
+    }
+
+    required_start, required_end = _execution_history_bounds(
+        validation=validation,
+        execution=execution,
+        interval_minutes=1,
+    )
+
+    assert required_start.isoformat() == (
+        "2020-01-01T21:58:00+00:00"
+    )
+    assert required_end == datetime.fromisoformat(
+        "2026-06-03T00:00:00+00:00"
+    )
+    assert required_start > datetime.fromisoformat(
+        validation["evaluation_start"]
+    )
+
+
+def test_benchmark_coverage_includes_sma_warmup() -> None:
+    validation = {
+        "evaluation_start": "2019-01-01T00:00:00+00:00",
+        "evaluation_end": "2026-07-01T00:00:00+00:00",
+        "train_days": 365,
+        "test_days": 90,
+        "purge_minutes": 1440,
+        "embargo_days": 7,
+        "benchmark_interval_minutes": 240,
+        "benchmark_sma_lookback": 200,
+    }
+    execution = {
+        "history_candles": 120,
+    }
+
+    required_start, _ = _execution_history_bounds(
+        validation=validation,
+        execution=execution,
+        interval_minutes=240,
+    )
+
+    first_test_start = datetime.fromisoformat(
+        "2020-01-02T00:00:00+00:00"
+    )
+    expected = first_test_start - timedelta(
+        minutes=240 * (205 + 2)
+    )
+    assert required_start == expected
