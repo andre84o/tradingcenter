@@ -562,7 +562,7 @@ Separate parked branch
   replay-derived take-profit historical adapter
 ~~~
 
-These are research branches, not production mutations. Current `main` PAPER does not use staged `entry_cash_pct`, does not use the research trailing-stop rule, and has no LIVE exchange execution.
+These remain research branches rather than automatic production mutations. PAPER seed genomes now use explicit staged `entry_cash_pct` sizing through the deterministic Risk Guard, while legacy genomes without the field keep prior sizing. The research trailing-stop rule remains inactive and LIVE exchange execution is still not implemented.
 
 ### Research Learning source model
 
