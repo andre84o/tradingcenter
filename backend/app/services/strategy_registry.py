@@ -3,6 +3,9 @@ from decimal import Decimal
 from typing import Any
 
 from app.domain.models import TradeAction
+from app.services.research_feature_builder import (
+    evaluate_feature_adapter,
+)
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -732,6 +735,7 @@ def _evaluate_declarative_rule(
     *,
     rule: dict[str, Any],
     snapshots: dict[Any, dict[str, Any]],
+    feature_adapters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     try:
         interval = int(
@@ -749,11 +753,20 @@ def _evaluate_declarative_rule(
         snapshots,
         interval,
     )
-    actual = (
-        snapshot.get(feature)
-        if snapshot and feature
-        else None
-    )
+    actual = None
+    feature_source = "missing"
+    if snapshot and feature:
+        if feature in snapshot:
+            actual = snapshot.get(feature)
+            feature_source = "snapshot"
+        else:
+            actual = evaluate_feature_adapter(
+                snapshot=snapshot,
+                feature=feature,
+                adapters=feature_adapters,
+            )
+            if actual is not None:
+                feature_source = "feature_adapter"
     passed = _rule_compare(
         actual,
         operator=operator,
@@ -765,6 +778,7 @@ def _evaluate_declarative_rule(
         "operator": operator,
         "expected": rule.get("value"),
         "actual": actual,
+        "feature_source": feature_source,
         "passed": passed,
     }
 
@@ -826,6 +840,15 @@ def _research_rule_spec_signal(
             },
         )
 
+    feature_adapters = (
+        rule_spec.get("feature_adapters")
+        if isinstance(
+            rule_spec.get("feature_adapters"),
+            dict,
+        )
+        else {}
+    )
+
     entry_rules = [
         rule
         for rule in (
@@ -861,6 +884,7 @@ def _research_rule_spec_signal(
         _evaluate_declarative_rule(
             rule=rule,
             snapshots=snapshots,
+            feature_adapters=feature_adapters,
         )
         for rule in entry_rules
     ]
@@ -868,6 +892,7 @@ def _research_rule_spec_signal(
         _evaluate_declarative_rule(
             rule=rule,
             snapshots=snapshots,
+            feature_adapters=feature_adapters,
         )
         for rule in exit_rules
     ]

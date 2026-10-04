@@ -29,6 +29,8 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Profit Protection Historical Adapter v1 freezes the selected `+1.0% activation / 0.5% trail` hypothesis and compares it with the unchanged `momentum-day` seed baseline across full BTC/USD and ETH/USD walk-forward history. The historical engine uses prior closed 1m highs only, conservative gap-through fills, the source research fee/slippage snapshot, resumable persisted windows and shared prepared-Quant caches. The exit policy is passed only as an explicit research parameter; default backtests and PAPER remain unchanged. The adapter creates no candidate, Evidence Policy evaluation, strategy version, Challenger/Champion transition, PAPER mutation or LIVE authority.
 - Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready, but its large baseline/derived walk-forward is intentionally parked until the self-learning loop is structurally complete. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
 - Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the deterministic validation/walk-forward chain. Unknown source concepts are preserved as `needs_feature` research candidates instead of being rejected: the candidate records the missing deterministic features, matching source concept evidence, the required adapter action and a re-extraction resume policy. Only hard-invalid candidates such as contradictory rules or unsupported trading direction are rejected. Kimi review remains advisory only.
+- Research Feature Builder v1: unknown source concepts flow into a persisted feature-gap backlog instead of a dead-end developer note. The resolver first reuses native features/aliases, then verifies safe derived features through a constrained declarative DSL over already-supported snapshot fields, persists versioned feature specs/registry entries, and automatically requeues candidates when every executable missing rule has deterministic support. Unsupported stateful/pattern concepts remain versioned `spec_ready` research backlog. The verifier permits no arbitrary code, `eval`, file/network execution or AI-invented numeric thresholds, and Feature Builder has no PAPER/LIVE execution authority.
+
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
@@ -83,10 +85,15 @@ execution_authority=false
     ↓
 shadow_completed
     ↓
-future Promotion Gate
+Promotion Gate v1
+    ↓
+PROMOTED / REJECTED
+    ↓
+Champion registry transition
+execution_authority=false
 ~~~
 
-The Strategy Proposal bridge and PAPER Shadow worker are automatic and idempotent. Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls, places zero orders and cannot alter Risk Guard, PAPER agents or LIVE configuration. The remaining self-learning control gap is the deterministic Promotion Gate that will consume completed Shadow evidence and decide whether a Challenger should be promoted or rejected; that gate is not yet implemented.
+The Strategy Proposal bridge, PAPER Shadow worker and Promotion Gate v1 are automatic and idempotent. Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls and places zero orders. Promotion Gate consumes only completed frozen Shadow evidence, persists a deterministic PROMOTED/REJECTED decision and records Champion transitions without granting order authority. The remaining control gaps are automatic rollback and any explicit activation of a promoted Champion into PAPER/LIVE execution; both remain disabled.
 
 The frozen PAPER diagnostic sample for `momentum-day` remains:
 
@@ -167,7 +174,7 @@ strategy_versions
 
 `challenger_events` is append-only. A rejection requires a structured `reason_code` plus optional JSON details, so future learning can distinguish insufficient evidence, historical/benchmark underperformance, drawdown, regime failures, inconsistent windows, shadow underperformance, data-quality failures and manual rejection.
 
-PAPER Shadow rows are observational only. The database enforces `execution_authority=false`; the current implementation contains no worker that starts a shadow run, no order path for a Challenger, no automatic promotion, no automatic rollback and no strategy mutation.
+PAPER Shadow rows are observational only and the database enforces `execution_authority=false`. The current worker automatically seeds/follows Champion-vs-Challenger shadow runs from eligible Challengers and Promotion Gate v1 can append a Champion transition after completed shadow evidence. There is still no order path for a Challenger or Champion transition, no automatic rollback and no automatic mutation of active PAPER agents.
 
 Protected read-only observability endpoints:
 
@@ -177,7 +184,7 @@ GET /v1/research/challengers/{challenger_id}
 GET /v1/research/champion-history
 ~~~
 
-The dashboard consumes those endpoints under Research -> Challenger History. Write primitives exist only as backend repository infrastructure for later versioned policy/workers; nothing currently invokes them automatically.
+The dashboard consumes those endpoints under Research -> Challenger History. Registry transitions are invoked only by the versioned Research/PAPER Shadow/Promotion workers; they remain governance state and do not grant PAPER or LIVE execution authority.
 
 ### Self-learning agent loop
 
@@ -200,7 +207,7 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 
 ### Promotion hardening roadmap
 
-The current challenger gate is already implemented and requires minimum walk-forward windows/trades, positive mean return, outperformance versus buy-and-hold and SMA trend benchmarks, and bounded drawdown. Walk-forward already uses purge and embargo. Automatic PAPER promotion remains disabled.
+The current challenger gate is already implemented and requires minimum walk-forward windows/trades, positive mean return, outperformance versus buy-and-hold and SMA trend benchmarks, and bounded drawdown. Walk-forward already uses purge and embargo. Promotion Gate v1 may update the non-executing Champion registry after PAPER Shadow evidence, but automatic activation of that Champion into PAPER agents remains disabled.
 
 Before any challenger may replace a champion, strengthen promotion in this order:
 
@@ -376,14 +383,22 @@ All three paths converge on the same deterministic boundary:
 ~~~text
 research_rule_spec_v1
   -> deterministic feature/testability validation
+  -> if unknown: needs_feature
+       -> Feature Builder / Concept Resolver
+       -> native/alias reuse
+       -> verified derived-expression adapter when safely representable
+       -> otherwise versioned spec_ready backlog
+       -> automatic re-validation only after deterministic support exists
   -> contradiction gate
   -> provider-free historical preflight
   -> purged/embargoed walk-forward
   -> buy-and-hold + SMA benchmark comparison
-  -> validated or rejected research candidate
+  -> validated / needs_feature / rejected research candidate
 ~~~
 
-A validated candidate remains `research_only=true`. Research Learning cannot directly mutate PAPER, Risk Guard, Champion/Challenger state or LIVE execution.
+Feature Builder v1 uses `feature-dsl-v1`, a constrained expression tree over already-supported point-in-time snapshot features. It rejects unknown primitives, unsafe operators and arbitrary executable code. AI-proposed numeric constants are never auto-implemented, which prevents a language model from quietly inventing a threshold and turning prose into a trading rule. Stateful sequences, pattern geometry and contextual boundaries may be preserved as specs but stay non-executable until a deterministic engine supports them.
+
+A validated candidate remains `research_only=true`. Research Learning and Feature Builder cannot directly mutate PAPER, Risk Guard, Champion/Challenger execution state or LIVE execution.
 
 Repository defaults and relevant source limits:
 
@@ -416,13 +431,17 @@ RESEARCH_CHALLENGER_MIN_TRADES=10
 RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT=20
 ~~~
 
-The current setup script applies the Research schemas through `026_research_multimodal_sources.sql`, prepares media directories, installs/restarts the research services and restarts the API.
+The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder migrations through `036_research_feature_builder.sql`, prepares media directories, installs/restarts the research services and restarts the API.
 
 Relevant PostgreSQL schema layers:
 
 - `003_research_learning.sql`: research sources/jobs/segments, strategy candidates and Research AI-cost linkage.
 - `004_research_media.sql`: frame persistence and media indexes.
 - `026_research_multimodal_sources.sql`: adds `image` and `text` source types plus `multimodal_learning` jobs.
+- `033_research_needs_feature.sql`: preserves unsupported concepts as `needs_feature` candidates instead of terminal rejection.
+- `034_research_validation_progress.sql`: persists live validation progress detail.
+- `035_research_validation_checkpoints.sql`: persists restart-safe preflight and walk-forward checkpoints.
+- `036_research_feature_builder.sql`: persists the versioned feature registry and per-candidate feature-gap backlog used by Feature Builder v1.
 
 Authenticated Research API:
 

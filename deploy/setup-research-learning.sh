@@ -89,6 +89,10 @@ echo "[research-setup] applying validation checkpoint migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/035_research_validation_checkpoints.sql"
 
+echo "[research-setup] applying Feature Builder migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/036_research_feature_builder.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -183,7 +187,9 @@ where table_schema = 'public'
     'research_segments',
     'research_frames',
     'strategy_candidates',
-    'research_validation_checkpoints'
+    'research_validation_checkpoints',
+    'research_feature_registry',
+    'research_feature_gaps'
   )
 order by table_name;
 "

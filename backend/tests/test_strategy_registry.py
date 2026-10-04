@@ -3,6 +3,9 @@ from decimal import Decimal
 
 from app.domain.models import TradeAction
 from app.services.agent_strategy import evaluate_agent_signal
+from app.services.research_feature_builder import (
+    verify_feature_spec,
+)
 from app.services.strategy_registry import (
     RESEARCH_RULE_SPEC_V1,
     TREND_PULLBACK_RESEARCH_GENOME,
@@ -391,3 +394,64 @@ def test_research_rule_spec_blocks_short_in_long_spot_engine() -> None:
     assert signal.snapshot["failed_gate"] == (
         "unsupported_direction_for_spot_backtest"
     )
+
+
+
+def test_research_rule_spec_uses_verified_feature_adapter() -> None:
+    genome = _research_rule_genome()
+    genome["rule_spec"]["entry_rules"] = [
+        {
+            "timeframe_minutes": 15,
+            "feature": (
+                "close_above_previous_swing_high"
+            ),
+            "operator": "eq",
+            "value": True,
+        }
+    ]
+    genome["rule_spec"]["exit_rules"] = []
+    genome["rule_spec"]["feature_adapters"] = {
+        "close_above_previous_swing_high": verify_feature_spec(
+            {
+                "feature_key": (
+                    "close_above_previous_swing_high"
+                ),
+                "mode": "derived_expression",
+                "value_type": "boolean",
+                "primitive_features": [
+                    "candle_close",
+                    "previous_swing_high",
+                ],
+                "expression": {
+                    "op": "gt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {
+                            "field": (
+                                "previous_swing_high"
+                            )
+                        },
+                    ],
+                },
+            }
+        )
+    }
+
+    signal = evaluate_registered_strategy(
+        genome=genome,
+        snapshots={
+            15: {
+                "close_price": "101",
+                "candle_close": "101",
+                "previous_swing_high": "100",
+            }
+        },
+        current_price=Decimal("101"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.BUY
+    entry = signal.snapshot["entry_rules"][0]
+    assert entry["passed"] is True
+    assert entry["feature_source"] == "feature_adapter"
+    assert entry["actual"] is True

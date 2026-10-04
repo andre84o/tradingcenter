@@ -37,6 +37,26 @@ type ResearchCandidate = {
       }>;
       next_action?: string;
       resume_policy?: string;
+      resolutions?: Array<{
+        feature_key?: string;
+        status?: string;
+        kind?: string;
+        reason?: string;
+      }>;
+    };
+    feature_builder?: {
+      status?: string;
+      registry_version?: string;
+      required_features_remaining?: string[];
+      unresolved_rule_count?: number;
+      resolved_adapter_count?: number;
+      automatic_revalidation?: boolean;
+      resolutions?: Array<{
+        feature_key?: string;
+        status?: string;
+        kind?: string;
+        reason?: string;
+      }>;
     };
     challenger_eligibility?: {
       eligible?: boolean;
@@ -717,6 +737,11 @@ export function ResearchLearningSection({
                     eligibility?.checks ?? {},
                   ).filter(([, check]) => check?.passed === false);
                   const featureGap = summary?.feature_gap;
+                  const featureBuilder = summary?.feature_builder;
+                  const featureResolutions =
+                    featureGap?.resolutions ??
+                    featureBuilder?.resolutions ??
+                    [];
                   const requiredFeatures =
                     featureGap?.required_features ?? [];
                   const reason =
@@ -790,10 +815,48 @@ export function ResearchLearningSection({
                                 ))}
                               </div>
                             )}
+                            {featureBuilder?.status && (
+                              <div className="mt-2 rounded-md border border-white/[0.06] bg-black/10 px-2 py-1.5">
+                                <p className="text-[10px] text-slate-300">
+                                  <span className="font-medium text-slate-100">
+                                    {t.learningSource.featureBuilder}:
+                                  </span>{" "}
+                                  {featureBuilder.status}
+                                </p>
+                                {featureBuilder.resolved_adapter_count != null && (
+                                  <p className="mt-0.5 text-[10px] text-slate-400">
+                                    {t.learningSource.featureAdapters}:{" "}
+                                    {featureBuilder.resolved_adapter_count}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            {featureResolutions.length > 0 && (
+                              <div className="mt-2 space-y-1">
+                                {featureResolutions.map((resolution, index) => (
+                                  <div
+                                    key={`${resolution.feature_key ?? "feature"}-${index}`}
+                                    className="flex flex-wrap items-center gap-1.5 text-[10px]"
+                                  >
+                                    <span className="font-medium text-slate-200">
+                                      {resolution.feature_key ?? t.learningSource.featureConcept}
+                                    </span>
+                                    <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-slate-300">
+                                      {resolution.status ?? "pending"}
+                                    </span>
+                                    {resolution.kind && (
+                                      <span className="text-slate-500">
+                                        {resolution.kind}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                             <p className="mt-2 text-[10px] text-slate-400">
                               {t.learningSource.featureNextAction}:{" "}
                               {featureGap?.next_action ??
-                                "implement_feature_adapter"}
+                                "run_feature_builder"}
                             </p>
                           </div>
                         )}

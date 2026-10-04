@@ -608,6 +608,16 @@ def test_rule_extraction_keeps_supported_and_missing_features() -> None:
         "liquidity_sweep",
         "retest_confirmation",
     }
+    assert candidate["unresolved_rules"]["entry_rules"] == [
+        {
+            "timeframe_minutes": 5,
+            "feature": "liquidity_sweep",
+            "operator": "eq",
+            "value": True,
+            "rationale": "Source setup.",
+        }
+    ]
+    assert candidate["unresolved_rules"]["exit_rules"] == []
 
 
 def test_price_action_features_are_supported_by_rule_normalizer() -> None:
@@ -654,6 +664,97 @@ def test_price_action_features_are_supported_by_rule_normalizer() -> None:
     assert candidate["feature_complete"] is True
     assert candidate["required_features"] == []
     assert len(candidate["entry_rules"]) == 3
+
+
+
+
+def test_rule_extraction_preserves_feature_spec_for_builder() -> None:
+    normalized = normalize_extraction(
+        {
+            "source_summary": "Close above a previous swing high.",
+            "concepts": [],
+            "candidates": [
+                {
+                    "title": "Swing high breakout",
+                    "hypothesis": (
+                        "A close above the previous swing high "
+                        "confirms the entry."
+                    ),
+                    "direction": "long",
+                    "trading_style": "day",
+                    "entry_rules": [
+                        {
+                            "timeframe_minutes": 15,
+                            "feature": (
+                                "close_above_previous_swing_high"
+                            ),
+                            "operator": "eq",
+                            "value": True,
+                            "rationale": "Source rule.",
+                        }
+                    ],
+                    "exit_rules": [],
+                    "required_features": [
+                        "close_above_previous_swing_high"
+                    ],
+                    "feature_specs": [
+                        {
+                            "feature_key": (
+                                "close_above_previous_swing_high"
+                            ),
+                            "mode": "derived_expression",
+                            "value_type": "boolean",
+                            "primitive_features": [
+                                "candle_close",
+                                "previous_swing_high",
+                            ],
+                            "expression": {
+                                "op": "gt",
+                                "args": [
+                                    {"field": "candle_close"},
+                                    {
+                                        "field": (
+                                            "previous_swing_high"
+                                        )
+                                    },
+                                ],
+                            },
+                            "rationale": "Direct source semantics.",
+                        }
+                    ],
+                }
+            ],
+        },
+        valid_segment_indexes={0},
+        max_candidates=6,
+    )
+
+    candidate = normalized["candidates"][0]
+    assert candidate["feature_specs"] == [
+        {
+            "feature_key": (
+                "close_above_previous_swing_high"
+            ),
+            "mode": "derived_expression",
+            "value_type": "boolean",
+            "primitive_features": [
+                "candle_close",
+                "previous_swing_high",
+            ],
+            "expression": {
+                "op": "gt",
+                "args": [
+                    {"field": "candle_close"},
+                    {
+                        "field": "previous_swing_high"
+                    },
+                ],
+            },
+            "required_context": [],
+            "rationale": "Direct source semantics.",
+            "limitations": [],
+        }
+    ]
 
 
 def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
