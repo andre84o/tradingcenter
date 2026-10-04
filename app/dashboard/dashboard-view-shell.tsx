@@ -39,9 +39,10 @@ function ShellInner({
   const t = useT();
   const { lang, setLang } = useLang();
 
-  // Listen for logout event from Tauri native menu
+  // Tauri desktop detection: flush header + listen for logout
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    document.body.classList.add("tauri-desktop");
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event").then(({ listen }) => {
       listen("menu-logout", () => { logout(); }).then((fn) => { unlisten = fn; });
@@ -57,7 +58,7 @@ function ShellInner({
 
   return (
     <>
-      <header className="glass-panel mb-6 overflow-hidden">
+      <header className="tauri-header glass-panel mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
         <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -144,7 +145,7 @@ function ShellInner({
             </button>
           </nav>
 
-          <div className="flex flex-1 justify-end items-center gap-2">
+          <div className="tauri-header-right flex flex-1 justify-end items-center gap-2">
             <div className="status-pill">
               <button
                 onClick={() => setLang("sv")}

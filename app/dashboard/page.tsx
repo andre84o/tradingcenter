@@ -289,7 +289,7 @@ export default async function DashboardPage({
   return (
     <main className="relative min-h-screen overflow-hidden">
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6 md:px-8 md:py-8 2xl:max-w-[1600px] 3xl:max-w-[2000px]">
+      <div className="dashboard-outer relative z-10 mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6 md:px-8 md:py-8 2xl:max-w-[1600px] 3xl:max-w-[2000px]">
         <DashboardViewShell
           initialView={initialView}
           research={<ResearchSection apiUrl={apiUrl ?? ""} />}
