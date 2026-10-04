@@ -202,6 +202,9 @@ class PostgresStrategyProposalService:
                             if candidate.get("research_source_id")
                             else None
                         ),
+                        "strategy_type": strategy_type,
+                        "lineage": lineage,
+                        "genome": genome,
                         "hypothesis": hypothesis,
                         "evidence": evidence,
                         "validation_summary": validation_summary,
