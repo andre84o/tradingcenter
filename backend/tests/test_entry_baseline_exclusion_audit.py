@@ -197,8 +197,8 @@ def test_audit_does_not_invent_baseline_identifiers() -> None:
         ]
     )
 
-    assert result["baseline"]["identifier_expected"] is None
-    assert result["baseline"]["identifier_found"] is None
+    assert "identifier_expected" not in result["baseline"]
+    assert "identifier_found" not in result["baseline"]
     assert (
         result["episodes"][0][
             "observed_entry_genome_fingerprint"
