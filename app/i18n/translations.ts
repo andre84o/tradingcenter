@@ -18,6 +18,7 @@ export const translations = {
       closePanel: "Stäng panel",
       system: "System",
       pipeline: "Pipeline",
+      workers: "Tjänster",
       providers: "Leverantörer",
       modules: "Moduler",
       noActivity: "Ingen aktivitet",
@@ -25,6 +26,13 @@ export const translations = {
       tipAccuracy: "Noggrannhet vs naiv basline",
       tipQuant: "Multi-tidsram quant",
       tipDecisions: "Agent-beslut",
+      legends: {
+        system:    [["green","Aktiv / klar"],["amber","Körs just nu"],["violet","Låst / ej aktiverad"],["cyan","Koloni / live"]],
+        pipeline:  [["green","Data färsk"],["amber","Data börjar åldras"],["red","Ingen ny data / stale"]],
+        workers:   [["green","Tjänst igång"],["amber","Mellanläge"],["red","Kraschad / misslyckad"]],
+        providers: [["green","Aktiverad"],["red","Inaktiverad / blockerad"]],
+        modules:   [["green","Redo"],["cyan","Byggs"],["violet","Ej tillgänglig"]],
+      },
     },
 
     quant: {
@@ -583,6 +591,7 @@ export const translations = {
       closePanel: "Close panel",
       system: "System",
       pipeline: "Pipeline",
+      workers: "Services",
       providers: "Providers",
       modules: "Modules",
       noActivity: "No activity",
@@ -590,6 +599,13 @@ export const translations = {
       tipAccuracy: "Accuracy vs naive baseline",
       tipQuant: "Multi-timeframe quant",
       tipDecisions: "Agent decisions",
+      legends: {
+        system:    [["green","Active / completed"],["amber","Running now"],["violet","Locked / not activated"],["cyan","Colony / live"]],
+        pipeline:  [["green","Data fresh"],["amber","Data getting old"],["red","No new data / stale"]],
+        workers:   [["green","Service running"],["amber","Transitional state"],["red","Crashed / failed"]],
+        providers: [["green","Enabled"],["red","Disabled / blocked"]],
+        modules:   [["green","Ready"],["cyan","Building"],["violet","Not available"]],
+      },
     },
 
     quant: {

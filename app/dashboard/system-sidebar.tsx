@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { usePanels } from "./panels-context";
 import { useT } from "@/app/i18n/useT";
@@ -94,10 +94,59 @@ function Tip({ text, children }: { text: string; children: React.ReactNode }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+const dotColorFixed: Record<string, string> = {
+  green:  "bg-emerald-400",
+  amber:  "bg-amber-400",
+  red:    "bg-rose-500",
+  cyan:   "bg-cyan-400",
+  violet: "bg-violet-400",
+  slate:  "bg-slate-500",
+};
+
+function SectionLegendTip({ legend }: { legend: readonly (readonly [string, string])[] }) {
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const ref = useRef<SVGSVGElement>(null);
+  return (
+    <>
+      <svg
+        ref={ref}
+        viewBox="0 0 12 12"
+        className="h-2.5 w-2.5 shrink-0 cursor-default text-slate-600 hover:text-slate-400 transition-colors"
+        fill="none"
+        onMouseEnter={() => {
+          if (!ref.current) return;
+          const r = ref.current.getBoundingClientRect();
+          setPos({ x: r.left, y: r.top + r.height / 2 });
+        }}
+        onMouseLeave={() => setPos(null)}
+      >
+        <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+      {pos && (
+        <div
+          className="pointer-events-none fixed z-[9999] space-y-1.5 rounded-xl border border-white/[0.1] bg-[#0f1117] px-3 py-2.5 shadow-xl"
+          style={{ left: pos.x - 8, top: pos.y, transform: "translate(-100%, -50%)" }}
+        >
+          {legend.map(([color, label], i) => (
+            <div key={i} className="flex items-center gap-2">
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColorFixed[color]}`} />
+              <span className="text-[10px] text-slate-300 whitespace-nowrap">{label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Section({ title, children, legend }: { title: string; children: React.ReactNode; legend?: readonly (readonly [string, string])[] }) {
   return (
     <div>
-      <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">{title}</p>
+      <div className="mb-2 flex items-center gap-1.5">
+        <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">{title}</p>
+        {legend && <SectionLegendTip legend={legend} />}
+      </div>
       <div className="space-y-2">{children}</div>
     </div>
   );
@@ -118,7 +167,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
     { key: "risk",        label: "Risk guard",    detail: "Active — daily loss limit enforced",  dot: "green"  },
     { key: "intelligence",label: "Intelligence",  detail: `${intelligenceStatus ?? "Unknown"} — last cycle`,    dot: intelligenceDot(intelligenceStatus) },
     { key: "backtest",    label: "Backtest",       detail: "Ready — engine idle",                 dot: "green"  },
-    { key: "paper",       label: "Paper trading",  detail: "Active — simulated capital running",  dot: "amber"  },
+    { key: "paper",       label: "Paper trading",  detail: "Active — simulated capital running",  dot: "green"  },
     { key: "live",        label: "Live trading",   detail: "Locked — not authorized",             dot: "violet" },
     { key: "colony",      label: "Paper colony",   detail: `${generations} generation${generations !== 1 ? "s" : ""}`, dot: "cyan" },
   ];
@@ -209,7 +258,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
       {/* expanded panel */}
       {open && (
         <div className="border-l border-white/[0.04] px-3 py-4 space-y-5">
-          <Section title={t.sidebar.system}>
+          <Section title={t.sidebar.system} legend={t.sidebar.legends.system}>
             {indicators.map((ind) => (
               <div key={ind.key} className="flex items-center gap-2">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[ind.dot]}`} />
@@ -222,7 +271,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           </Section>
 
           {freshness.length > 0 && (
-            <Section title={t.sidebar.pipeline}>
+            <Section title={t.sidebar.pipeline} legend={t.sidebar.legends.pipeline}>
               {freshness.map(([name, item]) => (
                 <div key={name} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${freshnessColor[item.status] ?? dotColor.slate}`} />
@@ -232,6 +281,11 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
                   <span className="text-[10px] shrink-0 text-slate-500">{freshnessAge(item.age_seconds, t.sidebar.noActivity)}</span>
                 </div>
               ))}
+            </Section>
+          )}
+
+          {workers.length > 0 && (
+            <Section title={t.sidebar.workers} legend={t.sidebar.legends.workers}>
               {workers.map((w) => (
                 <div key={w.unit} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${workerDot(w.status)}`} />
@@ -245,7 +299,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           )}
 
           {switches.length > 0 && (
-            <Section title={t.sidebar.providers}>
+            <Section title={t.sidebar.providers} legend={t.sidebar.legends.providers}>
               {switches.map(([name, enabled]) => (
                 <div key={name} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${enabled ? dotColor.green : dotColor.red}`} />
@@ -256,7 +310,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           )}
 
           {modules.length > 0 && (
-            <Section title={t.sidebar.modules}>
+            <Section title={t.sidebar.modules} legend={t.sidebar.legends.modules}>
               {modules.map((m) => (
                 <div key={m.code} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[moduleDot(m.status)]}`} />
