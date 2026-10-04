@@ -1289,6 +1289,18 @@ def candidate_record(
             "required_features"
         )
         or [],
+        "unresolved_rules": candidate.get(
+            "unresolved_rules"
+        )
+        or {
+            "entry_rules": [],
+            "exit_rules": [],
+        },
+        "feature_specs": candidate.get(
+            "feature_specs"
+        )
+        or [],
+        "feature_adapters": {},
         "entry_logic": "all",
         "exit_logic": "any",
     }
@@ -1358,6 +1370,25 @@ def candidate_record(
                 "missing_features": (
                     candidate.get(
                         "required_features"
+                    )
+                    or []
+                ),
+                "unresolved_rule_count": sum(
+                    len(value)
+                    for value in (
+                        candidate.get(
+                            "unresolved_rules"
+                        )
+                        or {}
+                    ).values()
+                    if isinstance(
+                        value,
+                        list,
+                    )
+                ),
+                "feature_spec_count": len(
+                    candidate.get(
+                        "feature_specs"
                     )
                     or []
                 ),
