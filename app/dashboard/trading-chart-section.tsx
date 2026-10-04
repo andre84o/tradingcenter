@@ -268,8 +268,7 @@ function AgentChart({
   const [positionDrawing, setPositionDrawing] = useState<PositionDrawing | null>(null);
   const positionDrawingRef = useRef<PositionDrawing | null>(null);
   const [positionOverlayTick, setPositionOverlayTick] = useState(0);
-  const [positionAccountSize, setPositionAccountSize] = useState(10000);
-  const [positionRiskPct, setPositionRiskPct] = useState(1);
+  const [positionRiskUsd, setPositionRiskUsd] = useState(100);
 
   function commitPositionDrawing(next: PositionDrawing | null) {
     positionDrawingRef.current = next;
@@ -666,6 +665,50 @@ function AgentChart({
     });
   }
 
+  function startPositionMove(event: React.PointerEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const element = host.current;
+    const initial = positionDrawingRef.current;
+    if (!chart || !series || !element || !initial) return;
+
+    const rect = element.getBoundingClientRect();
+    const startPriceRaw = series.coordinateToPrice(event.clientY - rect.top);
+    const startLogicalRaw = chart.timeScale().coordinateToLogical(event.clientX - rect.left);
+    if (startPriceRaw == null || startLogicalRaw == null) return;
+
+    const startPrice = Number(startPriceRaw);
+    const startLogical = Number(startLogicalRaw);
+    const { entry: initEntry, target: initTarget, stop: initStop, startLogical: initStart, endLogical: initEnd } = initial;
+
+    const move = (e: PointerEvent) => {
+      const r = element.getBoundingClientRect();
+      const cp = series.coordinateToPrice(e.clientY - r.top);
+      const cl = chart.timeScale().coordinateToLogical(e.clientX - r.left);
+      if (cp == null || cl == null) return;
+      const priceDelta = Number(cp) - startPrice;
+      const logicalDelta = Number(cl) - startLogical;
+      commitPositionDrawing({
+        ...initial,
+        entry: initEntry + priceDelta,
+        target: initTarget + priceDelta,
+        stop: initStop + priceDelta,
+        startLogical: initStart + logicalDelta,
+        endLogical: initEnd + logicalDelta,
+        locked: true,
+      });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
   function startPositionDrag(
     handle: "target" | "entry" | "stop" | "end",
     event: React.PointerEvent,
@@ -727,10 +770,7 @@ function AgentChart({
     const rewardPerUnit = Math.abs(drawing.target - drawing.entry);
     const riskReward =
       riskPerUnit > 0 ? rewardPerUnit / riskPerUnit : 0;
-    const riskUsd =
-      Math.max(0, positionAccountSize) *
-      Math.max(0, positionRiskPct) /
-      100;
+    const riskUsd = Math.max(0, positionRiskUsd);
     const quantity =
       riskPerUnit > 0 ? riskUsd / riskPerUnit : 0;
     const rewardUsd = quantity * rewardPerUnit;
@@ -783,36 +823,21 @@ function AgentChart({
             {positionToolMode} position
           </span>
           <label className="flex items-center gap-1">
-            <span className="text-slate-500">Account $</span>
+            <span className="text-slate-300">Risk $</span>
             <input
               type="number"
               min="0"
-              step="100"
-              value={positionAccountSize}
+              step="10"
+              value={positionRiskUsd}
               onChange={(event) =>
-                setPositionAccountSize(
+                setPositionRiskUsd(
                   Math.max(0, Number(event.target.value) || 0),
                 )
               }
               className="w-20 rounded border border-white/[0.08] bg-black/30 px-1.5 py-1 text-right font-mono text-white outline-none focus:border-cyan-300/30"
             />
           </label>
-          <label className="flex items-center gap-1">
-            <span className="text-slate-500">Risk %</span>
-            <input
-              type="number"
-              min="0"
-              step="0.1"
-              value={positionRiskPct}
-              onChange={(event) =>
-                setPositionRiskPct(
-                  Math.max(0, Number(event.target.value) || 0),
-                )
-              }
-              className="w-14 rounded border border-white/[0.08] bg-black/30 px-1.5 py-1 text-right font-mono text-white outline-none focus:border-cyan-300/30"
-            />
-          </label>
-          <span className="text-slate-500">
+          <span className="text-slate-300">
             {positionDrawing
               ? positionDrawing.locked
                 ? "Drag handles to adjust"
@@ -823,7 +848,7 @@ function AgentChart({
       )}
 
       {positionDrawing && positionOverlay && (
-        <div className="pointer-events-none absolute inset-0 z-10">
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           <div
             className="absolute border border-emerald-300/70 bg-emerald-500/20"
             style={{
@@ -880,6 +905,26 @@ function AgentChart({
           >
             Entry: {price(positionDrawing.entry)} · Risk ${positionOverlay.riskUsd.toFixed(2)}
           </div>
+
+          {positionDrawing.locked && (() => {
+            const boxTop = Math.min(positionOverlay.targetTop, positionOverlay.stopTop);
+            const boxBottom = Math.max(
+              positionOverlay.targetTop + positionOverlay.targetHeight,
+              positionOverlay.stopTop + positionOverlay.stopHeight,
+            );
+            return (
+              <div
+                className="pointer-events-auto absolute cursor-grab active:cursor-grabbing"
+                style={{
+                  left: positionOverlay.left,
+                  top: boxTop,
+                  width: positionOverlay.width - 14,
+                  height: boxBottom - boxTop,
+                }}
+                onPointerDown={startPositionMove}
+              />
+            );
+          })()}
 
           <button
             type="button"
@@ -1945,7 +1990,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           </button>
         </div>
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="min-w-0 flex-1 overflow-hidden border-r border-white/[0.06]">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-white/[0.06]">
             {chartPayload?.candles.length ? (
               <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight positionToolMode={positionToolMode} />
             ) : (
