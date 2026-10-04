@@ -404,19 +404,23 @@ def _entry_resistance_context(
     }
 
 
+def _threshold_label(value: Decimal) -> str:
+    return format(value, "f")
+
+
 def _variant_id(
     family: str,
     distance: Decimal,
     strength: Decimal | None = None,
 ) -> str:
-    value = _canonical_number(distance)
+    value = _threshold_label(distance)
     if family == "distance_only":
         return f"distance_only:X={value}"
     if strength is None:
         raise ValueError("strength_aware variant requires Y")
     return (
         f"strength_aware:X={value}:Y="
-        f"{_canonical_number(strength)}"
+        f"{_threshold_label(strength)}"
     )
 
 
