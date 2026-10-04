@@ -146,6 +146,12 @@ class Settings(BaseSettings):
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
+
+    paper_shadow_enabled: bool = False
+    paper_shadow_poll_seconds: int = 60
+    paper_shadow_forward_horizon_minutes: int = 240
+    paper_shadow_min_observations: int = 192
+
     cors_allowed_origins: str = "http://localhost:3000"
 
     paper_fee_bps: Decimal = Decimal("40")
@@ -266,6 +272,20 @@ class Settings(BaseSettings):
         if backend == "postgres" and not self.database_url.strip():
             raise ValueError(
                 "DATABASE_URL is required when DATABASE_BACKEND=postgres"
+            )
+
+        if min(
+            self.paper_shadow_poll_seconds,
+            self.paper_shadow_forward_horizon_minutes,
+            self.paper_shadow_min_observations,
+        ) <= 0:
+            raise ValueError(
+                "PAPER Shadow poll, horizon and observation minimum "
+                "must be positive"
+            )
+        if self.paper_shadow_enabled and backend != "postgres":
+            raise ValueError(
+                "PAPER_SHADOW_ENABLED requires DATABASE_BACKEND=postgres"
             )
 
         if min(
