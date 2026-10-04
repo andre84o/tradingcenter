@@ -268,9 +268,14 @@ function AgentChart({
   const [positionDrawing, setPositionDrawing] = useState<PositionDrawing | null>(null);
   const positionDrawingRef = useRef<PositionDrawing | null>(null);
   const [positionOverlayTick, setPositionOverlayTick] = useState(0);
+  const positionRafRef = useRef<number | null>(null);
   const [positionRiskUsd, setPositionRiskUsd] = useState(100);
 
   function commitPositionDrawing(next: PositionDrawing | null) {
+    if (positionRafRef.current !== null) {
+      cancelAnimationFrame(positionRafRef.current);
+      positionRafRef.current = null;
+    }
     positionDrawingRef.current = next;
     setPositionDrawing(next);
   }
@@ -509,12 +514,18 @@ function AgentChart({
       if (nextPrice == null || nextLogical == null) return;
 
       const target = normalizedTarget(current.side, current.entry, nextPrice);
-      commitPositionDrawing({
+      positionDrawingRef.current = {
         ...current,
         target,
         stop: stopForTarget(current.side, current.entry, target),
         endLogical: nextLogical,
-      });
+      };
+      if (positionRafRef.current === null) {
+        positionRafRef.current = requestAnimationFrame(() => {
+          positionRafRef.current = null;
+          setPositionOverlayTick((t) => t + 1);
+        });
+      }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -525,7 +536,9 @@ function AgentChart({
 
       const current = positionDrawingRef.current;
 
-      if (!current || current.locked) {
+      if (current?.locked) return;
+
+      if (!current) {
         const side = activeSide;
         const initialDistance = clickPrice * 0.005;
         const target =
@@ -577,6 +590,10 @@ function AgentChart({
       .subscribeVisibleLogicalRangeChange(handleRangeChange);
 
     return () => {
+      if (positionRafRef.current !== null) {
+        cancelAnimationFrame(positionRafRef.current);
+        positionRafRef.current = null;
+      }
       chart.unsubscribeCrosshairMove(handleCrosshair);
       chart.unsubscribeClick(handleClick);
       chart
@@ -588,7 +605,7 @@ function AgentChart({
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if ((e.key === "Delete" || e.key === "Backspace") && positionDrawingRef.current) {
+      if ((e.key === "Delete" || e.key === "Backspace" || e.key === "Escape") && positionDrawingRef.current) {
         commitPositionDrawing(null);
       }
     }
@@ -735,7 +752,7 @@ function AgentChart({
   function positionGeometry() {
     const chart = chartRef.current;
     const series = seriesRef.current;
-    const drawing = positionDrawing;
+    const drawing = positionDrawingRef.current;
     if (!chart || !series || !drawing) return null;
 
     const x1 = chart
@@ -926,6 +943,7 @@ function AgentChart({
             );
           })()}
 
+          {positionDrawing.locked && (<>
           <button
             type="button"
             aria-label="Move target"
@@ -977,6 +995,7 @@ function AgentChart({
                 2,
             }}
           />
+          </>)}
         </div>
       )}
     </div>
@@ -1085,6 +1104,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [error, setError] = useState("");
   const [sideOpen, setSideOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState<"all" | "buy" | "sell" | "hold">("all");
   const [positionToolMode, setPositionToolMode] =
     useState<PositionToolMode>("off");
 
@@ -1999,17 +2019,46 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               </div>
             )}
           </div>
-          <div className="flex w-[380px] shrink-0 flex-col overflow-hidden text-white">
+          <div className="flex w-[380px] shrink-0 flex-col overflow-hidden bg-white/[0.04] text-white">
             <div className="border-b border-white/[0.08] bg-white/[0.03] px-4 py-3">
-              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
-                {t.tradingChart.timeline}
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+                  {t.tradingChart.timeline}
+                </p>
+                <div className="flex rounded-lg border border-white/[0.08] bg-black/25 p-0.5">
+                  {(["all", "buy", "sell", "hold"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setTimelineFilter(f)}
+                      className={
+                        "rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition " +
+                        (timelineFilter === f
+                          ? f === "buy"
+                            ? "bg-emerald-400/15 text-emerald-200"
+                            : f === "sell"
+                              ? "bg-rose-400/15 text-rose-200"
+                              : f === "hold"
+                                ? "bg-amber-400/15 text-amber-200"
+                                : "bg-white/[0.10] text-white"
+                          : "text-slate-300 hover:text-white")
+                      }
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto">
               {decisions.length === 0 ? (
                 <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
               ) : (
-                decisions.slice().reverse().map((decision) => {
+                decisions
+                  .slice()
+                  .reverse()
+                  .filter((d) => timelineFilter === "all" || d.action === timelineFilter)
+                  .map((decision) => {
                   const isHold = decision.action === "hold";
                   const consequence = decisionConsequence(decision);
                   return (
@@ -2038,10 +2087,12 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                         <span className="text-slate-400">
                           {decision.regime ?? "—"}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-slate-400">
-                          {decision.rationale ?? "—"}
-                        </span>
                       </div>
+                      {decision.rationale && (
+                        <div className="mt-1.5 pl-[94px] text-[11px] leading-snug text-slate-300">
+                          {decision.rationale}
+                        </div>
+                      )}
                       {consequence && (
                         <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-[10px]">
                           <span
