@@ -574,10 +574,13 @@ Loss/Path Failure Analyzer v1
         resistance_room_filter hypothesis
             |
             v
-        Entry Counterfactual Research v1 [NEXT]
+        Entry Counterfactual Research v1 [DONE]
             |
             v
-        Learning Decision Layer [NEXT]
+        Entry Baseline Exclusion Audit v1 [CURRENT]
+            |
+            v
+        Learning Decision Layer [PARKED]
             |
             v
            STOP
