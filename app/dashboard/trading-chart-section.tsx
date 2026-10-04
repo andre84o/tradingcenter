@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { createClient } from "@/lib/supabase/client";
 import { useT } from "@/app/i18n/useT";
@@ -465,6 +466,73 @@ function Metric({
   );
 }
 
+function Select({
+  value,
+  onChange,
+  options,
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: { value: string; label: string }[];
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClick(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, []);
+
+  function handleToggle() {
+    if (!open && ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      setPos({ top: rect.bottom + 4, left: rect.left, width: rect.width });
+    }
+    setOpen((v) => !v);
+  }
+
+  const selected = options.find((o) => o.value === value);
+
+  return (
+    <div ref={ref} className={`relative ${className ?? ""}`}>
+      <button
+        type="button"
+        onClick={handleToggle}
+        className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
+      >
+        <span className="truncate">{selected?.label ?? value}</span>
+        <svg viewBox="0 0 16 16" className={`h-3 w-3 shrink-0 text-slate-300 transition-transform ${open ? "rotate-180" : ""}`} fill="none">
+          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+      </button>
+      {open && pos && createPortal(
+        <div
+          style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, zIndex: 9999 }}
+          className="overflow-hidden rounded-xl border border-white/[0.1] bg-slate-900/95 py-1 shadow-xl backdrop-blur"
+        >
+          {options.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => { onChange(opt.value); setOpen(false); }}
+              className={`w-full truncate px-3 py-2 text-left text-xs transition hover:bg-white/[0.06] ${opt.value === value ? "text-cyan-200" : "text-slate-200"}`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
 export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
@@ -478,6 +546,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [activeDecision, setActiveDecision] = useState<Decision | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [sideOpen, setSideOpen] = useState(true);
 
   async function accessToken() {
     const {
@@ -764,32 +833,23 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             ))}
           </div>
 
-          <select
+          <Select
             value={symbol}
-            onChange={(event) =>
-              setSymbol(event.target.value as (typeof SYMBOLS)[number])
-            }
-            className="rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
-          >
-            {SYMBOLS.map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
+            onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number])}
+            options={SYMBOLS.map((s) => ({ value: s, label: s }))}
+            className="min-w-[120px]"
+          />
 
           {mode === "live" && (
-            <select
+            <Select
               value={selectedAgentId}
-              onChange={(event) => setSelectedAgentId(event.target.value)}
-              aria-label={t.tradingChart.agentFilter}
-              className="max-w-[190px] rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
-            >
-              <option value="all">{t.tradingChart.allAgents}</option>
-              {liveAgents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.label}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedAgentId}
+              className="min-w-[220px]"
+              options={[
+                { value: "all", label: t.tradingChart.allAgents },
+                ...liveAgents.map((a) => ({ value: a.id, label: a.label })),
+              ]}
+            />
           )}
 
           <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
@@ -813,20 +873,18 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
         {mode === "replay" && (
           <div className="border-b border-white/[0.06] px-4 py-3 sm:px-5">
-            <select
+            <Select
               value={episodeId}
-              onChange={(event) => setEpisodeId(event.target.value)}
-              className="w-full rounded-xl border border-white/[0.08] bg-slate-950/80 px-3 py-2 text-xs text-white outline-none"
-            >
-              {episodes.length === 0 && (
-                <option value="">{t.tradingChart.noTrades}</option>
-              )}
-              {episodes.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.symbol} · {row.lineage} · {localTime(row.opened_at)} · {pct(row.net_return_pct)}
-                </option>
-              ))}
-            </select>
+              onChange={setEpisodeId}
+              options={
+                episodes.length === 0
+                  ? [{ value: "", label: t.tradingChart.noTrades }]
+                  : episodes.map((row) => ({
+                      value: row.id,
+                      label: `${row.symbol} · ${row.lineage} · ${localTime(row.opened_at)} · ${pct(row.net_return_pct)}`,
+                    }))
+              }
+            />
           </div>
         )}
 
@@ -836,8 +894,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           </div>
         )}
 
-        <div className="grid min-h-[560px] lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="min-w-0 border-b border-white/[0.06] lg:border-b-0 lg:border-r">
+        <div className={`grid min-h-[560px] ${sideOpen ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "lg:grid-cols-[minmax(0,1fr)_32px]"}`}>
+          <div className="relative min-w-0 border-b border-white/[0.06] lg:border-b-0 lg:border-r">
             {loading && !payload ? (
               <div className="flex h-[520px] items-center justify-center text-sm text-slate-300">
                 {t.tradingChart.loading}
@@ -870,11 +928,37 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             )}
           </div>
 
-          <aside className="p-4">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
-              {t.tradingChart.agentDecision}
-            </p>
+          <aside className={`border-l border-white/[0.06] ${sideOpen ? "p-4" : "flex items-start justify-center pt-3"}`}>
+            {sideOpen ? (
+              <div className="flex items-center justify-between">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+                  {t.tradingChart.agentDecision}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSideOpen(false)}
+                  className="rounded-md p-1 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                  title="Stäng panel"
+                >
+                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                    <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSideOpen(true)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                title="Öppna panel"
+              >
+                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                  <path d="M10 3l-5 5 5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </button>
+            )}
 
+            {sideOpen && <>
             {activeDecision ? (
               <div className="mt-3 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1002,6 +1086,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 </div>
               )}
             </div>
+            </>}
           </aside>
         </div>
       </div>
