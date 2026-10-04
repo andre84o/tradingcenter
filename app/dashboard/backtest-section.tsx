@@ -1,22 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useT } from "@/app/i18n/useT";
 
 function TitleTip({ tip }: { tip: string }) {
-  const [show, setShow] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const ref = useRef<HTMLSpanElement>(null);
+
+  function handleEnter() {
+    if (!ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    setPos({ x: r.left, y: r.top });
+  }
+
   return (
     <span
+      ref={ref}
       className="relative inline-flex cursor-default items-center gap-1"
-      onMouseEnter={() => setShow(true)}
-      onMouseLeave={() => setShow(false)}
+      onMouseEnter={handleEnter}
+      onMouseLeave={() => setPos(null)}
     >
       <svg viewBox="0 0 12 12" className="h-3.5 w-3.5 shrink-0 text-slate-500" fill="none" aria-hidden="true">
         <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
         <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
       </svg>
-      {show && (
-        <span className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
+      {pos && (
+        <span
+          className="pointer-events-none fixed z-[9999] w-72 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl"
+          style={{ left: pos.x, top: pos.y - 8, transform: "translateY(-100%)" }}
+        >
           {tip}
         </span>
       )}
@@ -60,7 +72,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
           {t.backtest.title}<TitleTip tip={t.backtest.titleTip} />
         </h2>
       </div>
-      <div className="relative z-0 overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+      <div className="overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-300">

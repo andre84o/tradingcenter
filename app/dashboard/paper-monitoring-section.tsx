@@ -1,24 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { providerDotClass } from "./provider-colors";
 import { useT } from "@/app/i18n/useT";
 
 function LabelTip({ label, tip }: { label: string; tip: string }) {
-  const [show, setShow] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const ref = useRef<HTMLSpanElement>(null);
+
+  function handleEnter() {
+    if (!ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    setPos({ x: r.left, y: r.top });
+  }
+
   return (
     <span
-      className="relative inline-flex cursor-default items-center gap-1"
-      onMouseEnter={() => setShow(true)}
-      onMouseLeave={() => setShow(false)}
+      ref={ref}
+      className="inline-flex cursor-default items-center gap-1"
+      onMouseEnter={handleEnter}
+      onMouseLeave={() => setPos(null)}
     >
       {label}
       <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0 text-slate-500" fill="none" aria-hidden="true">
         <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
         <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
       </svg>
-      {show && (
-        <span className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
+      {pos && (
+        <span
+          className="pointer-events-none fixed z-[9999] w-64 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl"
+          style={{ left: pos.x, top: pos.y - 8, transform: "translateY(-100%)" }}
+        >
           {tip}
         </span>
       )}
@@ -229,7 +241,7 @@ export function PaperMonitoringSection({
 
         {risk.available ? (
           <div className="grid grid-cols-2 gap-4">
-            <div className="relative z-10">
+            <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <span className="text-slate-400">{t.paperMonitoring.dailyLoss}</span>
                 <span className="font-medium text-white">{money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}</span>
@@ -242,7 +254,7 @@ export function PaperMonitoringSection({
                 <span>{pct(risk.daily_loss_utilization_pct)} {t.paperMonitoring.used}</span>
               </div>
             </div>
-            <div className="relative z-20">
+            <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <LabelTip label={t.paperMonitoring.totalExposure} tip={t.paperMonitoring.totalExposureTip} />
                 <span className="font-medium text-white">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
