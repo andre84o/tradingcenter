@@ -390,10 +390,18 @@ async def agent_replay_live(
             status_code=400,
             detail="Unsupported timeframe",
         )
-    if not 60 <= minutes <= 1440:
+    if not 60 <= minutes <= 43200:
         raise HTTPException(
             status_code=400,
-            detail="minutes must be between 60 and 1440",
+            detail="minutes must be between 60 and 43200",
+        )
+    if (minutes + interval_minutes - 1) // interval_minutes > 12000:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Requested range/timeframe is too dense; "
+                "use 5m or higher for a 30-day chart"
+            ),
         )
 
     repository = _require_agent_replay_repository()
