@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { ChallengerHistorySection } from "./challenger-history-section";
 import { LearningAnalysisSection } from "./learning-analysis-section";
 import { ResearchLearningSection } from "./research-learning-section";
@@ -645,6 +646,10 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                             tooltip="Antal testperioder där strategin gick med vinst — av totalt antal perioder."
                           />
                         </div>
+                        <AdapterPreflightCard
+                          apiUrl={apiUrl}
+                          experimentId={detail.id}
+                        />
                       </>
                     ) : null}
 
