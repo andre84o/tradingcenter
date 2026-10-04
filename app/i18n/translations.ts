@@ -170,10 +170,20 @@ export const translations = {
             maxLoss: "Max förlust",
             advantage: "Strategi-fördel",
           },
+          colTips: {
+            totalReturn: "Sammansatt avkastning över alla testfönster",
+            winRate: "Andel lönsamma affärer av totalt antal",
+            maxLoss: "Värsta peak-to-trough drawdown under testet",
+            advantage: "Strategins meravkastning mot benchmark — positivt värde innebär att strategin slog benchmarken",
+          },
           rows: {
             strategy: "Strategi",
             buyHold: "Köp & håll",
             smaTrend: "SMA Trend",
+          },
+          rowTips: {
+            buyHold: "Passiv strategi: köp tillgången i början av perioden och håll den utan att göra något. Grundläggande lägsta ribba att slå.",
+            smaTrend: "Mekanisk trendregel: köp när priset är över 20-dagars glidande medelvärde, sälj när det är under. Ingen AI — enkel signalbaserad logik.",
           },
         },
       },
@@ -743,10 +753,20 @@ export const translations = {
             maxLoss: "Max loss",
             advantage: "Strategy edge",
           },
+          colTips: {
+            totalReturn: "Compound return across all test windows",
+            winRate: "Share of profitable trades out of total trades",
+            maxLoss: "Worst peak-to-trough drawdown during the test",
+            advantage: "Strategy's excess return vs benchmark — positive means the strategy beat the benchmark",
+          },
           rows: {
             strategy: "Strategy",
             buyHold: "Buy & hold",
             smaTrend: "SMA Trend",
+          },
+          rowTips: {
+            buyHold: "Passive strategy: buy the asset at the start of the period and hold it without doing anything. The basic minimum bar to beat.",
+            smaTrend: "Mechanical trend rule: buy when price is above the 20-day moving average, sell when below. No AI — simple signal-based logic.",
           },
         },
       },

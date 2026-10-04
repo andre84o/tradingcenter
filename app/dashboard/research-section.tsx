@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useT } from "@/app/i18n/useT";
@@ -141,6 +141,82 @@ function pct(value: string | number | null | undefined) {
 function plain(value: string | number | null | undefined, digits = 2) {
   const parsed = numberValue(value);
   return parsed === null ? "—" : parsed.toFixed(digits);
+}
+
+function RowNameTip({ label, tip }: { label: string; tip: string }) {
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const ref = useRef<SVGSVGElement>(null);
+  return (
+    <span className="inline-flex items-center gap-1">
+      {label}
+      <svg
+        ref={ref}
+        viewBox="0 0 12 12"
+        className="h-2.5 w-2.5 shrink-0 cursor-default text-slate-600"
+        fill="none"
+        onMouseEnter={() => {
+          if (!ref.current) return;
+          const r = ref.current.getBoundingClientRect();
+          setPos({ x: r.left + r.width / 2, y: r.top });
+        }}
+        onMouseLeave={() => setPos(null)}
+      >
+        <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+      {pos && (
+        <div
+          className="pointer-events-none fixed z-[9999] max-w-[220px] rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] leading-relaxed text-gray-800 shadow-xl"
+          style={{ left: pos.x, top: pos.y - 8, transform: "translate(-50%, -100%)" }}
+        >
+          {tip}
+        </div>
+      )}
+    </span>
+  );
+}
+
+function ThTip({ label, tip }: { label: string; tip: string }) {
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const ref = useRef<HTMLTableCellElement>(null);
+  return (
+    <th
+      ref={ref}
+      className="px-4 py-3 font-medium cursor-default select-none"
+      onMouseEnter={() => {
+        if (!ref.current) return;
+        const r = ref.current.getBoundingClientRect();
+        setPos({ x: r.left + r.width / 2, y: r.bottom });
+      }}
+      onMouseLeave={() => setPos(null)}
+    >
+      <span className="inline-flex items-center gap-1">
+        {label}
+        <svg viewBox="0 0 12 12" className="h-2.5 w-2.5 shrink-0 text-slate-600" fill="none">
+          <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      </span>
+      {pos && (
+        <div
+          className="pointer-events-none fixed z-[9999] max-w-[220px] rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] leading-relaxed text-gray-800 shadow-xl"
+          style={{ left: pos.x, top: pos.y + 6, transform: "translateX(-50%)" }}
+        >
+          {tip}
+        </div>
+      )}
+    </th>
+  );
+}
+
+function formatRunDate(iso: string) {
+  return new Intl.DateTimeFormat("sv-SE", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(new Date(iso));
 }
 
 function dateRange(start: string, end: string) {
@@ -544,7 +620,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot(experiment.status)}`} />
                         <p className="truncate text-sm font-semibold text-white">{experiment.lineage}</p>
                       </div>
-                      <p className="mt-0.5 pl-4 text-[11px] text-slate-500">{experiment.symbol}</p>
+                      <p className="mt-0.5 pl-4 text-[11px] text-slate-300">{experiment.symbol}</p>
 
                       {/* Stor avkastningssiffra */}
                       <div className="mt-3">
@@ -569,6 +645,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                       </div>
                       <p className="mt-1 text-[10px] text-slate-600">
                         {dateRange(experiment.evaluation_start, experiment.evaluation_end)}
+                      </p>
+                      <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-700">
+                        {experiment.completed_at
+                          ? `✓ ${formatRunDate(experiment.completed_at)}`
+                          : `▶ ${formatRunDate(experiment.created_at)}`}
                       </p>
                     </button>
                     );
@@ -721,19 +802,23 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                           <table className="w-full text-left text-xs">
                             <thead className="bg-white/[0.025] text-slate-300">
                               <tr>
-                                {["", t.research.detail.jamforelse.cols.totalReturn, t.research.detail.jamforelse.cols.winRate, t.research.detail.jamforelse.cols.maxLoss, t.research.detail.jamforelse.cols.advantage].map((h) => (
-                                  <th key={h} className="px-4 py-3 font-medium">{h}</th>
-                                ))}
+                                <th className="px-4 py-3 font-medium" />
+                                <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
+                                <ThTip label={t.research.detail.jamforelse.cols.winRate}    tip={t.research.detail.jamforelse.colTips.winRate} />
+                                <ThTip label={t.research.detail.jamforelse.cols.maxLoss}    tip={t.research.detail.jamforelse.colTips.maxLoss} />
+                                <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-white/[0.06]">
                               {[
-                                { name: t.research.detail.jamforelse.rows.strategy, data: strategy, rawDelta: null },
-                                { name: t.research.detail.jamforelse.rows.buyHold, data: buyHold, rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                                { name: t.research.detail.jamforelse.rows.smaTrend, data: sma, rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                                { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                                data: strategy, rawDelta: null },
+                                { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,   data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                                { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend,  data: sma,       rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
                               ].map((row) => (
                                 <tr key={row.name} className="hover:bg-white/[0.025]">
-                                  <td className="px-4 py-3 font-semibold text-white">{row.name}</td>
+                                  <td className="px-4 py-3 font-semibold text-white">
+                                    {row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}
+                                  </td>
                                   <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>
                                     {pct(row.data.compound_return_pct)}
                                   </td>
