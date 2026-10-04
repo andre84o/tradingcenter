@@ -928,3 +928,141 @@ class PostgresLearningRepository:
             raise LearningRepositoryError(
                 f"AI shadow summary read failed: {exc}"
             ) from exc
+
+
+    async def get_pending_lifecycle_evidence(
+        self,
+        *,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            id,
+                            closing_trade_id,
+                            agent_id,
+                            symbol,
+                            entry_trade_ids,
+                            opened_at,
+                            closed_at,
+                            economic_pnl_after_entry_ai_cost_usd,
+                            ai_cost_scope
+                          from public.trade_learning_outcomes
+                         where lifecycle_evidence_reliable = false
+                           and lifecycle_evidence_block_reason =
+                               'R_NOT_COMPUTED'
+                         order by closed_at asc, id asc
+                         limit %s
+                        """,
+                        (max(1, int(limit)),),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Lifecycle evidence read failed: {exc}"
+            ) from exc
+
+    async def get_lifecycle_entry_tranches(
+        self,
+        entry_trade_ids: list[str | UUID],
+    ) -> list[dict[str, Any]]:
+        if not entry_trade_ids:
+            return []
+        uuids = [
+            UUID(str(value))
+            for value in entry_trade_ids
+        ]
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            t.id as trade_id,
+                            t.decision_id,
+                            t.quantity,
+                            t.average_price,
+                            r.approved as risk_approved,
+                            r.approved_action as risk_approved_action,
+                            r.stop_loss_price_usd,
+                            r.snapshot as risk_snapshot
+                          from public.trades t
+                          left join public.risk_evaluations r
+                            on r.decision_id = t.decision_id
+                         where t.id = any(%s::uuid[])
+                           and t.side = 'buy'
+                         order by
+                            array_position(
+                                %s::uuid[],
+                                t.id
+                            )
+                        """,
+                        (uuids, uuids),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Lifecycle entry-tranche read failed: {exc}"
+            ) from exc
+
+    async def save_lifecycle_r_evidence(
+        self,
+        *,
+        outcome_id: str | UUID,
+        evidence: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.trade_learning_outcomes
+                           set lifecycle_planned_risk_usd = %s,
+                               lifecycle_pnl_usd = %s,
+                               lifecycle_r = %s,
+                               lifecycle_metric_version = %s,
+                               lifecycle_evidence_reliable = %s,
+                               lifecycle_evidence_block_reason = %s,
+                               lifecycle_evidence_snapshot = %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            evidence.get(
+                                "lifecycle_planned_risk_usd"
+                            ),
+                            evidence.get("lifecycle_pnl_usd"),
+                            evidence.get("lifecycle_r"),
+                            evidence.get(
+                                "lifecycle_metric_version"
+                            ),
+                            bool(
+                                evidence.get(
+                                    "lifecycle_evidence_reliable"
+                                )
+                            ),
+                            evidence.get(
+                                "lifecycle_evidence_block_reason"
+                            ),
+                            Jsonb(
+                                evidence.get(
+                                    "lifecycle_evidence_snapshot"
+                                )
+                                or {}
+                            ),
+                            UUID(str(outcome_id)),
+                        ),
+                    )
+        except Exception as exc:
+            raise LearningRepositoryError(
+                f"Lifecycle evidence write failed: {exc}"
+            ) from exc
