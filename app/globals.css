@@ -483,12 +483,10 @@ input {
 }
 
 .primary-button {
-  border: 1px solid rgba(103, 232, 249, 0.18);
-  border-bottom-color: transparent;
+  border: none;
   background: linear-gradient(180deg,
-    rgba(168, 248, 255, 1) 0%,
-    rgba(56, 189, 248, 0.97) 55%,
-    rgba(12, 110, 170, 0.96) 100%
+    rgba(140, 242, 255, 1) 0%,
+    rgba(34, 182, 245, 1) 100%
   );
   padding: 0.78rem 1rem;
   color: #06111c;
