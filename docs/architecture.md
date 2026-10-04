@@ -577,10 +577,10 @@ Loss/Path Failure Analyzer v1
         Entry Counterfactual Research v1 [DONE]
             |
             v
-        Entry Baseline Exclusion Audit v1 [CURRENT]
+        Entry Baseline Exclusion Audit v1 [DONE]
             |
             v
-        Learning Decision Layer [PARKED]
+        Learning Decision Layer [NEXT]
             |
             v
            STOP
