@@ -102,15 +102,6 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 
           <button type="submit" className="primary-button w-full">
             <span>Sign in</span>
-            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" aria-hidden="true">
-              <path
-                d="M4 10h12m-4-4 4 4-4 4"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
           </button>
 
           <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-slate-300">
