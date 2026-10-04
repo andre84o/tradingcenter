@@ -18,7 +18,7 @@ function LabelTip({ label, tip }: { label: string; tip: string }) {
         <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
       </svg>
       {show && (
-        <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/[0.09] bg-[#0a0c14] px-3 py-2 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
+        <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-64 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
           {tip}
         </span>
       )}
