@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mimetypes
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -102,18 +103,24 @@ VISION_RESPONSE_SCHEMA: dict[str, Any] = {
 
 
 VISION_SYSTEM = """
-You analyze screenshots extracted from trading research or educational videos.
+You analyze visual evidence from trading research: video frames,
+screenshots, charts, diagrams, and images containing written strategy notes.
 
 Your job is evidence extraction, not trading advice and not fact verification.
-Describe only what is visibly supported by the frame and the supplied nearby
-transcript. Treat claims made by the speaker as claims, not as market truth.
+Describe only what is visibly supported by the image. Supplied context may be a
+video transcript or user-written strategy notes; keep that context separate
+from evidence read from pixels. Text that you can actually read in the image
+must be returned in visible_text. Mark an image relevant when it contains
+trading education, strategy rules, chart structure, annotations, or readable
+trading-related text even when no conventional price chart is visible.
 
-Never treat an exact price, indicator value, timestamp, symbol, timeframe,
-support/resistance level, entry, stop, or target as authoritative merely
-because it appears in pixels. You may report visible labels as text, but exact
-market data used later for backtests must come from deterministic market data.
+Treat speaker and user claims as claims, not as market truth. Never treat an
+exact price, indicator value, timestamp, symbol, timeframe, support/resistance
+level, entry, stop, or target as authoritative merely because it appears in
+pixels. You may report visible labels as text, but exact market data used later
+for backtests must come from deterministic market data.
 
-Use confidence conservatively. If a chart element is unreadable or ambiguous,
+Use confidence conservatively. If an image element is unreadable or ambiguous,
 say so. Do not infer hidden indicators, invisible levels, or off-screen context.
 Return only the requested structured JSON.
 """.strip()
@@ -153,6 +160,7 @@ def select_vision_frames(
         )
 
     kind_limits = {
+        "source_image": max_frames,
         "transcript_trigger": min(
             max_frames,
             max_trigger_frames,
@@ -164,6 +172,7 @@ def select_vision_frames(
         "periodic": max_frames,
     }
     kind_order = (
+        "source_image",
         "transcript_trigger",
         "scene",
         "periodic",
@@ -379,8 +388,9 @@ def _batch_prompt(
         "Analyze every supplied frame and return exactly one result "
         "for every frame_id.",
         "",
-        "The transcript is context only. Keep visible evidence separate "
-        "from speaker claims.",
+        "Supplied context may be transcript or user notes. Keep it separate "
+        "from text and evidence visible in the image. Put text read from pixels "
+        "in visible_text.",
         "",
     ]
     for row in frames:
@@ -577,11 +587,22 @@ async def analyze_vision_batch(
             raise ResearchVisionError(
                 f"Selected research frame is missing: {path}"
             )
+        mime_type, _ = mimetypes.guess_type(
+            path.name
+        )
         images.append(
             {
                 "ref": f"frame_id={int(row['id'])}",
                 "data": path.read_bytes(),
-                "mime_type": "image/jpeg",
+                "mime_type": (
+                    mime_type
+                    if mime_type in {
+                        "image/jpeg",
+                        "image/png",
+                        "image/webp",
+                    }
+                    else "image/jpeg"
+                ),
             }
         )
 
@@ -662,6 +683,9 @@ def build_segment_visual_summaries(
             for item in matches
             if item[2].get("relevant")
             or item[2].get("chart_visible")
+            or bool(
+                item[2].get("visible_text")
+            )
         ][:3]
         if not useful:
             continue
@@ -672,13 +696,30 @@ def build_segment_visual_summaries(
             summary = str(
                 vision.get("summary") or ""
             ).strip()
-            if not summary:
+            visible_text = [
+                str(value).strip()
+                for value in (
+                    vision.get("visible_text")
+                    or []
+                )
+                if str(value).strip()
+            ][:20]
+            if not summary and not visible_text:
                 continue
             frame_ids.append(
                 int(frame["id"])
             )
+            evidence_parts: list[str] = []
+            if summary:
+                evidence_parts.append(summary)
+            if visible_text:
+                evidence_parts.append(
+                    "Visible text: "
+                    + " | ".join(visible_text)
+                )
             lines.append(
-                f"[{timestamp:.1f}s] {summary}"
+                f"[{timestamp:.1f}s] "
+                + " ".join(evidence_parts)
             )
 
         if not lines:

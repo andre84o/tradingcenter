@@ -46,7 +46,21 @@ class PostgresResearchRepository:
         owner_user_id: UUID,
         original_filename: str,
         mime_type: str | None,
+        source_type: str = "upload",
+        job_type: str = "video_learning",
+        manual_text: str = "",
     ) -> dict[str, Any]:
+        if source_type not in {"upload", "image", "text"}:
+            raise ValueError(
+                "Unsupported direct research source type"
+            )
+        if job_type not in {
+            "video_learning",
+            "multimodal_learning",
+        }:
+            raise ValueError(
+                "Unsupported research job type"
+            )
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -55,19 +69,35 @@ class PostgresResearchRepository:
                         insert into public.research_sources (
                             id, owner_user_id, source_type,
                             original_filename, mime_type,
-                            status
+                            status, metadata
                         )
                         values (
-                            %s, %s, 'upload',
-                            %s, %s, 'ingesting'
+                            %s, %s, %s,
+                            %s, %s, 'ingesting', %s
                         )
                         returning *
                         """,
                         (
                             source_id,
                             owner_user_id,
+                            source_type,
                             original_filename,
                             mime_type,
+                            Jsonb(
+                                {
+                                    "input": {
+                                        "content_kind": (
+                                            "video"
+                                            if source_type == "upload"
+                                            else source_type
+                                        ),
+                                        "manual_text": manual_text,
+                                        "manual_text_chars": len(
+                                            manual_text
+                                        ),
+                                    }
+                                }
+                            ),
                         ),
                     )
                     source = dict(await cur.fetchone())
@@ -75,15 +105,19 @@ class PostgresResearchRepository:
                         """
                         insert into public.research_jobs (
                             source_id, owner_user_id,
-                            status, stage, progress_pct
+                            job_type, status, stage, progress_pct
                         )
                         values (
                             %s, %s,
-                            'queued', 'ingest', 0
+                            %s, 'queued', 'ingest', 0
                         )
                         returning *
                         """,
-                        (source_id, owner_user_id),
+                        (
+                            source_id,
+                            owner_user_id,
+                            job_type,
+                        ),
                     )
                     job = dict(await cur.fetchone())
             return {"source": source, "job": job}
@@ -155,6 +189,270 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research upload completion failed: {exc}"
+            ) from exc
+
+    async def complete_image_upload(
+        self,
+        *,
+        source_id: UUID,
+        storage_key: str,
+        content_sha256: str,
+        size_bytes: int,
+        manual_text: str,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set storage_key = %s,
+                               content_sha256 = %s,
+                               size_bytes = %s,
+                               status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                        returning *
+                        """,
+                        (
+                            storage_key,
+                            content_sha256,
+                            size_bytes,
+                            source_id,
+                        ),
+                    )
+                    source = await cur.fetchone()
+                    if source is None:
+                        raise ResearchRepositoryError(
+                            "Research image source disappeared during upload"
+                        )
+
+                    await cur.execute(
+                        """
+                        select id
+                        from public.research_jobs
+                        where source_id = %s
+                        """,
+                        (source_id,),
+                    )
+                    job_row = await cur.fetchone()
+                    if job_row is None:
+                        raise ResearchRepositoryError(
+                            "Research image job disappeared during upload"
+                        )
+                    job_id = job_row["id"]
+
+                    await cur.execute(
+                        """
+                        delete from public.research_segments
+                        where source_id = %s
+                        """,
+                        (source_id,),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.research_segments (
+                            source_id, job_id, segment_index,
+                            start_seconds, end_seconds,
+                            transcript, metadata
+                        )
+                        values (
+                            %s, %s, 0,
+                            0, 0,
+                            %s, %s
+                        )
+                        """,
+                        (
+                            source_id,
+                            job_id,
+                            manual_text or None,
+                            Jsonb(
+                                {
+                                    "source_kind": "image",
+                                    "manual_text": bool(
+                                        manual_text
+                                    ),
+                                }
+                            ),
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        delete from public.research_frames
+                        where job_id = %s
+                        """,
+                        (job_id,),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.research_frames (
+                            source_id,
+                            job_id,
+                            frame_kind,
+                            frame_index,
+                            timestamp_seconds,
+                            storage_key,
+                            trigger_terms,
+                            metadata
+                        )
+                        values (
+                            %s, %s,
+                            'source_image', 0, 0,
+                            %s, '[]'::jsonb,
+                            %s
+                        )
+                        """,
+                        (
+                            source_id,
+                            job_id,
+                            storage_key,
+                            Jsonb(
+                                {
+                                    "source_kind": "image"
+                                }
+                            ),
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'analyze_visuals',
+                               progress_pct = 55,
+                               attempt_count = 0,
+                               started_at = coalesce(started_at, now()),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        returning *
+                        """,
+                        (job_id,),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        raise ResearchRepositoryError(
+                            "Research image job disappeared during upload"
+                        )
+            return {
+                "source": dict(source),
+                "job": dict(job),
+            }
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research image upload completion failed: {exc}"
+            ) from exc
+
+    async def complete_text_source(
+        self,
+        *,
+        source_id: UUID,
+        manual_text: str,
+        content_sha256: str,
+        size_bytes: int,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set content_sha256 = %s,
+                               size_bytes = %s,
+                               status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                        returning *
+                        """,
+                        (
+                            content_sha256,
+                            size_bytes,
+                            source_id,
+                        ),
+                    )
+                    source = await cur.fetchone()
+                    if source is None:
+                        raise ResearchRepositoryError(
+                            "Research text source disappeared during creation"
+                        )
+
+                    await cur.execute(
+                        """
+                        select id
+                        from public.research_jobs
+                        where source_id = %s
+                        """,
+                        (source_id,),
+                    )
+                    job_row = await cur.fetchone()
+                    if job_row is None:
+                        raise ResearchRepositoryError(
+                            "Research text job disappeared during creation"
+                        )
+                    job_id = job_row["id"]
+
+                    await cur.execute(
+                        """
+                        delete from public.research_segments
+                        where source_id = %s
+                        """,
+                        (source_id,),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.research_segments (
+                            source_id, job_id, segment_index,
+                            start_seconds, end_seconds,
+                            transcript, metadata
+                        )
+                        values (
+                            %s, %s, 0,
+                            0, 0,
+                            %s, %s
+                        )
+                        """,
+                        (
+                            source_id,
+                            job_id,
+                            manual_text,
+                            Jsonb(
+                                {
+                                    "source_kind": "text",
+                                    "manual_text": True,
+                                }
+                            ),
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'extract_rules',
+                               progress_pct = 70,
+                               attempt_count = 0,
+                               started_at = coalesce(started_at, now()),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        returning *
+                        """,
+                        (job_id,),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        raise ResearchRepositoryError(
+                            "Research text job disappeared during creation"
+                        )
+            return {
+                "source": dict(source),
+                "job": dict(job),
+            }
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research text source completion failed: {exc}"
             ) from exc
 
     async def create_url_source(

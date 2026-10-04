@@ -33,6 +33,7 @@ async def run_review_cycle() -> int:
     settings = get_settings()
     if (
         not settings.research_learning_enabled
+        or not settings.research_rule_review_enabled
         or not settings.kimi_api_key.strip()
     ):
         return 0
@@ -109,11 +110,33 @@ async def run_review_cycle() -> int:
                     job_id=job_id
                 )
             )
+            input_metadata = (
+                metadata.get("input")
+                if isinstance(
+                    metadata.get("input"),
+                    dict,
+                )
+                else {}
+            )
+            source_notes = (
+                str(
+                    input_metadata.get(
+                        "manual_text"
+                    )
+                    or ""
+                )
+                if str(
+                    source.get("source_type")
+                    or ""
+                ) == "upload"
+                else ""
+            )
             evidence_bundle = build_evidence_bundle(
                 segments,
                 max_chars=(
                     settings.research_rule_max_evidence_chars
                 ),
+                source_notes=source_notes,
             )
             providers = AIProviderClient(settings)
             review, result = (

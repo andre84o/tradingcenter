@@ -108,6 +108,8 @@ class Settings(BaseSettings):
     research_learning_enabled: bool = False
     research_data_dir: str = "/opt/tradingcenter/data/research"
     research_max_upload_bytes: int = 8589934592
+    research_max_image_upload_bytes: int = 20971520
+    research_max_source_text_chars: int = 12000
     research_worker_poll_seconds: int = 10
     research_worker_lease_minutes: int = 360
     research_failed_retention_hours: int = 24
@@ -128,6 +130,7 @@ class Settings(BaseSettings):
     research_vision_min_spacing_seconds: float = 2.0
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
+    research_rule_review_enabled: bool = False
     research_validation_start_date: str = "2019-01-01"
     research_validation_end_date: str = "2026-07-01"
     research_backtest_days: int = 180
@@ -485,6 +488,14 @@ class Settings(BaseSettings):
         if self.research_max_upload_bytes <= 0:
             raise ValueError(
                 "RESEARCH_MAX_UPLOAD_BYTES must be positive"
+            )
+        if self.research_max_image_upload_bytes <= 0:
+            raise ValueError(
+                "RESEARCH_MAX_IMAGE_UPLOAD_BYTES must be positive"
+            )
+        if self.research_max_source_text_chars < 1000:
+            raise ValueError(
+                "RESEARCH_MAX_SOURCE_TEXT_CHARS must be at least 1000"
             )
         if self.research_worker_poll_seconds < 3:
             raise ValueError(

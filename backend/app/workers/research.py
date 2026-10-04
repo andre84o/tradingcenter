@@ -652,16 +652,6 @@ async def _process_rule_extraction(
                 "Research job has no transcript segments"
             )
 
-        evidence_bundle = build_evidence_bundle(
-            segments,
-            max_chars=(
-                settings.research_rule_max_evidence_chars
-            ),
-        )
-        valid_indexes = {
-            int(segment["segment_index"])
-            for segment in segments
-        }
         metadata = (
             source.get("metadata")
             if isinstance(
@@ -670,6 +660,38 @@ async def _process_rule_extraction(
             )
             else {}
         )
+        input_metadata = (
+            metadata.get("input")
+            if isinstance(
+                metadata.get("input"),
+                dict,
+            )
+            else {}
+        )
+        source_notes = (
+            str(
+                input_metadata.get(
+                    "manual_text"
+                )
+                or ""
+            )
+            if str(
+                source.get("source_type")
+                or ""
+            ) == "upload"
+            else ""
+        )
+        evidence_bundle = build_evidence_bundle(
+            segments,
+            max_chars=(
+                settings.research_rule_max_evidence_chars
+            ),
+            source_notes=source_notes,
+        )
+        valid_indexes = {
+            int(segment["segment_index"])
+            for segment in segments
+        }
         providers = AIProviderClient(settings)
 
         extracted = metadata.get(
@@ -790,6 +812,7 @@ async def _process_rule_extraction(
             review_status=(
                 "pending"
                 if candidates
+                and settings.research_rule_review_enabled
                 and settings.kimi_api_key.strip()
                 else "skipped"
             ),
