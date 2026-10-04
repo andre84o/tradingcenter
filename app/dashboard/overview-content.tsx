@@ -134,7 +134,7 @@ export function HeaderRight() {
         {t.overview.paperMode}
       </span>
       {!isDesktop && (
-        <form action={logout}>
+        <form action={logout} className="hidden sm:block">
           <button type="submit" className="status-pill cursor-pointer transition-all hover:border-rose-400/40 hover:bg-rose-400/10 hover:text-rose-300 active:scale-95 active:bg-rose-400/20 active:text-rose-200 active:border-rose-400/60">{t.overview.signOut}</button>
         </form>
       )}

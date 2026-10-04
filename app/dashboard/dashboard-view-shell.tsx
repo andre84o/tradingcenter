@@ -36,6 +36,7 @@ function ShellInner({
 }: DashboardViewShellProps) {
   const router = useRouter();
   const [activeView, setActiveView] = useState<DashboardView>(initialView);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const t = useT();
   const { lang, setLang } = useLang();
 
@@ -54,13 +55,14 @@ function ShellInner({
 
   function navigate(view: DashboardView) {
     setActiveView(view);
+    setMobileMenuOpen(false);
     const url = view === "overview" ? "/dashboard" : `/dashboard?view=${view}`;
     router.replace(url, { scroll: false });
   }
 
   return (
     <>
-      <header className="tauri-header glass-panel mb-6 overflow-hidden">
+      <header className="tauri-header glass-panel mb-6 overflow-hidden max-sm:-mx-4 max-sm:rounded-none">
         {/* Top row: brand + nav + right */}
         <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -68,7 +70,7 @@ function ShellInner({
           </div>
 
           <nav
-            className="flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-black/25 p-1"
+            className="hidden sm:flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-black/25 p-1"
             aria-label="Dashboard sections"
           >
             <button
@@ -148,7 +150,24 @@ function ShellInner({
           </nav>
 
           <div className="tauri-header-right flex flex-1 justify-end items-center gap-2">
-            <div className="status-pill">
+            {/* Hamburger — mobile only */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              className="flex sm:hidden items-center justify-center h-9 w-9 rounded-xl border border-white/[0.08] bg-black/25 text-slate-300 transition hover:text-white"
+              aria-label="Open menu"
+            >
+              {mobileMenuOpen ? (
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M2 4h10M2 7h10M2 10h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              )}
+            </button>
+            <div className="hidden sm:block"><div className="status-pill">
               <button
                 onClick={() => setLang("sv")}
                 title="Svenska"
@@ -164,8 +183,8 @@ function ShellInner({
               >
                 EN
               </button>
-            </div>
-            {headerRight}
+            </div></div>
+            <div className="hidden sm:block">{headerRight}</div>
           </div>
         </div>
 
@@ -179,6 +198,100 @@ function ShellInner({
           </>
         )}
       </header>
+
+      {/* Mobile nav drawer — slides in from right */}
+      <div
+        className={
+          "fixed inset-0 z-50 sm:hidden transition-all duration-300 " +
+          (mobileMenuOpen ? "pointer-events-auto" : "pointer-events-none")
+        }
+        onClick={() => setMobileMenuOpen(false)}
+      >
+          {/* Backdrop */}
+          <div className={
+            "absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity duration-300 " +
+            (mobileMenuOpen ? "opacity-100" : "opacity-0")
+          } />
+
+          {/* Panel */}
+          <div
+            className={
+              "absolute right-0 top-0 h-full w-72 border-l border-white/[0.08] bg-[rgba(4,12,28,0.97)] backdrop-blur-xl transition-transform duration-300 ease-out " +
+              (mobileMenuOpen ? "translate-x-0" : "translate-x-full")
+            }
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header row */}
+            <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
+              <span className="text-xs font-semibold uppercase tracking-widest text-slate-500">Navigation</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 hover:text-white transition"
+              >
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
+                  <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Nav items */}
+            <div className="py-2">
+              {(
+                [
+                  { view: "overview" as DashboardView, label: t.nav.overview, activeColor: "bg-white/[0.08] text-white",
+                    icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><rect x="1" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="7.5" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="1" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /></svg> },
+                  { view: "research" as DashboardView, label: t.nav.research, activeColor: "bg-cyan-400/[0.10] text-cyan-100",
+                    icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><path d="M5 1.5h3M6.5 1.5v2M4 3.5c-1.5 1-2.5 3-1.5 5S5 11 6.5 11s3.5-1 4-2.5S9.5 4.5 8 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /><path d="M4.5 8.5h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg> },
+                  { view: "agents" as DashboardView, label: t.nav.agents, activeColor: "bg-violet-400/[0.10] text-violet-100",
+                    icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><rect x="4" y="3" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /><circle cx="6.5" cy="6.5" r="1" fill="currentColor" /></svg> },
+                  { view: "chart" as DashboardView, label: t.nav.chart, activeColor: "bg-emerald-400/[0.10] text-emerald-100",
+                    icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><path d="M1 9.5l2.3-2.2 2 1.2 2.2-4 1.8 1.2L12 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /><path d="M1 11.5h11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" opacity=".55" /></svg> },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.view}
+                  type="button"
+                  onClick={() => navigate(item.view)}
+                  className={
+                    "flex w-full items-center gap-3.5 px-5 py-3 text-sm font-medium transition " +
+                    (activeView === item.view ? item.activeColor : "text-slate-400 hover:text-slate-200")
+                  }
+                >
+                  {item.icon}
+                  {item.label}
+                  {activeView === item.view && (
+                    <span className="ml-auto h-1.5 w-1.5 rounded-full bg-current" />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {/* Sign out */}
+            <div className="px-3 pt-1 pb-2">
+              <form action={logout}>
+                <button
+                  type="submit"
+                  className="flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm font-medium text-slate-400 transition hover:bg-rose-400/[0.08] hover:text-rose-300"
+                >
+                  <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+                    <path d="M9 2H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h6M11 10l3-3-3-3M14 7H6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {t.overview.signOut}
+                </button>
+              </form>
+            </div>
+
+            {/* Language */}
+            <div className="absolute bottom-0 left-0 right-0 flex items-center gap-3 border-t border-white/[0.06] px-5 py-4">
+              <span className="text-[10px] uppercase tracking-widest text-slate-600">Lang</span>
+              <button onClick={() => setLang("sv")} className={"text-xs font-medium transition " + (lang === "sv" ? "text-white" : "text-slate-500 hover:text-slate-300")}>SV</button>
+              <span className="text-slate-700">·</span>
+              <button onClick={() => setLang("en")} className={"text-xs font-medium transition " + (lang === "en" ? "text-white" : "text-slate-500 hover:text-slate-300")}>EN</button>
+            </div>
+          </div>
+        </div>
+      {/* end mobile drawer */}
 
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
         <div className="flex-1 min-w-0 pr-4">
