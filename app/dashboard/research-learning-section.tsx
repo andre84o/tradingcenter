@@ -327,16 +327,8 @@ export function ResearchLearningSection({
 
   return (
     <section className="mt-1">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4 px-1">
-        <div>
-          <p className="eyebrow">{t.learningSource.eyebrow}</p>
-          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-white">
-            {t.learningSource.title}
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-            {t.learningSource.description}
-          </p>
-        </div>
+
+      <div className="mb-5 flex justify-start px-1">
         <span className="status-pill border-violet-300/20 bg-violet-400/10 text-violet-200">
           {t.learningSource.researchOnly}
         </span>

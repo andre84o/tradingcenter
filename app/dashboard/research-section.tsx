@@ -448,7 +448,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     setLoading(true);
     try {
       const token = await accessToken();
-      const response = await fetch(`${apiUrl}/v1/research/experiments?limit=100`, {
+      const response = await fetch(`${apiUrl}/v1/research/experiments?limit=20`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });
@@ -583,7 +583,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       <div className="glass-panel overflow-hidden">
         <div className="h-[2px] bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
 
-        <div className="px-5 pt-4 sm:px-6">
+        <div className="px-5 pt-2.5 sm:px-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
@@ -592,39 +592,31 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                 </span>
                 <span className="text-xs text-slate-400">{t.research.readOnly}</span>
               </div>
-              <h1 className="mt-2 text-xl font-semibold tracking-tight text-white">{t.research.title}</h1>
-              <p className="mt-0.5 max-w-2xl text-xs leading-5 text-slate-400">{t.research.description}</p>
             </div>
-            <div className="hidden rounded-lg border border-white/[0.05] bg-white/[0.02] px-3 py-2 xl:block">
-              <p className="text-[9px] font-semibold uppercase tracking-widest text-slate-600">Pipeline</p>
-              <p className="mt-0.5 text-[10px] text-slate-500">{t.research.pipeline}</p>
+            <div className="hidden px-3 py-2 xl:block">
+              <p className="text-[10px] text-white/80 drop-shadow-[0_0_6px_rgba(255,255,255,0.5)]">{t.research.pipeline}</p>
             </div>
           </div>
 
-          <div className="mt-4 h-px bg-gradient-to-r from-transparent via-white/[0.10] to-transparent" />
+          <div className="mt-2.5 h-px bg-gradient-to-r from-transparent via-white/[0.10] to-transparent" />
 
-          <div className="-mb-px flex items-end gap-0.5 pt-1">
+          <div className="-mb-px flex items-end justify-center gap-0.5 pt-0.5">
             {areaTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => handleAreaChange(tab.id)}
                 className={
-                  "relative rounded-t-xl px-4 py-2.5 text-xs font-medium transition-all " +
+                  "relative px-3 py-2 text-[11px] font-medium transition-all " +
                   (area === tab.id
-                    ? "bg-gradient-to-b from-cyan-400/[0.13] to-transparent text-cyan-100 shadow-[inset_1px_0_0_rgba(34,211,238,0.14),inset_-1px_0_0_rgba(34,211,238,0.14)]"
+                    ? "text-white"
                     : "text-slate-500 hover:text-slate-200")
                 }
               >
+                {tab.label}
                 {area === tab.id && (
-                  <span className="absolute inset-x-0 top-0 h-[2px] rounded-full bg-gradient-to-r from-transparent via-cyan-400/80 to-transparent" />
+                  <span className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-white/70" />
                 )}
-                <span className="flex items-center gap-1.5">
-                  {area === tab.id && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.55)]" />
-                  )}
-                  {tab.label}
-                </span>
               </button>
             ))}
           </div>

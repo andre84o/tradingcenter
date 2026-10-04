@@ -88,7 +88,7 @@ export const translations = {
       noOpenPositions: "Inga öppna PAPER-positioner för symbolen.",
       tradeResult: "Trade-resultat",
       return: "Avkastning",
-      researchOnly: "Research only",
+      researchOnly: "Research Learning",
       notProductionTp: "Detta är inte agentens produktions-TP.",
       timeline: "Beslutstidslinje",
       timelineHint: "BUY/SELL visar nu Risk Guard och om en riktig PAPER-order faktiskt exekverades.",
@@ -125,7 +125,7 @@ export const translations = {
     },
 
     research: {
-      badge: "RESEARCH",
+      badge: "RESEARCH RESULTS",
       readOnly: "Läs-bara observerbarhet",
       title: "Research-resultat",
       description:
@@ -342,7 +342,7 @@ export const translations = {
       title: "Lär kolonin från video, bild eller text",
       description:
         "Ladda upp handelslärande som video eller bild, skriv strategin som text eller använd en YouTube-källa. Råmaterialet förblir isolerat från PAPER tills deterministisk validering godkänner den extraherade strategin.",
-      researchOnly: "Enbart research",
+      researchOnly: "Research Learning",
       uploadTab: "Fil eller text",
       urlTab: "YouTube URL",
       dropzoneLabel: "Välj en handelsvideo eller bild",
@@ -772,7 +772,7 @@ export const translations = {
       noOpenPositions: "No open PAPER positions for this symbol.",
       tradeResult: "Trade result",
       return: "Return",
-      researchOnly: "Research only",
+      researchOnly: "Research Learning",
       notProductionTp: "This is not the agent's production TP.",
       timeline: "Decision timeline",
       timelineHint: "BUY/SELL now shows Risk Guard and whether a real PAPER order was actually executed.",
@@ -809,7 +809,7 @@ export const translations = {
     },
 
     research: {
-      badge: "RESEARCH",
+      badge: "RESEARCH RESULTS",
       readOnly: "Read-only observability",
       title: "Research results",
       description:
@@ -1026,7 +1026,7 @@ export const translations = {
       title: "Teach the colony from video, image or text",
       description:
         "Upload trading education as video or image, describe a strategy in text, or queue a YouTube source. Raw material stays isolated from PAPER until deterministic validation approves the extracted strategy.",
-      researchOnly: "Research only",
+      researchOnly: "Research Learning",
       uploadTab: "File or text",
       urlTab: "YouTube URL",
       dropzoneLabel: "Choose a trading video or image",
