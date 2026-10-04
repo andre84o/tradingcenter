@@ -386,6 +386,124 @@ class PostgresAgentReplayRepository:
                 f"Live decision history read failed: {exc}"
             ) from exc
 
+    async def get_timeline_decisions(
+        self,
+        *,
+        symbol: str,
+        start: datetime,
+        action: str | None = None,
+        agent_id: UUID | str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        actions = (action,) if action else ("buy", "sell", "hold")
+        rows: list[dict[str, Any]] = []
+
+        select_sql = """
+            select
+                d.id,
+                d.agent_id,
+                a.lineage,
+                a.generation,
+                d.symbol,
+                d.action,
+                d.confidence,
+                d.strategy_score,
+                d.rationale_summary,
+                d.market_snapshot,
+                d.strategy_snapshot,
+                d.created_at,
+                r.approved as risk_approved,
+                r.reason as risk_reason,
+                r.stop_loss_price_usd,
+                r.take_profit_price_usd,
+                x.id as executed_trade_id,
+                x.side as executed_side,
+                x.average_price as execution_price_usd,
+                x.opened_at as execution_at,
+                x.realized_pnl_usd as execution_realized_pnl_usd
+              from public.agent_decisions d
+              join public.agents a
+                on a.id = d.agent_id
+              left join public.risk_evaluations r
+                on r.decision_id = d.id
+              left join public.trades x
+                on x.decision_id = d.id
+        """
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    for requested_action in actions:
+                        params: list[Any] = [
+                            symbol.upper(),
+                            start,
+                            requested_action,
+                        ]
+                        agent_clause = ""
+                        if agent_id is not None:
+                            agent_clause = " and d.agent_id = %s"
+                            params.append(UUID(str(agent_id)))
+                        params.append(limit)
+                        await cur.execute(
+                            select_sql
+                            + f"""
+                             where d.symbol = %s
+                               and d.created_at >= %s
+                               and lower(d.action) = %s
+                               {agent_clause}
+                             order by d.created_at desc, d.id desc
+                             limit %s
+                            """,
+                            tuple(params),
+                        )
+                        rows.extend(
+                            dict(row)
+                            for row in await cur.fetchall()
+                        )
+
+                    if action in (None, "buy"):
+                        params = [symbol.upper()]
+                        agent_clause = ""
+                        if agent_id is not None:
+                            agent_clause = " and d.agent_id = %s"
+                            params.append(UUID(str(agent_id)))
+                        await cur.execute(
+                            select_sql
+                            + f"""
+                              join public.paper_positions p
+                                on p.agent_id = d.agent_id
+                               and p.symbol = d.symbol
+                               and p.quantity > 0
+                             where d.symbol = %s
+                               and lower(d.action) = 'buy'
+                               and lower(x.side) = 'buy'
+                               and x.opened_at >= p.opened_at
+                               {agent_clause}
+                             order by d.created_at desc, d.id desc
+                            """,
+                            tuple(params),
+                        )
+                        rows.extend(
+                            dict(row)
+                            for row in await cur.fetchall()
+                        )
+
+            unique = {
+                str(row["id"]): row
+                for row in rows
+            }
+            return sorted(
+                unique.values(),
+                key=lambda row: (
+                    row["created_at"],
+                    str(row["id"]),
+                ),
+            )
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Decision timeline read failed: {exc}"
+            ) from exc
+
     async def get_open_positions(
         self,
         *,

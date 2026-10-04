@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from app.services.agent_replay import (
     RESEARCH_TAKE_PROFIT_VARIANT,
+    build_decision_timeline,
     build_episode_replay,
     build_live_replay,
 )
@@ -230,4 +231,15 @@ def test_replay_episode_exposes_exact_entry_exit_decision_ids() -> None:
     )
     assert result["episode"]["exit_decision_id"] == (
         "44444444-4444-4444-8444-444444444444"
+    )
+
+
+def test_decision_timeline_uses_standard_decision_payload() -> None:
+    result = build_decision_timeline(decisions=_decisions())
+
+    assert result["version"] == "agent-replay-chart-v1"
+    assert len(result["decisions"]) == 1
+    assert result["decisions"][0]["action"] == "buy"
+    assert result["decisions"][0]["executed_trade_id"] == (
+        "55555555-5555-4555-8555-555555555555"
     )
