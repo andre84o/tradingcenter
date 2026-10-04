@@ -496,8 +496,8 @@ function Select({
     function handleClick(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    document.addEventListener("click", handleClick);
+    return () => document.removeEventListener("click", handleClick);
   }, []);
 
   function handleToggle() {
@@ -1286,20 +1286,101 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
     {fullscreen && (<>
       <div className="fixed inset-0 z-50 flex flex-col bg-[#060d1f] text-white">
-        <div className="relative flex items-center justify-between border-b border-white/[0.06] px-4 py-2">
-          <p className="text-sm font-semibold text-white">{t.tradingChart.title}</p>
-          {activeDecision && (
-            <div className="pointer-events-none absolute inset-x-0 flex justify-center">
-              <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-0.5 text-[11px] text-cyan-200">
-                {activeDecision.lineage ?? activeDecision.agent_id.slice(0, 8)}
-                {activeDecision.generation != null && ` · G${activeDecision.generation}`}
-              </span>
+        <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-2">
+          <p className="mr-1 text-sm font-semibold text-white">{t.tradingChart.title}</p>
+
+          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
+            {(["live", "replay"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => {
+                  if (item === "live" && Math.ceil(rangeMinutes / timeframe) > MAX_LIVE_CANDLES) {
+                    setTimeframe(TIMEFRAMES.find((c) => Math.ceil(rangeMinutes / c) <= MAX_LIVE_CANDLES) ?? 60);
+                  }
+                  setMode(item);
+                }}
+                className={"rounded-lg px-3 py-1.5 text-xs font-medium transition " + (mode === item ? "bg-cyan-400/[0.14] text-cyan-100" : "text-slate-300 hover:text-white")}
+              >
+                {item === "live" ? t.tradingChart.live : t.tradingChart.replay}
+              </button>
+            ))}
+          </div>
+
+          <Select
+            value={symbol}
+            onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number])}
+            options={SYMBOLS.map((s) => ({ value: s, label: s }))}
+            className="min-w-[110px]"
+          />
+
+          {mode === "live" && (
+            <Select
+              value={selectedAgentId}
+              onChange={setSelectedAgentId}
+              className="min-w-[180px]"
+              options={[{ value: "all", label: t.tradingChart.allAgents }, ...liveAgents.map((a) => ({ value: a.id, label: a.label }))]}
+            />
+          )}
+
+          {mode === "replay" && (
+            <Select
+              value={episodeId}
+              onChange={setEpisodeId}
+              className="min-w-[220px]"
+              options={episodes.length === 0
+                ? [{ value: "", label: t.tradingChart.noTrades }]
+                : episodes.map((row) => ({ value: row.id, label: `${row.symbol} · ${row.lineage} · ${localTime(row.opened_at)} · ${pct(row.net_return_pct)}` }))}
+            />
+          )}
+
+          <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
+            {TIMEFRAMES.map((item) => {
+              const disabled = mode === "live" && Math.ceil(rangeMinutes / item) > MAX_LIVE_CANDLES;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setTimeframe(item)}
+                  className={"rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " + (timeframe === item ? "bg-white/[0.10] text-white" : disabled ? "cursor-not-allowed text-slate-600" : "text-slate-300 hover:text-white")}
+                >
+                  {item < 60 ? `${item}m` : "1h"}
+                </button>
+              );
+            })}
+          </div>
+
+          {mode === "live" && (
+            <div className="flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
+              {RANGE_OPTIONS.map((item) => (
+                <button
+                  key={item.minutes}
+                  type="button"
+                  onClick={() => {
+                    const compatibleTimeframe = TIMEFRAMES.find((c) => Math.ceil(item.minutes / c) <= MAX_LIVE_CANDLES) ?? 60;
+                    if (Math.ceil(item.minutes / timeframe) > MAX_LIVE_CANDLES) setTimeframe(compatibleTimeframe);
+                    setRangeMinutes(item.minutes);
+                  }}
+                  className={"rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition " + (rangeMinutes === item.minutes ? "bg-cyan-400/[0.12] text-cyan-100" : "text-slate-300 hover:text-white")}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           )}
+
+          {activeDecision && (
+            <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-0.5 text-[11px] text-cyan-200">
+              {activeDecision.lineage ?? activeDecision.agent_id.slice(0, 8)}
+              {activeDecision.generation != null && ` · G${activeDecision.generation}`}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => setFullscreen(false)}
-            className="rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            className="ml-auto rounded-lg border border-white/[0.08] p-2 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
             title="Stäng fullskärm"
           >
             <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none">
