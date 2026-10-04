@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.post_trade_experiment_policy import (
     build_post_trade_experiment_plans,
 )
@@ -17,6 +18,7 @@ from app.services.post_trade_experiment_runner import (
 )
 from app.services.walk_forward_runner import (
     _evaluate_window_job,
+    build_feature_profile,
     execute_walk_forward,
     persist_research_window,
 )
@@ -34,6 +36,32 @@ def test_walk_forward_worker_uses_frozen_genome() -> None:
     assert "_resolve_genome" not in source
     assert 'execution_protocol["fee_bps"]' in source
     assert 'execution_protocol["history_candles"]' in source
+
+
+def test_weighted_signal_require_profile_skips_persisted_structure() -> None:
+    profile, skip_structure, skip_price_action = build_feature_profile(
+        genome=SEED_AGENT_GENOMES[0],
+        structure_cache_mode="require",
+    )
+
+    assert skip_structure == {15, 60}
+    assert skip_price_action == set()
+    assert profile == (
+        "weighted_signal_v1:skip_ms=15,60:skip_pa="
+    )
+
+
+def test_weighted_signal_off_profile_keeps_full_structure() -> None:
+    profile, skip_structure, skip_price_action = build_feature_profile(
+        genome=SEED_AGENT_GENOMES[0],
+        structure_cache_mode="off",
+    )
+
+    assert skip_structure == set()
+    assert skip_price_action == set()
+    assert profile == (
+        "weighted_signal_v1:skip_ms=:skip_pa="
+    )
 
 
 def test_strict_persistence_raises() -> None:

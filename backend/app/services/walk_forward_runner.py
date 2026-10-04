@@ -145,10 +145,18 @@ def build_feature_profile(
         if lean_trend_pullback
         else set()
     )
-    if (
+    cache_backed_structure_safe = (
         lean_trend_pullback
-        and structure_cache_mode == "require"
+        or definition.strategy_type == "weighted_signal_v1"
+    )
+    if (
+        structure_cache_mode == "require"
+        and cache_backed_structure_safe
     ):
+        # In require mode these intervals are guaranteed to be replaced by
+        # exact, versioned point-in-time rows from historical_market_structure.
+        # Limit the optimization to strategies whose decision score does not
+        # read the raw structure fields before the cache overlay.
         skip_market_structure_intervals |= (
             set(strategy_timeframes)
             & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
@@ -429,15 +437,56 @@ async def _evaluate_window_job(
     )
 
     prepared = None
+    loaded_cache_path = cache_path
+    loaded_cache_kind = "hit"
     if not rebuild_prepared_cache:
         prepared = load_prepared_backtest_cache(
             path=cache_path,
             fingerprint=fingerprint,
             ordered_sets=strategy_sets,
         )
+
+        # Before cache-backed structure skipping was generalized, non-pullback
+        # strategies used the full feature profile. Those files are still a
+        # valid superset, so reuse them instead of throwing away completed work.
+        definition = get_strategy_definition(genome)
+        legacy_profile = (
+            f"{definition.strategy_type}:skip_ms=:skip_pa="
+        )
+        if (
+            prepared is None
+            and feature_profile != legacy_profile
+            and definition.strategy_type != "trend_pullback_v1"
+        ):
+            legacy_fingerprint = prepared_backtest_fingerprint(
+                symbol=symbol,
+                candle_sets=strategy_sets,
+                base_interval_minutes=base_interval,
+                evaluation_interval_minutes=evaluation_interval,
+                history_candles=history_candles,
+                min_candles=min_candles,
+                evaluation_start=window.test_start,
+                evaluation_end=window.test_end,
+                profile=legacy_profile,
+            )
+            legacy_cache_path = prepared_cache_path(
+                cache_dir=prepared_cache_dir,
+                symbol=symbol,
+                fingerprint=legacy_fingerprint,
+            )
+            prepared = load_prepared_backtest_cache(
+                path=legacy_cache_path,
+                fingerprint=legacy_fingerprint,
+                ordered_sets=strategy_sets,
+            )
+            if prepared is not None:
+                loaded_cache_path = legacy_cache_path
+                loaded_cache_kind = "legacy_hit"
+
     if prepared is not None:
         print(
-            f"{prefix} quant_cache=hit path={cache_path} "
+            f"{prefix} quant_cache={loaded_cache_kind} "
+            f"path={loaded_cache_path} "
             f"points={len(prepared.evaluation_points)}",
             flush=True,
         )
