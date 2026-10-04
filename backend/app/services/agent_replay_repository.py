@@ -178,22 +178,85 @@ class PostgresAgentReplayRepository:
         start: datetime,
         end: datetime,
     ) -> list[dict[str, Any]]:
+        """
+        Read one continuous chart window from both candle stores.
+
+        market_candles wins on overlapping timestamps because it is the
+        live/current source. historical_candles fills older gaps without
+        fabricating any missing market data between the two stores.
+        """
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select open_time, open, high, low, close,
-                               volume_base, trade_count
-                          from public.market_candles
-                         where exchange = %s
-                           and symbol = %s
-                           and interval_minutes = %s
-                           and open_time >= %s
-                           and open_time < %s
+                        select
+                            open_time,
+                            open,
+                            high,
+                            low,
+                            close,
+                            volume_base,
+                            trade_count,
+                            source_kind
+                          from (
+                                select distinct on (open_time)
+                                    open_time,
+                                    open,
+                                    high,
+                                    low,
+                                    close,
+                                    volume_base,
+                                    trade_count,
+                                    source_kind,
+                                    source_priority
+                                  from (
+                                        select
+                                            open_time,
+                                            open,
+                                            high,
+                                            low,
+                                            close,
+                                            volume_base,
+                                            trade_count,
+                                            'live'::text as source_kind,
+                                            2 as source_priority
+                                          from public.market_candles
+                                         where exchange = %s
+                                           and symbol = %s
+                                           and interval_minutes = %s
+                                           and open_time >= %s
+                                           and open_time < %s
+
+                                        union all
+
+                                        select
+                                            open_time,
+                                            open,
+                                            high,
+                                            low,
+                                            close,
+                                            volume_base,
+                                            trade_count,
+                                            'historical'::text as source_kind,
+                                            1 as source_priority
+                                          from public.historical_candles
+                                         where exchange = %s
+                                           and symbol = %s
+                                           and interval_minutes = %s
+                                           and open_time >= %s
+                                           and open_time < %s
+                                  ) source_rows
+                                 order by open_time asc, source_priority desc
+                          ) merged
                          order by open_time asc
                         """,
                         (
+                            exchange.lower(),
+                            symbol.upper(),
+                            interval_minutes,
+                            start,
+                            end,
                             exchange.lower(),
                             symbol.upper(),
                             interval_minutes,
