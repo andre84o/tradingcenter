@@ -1,0 +1,347 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+
+
+class AgentReplayRepositoryError(RuntimeError):
+    pass
+
+
+class PostgresAgentReplayRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError("DATABASE_URL is required for agent replay")
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+        finally:
+            await conn.close()
+
+    async def list_closed_episodes(
+        self,
+        *,
+        lineage: str | None = None,
+        symbol: str | None = None,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        clauses = ["1 = 1"]
+        params: list[Any] = []
+        if lineage:
+            clauses.append("a.lineage = %s")
+            params.append(lineage)
+        if symbol:
+            clauses.append("t.symbol = %s")
+            params.append(symbol)
+        params.append(limit)
+
+        query = f"""
+            select
+                t.id,
+                t.agent_id,
+                a.lineage,
+                a.generation,
+                t.symbol,
+                t.opened_at,
+                t.closed_at,
+                t.holding_minutes,
+                t.average_entry_price_usd,
+                t.average_exit_price_usd,
+                t.net_trade_pnl_usd,
+                t.net_return_pct,
+                t.outcome,
+                t.exit_reason
+              from public.trade_learning_outcomes t
+              join public.agents a
+                on a.id = t.agent_id
+             where {" and ".join(clauses)}
+             order by t.closed_at desc, t.id desc
+             limit %s
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, tuple(params))
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Replay episode list read failed: {exc}"
+            ) from exc
+
+    async def get_closed_episode(
+        self,
+        *,
+        episode_id: UUID,
+    ) -> dict[str, Any] | None:
+        query = """
+            select
+                t.id,
+                t.closing_trade_id,
+                t.agent_id,
+                a.lineage,
+                a.generation,
+                t.symbol,
+                t.opened_at,
+                t.closed_at,
+                t.holding_minutes,
+                t.average_entry_price_usd,
+                t.average_exit_price_usd,
+                t.net_trade_pnl_usd,
+                t.net_return_pct,
+                t.exchange_fee_usd,
+                t.slippage_cost_usd,
+                t.mfe_pct,
+                t.mae_pct,
+                t.path_data_available,
+                t.outcome,
+                t.exit_reason,
+                t.entry_market_regime,
+                t.entry_strategy_snapshot,
+                t.entry_genome,
+                d_entry.id as entry_decision_id,
+                d_entry.created_at as entry_decision_at,
+                d_entry.action as entry_action,
+                d_entry.strategy_score as entry_strategy_score,
+                d_entry.confidence as entry_confidence,
+                d_entry.rationale_summary as entry_rationale_summary,
+                d_entry.market_snapshot as entry_market_snapshot,
+                d_entry.quant_context as entry_quant_context,
+                r_entry.approved as entry_risk_approved,
+                r_entry.reason as entry_risk_reason,
+                r_entry.approved_notional_usd as entry_approved_notional_usd,
+                r_entry.stop_loss_price_usd as entry_stop_loss_price_usd,
+                r_entry.take_profit_price_usd as entry_take_profit_price_usd,
+                d_exit.id as exit_decision_id,
+                d_exit.created_at as exit_decision_at,
+                d_exit.action as exit_action,
+                d_exit.strategy_score as exit_strategy_score,
+                d_exit.confidence as exit_confidence,
+                d_exit.rationale_summary as exit_rationale_summary
+              from public.trade_learning_outcomes t
+              join public.agents a
+                on a.id = t.agent_id
+              left join lateral (
+                    select ad.id, ad.created_at, ad.action,
+                           ad.strategy_score, ad.confidence,
+                           ad.rationale_summary, ad.market_snapshot,
+                           ir.quant_context
+                      from public.agent_decisions ad
+                      left join public.intelligence_runs ir
+                        on ir.id = ad.intelligence_run_id
+                     where ad.id = any(t.entry_decision_ids)
+                     order by ad.created_at asc, ad.id asc
+                     limit 1
+              ) d_entry on true
+              left join public.risk_evaluations r_entry
+                on r_entry.decision_id = d_entry.id
+              left join lateral (
+                    select ad.id, ad.created_at, ad.action,
+                           ad.strategy_score, ad.confidence,
+                           ad.rationale_summary
+                      from public.agent_decisions ad
+                     where ad.id = any(t.exit_decision_ids)
+                     order by ad.created_at desc, ad.id desc
+                     limit 1
+              ) d_exit on true
+             where t.id = %s
+             limit 1
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, (episode_id,))
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Replay episode read failed: {exc}"
+            ) from exc
+
+    async def get_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select open_time, open, high, low, close,
+                               volume_base, trade_count
+                          from public.market_candles
+                         where exchange = %s
+                           and symbol = %s
+                           and interval_minutes = %s
+                           and open_time >= %s
+                           and open_time < %s
+                         order by open_time asc
+                        """,
+                        (
+                            exchange.lower(),
+                            symbol.upper(),
+                            interval_minutes,
+                            start,
+                            end,
+                        ),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Replay candle read failed: {exc}"
+            ) from exc
+
+    async def get_decisions(
+        self,
+        *,
+        agent_id: UUID | str,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            d.id,
+                            d.agent_id,
+                            d.symbol,
+                            d.action,
+                            d.confidence,
+                            d.strategy_score,
+                            d.rationale_summary,
+                            d.market_snapshot,
+                            d.strategy_snapshot,
+                            d.created_at,
+                            r.approved as risk_approved,
+                            r.reason as risk_reason,
+                            r.stop_loss_price_usd,
+                            r.take_profit_price_usd
+                          from public.agent_decisions d
+                          left join public.risk_evaluations r
+                            on r.decision_id = d.id
+                         where d.agent_id = %s
+                           and d.symbol = %s
+                           and d.created_at >= %s
+                           and d.created_at <= %s
+                         order by d.created_at asc, d.id asc
+                         limit %s
+                        """,
+                        (
+                            UUID(str(agent_id)),
+                            symbol.upper(),
+                            start,
+                            end,
+                            limit,
+                        ),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Replay decision history read failed: {exc}"
+            ) from exc
+
+    async def get_recent_decisions(
+        self,
+        *,
+        symbol: str,
+        start: datetime,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            d.id,
+                            d.agent_id,
+                            a.lineage,
+                            a.generation,
+                            d.symbol,
+                            d.action,
+                            d.confidence,
+                            d.strategy_score,
+                            d.rationale_summary,
+                            d.market_snapshot,
+                            d.strategy_snapshot,
+                            d.created_at,
+                            r.approved as risk_approved,
+                            r.reason as risk_reason,
+                            r.stop_loss_price_usd,
+                            r.take_profit_price_usd
+                          from public.agent_decisions d
+                          join public.agents a
+                            on a.id = d.agent_id
+                          left join public.risk_evaluations r
+                            on r.decision_id = d.id
+                         where d.symbol = %s
+                           and d.created_at >= %s
+                         order by d.created_at desc, d.id desc
+                         limit %s
+                        """,
+                        (symbol.upper(), start, limit),
+                    )
+                    rows = [dict(row) for row in await cur.fetchall()]
+                    rows.reverse()
+                    return rows
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Live decision history read failed: {exc}"
+            ) from exc
+
+    async def get_open_positions(
+        self,
+        *,
+        symbol: str,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            p.agent_id,
+                            a.lineage,
+                            a.generation,
+                            p.symbol,
+                            p.quantity,
+                            p.average_entry_price_usd,
+                            p.stop_loss_price_usd,
+                            p.take_profit_price_usd,
+                            p.opened_at,
+                            p.max_exit_at,
+                            p.updated_at
+                          from public.paper_positions p
+                          join public.agents a
+                            on a.id = p.agent_id
+                         where p.quantity > 0
+                           and p.symbol = %s
+                         order by p.opened_at asc, p.agent_id asc
+                        """,
+                        (symbol.upper(),),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Open PAPER position read failed: {exc}"
+            ) from exc
