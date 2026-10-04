@@ -7,7 +7,7 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **deterministic strategy validation before wider PAPER evaluation and any LIVE implementation**.
+Current phase: **finish the controlled self-learning loop (failure diagnosis -> counterfactual rule evaluation -> Learning Decision Layer) before resuming large historical walk-forward experiments, wider PAPER strategy changes or any LIVE implementation**.
 
 ### Done
 
@@ -22,7 +22,7 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Loss/Path Failure Analyzer v1 reconstructs completed losing PAPER trades from 1m candles, computes paper-friction-aware break-even, cost-adjusted MFE, giveback and timing/path metrics, and classifies primary failure plus diagnostic tags. It is observation-only: it can propose hypothesis families for later fixed-entry counterfactual replay, but it cannot create candidates, start experiments, mutate PAPER, or promote strategies.
 - Entry Failure Analyzer v1.1 consumes a frozen Loss/Path run and analyzes only complete `NO_OPPORTUNITY_LOSS` trades. It now computes per-trade failure-family testability before diagnosing: `ENTRY_FEATURES_COMPLETE/PARTIAL/INSUFFICIENT` is coverage metadata, while `INSUFFICIENT_ENTRY_FEATURES` is used only when no failure is detected and at least one supported family cannot be tested. Every trade records `testable_failure_families`, `untestable_failure_families`, required/missing features and explicit missing reasons. Deterministic regime metadata may be reconstructed only from the exact persisted entry `quant_context` after point-in-time validation; current AI/model outputs and current strategy defaults are never replayed into old trades. `NO_CLEAR_ENTRY_FAILURE` is therefore reserved for trades where all supported families were testable and none fired. The analyzer remains observation-only: it creates no candidate or experiment, starts no historical walk-forward, and cannot mutate PAPER or promote strategies.
 - Fixed-Entry Counterfactual Replay v1 consumes one frozen Loss/Path run, re-validates each 1m path, freezes fee/slippage/provider provenance, and evaluates deterministic friction-relative breakeven, profit-lock, trailing-stop and take-profit grids with conservative intrabar ambiguity handling. Its rankings are explicitly loss-only recovery rankings for hypothesis selection, never strategy-selection authority; full historical walk-forward remains mandatory before any later evidence stage.
-- Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage, records the full formula/provenance, and creates candidate-free baseline/derived walk-forward experiments separately for BTC/USD and ETH/USD. It reuses the shared walk-forward engine, keeps frozen replay friction, and stops after Research Experiments with no automatic downstream evidence, strategy version, promotion, or PAPER mutation.
+- Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready, but its large baseline/derived walk-forward is intentionally parked until the self-learning loop is structurally complete. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
 - Research Learning video pipeline for direct uploads and public YouTube sources: VPS-local source storage, queued jobs, retry/lease recovery, timestamped transcription, scene-change/periodic/transcript-triggered keyframes, deterministic frame selection/deduplication, Gemini vision analysis, transcript-linked visual summaries, DeepSeek concept/rule extraction, optional Kimi evidence review, deterministic rule validation, draft `strategy_candidates`, provenance and AI-cost attribution. The deterministic `price-action-v1` feature layer, `research_rule_spec_v1` adapter, logical-contradiction gate, automatic historical preflight, 2019-2026 walk-forward evaluation, buy-and-hold/SMA benchmarks and challenger-eligibility gate are implemented. Candidates remain research-only and cannot enter PAPER automatically.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
@@ -57,156 +57,191 @@ Current phase: **deterministic strategy validation before wider PAPER evaluation
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
 - GitHub Actions runs the backend pytest suite for backend changes. The latest merged research/cache work passed the full suite; the remaining known pytest warning is an upstream Starlette/httpx deprecation warning.
 
-### Current research finding
+### Current self-learning status
 
-The current deterministic entry hypothesis is still **research-only**:
+The active work is the **self-learning architecture**, not another large historical run. Historical validation remains available, but large walk-forward jobs are intentionally parked until entry and exit learning are joined by a deterministic Learning Decision Layer.
 
-~~~text
-120m run-up <= 0.25%
-+ strong support within 1% on 15m or 60m
-+ positive 15m MACD histogram
-~~~
-
-PAPER has **not** been changed by these filters.
-
-After correcting historical protective exits to inspect every 1m candle's high/low, the latest Q2 baseline across BTC/USD + ETH/USD for April-June 2026 produced:
+Current PAPER learning split for `momentum-day`:
 
 ~~~text
-18 completed trades
-4 winners / 14 losers
-22.22% win rate
-mean return       -0.2361%
-mean drawdown      0.6418%
-positive windows   1 / 6
+24 analyzed losing PAPER episodes
+├── 22 complete price paths
+│   ├── 8 PROFIT_GIVEBACK_LOSS
+│   └── 14 NO_OPPORTUNITY_LOSS
+└── 2 incomplete paths
 ~~~
 
-Structure-based stop/target placement reduced mean drawdown to roughly 0.225%, but the six completed structure trades were all losers. A frozen 2:1 minimum reward/risk gate rejected every trade. ATR stop buffers at 0.5x / 0.75x / 1.0x / 1.25x also failed to create a profitable variant; when the 2:1 gate was removed, all six ATR trades still lost.
+Exit learning is implemented through Loss/Path Failure Analyzer v1 -> Fixed-Entry Counterfactual Replay v1. The clean `take_profit:t1.50` hypothesis remains research-only; the Replay Take-Profit Historical Adapter is implemented but its full historical run is parked.
 
-Fixed take-profit experiments at 0.5R / 0.75R / 1R / 1.5R did not solve the problem either. The original fixed-risk baseline remained less negative than those target variants overall. Exit tuning is therefore frozen for now while entry quality is investigated.
-
-The latest entry-failure diagnostic found **22 qualifying signal candidates** across the six Q2 symbol/month windows. Sixteen of them could not form a usable structure target because the buffered resistance target was already at or below entry (invalid_structure_target). This is consistent with the winner/loser entry profile: winners generally entered with more local room to resistance and lower range position than losers.
-
-Candidate first-hit diagnostics, using the genome's 1.8% stop distance as the reference 1R, found:
+Entry learning is implemented through Entry Failure Analyzer v1.1. The latest run over the same 14 complete `NO_OPPORTUNITY_LOSS` episodes produced:
 
 ~~~text
-+0.25R before -1R   18 / 22 candidates
-+0.50R before -1R   12 / 22
-+0.75R before -1R    9 / 22
-+1.00R before -1R    8 / 22
+feature coverage
+  complete   3
+  partial   11
+
+primary diagnosis
+  POOR_RESISTANCE_ROOM          6
+  LATE_ENTRY                    1
+  INSUFFICIENT_ENTRY_FEATURES   7
+  NO_CLEAR_ENTRY_FAILURE        0
 ~~~
 
-Those 22 signal candidates are not identical to the 18 actual executed entries because open positions/cooldowns can prevent a qualifying signal from becoming a new trade. The current diagnostic code therefore now separates **all qualifying candidates** from **actual executed entries**, and uses each executed trade's exact initial stop distance as 1R.
-
-Q2 discovery now contains only a deliberately small entry-filter set:
+The important semantic contract is now explicit:
 
 ~~~text
-BASELINE
-ROOM_0.05pct
-ROOM_0.10pct
-ROOM_0.15pct
-ROOM_BOUNCE
+TESTABLE + FAILURE FOUND
+TESTABLE + NO FAILURE FOUND
+NOT TESTABLE
 ~~~
 
-ROOM_* requires the closest available 5m/15m resistance to be at least the configured distance above price. ROOM_BOUNCE is frozen for discovery at:
+`NO_CLEAR_ENTRY_FAILURE` is allowed only when every supported failure family is testable and none fires. Missing context is not treated as evidence that a problem was absent.
+
+The strongest current entry hypothesis is `resistance_room_filter`. It is **diagnostic, not predictive**: all six `NO_OPPORTUNITY_LOSS` episodes where resistance-room was testable had insufficient room relative to the frozen break-even requirement, but those episodes were selected because they were already losses. This finding justifies a controlled rule test; it does not prove that resistance-room predicts losing trades.
+
+`MOMENTUM_EXHAUSTION` was testable on all 14 entry-loss episodes and fired zero times. `LATE_ENTRY` was testable on all 14 and fired once. They are not current research priorities.
+
+### Next: Entry Counterfactual Research v1
+
+The next implementation is a research-only counterfactual evaluator for the resistance-room hypothesis. It must operate on **all completed, comparable `momentum-day` PAPER entry episodes from the same baseline semantics with known outcomes**, not only the six diagnosed losses.
+
+Universe reporting must include:
 
 ~~~text
-local resistance room      >= 0.10%
-15m range position         <= 90%
-1m MACD                    >= 0.05% of price
-1m momentum                >= 0.15%
+eligible_entry_universe
+trades_with_resistance_context
+excluded_missing_context
+context_coverage_rate
+
+winner_sample_size
+loser_sample_size
+flat_sample_size
+
+coverage_by_symbol
+coverage_by_calendar_period
+coverage_by_regime   # when regime is available
 ~~~
 
-These thresholds are Q2 discovery hypotheses, not production settings. A promising rule must be frozen before any separate validation window is used.
+Coverage bias is part of the evidence. If market-structure snapshots exist mainly in a later calendar period, the evaluator must report that instead of implying the covered sample is representative of the full universe.
 
-The project also maintains **4h (240m) and 1d (1440m) Quant/market-structure snapshots** for live/PAPER context. Historical BTC/USD and ETH/USD candles are now available from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m series is Kraken-sparse rather than a synthetic every-minute grid.
-
-The frozen February/March Q1 ROOM_0.05pct run completed with BASELINE mean return -0.0915% / mean DD 0.1461% / 2 losses, versus ROOM_0.05pct mean return -0.0390% / mean DD 0.0917% / 1 loss. That old ROOM result is retained as diagnostic history only: the run exposed that market-structure distances were tied to each timeframe snapshot close rather than the actual decision/entry price. It must not be treated as validation of the intended distance rule. The persistent historical structure cache therefore stores absolute zones only and rebases support/resistance side and distance against the current decision price when consumed.
-
-### Working diagnosis
-
-The current momentum family is best treated as a **damage-control research baseline**, not as an established edge. Its deterministic Quant score is dominated by correlated recent-price-strength inputs (RSI, MACD histogram, momentum and price-vs-VWAP, plus order-book imbalance). Existing research repeatedly improves when late/overextended entries are rejected: run-up guards, strong-support proximity and room-to-resistance all reduce damage, while the unfiltered/frictionless momentum result remains negative.
-
-This does **not** prove that pullback trading will work. It motivates the next independent strategy hypothesis: trend-permitted pullbacks into strong support with enough room to resistance and short-horizon bounce confirmation.
-
-The current AI chain also sees heavily overlapping evidence when news discovery is disabled. Until its forward predictive value is measured separately, LLM analysis should be treated as advisory/shadow evidence rather than assumed alpha.
-
-### Agreed research order
-
-This order is intentionally fixed so research does not drift into parameter hunting.
-
-1. **Q1 ROOM_0.05pct validation is complete and archived.** It reduced the measured loss/drawdown on the tiny Q1 sample but produced zero winners, and the run exposed the stale timeframe-close distance problem. Do not retune or promote that rule.
-2. **Historical market-structure data is complete for the current research range.** BTC/USD + ETH/USD 15m/60m/4h/1d absolute support/resistance zones are populated through 2026-06-30 with `pivot-cluster-v1` / 120-candle history. Distances are always rebased to the actual decision price.
-3. **The first full BTC/USD `trend-pullback-v1` walk-forward is complete.** The immutable 2019-2026 Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763` contains 24 completed OOS windows. Strategy compound return was -1.24103035%, versus 446.57994702% buy-and-hold and -99.26681130% SMA. Treat this as a frozen baseline, not a tuning target.
-4. **The first BTC Historical Validation + Learning Analysis checkpoint is complete.** Learning Analysis run `68e03ba3-41df-40c6-a708-9c1440ec2bc9` contains 32 completed trade observations (13 winners / 19 losers across 17 observed windows). Its findings are descriptive hypotheses only.
-5. **Evidence Policy v1 is active and correctly blocks promotion.** Evaluation `bb6ef28e-deb0-4665-920f-b5a647587109` returned `NOT_ENOUGH_EVIDENCE` with zero independent same-symbol replications, zero cross-symbol confirmations and zero supported features. A new experiment ID over the same or overlapping BTC period does not count as replication.
-6. **ETH/USD cross-symbol validation is the active research run.** Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741` runs the same frozen 2019-2026 `trend-pullback-v1` walk-forward with strict structure-cache mode and three process workers. It remains provider-free with zero AI calls.
-7. **Same-symbol replication must use genuinely new BTC evidence.** Because the first BTC baseline already spans the currently imported 2019-2026 range, another independent BTC replication requires a non-overlapping period, such as later post-2026 data (or separately imported earlier history). Re-running the same years cannot satisfy the gate.
-8. **Keep LLM trading influence in shadow/evaluation mode before increasing it.** Continue evaluating DeepSeek Quant, Claude Macro, Claude Critic and explanation-only OpenAI synthesis independently from deterministic strategy performance and real `ai_usage` cost.
-9. **Add genuinely different market information only after the deterministic pullback baseline is measurable.** Candidate data includes funding rate, open interest, futures basis and liquidation activity.
-10. **Use ML/meta-labeling and offline evolution only after the dataset is large enough.** Require hundreds/thousands of labeled candidates and purged walk-forward validation before training or promotion decisions.
-
-### Post-walk-forward learning-analysis checkpoint
-
-The first BTC/USD checkpoint is now complete. The project must preserve that result as an immutable reference instead of tuning strategy rules or evidence thresholds around it.
-
-Current reference chain:
+Each covered entry must retain the point-in-time resistance that actually controls the rule:
 
 ~~~text
-BTC Research Experiment
-349a9748-d71e-4cfb-b2a8-453af68e6763
-    ↓
-Historical Validation / Learning Analysis
-68e03ba3-41df-40c6-a708-9c1440ec2bc9
-    ↓
-Evidence Policy v1
-bb6ef28e-deb0-4665-920f-b5a647587109
-    ↓
-NOT_ENOUGH_EVIDENCE
+resistance_timeframe
+resistance_room_pct
+resistance_strength
 ~~~
 
-Observed BTC checkpoint:
+The frozen v1 grid is intentionally small and must be defined before results are inspected:
 
 ~~~text
-walk-forward windows       24
-learning samples           32
-winners / losers           13 / 19
-windows observed           17
-evidence quality           weak
-same-symbol replications   0
-cross-symbol confirmations 0
-supported features         0
+distance X:
+  0.05%
+  0.10%
+  0.15%
+  0.25%
+  0.50%
+  0.85%
+
+strength Y:
+  20
+  40
+  60
+  80
+
+6 distance-only variants
+24 strength-aware variants
+30 total variants
 ~~~
 
-The next evidence sequence is deliberately mechanical:
-
-1. Finish the immutable ETH/USD 2019-2026 cross-symbol Research Experiment without changing `trend-pullback-v1` parameters.
-2. Run Adapter Preflight v1 against the completed ETH experiment.
-3. Run the Historical Validation Adapter and `descriptive-v1` Learning Analyzer with the same analyzer/policy/feature-registry identity used for BTC.
-4. Re-run `evidence-policy-v1` for the BTC reference. ETH may provide cross-symbol confirmation when feature direction matches.
-5. Do **not** manufacture a BTC replication by repeating 2019-2026. Same-symbol replication requires a non-overlapping Research Experiment evaluation period.
-6. Keep Strategy Proposal, Challenger creation, PAPER Shadow execution and Champion promotion blocked until the evidence policy is legitimately satisfied.
-
-Target sequence:
+Rule families:
 
 ~~~text
-BTC reference [COMPLETE]
-    + ETH cross-symbol validation [RUNNING]
-    + future non-overlapping BTC replication
-        ↓
-versioned evidence-policy-v1
-        ↓
-Strategy Proposal
-        ↓
-evidence/preflight gate
-        ↓
-immutable Challenger Registry [SCHEMA/API/UI BUILT]
-        ↓
-historical challenger validation
-        ↓
-PAPER shadow storage/observability [SCHEMA/API/UI BUILT]
+distance_only:
+  block if resistance_room < X
+
+strength_aware:
+  block if resistance_room < X
+           AND resistance_strength >= Y
 ~~~
 
-This checkpoint prevents descriptive correlations from becoming automatic trading rules simply because the same historical data was processed twice.
+Every variant reports its own coverage and exclusion counts plus accepted/blocked outcomes:
+
+~~~text
+coverage_rate
+excluded_missing_context
+
+accepted_entries
+blocked_entries
+
+accepted_winners
+blocked_winners
+accepted_losers
+blocked_losers
+accepted_flats
+blocked_flats
+
+loss_avoidance_rate
+false_positive_block_rate
+
+mean_net_return_accepted
+median_net_return_accepted
+mean_net_return_blocked
+median_net_return_blocked
+~~~
+
+Undefined denominators remain undefined. If `winner_sample_size = 0`, then `false_positive_block_rate = null` with an explicit `insufficient_winner_sample` reason; it must never be reported as 0%.
+
+The evaluator must hard-check monotonicity where the rule definition requires it:
+
+~~~text
+distance-only:
+blocked(X=0.05) <= blocked(0.10) <= ... <= blocked(0.85)
+
+same X, strength-aware:
+blocked(Y>=20) >= blocked(Y>=40) >= blocked(Y>=60) >= blocked(Y>=80)
+~~~
+
+A monotonicity violation invalidates the experiment as an implementation error.
+
+Rule-level evidence uses the same epistemic discipline as trade-level diagnosis:
+
+~~~text
+RULE_TESTED_BENEFICIAL
+RULE_TESTED_NOT_BENEFICIAL
+RULE_CANNOT_BE_RELIABLY_EVALUATED
+~~~
+
+A superficially better mean return is not enough for `RULE_TESTED_BENEFICIAL` when the necessary winner/loser sample needed to estimate trade-offs is absent.
+
+The evaluator may **observe, apply frozen research rules, compare and classify evidence**. It may not select a production threshold, create/promote a candidate, mutate PAPER, alter Risk Guard, start a large historical walk-forward or enable LIVE.
+
+### Learning order
+
+The order is intentionally fixed:
+
+1. **Exit failure diagnosis:** complete.
+2. **Exit counterfactual replay:** complete.
+3. **Exit historical adapter:** implemented and parked.
+4. **Entry Failure Analyzer v1.1:** complete, including per-family testability and missing-data semantics.
+5. **Entry Counterfactual Research v1:** next.
+6. **Learning Decision Layer:** after counterfactual entry research; combine evidence into `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`.
+7. **STOP and review the complete learning loop.**
+8. Only then resume selected large historical walk-forward validation for hypotheses produced by the completed loop.
+
+No learning stage may silently create trading authority.
+
+### Archived historical validation checkpoints
+
+Historical work remains valid evidence, but it is not the active next step.
+
+- BTC/USD `trend-pullback-v1` Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763` completed 24 OOS windows over 2019-2026. Strategy compound return was -1.24103035%, versus +446.57994702% buy-and-hold and -99.26681130% SMA.
+- BTC Historical Validation / Learning Analysis `68e03ba3-41df-40c6-a708-9c1440ec2bc9` contains 32 completed observations: 13 winners, 19 losers across 17 observed windows.
+- ETH/USD cross-symbol Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741` completed its 24 OOS windows. Its later Historical Validation analysis remained weak evidence rather than promotion authority.
+- Evidence Policy remains `NOT_ENOUGH_EVIDENCE`: cross-symbol evidence exists, but there is still no independent non-overlapping same-symbol BTC replication and no supported feature may be promoted automatically.
+- A repeated/overlapping BTC 2019-2026 experiment does not count as replication. Future same-symbol evidence must come from a genuinely non-overlapping evaluation period.
+
+These checkpoints are frozen references, not tuning targets.
 
 ### Challenger Registry + PAPER Shadow boundary
 
@@ -239,9 +274,9 @@ GET /v1/research/champion-history
 
 The dashboard consumes those endpoints under Research -> Challenger History. Write primitives exist only as backend repository infrastructure for later versioned policy/workers; nothing currently invokes them automatically.
 
-### Planned self-learning agent loop
+### Self-learning agent loop
 
-After the deterministic strategy foundation is measurable, TradingCenter should evolve agents through controlled experience rather than direct live self-modification.
+The loop is now partially implemented: outcome labeling, post-trade reconstruction, loss/path diagnosis, exit counterfactual replay and entry failure diagnosis v1.1 exist. Entry Counterfactual Research and the Learning Decision Layer remain the two structural pieces needed before the loop is considered complete. Strategy evolution still follows controlled experience rather than direct live self-modification.
 
 The intended model is **free exploration, strict promotion**:
 

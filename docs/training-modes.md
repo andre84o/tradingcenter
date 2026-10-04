@@ -277,18 +277,22 @@ Current evidence:
 
 None of those findings is sufficient to promote a production entry or exit rule. ROOM_0.05pct is archived and must not be retuned on Q1; because its old distance semantics used timeframe snapshot closes, it is not considered validation of the intended entry-price-relative rule.
 
-### Research sequence after ROOM_0.05pct
+### Current learning/research sequence
 
-The early ROOM experiment is archived. The active deterministic validation sequence is now:
+The old ROOM_0.05pct discovery and the BTC/ETH `trend-pullback-v1` walk-forward work are retained as historical checkpoints, not as the active next step.
 
-1. Historical market-structure cache coverage is complete and resume-verified for BTC/USD + ETH/USD on 15m/60m/4h/1d through 2026-06-30.
-2. The research-only `trend-pullback-v1` lineage is implemented and hard-blocked from PAPER.
-3. BTC/USD 2019-2026 purged walk-forward is complete: 24 OOS windows in Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763`.
-4. BTC Historical Validation and `descriptive-v1` Learning Analysis are complete: run `68e03ba3-41df-40c6-a708-9c1440ec2bc9`, 32 samples, 13 winners, 19 losers, 17 observed windows.
-5. BTC Evidence Policy evaluation `bb6ef28e-deb0-4665-920f-b5a647587109` is `NOT_ENOUGH_EVIDENCE` because independent same-symbol replication and cross-symbol confirmation are still absent.
-6. ETH/USD 2019-2026 is the active cross-symbol walk-forward under Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741`, using the same frozen strategy semantics, strict structure-cache mode and three process workers.
-7. After ETH completes, run the same Preflight -> Historical Validation -> Learning Analysis chain and then reevaluate the BTC Evidence Policy against the expanded evidence set.
-8. A same-symbol BTC replication must use a non-overlapping evaluation period. The current imported BTC baseline already spans 2019-2026, so a genuine replication requires later data (or separately imported earlier history), not another pass over the same years.
-9. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
+The current sequence is:
+
+1. Keep completed historical BTC/ETH experiments immutable; do not tune around their OOS results.
+2. Keep Evidence Policy blocked at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists. Cross-symbol evidence does not replace the required non-overlapping same-symbol replication.
+3. Preserve the implemented exit-learning branch: Loss/Path diagnosis -> Fixed-Entry Counterfactual Replay -> replay-derived TP hypothesis. The large historical TP adapter run remains parked.
+4. Preserve Entry Failure Analyzer v1.1 as the point-in-time entry diagnostic. Coverage status and failure diagnosis remain separate, and missing features never count as evidence that a failure was absent.
+5. Implement Entry Counterfactual Research v1 next. Evaluate frozen resistance-room rules against all comparable completed `momentum-day` PAPER entries with known outcomes, not only selected losing trades.
+6. Report explicit context coverage/exclusions, coverage bias, controlling resistance timeframe/room/strength, accepted/blocked outcomes and undefined denominator semantics.
+7. Enforce monotonicity checks on the frozen distance/strength grid and classify rule evidence as `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` or `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
+8. Build the Learning Decision Layer after entry counterfactual evaluation and combine entry/exit evidence into `ENTRY_PROBLEM`, `EXIT_PROBLEM`, `BOTH`, `NO_CLEAR_FAILURE` or `INSUFFICIENT_DATA`.
+9. Stop and review the completed learning loop before starting another large historical walk-forward.
+10. Keep LLM outputs in observation/shadow evaluation and delay ML/meta-labeling or large offline evolution until substantially more labeled evidence exists.
 
 No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.
+

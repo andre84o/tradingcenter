@@ -540,13 +540,69 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 - observation-only Post-Trade Learning Engine + Forward Outcome Labeler v1 for local PostgreSQL, with decision horizons, barrier-first-hit labels, completed PAPER episode reconstruction, immutable genome/regime context, entry-cycle AI-cost metadata and per-model AI shadow outcomes for DeepSeek Quant, active Claude Sonnet 5 Macro, historical Kimi Macro and actually-called Claude Sonnet 5 Critic outputs;
 - automated GitHub Actions backend verification for backend changes; current merged research/cache work passes the full pytest suite.
 
-### Latest entry-research status
+### Current self-learning status
 
-The corrected Q2 baseline for the current research entry hypothesis (120m/0.25% run-up + strong support on 15m/60m + positive 15m MACD histogram) produced 18 completed trades, 4 winners, mean return about -0.236% and mean drawdown about 0.642% across six BTC/USD + ETH/USD symbol/month windows.
+The active architecture work is the controlled self-learning loop. Large historical walk-forward runs are intentionally secondary until the loop can diagnose entry/exit failures, evaluate frozen counterfactual rules and classify the evidence without granting trading authority.
 
-Exit-only experiments did not establish a profitable edge. Structure stops reduced drawdown but all six structure trades lost; fixed targets at 0.5R/0.75R/1R/1.5R were not better than the baseline overall; ATR stop buffers also produced zero winners in the surviving six-trade sample.
+Current implemented path:
 
-The current research focus is therefore entry location. Across 22 qualifying Q2 signal candidates, 16 structure plans failed with invalid_structure_target, meaning the buffered resistance target was already at/below entry. Winner/loser feature profiling also showed more local room to resistance and lower local range position among winners. The next frozen discovery set tests only local resistance room (0.05%/0.10%/0.15%) plus one ROOM_BOUNCE composite. These remain research-only and cannot change PAPER.
+~~~text
+PAPER outcome
+    |
+    v
+Loss/Path Failure Analyzer v1
+    |
+    +--> PROFIT_GIVEBACK_LOSS
+    |       |
+    |       v
+    |   Fixed-Entry Counterfactual Replay v1
+    |       |
+    |       v
+    |   replay-derived exit hypothesis
+    |   historical adapter implemented / large run parked
+    |
+    +--> NO_OPPORTUNITY_LOSS
+            |
+            v
+        Entry Failure Analyzer v1.1
+            |
+            +--> TESTABLE + FAILURE FOUND
+            +--> TESTABLE + NO FAILURE FOUND
+            +--> NOT TESTABLE
+            |
+            v
+        resistance_room_filter hypothesis
+            |
+            v
+        Entry Counterfactual Research v1 [NEXT]
+            |
+            v
+        Learning Decision Layer [NEXT]
+            |
+            v
+           STOP
+~~~
+
+Entry Failure Analyzer v1.1 separates feature coverage from primary diagnosis and stores per-family testability plus explicit missing reasons. The current 14 complete `NO_OPPORTUNITY_LOSS` episodes classify as 6 `POOR_RESISTANCE_ROOM`, 1 `LATE_ENTRY` and 7 `INSUFFICIENT_ENTRY_FEATURES`; no episode is currently `NO_CLEAR_ENTRY_FAILURE`.
+
+The resistance finding is diagnostic rather than predictive because those 14 episodes were preselected losses. Entry Counterfactual Research must therefore evaluate the frozen resistance rules against the full comparable completed `momentum-day` PAPER-entry universe with known outcomes.
+
+The v1 counterfactual contract freezes:
+
+- exact comparable `momentum-day` baseline semantics;
+- explicit `eligible_entry_universe`, `trades_with_resistance_context`, `excluded_missing_context` and context coverage rate;
+- coverage breakdown by symbol, calendar period and available regime to expose coverage bias;
+- per-entry controlling `resistance_timeframe`, `resistance_room_pct` and `resistance_strength`;
+- six distance thresholds: 0.05%, 0.10%, 0.15%, 0.25%, 0.50%, 0.85%;
+- four strength thresholds: 20, 40, 60, 80;
+- six distance-only plus 24 strength-aware variants;
+- per-variant coverage, accepted/blocked winners/losers/flats, loss-avoidance rate, false-positive block rate and accepted/blocked net-return summaries;
+- `null`, never zero, for rates whose denominator is absent;
+- hard monotonicity checks across distance and strength thresholds;
+- rule evidence states `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` and `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
+
+The counterfactual layer is research-only. It cannot select production thresholds, create/promote a strategy, mutate PAPER, change Risk Guard, start large historical validation automatically or enable LIVE.
+
 ## Roadmap
 
 ### Phase 1: validate the deterministic strategy layer
@@ -607,14 +663,16 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Preserve the completed BTC/USD 2019-2026 `trend-pullback-v1` walk-forward as immutable baseline evidence: Research Experiment `349a9748-d71e-4cfb-b2a8-453af68e6763`, 24 OOS windows.
-2. Preserve BTC Learning Analysis run `68e03ba3-41df-40c6-a708-9c1440ec2bc9` as the first descriptive reference: 32 trade observations, 13 winners / 19 losers, 17 observed windows.
-3. Keep Evidence Policy evaluation `bb6ef28e-deb0-4665-920f-b5a647587109` blocked at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence appears. A duplicate or overlapping BTC period cannot count as replication.
-4. Finish the active ETH/USD 2019-2026 cross-symbol walk-forward in Research Experiment `c45decbc-8798-4dce-a48b-4e1e47d5f741`. The runner uses strict historical structure cache semantics and three process workers on the 4-vCPU VPS.
-5. After ETH completion, run Adapter Preflight, Historical Validation and the same versioned Learning Analyzer identity, then reevaluate Evidence Policy.
-6. Accumulate a future non-overlapping BTC evaluation period before claiming same-symbol replication. Current imported BTC history is already consumed by the 2019-2026 reference run.
-7. Keep LLM trading influence in shadow/evaluation mode. Continue forward-scoring DeepSeek/Claude outputs and measuring actual model cost without increasing deterministic decision authority.
-8. Add orthogonal derivatives/microstructure data only after the deterministic pullback baseline is measurable, and delay ML/meta-labeling / large offline genome evolution until hundreds or thousands of labeled candidates exist.
+1. Implement Entry Counterfactual Research v1 against the complete comparable `momentum-day` PAPER-entry universe, not the selected loss-only diagnostic sample.
+2. Freeze the 30 resistance-rule variants before inspecting results and persist the controlling resistance timeframe/room/strength for every covered entry.
+3. Report explicit context coverage/exclusions and coverage bias by symbol/calendar period/available regime.
+4. Preserve undefined rates as `null` when winner/loser denominators are absent.
+5. Fail the experiment on monotonicity violations that indicate an implementation bug.
+6. Classify each frozen rule as `RULE_TESTED_BENEFICIAL`, `RULE_TESTED_NOT_BENEFICIAL` or `RULE_CANNOT_BE_RELIABLY_EVALUATED`.
+7. Build the deterministic Learning Decision Layer only after counterfactual entry evaluation is complete.
+8. Keep the replay-derived take-profit historical adapter parked and avoid new large walk-forward runs until the self-learning loop reaches its explicit STOP/review point.
+9. Keep LLM outputs in observation/shadow evaluation and do not increase deterministic decision authority.
+10. Resume selected historical validation only for hypotheses emitted by the completed learning loop; same-symbol replication still requires genuinely non-overlapping evidence.
 
 Operationally, `--workers 3` is the verified heavy-run setting on the current 4-vCPU / 8-GB host. Three spawned child processes carry the CPU load; the orchestration parent remains low-CPU and owns persistence/checkpointing.
 
