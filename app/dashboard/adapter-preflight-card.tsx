@@ -225,7 +225,7 @@ export function AdapterPreflightCard({
         </div>
         <div className="max-h-[272px] overflow-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
           <table className="min-w-[560px] w-full text-left text-xs">
-            <thead className="sticky top-0 bg-[#07101f] text-slate-400">
+            <thead className="text-slate-400">
               <tr>
                 <th className="px-5 py-2.5 font-medium">Field</th>
                 <th className="px-5 py-2.5 font-medium">Coverage</th>
