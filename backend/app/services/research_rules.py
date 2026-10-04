@@ -349,6 +349,14 @@ Do not convert vague source language into arbitrary numeric thresholds.
 If a concept such as liquidity sweep/retest is described but no deterministic
 feature above represents it, put it in required_features and keep the candidate.
 
+For every required feature, preserve the original unsupported entry/exit rule
+with its timeframe, operator, value and rationale. Also include feature_specs
+when the concept can be described deterministically from the available
+features. A derived_expression may reference only the listed deterministic
+features and safe operators. If a concept needs cross-candle state, pattern
+geometry, a boundary, tolerance, or another missing input, use a non-executable
+mode and list that missing context instead of inventing it.
+
 SOURCE EVIDENCE:
 {evidence_bundle}
 """.strip()
