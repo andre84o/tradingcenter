@@ -693,13 +693,21 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 <div className="glass-panel p-5">
                   <p className="eyebrow">Block 2 av 3</p>
                   <h3 className="mt-1 text-lg font-semibold text-white">Vad hittades?</h3>
-                  <p className="mt-1 text-sm text-slate-300">
-                    <span className="text-emerald-300 font-semibold">{findings.filter((f) => f.status === "signal").length}</span> av <span className="text-white font-semibold">{findings.length}</span> testade features visade en signal.
-                  </p>
+                  {(() => {
+                    const signalCount = findings.filter((f) => f.status === "signal").length;
+                    return (
+                      <p className="mt-1 text-sm text-slate-300">
+                        <span className={`font-semibold ${signalCount > 0 ? "text-emerald-300" : "text-slate-400"}`}>{signalCount}</span>
+                        {" av "}
+                        <span className="font-semibold text-white">{findings.length}</span>
+                        {" testade features visade en signal."}
+                      </p>
+                    );
+                  })()}
                   {findings.length === 0 ? (
                     <p className="mt-4 text-sm text-slate-400">Inga fynd sparade för denna analys.</p>
                   ) : (
-                    <div className="mt-4 space-y-1.5">
+                    <div className="mt-4 max-h-[440px] overflow-y-auto space-y-1.5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                       {[...findings]
                         .sort((a, b) => {
                           const order = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
@@ -717,8 +725,8 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                             <span className="text-[11px] text-slate-500">
                               {directionSwedish(finding.direction)}
                             </span>
-                            <span className={`text-[11px] font-medium ${finding.status === "signal" ? "text-emerald-300" : "text-slate-500"}`}>
-                              {finding.status === "signal" ? "Signal" : finding.status === "no_signal" ? "Ingen signal" : "—"}
+                            <span className={`text-[11px] font-medium ${finding.status === "signal" ? "text-emerald-300" : "text-slate-600"}`}>
+                              {finding.status === "signal" ? "Signal" : finding.status === "no_signal" ? "Ingen signal" : finding.status === "unscored" ? "Ej poängsatt" : "Ingen data"}
                             </span>
                           </div>
                         ))}
