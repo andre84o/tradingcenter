@@ -1811,6 +1811,7 @@ class PostgresResearchRepository:
             "backtesting",
             "walk_forward",
             "validated",
+            "needs_feature",
             "rejected",
         }
         if status not in allowed:
