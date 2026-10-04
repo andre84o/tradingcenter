@@ -568,6 +568,14 @@ async def validate_strategy_candidate(
         if isinstance(evidence.get("concepts"), list)
         else []
     )
+    feature_builder = (
+        evidence.get("feature_builder")
+        if isinstance(
+            evidence.get("feature_builder"),
+            dict,
+        )
+        else {}
+    )
     required_feature_keys = {
         value.strip().lower().replace("-", "_").replace(" ", "_")
         for value in required_features
@@ -609,6 +617,7 @@ async def validate_strategy_candidate(
         },
         "provider_calls": 0,
         "paper_promotion_allowed": False,
+        "feature_builder": feature_builder,
     }
 
     if hard_blockers:
@@ -624,6 +633,34 @@ async def validate_strategy_candidate(
         }
 
     if required_features:
+        resolutions = (
+            feature_builder.get("resolutions")
+            if isinstance(
+                feature_builder.get(
+                    "resolutions"
+                ),
+                list,
+            )
+            else []
+        )
+        resolution_statuses = {
+            str(item.get("status") or "")
+            for item in resolutions
+            if isinstance(item, dict)
+        }
+        if "reextract_required" in resolution_statuses:
+            next_action = (
+                "reextract_source_after_feature_support"
+            )
+        elif "spec_ready" in resolution_statuses:
+            next_action = (
+                "verify_feature_spec_or_add_engine_support"
+            )
+        else:
+            next_action = (
+                "run_feature_builder"
+            )
+
         return "needs_feature", {
             **base_summary,
             "final_status": "needs_feature",
@@ -631,10 +668,11 @@ async def validate_strategy_candidate(
                 "reason": "feature_support_required",
                 "required_features": required_features,
                 "concept_evidence": concept_evidence,
-                "next_action": "implement_feature_adapter",
+                "next_action": next_action,
                 "resume_policy": (
-                    "reextract_source_after_feature_support"
+                    "automatic_revalidation_when_registry_supports_feature"
                 ),
+                "resolutions": resolutions,
             },
             "challenger_eligibility": {
                 "eligible": False,
