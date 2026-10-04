@@ -249,7 +249,7 @@ export function OverviewContent({
       {/* Colony stats */}
       <section className="mt-4">
         <div className="glass-panel overflow-hidden">
-          <div className="grid grid-cols-2 divide-x divide-white/[0.06] sm:grid-cols-4">
+          <div className="grid grid-cols-2 divide-x divide-emerald-400/[0.10] sm:grid-cols-4">
             <div className="px-5 py-3">
               <p className="text-[11px] text-slate-300">{t.overview.activeAgents}</p>
               <div className="mt-1 flex items-baseline gap-2">
@@ -279,7 +279,7 @@ export function OverviewContent({
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.06] sm:grid-cols-4">
+          <div className="grid grid-cols-2 divide-x divide-emerald-400/[0.10] border-t border-emerald-400/[0.10] sm:grid-cols-4">
             <div className="px-5 py-3">
               <p className="text-[11px] text-slate-300">{t.overview.todayPnl}</p>
               <div className="mt-1 flex items-baseline gap-2">
@@ -417,7 +417,7 @@ export function OverviewContent({
 
       {selectedAgent && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
           role="presentation"
           onMouseDown={() => setSelectedAgent(null)}
         >
@@ -425,8 +425,9 @@ export function OverviewContent({
             role="dialog"
             aria-modal="true"
             aria-label={`${selectedAgent.lineage} ${t.overview.agentDetails}`}
-            onMouseDown={(event) => event.stopPropagation()}
-            className="glass-panel max-h-[88vh] w-full max-w-3xl overflow-y-auto border border-white/[0.12] p-5 shadow-2xl"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-[0_0_60px_rgba(52,211,153,0.10),0_32px_80px_rgba(0,0,0,0.6)]"
+            style={{ border: "1px solid rgba(52,211,153,0.18)", background: "linear-gradient(160deg,rgba(5,20,40,0.97),rgba(2,12,28,0.99))" }}
           >
             {(() => {
               const state = (selectedAgent.lifecycle_state || selectedAgent.status || "ACTIVE").toUpperCase();
@@ -436,122 +437,143 @@ export function OverviewContent({
               const net = Number(selectedAgent.net_equity_usd);
               const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
 
+              const stripeColor = state === "ACTIVE"
+                ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
+                : state === "DEAD"
+                ? "linear-gradient(90deg,transparent,rgba(244,63,94,0.7),rgba(251,113,133,0.5),transparent)"
+                : state === "PROBATION"
+                ? "linear-gradient(90deg,transparent,rgba(251,191,36,0.7),rgba(252,211,77,0.5),transparent)"
+                : "linear-gradient(90deg,transparent,rgba(148,163,184,0.5),transparent)";
+
               return (
                 <>
-                  <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-lg font-semibold text-white">{selectedAgent.lineage}</h3>
-                        {state === "ACTIVE" ? (
-                          <span className="flex items-center gap-1.5">
-                            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
-                            <span className="text-[10px] font-semibold text-emerald-300">{stateLabel}</span>
-                          </span>
-                        ) : (
-                          <span className={`status-pill ${stateStyle}`}>{stateLabel}</span>
-                        )}
-                        <span className="status-pill border-white/10 bg-white/[0.04] text-slate-200">G{selectedAgent.generation}</span>
-                        {selectedAgent.execution_halted && (
-                          <span className="status-pill border-rose-300/30 bg-rose-400/15 text-rose-100">HALT</span>
-                        )}
-                        {selectedAgent.stalled && (
-                          <span className="status-pill border-amber-300/30 bg-amber-400/15 text-amber-100">STALLED</span>
+                  {/* Colored top stripe */}
+                  <div className="h-[3px] w-full" style={{ background: stripeColor }} />
+
+                  <div className="max-h-[86vh] overflow-y-auto p-6">
+                    {/* Header */}
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {state === "ACTIVE" && (
+                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_4px_rgba(52,211,153,0.6)]" />
+                          )}
+                          <h3 className="text-xl font-bold tracking-tight text-white">{selectedAgent.lineage}</h3>
+                          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-slate-300">G{selectedAgent.generation}</span>
+                          {state === "ACTIVE" ? (
+                            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">{stateLabel}</span>
+                          ) : (
+                            <span className={`status-pill ${stateStyle}`}>{stateLabel}</span>
+                          )}
+                          {selectedAgent.execution_halted && (
+                            <span className="status-pill border-rose-300/30 bg-rose-400/15 text-rose-100">HALT</span>
+                          )}
+                          {selectedAgent.stalled && (
+                            <span className="status-pill border-amber-300/30 bg-amber-400/15 text-amber-100">STALLED</span>
+                          )}
+                        </div>
+                        {selectedAgent.latest_lifecycle_reason && (
+                          <p className="mt-1.5 text-[11px] text-slate-400">{selectedAgent.latest_lifecycle_reason}</p>
                         )}
                       </div>
-                      <p className="mt-1 text-xs text-slate-300">{t.overview.agentDetails}</p>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAgent(null)}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
+                        aria-label="Stäng"
+                      >
+                        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                          <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+                        </svg>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedAgent(null)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.2] text-slate-300 shadow-[0_0_12px_rgba(255,255,255,0.22),0_0_4px_rgba(255,255,255,0.14)] transition hover:border-white/[0.35] hover:bg-white/[0.07] hover:text-white hover:shadow-[0_0_18px_rgba(255,255,255,0.32),0_0_6px_rgba(255,255,255,0.18)]"
-                      aria-label="Stäng"
-                    >
-                      <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
-                        <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                      </svg>
-                    </button>
-                  </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    {[
-                      [t.overview.equity, money(selectedAgent.net_equity_usd)],
-                      [t.overview.birthCapital, money(selectedAgent.birth_capital_usd)],
-                      [t.overview.peakEquity, money(selectedAgent.peak_net_equity_usd)],
-                      [t.overview.returnLabel, pct(ret)],
-                      [t.overview.drawdown, pct(selectedAgent.current_drawdown_pct)],
-                      [t.overview.riskCap, multiplier(selectedAgent.risk_multiplier)],
-                      [t.overview.expectancy, rValue(selectedAgent.expectancy_r)],
-                      [t.overview.episodes, String(selectedAgent.completed_episodes ?? 0)],
-                    ].map(([label, value]) => (
-                      <div key={label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-3">
-                        <p className="text-[9px] uppercase tracking-[0.12em] text-slate-300">{label}</p>
-                        <p className="mt-1 text-sm font-semibold text-white">{value}</p>
+                    {/* Big 3 */}
+                    <div className="mt-5 grid grid-cols-3 gap-3 rounded-2xl border border-white/[0.06] p-4" style={{ background: "rgba(255,255,255,0.025)" }}>
+                      <div className="text-center">
+                        <p className="text-[10px] uppercase tracking-widest text-slate-400">{t.overview.equity}</p>
+                        <p className="mt-1 text-xl font-bold text-white">{money(selectedAgent.net_equity_usd)}</p>
                       </div>
-                    ))}
-                  </div>
-
-                  <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
-                      <p className="eyebrow">{t.overview.performanceEvidence}</p>
-                      <div className="mt-3 grid grid-cols-2 gap-3">
-                        <div>
-                          <p className="text-[10px] text-slate-300">10</p>
-                          <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_10)}</p>
+                      <div className="text-center border-x border-white/[0.06]">
+                        <p className="text-[10px] uppercase tracking-widest text-slate-400">{t.overview.returnLabel}</p>
+                        <p className={`mt-1 text-xl font-bold ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(ret)}</p>
+                        <div className="mx-auto mt-1.5 h-1 w-20 overflow-hidden rounded-full bg-white/[0.08]">
+                          <div className={`h-full rounded-full ${ret >= 0 ? "bg-emerald-400" : "bg-rose-400"}`} style={{ width: `${Math.min(Math.abs(ret) * 10, 100)}%` }} />
                         </div>
-                        <div>
-                          <p className="text-[10px] text-slate-300">20</p>
-                          <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_20)}</p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-slate-300">40</p>
-                          <p className="text-sm font-semibold text-white">{rValue(selectedAgent.expectancy_r_40)}</p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-slate-300">{t.overview.reliableEpisodes}</p>
-                          <p className="text-sm font-semibold text-white">
-                            {selectedAgent.reliable_lifecycle_episodes ?? 0} / {selectedAgent.completed_episodes ?? 0}
-                          </p>
-                        </div>
+                      </div>
+                      <div className="text-center">
+                        <p className="text-[10px] uppercase tracking-widest text-slate-400">{t.overview.drawdown}</p>
+                        <p className="mt-1 text-xl font-bold text-rose-300">{pct(selectedAgent.current_drawdown_pct)}</p>
                       </div>
                     </div>
 
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
-                      <p className="eyebrow">{t.overview.lifecycleStatus}</p>
-                      <dl className="mt-3 space-y-2 text-xs">
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.lifecyclePolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.lifecycle_policy_version ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.riskPolicy}</dt><dd className="text-right text-slate-200">{selectedAgent.risk_policy_version ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.probationStarted}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.probation_started_at)}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.probationEvidence}</dt><dd className="text-right text-slate-200">{selectedAgent.probation_evidence_status ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.reactivated}</dt><dd className="text-right text-slate-200">{dateTime(selectedAgent.reactivated_at)}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.recoveryEpisodes}</dt><dd className="text-right text-slate-200">{selectedAgent.reactivation_completed_episodes ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.haltReason}</dt><dd className="text-right text-slate-200">{selectedAgent.execution_halt_reason ?? "—"}</dd></div>
-                        <div className="flex justify-between gap-4"><dt className="text-slate-300">{t.overview.deathReason}</dt><dd className="text-right text-slate-200">{selectedAgent.death_reason ?? "—"}</dd></div>
+                    {/* Metric cards with glass gradient */}
+                    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {[
+                        [t.overview.birthCapital, money(selectedAgent.birth_capital_usd)],
+                        [t.overview.peakEquity, money(selectedAgent.peak_net_equity_usd)],
+                        [t.overview.riskCap, multiplier(selectedAgent.risk_multiplier)],
+                        [t.overview.expectancy, rValue(selectedAgent.expectancy_r)],
+                        [t.overview.episodes, String(selectedAgent.completed_episodes ?? 0)],
+                        [t.overview.reliableEpisodes, `${selectedAgent.reliable_lifecycle_episodes ?? 0}/${selectedAgent.completed_episodes ?? 0}`],
+                        ["10 ep", rValue(selectedAgent.expectancy_r_10)],
+                        ["20 ep / 40 ep", `${rValue(selectedAgent.expectancy_r_20)} / ${rValue(selectedAgent.expectancy_r_40)}`],
+                      ].map(([label, value]) => (
+                        <div key={label} className="relative overflow-hidden rounded-2xl border border-white/[0.09] px-3 py-2.5" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.10) 0%,rgba(255,255,255,0.03) 100%)" }}>
+                          <span className="pointer-events-none absolute inset-x-0 top-0 h-[40%] rounded-t-2xl" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.14),transparent)" }} />
+                          <p className="text-[9px] uppercase tracking-[0.14em] text-slate-400">{label}</p>
+                          <p className="mt-0.5 text-sm font-semibold text-white">{value}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Lifecycle status */}
+                    <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
+                      <p className="eyebrow mb-3">{t.overview.lifecycleStatus}</p>
+                      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                        {[
+                          [t.overview.lifecyclePolicy, selectedAgent.lifecycle_policy_version ?? "—"],
+                          [t.overview.riskPolicy, selectedAgent.risk_policy_version ?? "—"],
+                          [t.overview.probationStarted, dateTime(selectedAgent.probation_started_at)],
+                          [t.overview.probationEvidence, selectedAgent.probation_evidence_status ?? "—"],
+                          [t.overview.reactivated, dateTime(selectedAgent.reactivated_at)],
+                          [t.overview.recoveryEpisodes, selectedAgent.reactivation_completed_episodes ?? "—"],
+                          [t.overview.haltReason, selectedAgent.execution_halt_reason ?? "—"],
+                          [t.overview.deathReason, selectedAgent.death_reason ?? "—"],
+                        ].map(([k, v]) => (
+                          <div key={k} className="flex justify-between gap-2">
+                            <dt className="text-slate-400">{k}</dt>
+                            <dd className="text-right text-slate-200">{v}</dd>
+                          </div>
+                        ))}
                       </dl>
                     </div>
-                  </div>
 
-                  <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="eyebrow">{t.overview.lifecycleHistory}</p>
-                      {selectedAgent.latest_lifecycle_reason && (
-                        <span className="text-[10px] text-slate-300">{selectedAgent.latest_lifecycle_reason}</span>
-                      )}
-                    </div>
-                    <div className="mt-3 space-y-2">
+                    {/* Lifecycle history — timeline */}
+                    <div className="mt-4">
+                      <p className="eyebrow mb-3">{t.overview.lifecycleHistory}</p>
                       {(selectedAgent.lifecycle_history ?? []).length === 0 ? (
                         <p className="text-xs text-slate-300">{t.overview.noLifecycleTransitions}</p>
                       ) : (
-                        (selectedAgent.lifecycle_history ?? []).map((item) => (
-                          <div key={item.id} className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="text-slate-300">{item.from_state ?? "—"}</span>
-                              <span className="text-slate-300">→</span>
-                              <span className="font-semibold text-white">{item.to_state}</span>
-                              <span className="text-slate-300">{item.reason}</span>
+                        <div className="relative pl-5">
+                          <div className="absolute left-[7px] top-2 bottom-2 w-px bg-white/[0.08]" />
+                          {(selectedAgent.lifecycle_history ?? []).map((item, i) => (
+                            <div key={item.id} className={`relative mb-3 last:mb-0 ${i > 0 ? "opacity-60" : ""}`}>
+                              <div className={`absolute -left-5 top-1.5 h-2.5 w-2.5 rounded-full ${i === 0 ? "border border-emerald-400/60 bg-emerald-400/25 shadow-[0_0_6px_rgba(52,211,153,0.5)]" : "border border-white/15 bg-white/[0.04]"}`} />
+                              <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 text-xs">
+                                    <span className="text-slate-400">{item.from_state ?? "—"}</span>
+                                    <span className="text-slate-600">→</span>
+                                    <span className="font-semibold text-white">{item.to_state}</span>
+                                  </div>
+                                  <span className="text-[10px] text-slate-500">{dateTime(item.created_at)}</span>
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-slate-400">{item.reason}</p>
+                              </div>
                             </div>
-                            <span className="text-[10px] text-slate-300">{dateTime(item.created_at)}</span>
-                          </div>
-                        ))
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>

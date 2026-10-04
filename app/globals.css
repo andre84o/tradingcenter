@@ -140,38 +140,27 @@ input {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border: 1px solid rgba(186, 230, 253, 0.28);
+  border: 1px solid rgba(52, 211, 153, 0.18);
   background:
     linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.16) 0%,
-      rgba(255, 255, 255, 0.07) 16%,
-      rgba(255, 255, 255, 0.025) 34%,
-      rgba(14, 35, 74, 0.18) 65%,
-      rgba(14, 35, 74, 0.09) 100%
-    ),
-    rgba(5, 16, 38, 0.34);
+      160deg,
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.04) 20%,
+      rgba(5, 20, 40, 0.82) 60%,
+      rgba(2, 12, 28, 0.92) 100%
+    );
   box-shadow:
-    /* tight contact shadow — card "resting" on screen */
-    0 2px 6px rgba(0, 0, 0, 0.58),
-    /* mid-range elevation */
-    0 12px 32px rgba(0, 0, 0, 0.44),
-    /* wide atmospheric depth */
-    0 36px 88px rgba(0, 0, 0, 0.32),
-    /* cyan ambient glow */
-    0 0 28px rgba(34, 211, 238, 0.08),
-    /* top-left bevel: lit glass edge */
-    inset 1px 1px 0 rgba(255, 255, 255, 0.48),
-    /* bottom-right bevel: shadow side */
-    inset -1px -1px 0 rgba(0, 0, 0, 0.2),
-    /* left curved-edge highlight */
-    inset 5px 0 12px rgba(255, 255, 255, 0.09),
-    /* right curved-edge shadow */
-    inset -4px 0 10px rgba(0, 0, 0, 0.12),
-    /* inner top glow from light above */
-    inset 0 1px 40px rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(34px) saturate(195%) brightness(112%);
-  -webkit-backdrop-filter: blur(34px) saturate(195%) brightness(112%);
+    0 2px 6px rgba(0, 0, 0, 0.65),
+    0 12px 32px rgba(0, 0, 0, 0.50),
+    0 36px 88px rgba(0, 0, 0, 0.38),
+    0 0 32px rgba(52, 211, 153, 0.07),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.36),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.25),
+    inset 5px 0 12px rgba(255, 255, 255, 0.06),
+    inset -4px 0 10px rgba(0, 0, 0, 0.15),
+    inset 0 1px 40px rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(34px) saturate(180%) brightness(108%);
+  -webkit-backdrop-filter: blur(34px) saturate(180%) brightness(108%);
 }
 
 .glass-panel::before,
@@ -182,18 +171,15 @@ input {
   z-index: 0;
   inset: 0;
   background:
-    /* curved glass top reflection — main specular on convex surface */
-    radial-gradient(ellipse 78% 48% at 50% -8%, rgba(255, 255, 255, 0.34), transparent 62%),
-    /* top-left specular hotspot — where light hits the corner curve */
-    radial-gradient(circle at 13% 0%, rgba(255, 255, 255, 0.42), transparent 26%),
-    /* diagonal shine sweep */
+    radial-gradient(ellipse 78% 38% at 50% -8%, rgba(255, 255, 255, 0.12), transparent 62%),
+    radial-gradient(circle at 13% 0%, rgba(255, 255, 255, 0.14), transparent 26%),
     linear-gradient(
       155deg,
-      rgba(255, 255, 255, 0.18) 0%,
-      rgba(255, 255, 255, 0.06) 22%,
+      rgba(255, 255, 255, 0.07) 0%,
+      rgba(255, 255, 255, 0.02) 22%,
       transparent 48%,
       transparent 74%,
-      rgba(103, 232, 249, 0.045) 88%,
+      rgba(52, 211, 153, 0.03) 88%,
       transparent 100%
     );
 }
@@ -211,16 +197,15 @@ input {
   background: linear-gradient(
     90deg,
     transparent,
-    rgba(255, 255, 255, 0.5),
-    rgba(103, 232, 249, 1),
-    rgba(255, 255, 255, 0.5),
-    rgba(167, 139, 250, 0.72),
+    rgba(52, 211, 153, 0.6),
+    rgba(34, 211, 238, 0.9),
+    rgba(52, 211, 153, 0.6),
     transparent
   );
   box-shadow:
-    0 0 14px rgba(103, 232, 249, 0.48),
-    0 0 30px rgba(56, 189, 248, 0.18),
-    0 0 46px rgba(139, 92, 246, 0.08);
+    0 0 14px rgba(52, 211, 153, 0.40),
+    0 0 30px rgba(34, 211, 238, 0.14),
+    0 0 46px rgba(52, 211, 153, 0.06);
 }
 
 .glass-panel > *,
@@ -720,14 +705,12 @@ body.tauri-desktop .tauri-header {
   border-top: none;
   background:
     linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.32) 0%,
-      rgba(255, 255, 255, 0.18) 16%,
-      rgba(255, 255, 255, 0.10) 34%,
-      rgba(14, 35, 74, 0.22) 65%,
-      rgba(14, 35, 74, 0.14) 100%
-    ),
-    rgba(20, 40, 80, 0.45);
+      160deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.06) 20%,
+      rgba(5, 20, 40, 0.90) 60%,
+      rgba(2, 12, 28, 0.97) 100%
+    );
   box-shadow:
     0 2px 6px rgba(0, 0, 0, 0.58),
     0 12px 32px rgba(0, 0, 0, 0.44),
