@@ -113,20 +113,26 @@ function ShellInner({
             </button>
           </nav>
 
-          <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-black/20 p-1">
+          <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-white/[0.03] p-0.5">
             <button
               onClick={() => setLang("sv")}
               title="Svenska"
-              className={"rounded-lg p-1 text-sm leading-none transition " + (lang === "sv" ? "bg-white/[0.15]" : "opacity-50 hover:opacity-80")}
+              className={"rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest transition-all " +
+                (lang === "sv"
+                  ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  : "text-slate-500 hover:text-slate-300")}
             >
-              🇸🇪
+              SV
             </button>
             <button
               onClick={() => setLang("en")}
               title="English"
-              className={"rounded-lg p-1 text-sm leading-none transition " + (lang === "en" ? "bg-white/[0.15]" : "opacity-50 hover:opacity-80")}
+              className={"rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest transition-all " +
+                (lang === "en"
+                  ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  : "text-slate-500 hover:text-slate-300")}
             >
-              🇬🇧
+              EN
             </button>
           </div>
 
