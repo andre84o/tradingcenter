@@ -119,6 +119,20 @@ def test_policy_builds_expected_support_strength_sweep() -> None:
         "structure_cache_mode": "require",
     }
 
+    execution = config["execution_protocol"]
+    assert execution["execution_version"] == (
+        "walk-forward-execution-v1"
+    )
+    assert execution["market_data_provider"] == "kraken"
+    assert execution["base_interval_minutes"] == 1
+    assert execution["evaluation_interval_minutes"] == 15
+    assert execution["history_candles"] == 120
+    assert execution["min_candles"] == 40
+    assert execution["initial_capital_usd"] == "100"
+    assert execution["fee_bps"] == "40"
+    assert execution["slippage_bps"] == "5"
+    assert execution["market_structure_version"]
+
     fingerprints = {
         plan["experiment_fingerprint"]
         for plan in plans
@@ -208,3 +222,31 @@ def test_learning_analyzer_does_not_auto_start_research_experiments() -> None:
 
     assert "post_trade_experiment_policy" not in script
     assert "create_idempotent_experiment" not in script
+
+
+def test_execution_settings_are_part_of_experiment_identity() -> None:
+    base = _settings()
+    first = build_post_trade_experiment_plans(
+        candidate=_candidate(),
+        settings=base,
+    )[1]
+
+    changed = _settings()
+    changed.paper_fee_bps = Decimal("25")
+    second = build_post_trade_experiment_plans(
+        candidate=_candidate(),
+        settings=changed,
+    )[1]
+
+    assert (
+        first["experiment_fingerprint"]
+        != second["experiment_fingerprint"]
+    )
+    assert (
+        first["config_snapshot"]["execution_protocol"]["fee_bps"]
+        == "40"
+    )
+    assert (
+        second["config_snapshot"]["execution_protocol"]["fee_bps"]
+        == "25"
+    )

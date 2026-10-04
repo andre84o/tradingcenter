@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import ast
+import asyncio
+import inspect
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from app.services.post_trade_experiment_policy import (
+    build_post_trade_experiment_plans,
+)
+from app.services.post_trade_experiment_runner import (
+    ExperimentIdentityMismatch,
+    verify_experiment_identity,
+)
+from app.services.walk_forward_runner import (
+    _evaluate_window_job,
+    persist_research_window,
+)
+
+
+class _FailingRepository:
+    async def upsert_window(self, **kwargs):
+        raise ValueError("db write failed")
+
+
+def test_walk_forward_worker_uses_frozen_genome() -> None:
+    source = inspect.getsource(_evaluate_window_job)
+
+    assert 'payload.get("genome")' in source
+    assert "_resolve_genome" not in source
+    assert 'execution_protocol["fee_bps"]' in source
+    assert 'execution_protocol["history_candles"]' in source
+
+
+def test_strict_persistence_raises() -> None:
+    async def exercise() -> None:
+        with pytest.raises(ValueError, match="db write failed"):
+            await persist_research_window(
+                _FailingRepository(),
+                UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+                {"window": {"index": 1}},
+                strict_persistence=True,
+            )
+
+    asyncio.run(exercise())
+
+
+def test_best_effort_persistence_keeps_cli_behavior() -> None:
+    async def exercise() -> None:
+        await persist_research_window(
+            _FailingRepository(),
+            UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+            {"window": {"index": 1}},
+            strict_persistence=False,
+        )
+
+    asyncio.run(exercise())
+
+
+def test_cli_is_thin_and_does_not_duplicate_execution_engine() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    script = (
+        backend_root / "scripts/run_walk_forward_benchmark.py"
+    ).read_text(encoding="utf-8")
+
+    assert "execute_walk_forward(" in script
+    assert "ProcessPoolExecutor" not in script
+    assert "prepare_multitimeframe_backtest" not in script
+    assert "evaluate_walk_forward_window" not in script
+
+
+def test_orchestrator_keeps_authority_boundary() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    path = (
+        backend_root
+        / "app/services/post_trade_experiment_runner.py"
+    )
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+
+    forbidden = (
+        "app.services.historical_validation",
+        "app.services.evidence_policy",
+        "app.services.challenger",
+        "app.services.paper",
+        "app.workers.colony",
+    )
+    assert not any(
+        module.startswith(forbidden)
+        for module in imported
+    )
+
+
+def test_experiment_identity_verification_rejects_tampering() -> None:
+    from app.config import Settings
+
+    candidate = {
+        "id": UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        "origin_type": "post_trade",
+        "status": "draft",
+        "lineage": "trend-pullback-v1",
+        "hypothesis": {
+            "direction": "higher_in_wins",
+            "suggested_experiment": {
+                "parameter": (
+                    "trend_pullback.min_support_strength"
+                ),
+            },
+        },
+        "evidence": {
+            "symbol": "BTC/USD",
+            "data_source": "paper",
+        },
+    }
+    plan = build_post_trade_experiment_plans(
+        candidate=candidate,
+        settings=Settings(),
+    )[1]
+    experiment = {
+        "config_snapshot": dict(plan["config_snapshot"]),
+    }
+
+    verify_experiment_identity(
+        experiment=experiment,
+        plan=plan,
+    )
+
+    experiment["config_snapshot"] = dict(
+        experiment["config_snapshot"]
+    )
+    experiment["config_snapshot"]["experiment_fingerprint"] = (
+        "0" * 64
+    )
+    with pytest.raises(ExperimentIdentityMismatch):
+        verify_experiment_identity(
+            experiment=experiment,
+            plan=plan,
+        )

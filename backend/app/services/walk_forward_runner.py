@@ -1,0 +1,874 @@
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import ProcessPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from inspect import isawaitable
+from multiprocessing import get_context
+import os
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+from uuid import UUID
+
+from app.config import Settings, get_settings
+from app.domain.models import BacktestMode
+from app.services.backtest import prepare_multitimeframe_backtest
+from app.services.backtest_cache import (
+    load_prepared_backtest_cache,
+    prepared_backtest_fingerprint,
+    prepared_cache_path,
+    save_prepared_backtest_cache,
+)
+from app.services.historical_structure_cache import (
+    DEFAULT_HISTORICAL_STRUCTURE_INTERVALS,
+)
+from app.services.market_structure import MARKET_STRUCTURE_VERSION
+from app.services.repository_factory import (
+    create_backtest_repository,
+    create_historical_data_repository,
+)
+from app.services.research_results_repository import (
+    ResearchResultsRepositoryError,
+)
+from app.services.strategy_registry import (
+    get_strategy_definition,
+    required_timeframes_for_genome,
+)
+from app.services.walk_forward import (
+    build_walk_forward_windows,
+    evaluate_walk_forward_window,
+    summarize_walk_forward,
+)
+
+
+WALK_FORWARD_EXECUTION_VERSION = "walk-forward-execution-v1"
+
+ResultCallback = Callable[
+    [dict[str, Any], list[dict[str, Any]]],
+    Awaitable[None] | None,
+]
+OwnershipCheck = Callable[[], Awaitable[None] | None]
+Finalizer = Callable[
+    [dict[str, Any]],
+    Awaitable[None] | None,
+]
+
+
+class WalkForwardExecutionInterrupted(RuntimeError):
+    pass
+
+
+def parse_utc_datetime(value: str | datetime) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def build_walk_forward_execution_protocol(
+    settings: Settings,
+) -> dict[str, Any]:
+    return {
+        "execution_version": WALK_FORWARD_EXECUTION_VERSION,
+        "market_data_provider": (
+            settings.market_data_provider.strip().lower()
+        ),
+        "base_interval_minutes": 1,
+        "evaluation_interval_minutes": max(
+            1,
+            settings.intelligence_poll_seconds // 60,
+        ),
+        "history_candles": int(settings.quant_history_candles),
+        "min_candles": int(settings.quant_min_candles),
+        "initial_capital_usd": "100",
+        "fee_bps": str(settings.paper_fee_bps),
+        "slippage_bps": str(settings.paper_slippage_bps),
+        "market_structure_version": MARKET_STRUCTURE_VERSION,
+    }
+
+
+def validate_worker_count(
+    requested: int,
+    *,
+    available_cpus: int | None = None,
+) -> int:
+    if requested < 1:
+        raise ValueError("workers must be at least 1")
+    available = (
+        available_cpus
+        if available_cpus is not None
+        else (os.cpu_count() or 1)
+    )
+    if requested > available:
+        raise ValueError(
+            f"workers={requested} exceeds available CPUs={available}"
+        )
+    return requested
+
+
+def sort_results_by_window(
+    results: list[dict[str, Any]],
+) -> None:
+    results.sort(
+        key=lambda item: int(
+            (item.get("window") or {}).get("index") or 0
+        )
+    )
+
+
+def build_feature_profile(
+    *,
+    genome: dict[str, Any],
+    structure_cache_mode: str,
+) -> tuple[str, set[int], set[int]]:
+    definition = get_strategy_definition(genome)
+    strategy_timeframes = set(
+        required_timeframes_for_genome(genome)
+    )
+    lean_trend_pullback = (
+        definition.strategy_type == "trend_pullback_v1"
+    )
+    skip_price_action_intervals = (
+        set(strategy_timeframes)
+        if lean_trend_pullback
+        else set()
+    )
+    skip_market_structure_intervals = (
+        {1}
+        if lean_trend_pullback
+        else set()
+    )
+    if (
+        lean_trend_pullback
+        and structure_cache_mode == "require"
+    ):
+        skip_market_structure_intervals |= (
+            set(strategy_timeframes)
+            & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+        )
+    feature_profile = (
+        f"{definition.strategy_type}:"
+        "skip_ms="
+        + ",".join(
+            str(value)
+            for value in sorted(
+                skip_market_structure_intervals
+            )
+        )
+        + ":skip_pa="
+        + ",".join(
+            str(value)
+            for value in sorted(
+                skip_price_action_intervals
+            )
+        )
+    )
+    return (
+        feature_profile,
+        skip_market_structure_intervals,
+        skip_price_action_intervals,
+    )
+
+
+async def _maybe_await(value: Any) -> None:
+    if isawaitable(value):
+        await value
+
+
+async def mark_research_experiment(
+    repository: Any,
+    experiment_id: UUID | None,
+    *,
+    status: str,
+    summary: dict[str, Any] | None = None,
+    error: BaseException | None = None,
+    error_metadata: dict[str, Any] | None = None,
+    strict_persistence: bool = False,
+) -> None:
+    if repository is None or experiment_id is None:
+        return
+    metadata = error_metadata
+    if metadata is None and error is not None:
+        metadata = {
+            "type": type(error).__name__,
+            "message": str(error)[:2000],
+        }
+    try:
+        await repository.mark_experiment_status(
+            experiment_id=experiment_id,
+            status=status,
+            summary=summary,
+            error_metadata=metadata,
+        )
+    except (ResearchResultsRepositoryError, ValueError) as exc:
+        if strict_persistence:
+            raise
+        print(
+            "research_persistence_warning="
+            f"status:{type(exc).__name__}:{exc}",
+            flush=True,
+        )
+
+
+async def persist_research_window(
+    repository: Any,
+    experiment_id: UUID | None,
+    result: dict[str, Any],
+    *,
+    strict_persistence: bool = False,
+) -> None:
+    if repository is None or experiment_id is None:
+        return
+    try:
+        await repository.upsert_window(
+            experiment_id=experiment_id,
+            result=result,
+        )
+    except (ResearchResultsRepositoryError, ValueError) as exc:
+        if strict_persistence:
+            raise
+        print(
+            "research_persistence_warning="
+            f"window:{type(exc).__name__}:{exc}",
+            flush=True,
+        )
+
+
+async def _evaluate_window_job(
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    settings = get_settings()
+    window = payload["window"]
+    symbol = str(payload["symbol"])
+    raw_genome = payload.get("genome")
+    if not isinstance(raw_genome, dict):
+        raise ValueError("walk-forward execution requires a frozen genome")
+    genome = deepcopy(raw_genome)
+    execution_protocol = dict(payload["execution_protocol"])
+    market_data_provider = str(
+        execution_protocol["market_data_provider"]
+    )
+    base_interval = int(
+        execution_protocol["base_interval_minutes"]
+    )
+    evaluation_interval = int(
+        execution_protocol["evaluation_interval_minutes"]
+    )
+    history_candles = int(
+        execution_protocol["history_candles"]
+    )
+    min_candles = int(
+        execution_protocol["min_candles"]
+    )
+    initial_capital_usd = Decimal(
+        str(execution_protocol["initial_capital_usd"])
+    )
+    fee_bps = Decimal(str(execution_protocol["fee_bps"]))
+    slippage_bps = Decimal(
+        str(execution_protocol["slippage_bps"])
+    )
+    market_structure_version = str(
+        execution_protocol["market_structure_version"]
+    )
+    mode = BacktestMode(str(payload["mode"]))
+    strategy_timeframes = set(
+        int(value)
+        for value in payload["strategy_timeframes"]
+    )
+    fetch_timeframes = [
+        int(value)
+        for value in payload["fetch_timeframes"]
+    ]
+    skip_market_structure_intervals = set(
+        int(value)
+        for value in payload[
+            "skip_market_structure_intervals"
+        ]
+    )
+    skip_price_action_intervals = set(
+        int(value)
+        for value in payload[
+            "skip_price_action_intervals"
+        ]
+    )
+    benchmark_interval = int(
+        payload["benchmark_interval"]
+    )
+    benchmark_sma_lookback = int(
+        payload["benchmark_sma_lookback"]
+    )
+    structure_cache_mode = str(
+        payload["structure_cache_mode"]
+    )
+    feature_profile = str(payload["feature_profile"])
+    prepared_cache_dir = Path(
+        str(payload["prepared_cache_dir"])
+    )
+    rebuild_prepared_cache = bool(
+        payload["rebuild_prepared_cache"]
+    )
+
+    repository = create_backtest_repository(settings)
+    structure_repository = create_historical_data_repository(
+        settings
+    )
+    prefix = f"window={window.index}"
+
+    print(
+        f"{prefix} test={window.test_start.isoformat()} -> "
+        f"{window.test_end.isoformat()}",
+        flush=True,
+    )
+
+    candle_sets: dict[int, list[dict]] = {}
+    load_starts: dict[int, datetime] = {}
+    for interval in fetch_timeframes:
+        warmup_bars = max(
+            history_candles,
+            (
+                benchmark_sma_lookback + 5
+                if interval == benchmark_interval
+                else 0
+            ),
+        )
+        load_start = (
+            window.test_start
+            - timedelta(
+                minutes=interval * (warmup_bars + 2)
+            )
+        )
+        load_starts[interval] = load_start
+        rows = await repository.get_historical_candles_between(
+            exchange=market_data_provider,
+            symbol=symbol,
+            interval_minutes=interval,
+            start=load_start,
+            end=window.test_end,
+        )
+        if not rows:
+            raise RuntimeError(
+                f"No {interval}m historical candles for "
+                f"window {window.index}"
+            )
+        candle_sets[interval] = rows
+        print(
+            f"{prefix} loaded {interval}m={len(rows)}",
+            flush=True,
+        )
+
+    historical_structure_rows: dict[
+        int, list[dict]
+    ] = {}
+    if structure_cache_mode != "off":
+        cache_intervals = sorted(
+            strategy_timeframes
+            & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+        )
+        for interval in cache_intervals:
+            rows = (
+                await structure_repository.get_market_structure_between(
+                    exchange=market_data_provider,
+                    symbol=symbol,
+                    interval_minutes=interval,
+                    start=load_starts[interval],
+                    end=window.test_end,
+                    market_structure_version=(
+                        market_structure_version
+                    ),
+                    history_candles=(
+                        history_candles
+                    ),
+                )
+            )
+            historical_structure_rows[interval] = rows
+            print(
+                f"{prefix} structure_cache "
+                f"{interval}m={len(rows)}",
+                flush=True,
+            )
+
+    strategy_sets = {
+        interval: sorted(
+            candle_sets[interval],
+            key=lambda item: parse_utc_datetime(
+                str(item["open_time"])
+            ),
+        )
+        for interval in strategy_timeframes
+    }
+    fingerprint = prepared_backtest_fingerprint(
+        symbol=symbol,
+        candle_sets=strategy_sets,
+        base_interval_minutes=base_interval,
+        evaluation_interval_minutes=evaluation_interval,
+        history_candles=history_candles,
+        min_candles=min_candles,
+        evaluation_start=window.test_start,
+        evaluation_end=window.test_end,
+        profile=feature_profile,
+    )
+    cache_path = prepared_cache_path(
+        cache_dir=prepared_cache_dir,
+        symbol=symbol,
+        fingerprint=fingerprint,
+    )
+
+    prepared = None
+    if not rebuild_prepared_cache:
+        prepared = load_prepared_backtest_cache(
+            path=cache_path,
+            fingerprint=fingerprint,
+            ordered_sets=strategy_sets,
+        )
+    if prepared is not None:
+        print(
+            f"{prefix} quant_cache=hit path={cache_path} "
+            f"points={len(prepared.evaluation_points)}",
+            flush=True,
+        )
+    else:
+        print(
+            f"{prefix} quant_cache="
+            f"{'rebuild' if rebuild_prepared_cache else 'miss'} "
+            f"profile={feature_profile}",
+            flush=True,
+        )
+
+        def prepare_progress(update: dict[str, Any]) -> None:
+            print(
+                f"{prefix} {update['phase']} "
+                f"{update['completed']}/{update['total']} "
+                f"({update['percent']}%)",
+                flush=True,
+            )
+
+        prepared = prepare_multitimeframe_backtest(
+            candle_sets=strategy_sets,
+            symbol=symbol,
+            base_interval_minutes=base_interval,
+            evaluation_interval_minutes=evaluation_interval,
+            history_candles=history_candles,
+            min_candles=min_candles,
+            evaluation_start=window.test_start,
+            evaluation_end=window.test_end,
+            progress_callback=prepare_progress,
+            progress_every=250,
+            skip_market_structure_intervals=(
+                skip_market_structure_intervals
+            ),
+            skip_price_action_intervals=(
+                skip_price_action_intervals
+            ),
+        )
+        save_prepared_backtest_cache(
+            path=cache_path,
+            fingerprint=fingerprint,
+            prepared=prepared,
+        )
+        print(
+            f"{prefix} quant_cache=saved path={cache_path}",
+            flush=True,
+        )
+
+    def replay_progress(update: dict[str, Any]) -> None:
+        print(
+            f"{prefix} {update['phase']} "
+            f"{update['completed']}/{update['total']} "
+            f"({update['percent']}%)",
+            flush=True,
+        )
+
+    result = evaluate_walk_forward_window(
+        window=window,
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol=symbol,
+        base_interval_minutes=base_interval,
+        initial_capital_usd=initial_capital_usd,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        mode=mode,
+        evaluation_interval_minutes=evaluation_interval,
+        history_candles=history_candles,
+        min_candles=min_candles,
+        benchmark_interval_minutes=benchmark_interval,
+        benchmark_sma_lookback=benchmark_sma_lookback,
+        prepared=prepared,
+        historical_structure_rows=(
+            historical_structure_rows
+        ),
+        historical_structure_cache_mode=(
+            structure_cache_mode
+        ),
+        progress_callback=replay_progress,
+        skip_market_structure_intervals=(
+            skip_market_structure_intervals
+        ),
+        skip_price_action_intervals=(
+            skip_price_action_intervals
+        ),
+    )
+    return result
+
+
+def _evaluate_window_job_process(
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    return asyncio.run(_evaluate_window_job(payload))
+
+
+
+
+async def execute_walk_forward(
+    *,
+    settings: Settings,
+    symbol: str,
+    lineage: str,
+    genome: dict[str, Any],
+    evaluation_start: datetime,
+    evaluation_end: datetime,
+    train_days: int,
+    test_days: int,
+    purge_minutes: int,
+    embargo_days: int,
+    benchmark_interval_minutes: int,
+    benchmark_sma_lookback: int,
+    structure_cache_mode: str,
+    execution_protocol: dict[str, Any] | None = None,
+    workers: int = 1,
+    max_windows: int = 0,
+    prepared_cache_dir: str | Path = (
+        "/tmp/tradingcenter-prepared-cache"
+    ),
+    rebuild_prepared_cache: bool = False,
+    research_repository: Any = None,
+    research_experiment_id: UUID | None = None,
+    strict_persistence: bool = False,
+    initial_results: list[dict[str, Any]] | None = None,
+    on_result: ResultCallback | None = None,
+    ownership_check: OwnershipCheck | None = None,
+    finalizer: Finalizer | None = None,
+) -> dict[str, Any]:
+    worker_count = validate_worker_count(workers)
+    if ownership_check is not None and worker_count != 1:
+        raise ValueError(
+            "execution ownership checks require workers=1 in v1"
+        )
+
+    frozen_genome = deepcopy(genome)
+    definition = get_strategy_definition(frozen_genome)
+    mode = BacktestMode.RESEARCH
+    protocol = dict(
+        execution_protocol
+        or build_walk_forward_execution_protocol(settings)
+    )
+    if (
+        protocol.get("execution_version")
+        != WALK_FORWARD_EXECUTION_VERSION
+    ):
+        raise ValueError(
+            "Unsupported walk-forward execution protocol version"
+        )
+
+    start = parse_utc_datetime(evaluation_start)
+    end = parse_utc_datetime(evaluation_end)
+    windows = build_walk_forward_windows(
+        evaluation_start=start,
+        evaluation_end=end,
+        train_days=train_days,
+        test_days=test_days,
+        purge_minutes=purge_minutes,
+        embargo_minutes=embargo_days * 24 * 60,
+    )
+    if max_windows > 0:
+        windows = windows[:max_windows]
+    if not windows:
+        raise ValueError(
+            "No complete walk-forward windows fit the requested range"
+        )
+
+    strategy_timeframes = set(
+        required_timeframes_for_genome(frozen_genome)
+    )
+    fetch_timeframes = sorted(
+        strategy_timeframes
+        | {benchmark_interval_minutes}
+    )
+    (
+        feature_profile,
+        skip_market_structure_intervals,
+        skip_price_action_intervals,
+    ) = build_feature_profile(
+        genome=frozen_genome,
+        structure_cache_mode=structure_cache_mode,
+    )
+
+    results = [
+        dict(item)
+        for item in (initial_results or [])
+        if isinstance(item, dict)
+    ]
+    sort_results_by_window(results)
+
+    await mark_research_experiment(
+        research_repository,
+        research_experiment_id,
+        status="running",
+        summary=summarize_walk_forward(results),
+        strict_persistence=strict_persistence,
+    )
+    for stored_result in (
+        summarize_walk_forward(results).get("windows")
+        or []
+    ):
+        await persist_research_window(
+            research_repository,
+            research_experiment_id,
+            stored_result,
+            strict_persistence=strict_persistence,
+        )
+
+    print(
+        "AI provider calls=0 "
+        "(deterministic walk-forward evaluation only)",
+        flush=True,
+    )
+    print(
+        f"strategy_type={definition.strategy_type} "
+        f"windows={len(windows)} "
+        f"train_days={train_days} "
+        f"test_days={test_days} "
+        f"purge_minutes={purge_minutes} "
+        f"embargo_days={embargo_days} "
+        f"structure_cache_mode={structure_cache_mode} "
+        f"workers={worker_count}",
+        flush=True,
+    )
+
+    completed_window_indexes = {
+        int(item.get("window", {}).get("index"))
+        for item in results
+        if isinstance(item.get("window"), dict)
+        and item.get("window", {}).get("index") is not None
+    }
+    pending_windows = [
+        window
+        for window in windows
+        if window.index not in completed_window_indexes
+    ]
+    for window in windows:
+        if window.index in completed_window_indexes:
+            print(
+                f"window={window.index} checkpoint=hit",
+                flush=True,
+            )
+
+    def window_payload(window: Any) -> dict[str, Any]:
+        return {
+            "window": window,
+            "symbol": symbol,
+            "lineage": lineage,
+            "genome": frozen_genome,
+            "mode": mode.value,
+            "strategy_timeframes": sorted(strategy_timeframes),
+            "fetch_timeframes": fetch_timeframes,
+            "skip_market_structure_intervals": sorted(
+                skip_market_structure_intervals
+            ),
+            "skip_price_action_intervals": sorted(
+                skip_price_action_intervals
+            ),
+            "benchmark_interval": benchmark_interval_minutes,
+            "benchmark_sma_lookback": benchmark_sma_lookback,
+            "structure_cache_mode": structure_cache_mode,
+            "feature_profile": feature_profile,
+            "prepared_cache_dir": str(prepared_cache_dir),
+            "rebuild_prepared_cache": rebuild_prepared_cache,
+            "execution_protocol": protocol,
+        }
+
+    async def check_ownership() -> None:
+        if ownership_check is not None:
+            await _maybe_await(ownership_check())
+
+    async def record_result(
+        result: dict[str, Any],
+    ) -> None:
+        results.append(result)
+        sort_results_by_window(results)
+        await persist_research_window(
+            research_repository,
+            research_experiment_id,
+            result,
+            strict_persistence=strict_persistence,
+        )
+        await mark_research_experiment(
+            research_repository,
+            research_experiment_id,
+            status="running",
+            summary=summarize_walk_forward(results),
+            strict_persistence=strict_persistence,
+        )
+        if on_result is not None:
+            await _maybe_await(on_result(result, results))
+        print(
+            f"window={result['window']['index']} "
+            "strategy_return="
+            f"{result['strategy']['return_pct']}% "
+            "buy_hold="
+            f"{result['benchmarks']['buy_and_hold']['return_pct']}% "
+            "sma="
+            f"{result['benchmarks']['sma_trend']['return_pct']}% "
+            "regime="
+            f"{result['regime']['trend_regime']}",
+            flush=True,
+        )
+
+    executor: ProcessPoolExecutor | None = None
+    try:
+        if worker_count == 1:
+            for window in pending_windows:
+                await check_ownership()
+                result = await _evaluate_window_job(
+                    window_payload(window)
+                )
+                await check_ownership()
+                await record_result(result)
+        elif pending_windows:
+            print(
+                "parallel_walk_forward="
+                f"enabled workers={worker_count} "
+                f"pending_windows={len(pending_windows)}",
+                flush=True,
+            )
+            executor = ProcessPoolExecutor(
+                max_workers=worker_count,
+                mp_context=get_context("spawn"),
+            )
+            loop = asyncio.get_running_loop()
+            futures = [
+                loop.run_in_executor(
+                    executor,
+                    _evaluate_window_job_process,
+                    window_payload(window),
+                )
+                for window in pending_windows
+            ]
+            for future in asyncio.as_completed(futures):
+                result = await future
+                await record_result(result)
+    except (
+        KeyboardInterrupt,
+        asyncio.CancelledError,
+        WalkForwardExecutionInterrupted,
+    ) as exc:
+        try:
+            await mark_research_experiment(
+                research_repository,
+                research_experiment_id,
+                status="interrupted",
+                summary=summarize_walk_forward(results),
+                error=exc,
+                strict_persistence=strict_persistence,
+            )
+        except Exception:
+            pass
+        raise
+    except BaseException as exc:
+        try:
+            await mark_research_experiment(
+                research_repository,
+                research_experiment_id,
+                status="failed",
+                summary=summarize_walk_forward(results),
+                error=exc,
+                strict_persistence=strict_persistence,
+            )
+        except Exception:
+            pass
+        raise
+    finally:
+        if executor is not None:
+            executor.shutdown(
+                wait=True,
+                cancel_futures=True,
+            )
+
+    report = {
+        "symbol": symbol,
+        "lineage": lineage,
+        "strategy_type": definition.strategy_type,
+        "mode": mode.value,
+        "evaluation_start": start.isoformat(),
+        "evaluation_end": end.isoformat(),
+        "train_days": train_days,
+        "test_days": test_days,
+        "purge_minutes": purge_minutes,
+        "embargo_days": embargo_days,
+        "benchmark_interval_minutes": benchmark_interval_minutes,
+        "benchmark_sma_lookback": benchmark_sma_lookback,
+        "structure_cache_mode": structure_cache_mode,
+        "execution_workers": worker_count,
+        "execution_protocol": protocol,
+        "summary": summarize_walk_forward(results),
+    }
+
+    try:
+        for labeled_result in (
+            report["summary"].get("windows", [])
+        ):
+            await persist_research_window(
+                research_repository,
+                research_experiment_id,
+                labeled_result,
+                strict_persistence=strict_persistence,
+            )
+        await check_ownership()
+        if finalizer is not None:
+            await _maybe_await(finalizer(report))
+        await mark_research_experiment(
+            research_repository,
+            research_experiment_id,
+            status="completed",
+            summary=report["summary"],
+            strict_persistence=strict_persistence,
+        )
+    except (
+        KeyboardInterrupt,
+        asyncio.CancelledError,
+        WalkForwardExecutionInterrupted,
+    ) as exc:
+        try:
+            await mark_research_experiment(
+                research_repository,
+                research_experiment_id,
+                status="interrupted",
+                summary=report["summary"],
+                error=exc,
+                strict_persistence=strict_persistence,
+            )
+        except Exception:
+            pass
+        raise
+    except BaseException as exc:
+        try:
+            await mark_research_experiment(
+                research_repository,
+                research_experiment_id,
+                status="failed",
+                summary=report["summary"],
+                error=exc,
+                strict_persistence=strict_persistence,
+            )
+        except Exception:
+            pass
+        raise
+
+    return report

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, AsyncIterator
@@ -13,6 +14,14 @@ from psycopg.types.json import Jsonb
 
 class ResearchResultsRepositoryError(RuntimeError):
     pass
+
+
+@dataclass
+class ExperimentExecutionLease:
+    acquired: bool
+    fingerprint: str
+    connection: AsyncConnection
+
 
 
 def _json_safe(value: Any) -> Any:
@@ -246,10 +255,12 @@ class PostgresResearchResultsRepository:
                 f"Research experiment creation failed: {exc}"
             ) from exc
 
-    async def create_idempotent_experiment(
+    async def _create_idempotent_experiment_on_connection(
         self,
         *,
+        conn: AsyncConnection,
         plan: dict[str, Any],
+        acquire_transaction_lock: bool,
     ) -> tuple[dict[str, Any], bool]:
         candidate_id = UUID(str(plan["candidate_id"]))
         fingerprint = str(
@@ -277,103 +288,231 @@ class PostgresResearchResultsRepository:
                 "Experiment fingerprint does not match config snapshot"
             )
 
+        async with conn.cursor() as cur:
+            if acquire_transaction_lock:
+                await cur.execute(
+                    """
+                    select pg_advisory_xact_lock(
+                        hashtextextended(%s, 0)
+                    )
+                    """,
+                    (fingerprint,),
+                )
+            await cur.execute(
+                """
+                select *
+                  from public.research_experiments
+                 where candidate_id = %s
+                   and config_snapshot
+                       ->>'experiment_fingerprint' = %s
+                 order by created_at asc, id asc
+                 limit 1
+                """,
+                (
+                    candidate_id,
+                    fingerprint,
+                ),
+            )
+            existing = await cur.fetchone()
+            if existing is not None:
+                return dict(existing), False
+
+            await cur.execute(
+                """
+                insert into public.research_experiments (
+                    candidate_id,
+                    name,
+                    experiment_type,
+                    status,
+                    symbol,
+                    lineage,
+                    strategy_type,
+                    mode,
+                    evaluation_start,
+                    evaluation_end,
+                    train_days,
+                    test_days,
+                    purge_minutes,
+                    embargo_days,
+                    benchmark_interval_minutes,
+                    benchmark_sma_lookback,
+                    structure_cache_mode,
+                    strategy_version,
+                    config_snapshot
+                )
+                values (
+                    %s, %s, %s, 'running',
+                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                returning *
+                """,
+                (
+                    candidate_id,
+                    plan["name"],
+                    plan["experiment_type"],
+                    plan["symbol"],
+                    plan["lineage"],
+                    plan["strategy_type"],
+                    plan["mode"],
+                    plan["evaluation_start"],
+                    plan["evaluation_end"],
+                    plan.get("train_days"),
+                    plan.get("test_days"),
+                    plan.get("purge_minutes"),
+                    plan.get("embargo_days"),
+                    plan.get(
+                        "benchmark_interval_minutes"
+                    ),
+                    plan.get(
+                        "benchmark_sma_lookback"
+                    ),
+                    plan.get("structure_cache_mode"),
+                    plan.get("strategy_version"),
+                    Jsonb(_json_safe(config_snapshot)),
+                ),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise ResearchResultsRepositoryError(
+                    "Idempotent research experiment insert "
+                    "returned no row"
+                )
+            return dict(row), True
+
+    async def create_idempotent_experiment(
+        self,
+        *,
+        plan: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
         try:
             async with self._connection() as conn:
-                async with conn.cursor() as cur:
-                    await cur.execute(
-                        """
-                        select pg_advisory_xact_lock(
-                            hashtextextended(%s, 0)
-                        )
-                        """,
-                        (fingerprint,),
+                return await (
+                    self._create_idempotent_experiment_on_connection(
+                        conn=conn,
+                        plan=plan,
+                        acquire_transaction_lock=True,
                     )
-                    await cur.execute(
-                        """
-                        select *
-                          from public.research_experiments
-                         where candidate_id = %s
-                           and config_snapshot
-                               ->>'experiment_fingerprint' = %s
-                         order by created_at asc, id asc
-                         limit 1
-                        """,
-                        (
-                            candidate_id,
-                            fingerprint,
-                        ),
-                    )
-                    existing = await cur.fetchone()
-                    if existing is not None:
-                        return dict(existing), False
-
-                    await cur.execute(
-                        """
-                        insert into public.research_experiments (
-                            candidate_id,
-                            name,
-                            experiment_type,
-                            status,
-                            symbol,
-                            lineage,
-                            strategy_type,
-                            mode,
-                            evaluation_start,
-                            evaluation_end,
-                            train_days,
-                            test_days,
-                            purge_minutes,
-                            embargo_days,
-                            benchmark_interval_minutes,
-                            benchmark_sma_lookback,
-                            structure_cache_mode,
-                            strategy_version,
-                            config_snapshot
-                        )
-                        values (
-                            %s, %s, %s, 'running',
-                            %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s
-                        )
-                        returning *
-                        """,
-                        (
-                            candidate_id,
-                            plan["name"],
-                            plan["experiment_type"],
-                            plan["symbol"],
-                            plan["lineage"],
-                            plan["strategy_type"],
-                            plan["mode"],
-                            plan["evaluation_start"],
-                            plan["evaluation_end"],
-                            plan.get("train_days"),
-                            plan.get("test_days"),
-                            plan.get("purge_minutes"),
-                            plan.get("embargo_days"),
-                            plan.get(
-                                "benchmark_interval_minutes"
-                            ),
-                            plan.get(
-                                "benchmark_sma_lookback"
-                            ),
-                            plan.get("structure_cache_mode"),
-                            plan.get("strategy_version"),
-                            Jsonb(_json_safe(config_snapshot)),
-                        ),
-                    )
-                    row = await cur.fetchone()
-                    if row is None:
-                        raise ResearchResultsRepositoryError(
-                            "Idempotent research experiment insert "
-                            "returned no row"
-                        )
-                    return dict(row), True
+                )
         except ResearchResultsRepositoryError:
             raise
         except Exception as exc:
             raise ResearchResultsRepositoryError(
                 "Idempotent research experiment creation failed: "
+                f"{exc}"
+            ) from exc
+
+    async def create_idempotent_experiment_locked(
+        self,
+        *,
+        lease: ExperimentExecutionLease,
+        plan: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        if not lease.acquired:
+            raise ResearchResultsRepositoryError(
+                "Execution lease was not acquired"
+            )
+        fingerprint = str(
+            plan.get("experiment_fingerprint") or ""
+        ).strip()
+        if fingerprint != lease.fingerprint:
+            raise ValueError(
+                "Execution lease fingerprint does not match plan"
+            )
+        try:
+            return await (
+                self._create_idempotent_experiment_on_connection(
+                    conn=lease.connection,
+                    plan=plan,
+                    acquire_transaction_lock=False,
+                )
+            )
+        except ResearchResultsRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                "Locked research experiment creation failed: "
+                f"{exc}"
+            ) from exc
+
+    @asynccontextmanager
+    async def experiment_execution_lock(
+        self,
+        *,
+        fingerprint: str,
+    ) -> AsyncIterator[ExperimentExecutionLease]:
+        normalized = str(fingerprint or "").strip()
+        if not normalized:
+            raise ValueError(
+                "experiment fingerprint is required for execution lock"
+            )
+
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+            autocommit=True,
+        )
+        acquired = False
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select pg_try_advisory_lock(
+                        hashtextextended(%s, 0)
+                    ) as acquired
+                    """,
+                    (normalized,),
+                )
+                row = await cur.fetchone()
+                acquired = bool(
+                    row and row.get("acquired")
+                )
+
+            lease = ExperimentExecutionLease(
+                acquired=acquired,
+                fingerprint=normalized,
+                connection=conn,
+            )
+            yield lease
+        finally:
+            if acquired and not conn.closed:
+                try:
+                    async with conn.cursor() as cur:
+                        await cur.execute(
+                            """
+                            select pg_advisory_unlock(
+                                hashtextextended(%s, 0)
+                            )
+                            """,
+                            (normalized,),
+                        )
+                except Exception:
+                    pass
+            if not conn.closed:
+                await conn.close()
+
+    async def assert_execution_lease_alive(
+        self,
+        *,
+        lease: ExperimentExecutionLease,
+    ) -> None:
+        if not lease.acquired or lease.connection.closed:
+            raise ResearchResultsRepositoryError(
+                "Execution lease connection is not alive"
+            )
+        try:
+            async with lease.connection.cursor() as cur:
+                await cur.execute("select 1 as alive")
+                row = await cur.fetchone()
+                if not row or int(row["alive"]) != 1:
+                    raise ResearchResultsRepositoryError(
+                        "Execution lease health check failed"
+                    )
+        except ResearchResultsRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                "Execution lease connection was lost: "
                 f"{exc}"
             ) from exc
 

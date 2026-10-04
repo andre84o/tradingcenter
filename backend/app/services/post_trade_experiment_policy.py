@@ -12,6 +12,9 @@ from app.config import Settings
 from app.services.strategy_registry import (
     get_research_strategy_genome,
 )
+from app.services.walk_forward_runner import (
+    build_walk_forward_execution_protocol,
+)
 
 
 EXPERIMENT_POLICY_VERSION = "trend-pullback-parameter-sweep-v1"
@@ -321,6 +324,9 @@ def build_post_trade_experiment_plans(
         settings=settings,
         symbol=str(target_symbol or ""),
     )
+    execution_protocol = (
+        build_walk_forward_execution_protocol(settings)
+    )
 
     sweep_strings = [_number_string(value) for value in sweep]
     baseline_string = _number_string(baseline)
@@ -351,6 +357,7 @@ def build_post_trade_experiment_plans(
             "baseline": baseline_string,
             "sweep": sweep_strings,
             "variant_value": _number_string(value),
+            "execution_protocol": execution_protocol,
             **protocol,
         }
         experiment_fingerprint = fingerprint_payload(identity)
@@ -375,6 +382,7 @@ def build_post_trade_experiment_plans(
             "step_size": step_size,
             "sweep": sweep_strings,
             "validation_protocol": protocol,
+            "execution_protocol": execution_protocol,
             "generation_mode": GENERATION_MODE,
             "experiment_identity": identity,
             "experiment_fingerprint": experiment_fingerprint,
