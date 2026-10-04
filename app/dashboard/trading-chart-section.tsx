@@ -1016,7 +1016,7 @@ function Metric({
       <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300">
         {label}
       </p>
-      <p className={`mt-1 text-sm font-semibold ${valueClass}`}>{value}</p>
+      <p className={`mt-1 break-words text-sm font-semibold ${valueClass}`}>{value}</p>
     </div>
   );
 }
