@@ -7,7 +7,7 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **the controlled self-learning chain is implemented through non-executing PAPER Shadow: validated Research Learning candidates can become immutable Strategy Versions and eligible Challengers, then enter an automatic Champion-vs-Challenger shadow comparison. The production VPS runs PAPER Shadow with `execution_authority=false`; automatic Promotion Gate decisions, Champion replacement/rollback execution and LIVE authority remain locked.**
+Current phase: **the controlled self-learning chain is implemented through deterministic Champion-registry promotion. Validated Research Learning candidates can become immutable Strategy Versions and eligible Challengers, enter non-executing PAPER Shadow, and receive an append-only PROMOTED/REJECTED decision from Promotion Gate v1. The production VPS runs PAPER Shadow + Promotion Gate with `execution_authority=false`; Champion-to-PAPER execution authority, rollback execution and LIVE remain locked.**
 
 ### Done
 
@@ -28,7 +28,7 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Profit Protection Research v1 replays deterministic trailing-stop variants over reconstructed closed PAPER position episodes whose actual final exit was `approved_exit`. It uses prior closed 1m candles only for activation/high-water marks, applies gap-aware stop fills plus configured fee/slippage without double-counting entry slippage, reports symbol/lineage/regime/temporal splits, and fails closed when winner/loser cohorts or replication are missing. Multiple-BUY or multiple-SELL episodes are excluded from v1 comparability. The runner is read-only, makes zero AI calls, writes no database rows, has `promotion_evidence=false`, and cannot mutate PAPER, Risk Guard, strategy versions, Challenger/Champion state or LIVE authority.
 - Profit Protection Historical Adapter v1 freezes the selected `+1.0% activation / 0.5% trail` hypothesis and compares it with the unchanged `momentum-day` seed baseline across full BTC/USD and ETH/USD walk-forward history. The historical engine uses prior closed 1m highs only, conservative gap-through fills, the source research fee/slippage snapshot, resumable persisted windows and shared prepared-Quant caches. The exit policy is passed only as an explicit research parameter; default backtests and PAPER remain unchanged. The adapter creates no candidate, Evidence Policy evaluation, strategy version, Challenger/Champion transition, PAPER mutation or LIVE authority.
 - Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready, but its large baseline/derived walk-forward is intentionally parked until the self-learning loop is structurally complete. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
-- Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the existing deterministic validation/walk-forward chain. Kimi review is enabled by the current repository/VPS setup but remains advisory only. Candidates remain research-only and cannot enter PAPER automatically.
+- Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds deterministic validation/walk-forward. A validated challenger-eligible source candidate is then bridged automatically and idempotently into an immutable Strategy Version + Challenger, PAPER Shadow and Promotion Gate. None of these stages grants PAPER/LIVE execution authority.
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
 - Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
@@ -60,22 +60,25 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
 - Deterministic execution-cost, signal-exit and entry-quality analysis.
 - Pre-entry trajectory analysis and isolated entry-gate experiments.
-- GitHub Actions runs the backend pytest suite for backend changes. Realtime PAPER execution has dedicated Kraken WebSocket parsing and protective-exit tests; the remaining known warning is an upstream Starlette/httpx deprecation warning rather than a TradingCenter test failure.
+- GitHub Actions runs the backend pytest suite for backend changes. The Promotion Gate merge completed with 609 passing backend tests and one known upstream Starlette/httpx deprecation warning. Realtime PAPER execution has dedicated Kraken WebSocket parsing and protective-exit tests.
 
 ### Current self-learning status
 
-The historical entry/exit diagnostic branch still preserves its explicit **STOP/review** boundary: counterfactual and historical experiments remain research-only and cannot mutate PAPER directly. Separately, the controlled promotion path is now implemented through PAPER Shadow:
+The controlled Learning Sources path is now wired end-to-end through the non-executing Champion registry:
 
 ~~~text
 Research source
+(video / YouTube / image / text)
     ↓
-deterministic validation / walk-forward
+source-aware transcription / vision / text handling
+    ↓
+DeepSeek rule extraction + advisory review
+    ↓
+deterministic historical preflight + purged walk-forward
     ↓
 validated + challenger-eligible
     ↓
-immutable Strategy Version
-    ↓
-eligible Challenger
+immutable Strategy Version + Challenger
     ↓
 PAPER Shadow
 Champion vs Challenger on identical Intelligence input
@@ -83,10 +86,14 @@ execution_authority=false
     ↓
 shadow_completed
     ↓
-future Promotion Gate
+Promotion Gate v1
+    ↓
+PROMOTED / REJECTED
+    ↓
+Champion registry only
 ~~~
 
-The Strategy Proposal bridge and PAPER Shadow worker are automatic and idempotent. Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls, places zero orders and cannot alter Risk Guard, PAPER agents or LIVE configuration. The remaining self-learning control gap is the deterministic Promotion Gate that will consume completed Shadow evidence and decide whether a Challenger should be promoted or rejected; that gate is not yet implemented.
+The Research worker, Strategy Proposal bridge, PAPER Shadow worker and Promotion Gate are automatic and idempotent. Promotion Gate v1 is enabled on the production VPS. A PROMOTED decision changes only append-only Champion history; it does not mutate PAPER agents, Risk Guard, order flow or LIVE configuration. The previous Champion remains recorded for rollback provenance, but an actual rollback action is not implemented yet.
 
 The frozen PAPER diagnostic sample for `momentum-day` remains:
 
@@ -200,50 +207,29 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 
 ### Promotion hardening roadmap
 
-The current challenger gate is already implemented and requires minimum walk-forward windows/trades, positive mean return, outperformance versus buy-and-hold and SMA trend benchmarks, and bounded drawdown. Walk-forward already uses purge and embargo. Automatic PAPER promotion remains disabled.
+Promotion Gate v1 is implemented and deliberately conservative. Historical Challenger eligibility currently requires the configured walk-forward minimums, positive mean return, positive mean delta versus buy-and-hold and SMA trend, and bounded drawdown. PAPER Shadow then requires at least 192 observations, at least 24 actionable signals for both sides, Challenger positive-action rate at least 50%, positive Challenger mean action quality, and strictly positive Challenger-minus-Champion deltas for both mean action quality and positive-action rate. A stale Champion baseline is rejected.
 
-Before any challenger may replace a champion, strengthen promotion in this order:
+Do not keep adding gates merely because more gates sound responsible. The next promotion work should be evidence-driven and versioned:
 
-1. **Complete the purged/embargoed walk-forward first:** finish the out-of-sample evaluation before tuning the promotion rules around partial results. Walk-forward already collects regime information from the same run; no second market replay is required for regime analysis.
-2. **Check evidence per regime:** aggregate the completed walk-forward results by trend, range, transition and volatility regime and verify that each important regime has enough observations/trades to support a meaningful gate. Do not invent regime thresholds from tiny samples.
-3. **Regime-aware safety gate:** once the samples are sufficient, reject a challenger that hides unacceptable risk or losses in an important regime behind a good aggregate result.
-4. **Walk-forward consistency:** require acceptable performance across a defined share of test windows, not only positive mean performance.
-5. **Larger evidence threshold:** raise the technical v1 minimum-trade requirement only after enough observations exist to calibrate a defensible threshold.
-6. **Risk-adjusted validation:** add Sharpe/Sortino or equivalent risk-adjusted metrics once the sample is large enough for them to be meaningful.
-7. **PAPER shadow stage:** run historically accepted challengers alongside the champion without execution authority and compare forward results, regime behavior and full costs.
-8. **Champion promotion:** only after historical gates and PAPER shadow both pass may a challenger become champion. Keep the previous champion versioned for rollback.
-9. **Regime-controlled activation comes later:** only after a strategy has earned champion status should the system consider activating it selectively by market regime. This must not be used as an early optimization layer.
-10. **Require regime-specific evidence for routing:** before regime-controlled activation, require enough trades per regime, positive out-of-sample edge, acceptable drawdown and consistency across multiple walk-forward windows.
-11. **Keep regime classification deterministic:** Market Regime Engine v2 in Python remains the authority for regime state. LLM outputs may comment on regime context but must not define or switch the active regime.
-12. **Add anti-whipsaw switching protection:** require regime confirmation across a minimum number of closed bars before changing the active strategy, then apply hysteresis with separate enter/exit thresholds so the system does not repeatedly switch near one boundary.
-13. **Version and audit every switch:** persist the detected regime, confirmation state, hysteresis state, previous strategy, new strategy and switch reason so regime routing can be replayed and evaluated independently.
+1. **Run the real end-to-end path first:** feed genuine Learning Sources through validation, Challenger creation, Shadow and Promotion Gate and verify persisted provenance on the VPS.
+2. **Accumulate forward Shadow evidence:** do not retune Promotion Gate v1 around the first small sample.
+3. **Add regime/consistency evidence only when sample sizes support it:** use the already-persisted regime/window data rather than replaying the market again.
+4. **Version a Promotion Gate v2 only when thresholds are defensible:** possible additions include regime safety, cross-window consistency and risk-adjusted metrics.
+5. **Build audited manual rollback:** append a `rollback` Champion transition back to a known prior Strategy Version; never rewrite history.
+6. **Define Champion-to-PAPER authority separately:** becoming Champion must remain different from becoming executable.
+7. **Only then consider regime-controlled activation:** keep deterministic regime classification, add confirmation/debounce + hysteresis, and persist every routing switch.
 
-Target flow:
+Target authority flow:
 
 ~~~text
-challenger
-    -> historical replay
-    -> complete purged/embargoed walk-forward
-    -> regime breakdown from the same walk-forward results
-    -> verify sample size per regime
-    -> regime-aware safety gate
-    -> consistency + larger evidence gate
-    -> risk-adjusted validation
-    -> PAPER shadow
-    -> champion promotion
-    -> later: regime-controlled activation
-    -> confirmation/debounce + hysteresis
-~~~
-
-Important distinction:
-
-~~~text
-confirmation/debounce:
-  require the new regime to remain stable for N closed bars
-
-hysteresis:
-  use different thresholds for entering and leaving a regime
-  example: enter trend above 0.70, leave trend below 0.55
+Research evidence
+    -> Challenger
+    -> PAPER Shadow
+    -> Promotion Gate
+    -> Champion registry
+    -> audited rollback / forward verification
+    -> later explicit PAPER activation contract
+    -> much later LIVE
 ~~~
 
 ### Future local-ML preparation
@@ -1363,21 +1349,25 @@ The historical runner is resumable/persisted, uses prepared Quant caches, makes 
 
 ## Dashboard
 
-The authenticated Next.js dashboard now reads live backend state instead of placeholder module data. It displays:
+The authenticated Next.js dashboard already contains substantially more than the overview page:
 
-- active/dead agents, generation and reproduction count;
-- colony net equity and allocated AI cost;
-- open position count;
-- latest 1m/5m/15m/60m trading Quant plus 4h/1d macro-structure state;
-- recent agent decisions;
-- latest intelligence status;
-- recent persisted backtests.
+- PAPER monitoring and worker/provider health;
+- Agent Replay Trading Chart with entries, exits, SL/TP and point-in-time structure;
+- Research Results with walk-forward runs, windows, regimes and benchmarks;
+- Research Learning upload/URL flow for video, image, text and YouTube plus pipeline status and extracted candidates;
+- Learning Analysis + Evidence Policy views;
+- Adapter Preflight;
+- Challenger History with lifecycle events, linked experiments, Shadow runs and Champion history.
 
-The dashboard consumes the protected backend endpoint:
+The protected backend already exposes the corresponding read APIs plus Research Source upload endpoints.
 
-```text
-GET /v1/dashboard/overview
-```
+The remaining self-learning UI work is narrow rather than a rebuild:
+
+1. expose `promotion_gate_decisions` through the Challenger API response model and render the frozen rules, decision and reason;
+2. show active Shadow observation progress against the frozen minimum (for example `84 / 192`);
+3. render the actual Shadow signal-quality metrics (`mean_action_quality_pct`, `positive_action_rate_pct` and deltas) instead of legacy return/drawdown fields;
+4. make the current Champion explicit at the top of Challenger History;
+5. keep rollback read-only until the audited rollback backend action exists.
 
 ## Realtime PAPER protective execution
 
@@ -1430,7 +1420,7 @@ The VPS deployment is installed by `deploy/setup-realtime-execution.sh`, which a
 
 ## Current PAPER Shadow deployment
 
-The production VPS has migration `031_paper_shadow_worker.sql` applied and runs:
+The production VPS has migrations `031_paper_shadow_worker.sql` and `032_promotion_gate.sql` applied and runs:
 
 ~~~text
 tradingcenter-paper-shadow.service
@@ -1438,10 +1428,11 @@ enabled=true
 poll_seconds=60
 forward_horizon_minutes=240
 min_observations=192
+promotion_gate=true
 execution_authority=false
 ~~~
 
-The initial incumbent Champion was seeded from the active PAPER lineage `news-reactive-day` as `paper-incumbent:news-reactive-day` using `weighted_signal_v1`. A Shadow run is created only when an eligible Challenger exists. The worker does not retroactively consume Intelligence runs from before the Shadow run started.
+The initial incumbent Champion was seeded from the active PAPER lineage `news-reactive-day` as `paper-incumbent:news-reactive-day` using `weighted_signal_v1`. A Shadow run is created only when an eligible Challenger exists. The worker does not retroactively consume Intelligence runs from before the Shadow run started. Completed Shadow evidence is evaluated by Promotion Gate v1 before the next Challenger is started against the latest Champion.
 
 ## Execution modes
 
@@ -1575,6 +1566,8 @@ Still missing before real-money use:
 - native exchange-side conditional stop/exit protection for LIVE fail-safe handling;
 - emergency kill switch;
 - operational alerting;
+- audited Champion rollback action;
+- explicit Champion-to-PAPER execution-authority contract;
 - controlled canary rollout with deliberately small real capital.
 
 Colony-wide maximum daily loss and total-exposure guards are already implemented for PAPER and configured on the production VPS.

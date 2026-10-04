@@ -515,15 +515,15 @@ The current repository contains the full separation between deterministic tradin
 - Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
 - Post-Trade Learning + Forward Outcome labeling and AI shadow evaluation;
 - historical BTC/ETH 1m/5m/15m/60m/4h/1d research data, prepared Quant caching and persistent market-structure cache;
-- purged/embargoed walk-forward evaluation, Research Results persistence, Historical Validation Adapter, Evidence Policy v1 and Challenger/PAPER Shadow persistence scaffolding;
+- purged/embargoed walk-forward evaluation, Research Results persistence, Historical Validation Adapter, Evidence Policy v1, Challenger/PAPER Shadow and deterministic Promotion Gate v1;
 - Loss/Path Failure Analyzer, Entry Failure Analyzer v1.1, Fixed-Entry Counterfactual Replay, Entry Counterfactual Research, Entry Baseline Exclusion Audit and Learning Decision Layer v1;
 - AI Contamination Probe v1 for historical behavioral-replay diagnostics;
 - Agent Replay Trading Chart with actual ENTRY/SL/TP, decision markers and point-in-time structure;
 - read-only blocked scale-in research, staged-only versus staged-plus-scale-in attribution and whole-population staged-entry sizing research;
 - Profit Protection Research v1 plus the frozen Profit Protection Historical Adapter v1;
-- multimodal Research Learning for video/YouTube, image + notes and text-only sources, all converging on the same deterministic validation chain.
+- multimodal Research Learning for video/YouTube, image + notes and text-only sources, all converging on the same deterministic validation chain and automatic immutable Challenger bridge.
 
-The latest merged Profit Protection Historical Adapter branch passed 512 backend tests with one known upstream Starlette/httpx deprecation warning.
+The Promotion Gate merge completed with 609 passing backend tests and one known upstream Starlette/httpx deprecation warning.
 
 ### Controlled learning boundary
 
@@ -581,6 +581,21 @@ The authority boundary remains:
 ~~~text
 RESEARCH != PAPER != LIVE
 ~~~
+
+### Immediate repo-wide next work
+
+The repository audit after Promotion Gate v1 found that the main self-learning UI already exists. The remaining work should therefore proceed in this order:
+
+1. finish Promotion Gate/Shadow observability in the existing Challenger History view: expose Promotion Gate decisions in the response model, show observation progress, show the actual signal-quality metrics and mark the current Champion explicitly;
+2. run and verify a genuine Learning Source end-to-end on the production VPS through Challenger, Shadow and PROMOTED/REJECTED provenance;
+3. add an audited manual Champion rollback action while keeping it separate from trading execution;
+4. accumulate forward PAPER/Shadow evidence before changing the frozen Promotion Gate thresholds;
+5. define a separate, explicit Champion-to-PAPER execution-authority contract only after the forward evidence is convincing;
+6. finish production hardening needed for real orders: recovery paths, auth/rate limiting, database/RLS review, operational alerts and reconciliation semantics;
+7. implement the Kraken LIVE private adapter, persistent order/fill reconciliation, idempotent submission, exchange-side fail-safe exits and emergency stop;
+8. use a deliberately small canary capital rollout only after PAPER and reconciliation behavior are stable.
+
+Existing UI that must not be duplicated: Research Learning upload/status/candidates, Learning Analysis/Evidence Policy, Adapter Preflight, Research Results and Challenger History.
 
 ## Roadmap
 
