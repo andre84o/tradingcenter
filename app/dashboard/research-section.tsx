@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { useT } from "@/app/i18n/useT";
+
 import { createClient } from "@/lib/supabase/client";
 import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { ChallengerHistorySection } from "./challenger-history-section";
@@ -121,19 +123,7 @@ type RegimeRow = {
   minusSma: number | null;
 };
 
-const areaTabs: Array<{ id: ResearchArea; label: string }> = [
-  { id: "walk-forward", label: "Walk-forward Runs" },
-  { id: "experiments", label: "Strategy Experiments" },
-  { id: "challengers", label: "Challenger History" },
-  { id: "analysis", label: "Learning Analysis" },
-  { id: "learning", label: "Learning Sources" },
-];
-
-const detailTabs: Array<{ id: DetailTab; label: string }> = [
-  { id: "resultat", label: "Resultat" },
-  { id: "perioder", label: "Varje period" },
-  { id: "jämförelse", label: "Jämförelse" },
-];
+// areaTabs and detailTabs are built inside ResearchSection so labels use t.*
 
 function numberValue(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") {
@@ -309,9 +299,24 @@ function EmptyState({
 }
 
 export function ResearchSection({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const searchParams = useSearchParams();
   const router = useRouter();
+
+  const areaTabs: Array<{ id: ResearchArea; label: string }> = [
+    { id: "walk-forward", label: t.research.tabs.walkForward },
+    { id: "experiments", label: t.research.tabs.experiments },
+    { id: "challengers", label: t.research.tabs.challengers },
+    { id: "analysis", label: t.research.tabs.analysis },
+    { id: "learning", label: t.research.tabs.learning },
+  ];
+
+  const detailTabs: Array<{ id: DetailTab; label: string }> = [
+    { id: "resultat", label: t.research.detail.tabs.resultat },
+    { id: "perioder", label: t.research.detail.tabs.perioder },
+    { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
+  ];
 
   const validAreas: ResearchArea[] = ["walk-forward", "experiments", "challengers", "analysis", "learning"];
   const initialArea = (searchParams.get("tab") as ResearchArea | null);
@@ -443,20 +448,19 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
           <div>
             <div className="flex items-center gap-2">
               <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-cyan-100">
-                RESEARCH
+                {t.research.badge}
               </span>
-              <span className="text-xs text-slate-300">Read-only observability</span>
+              <span className="text-xs text-slate-300">{t.research.readOnly}</span>
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">
-              Research Results
+              {t.research.title}
             </h1>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-300">
-              Historical validation and experiment history. Research data is isolated from
-              PAPER and LIVE trading authority.
+              {t.research.description}
             </p>
           </div>
           <div className="rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2 text-xs text-slate-200">
-            Replay → Walk-forward → Regimes → Safety gate → Consistency → PAPER shadow → Champion → Later activation
+            {t.research.pipeline}
           </div>
         </div>
 
@@ -501,14 +505,14 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
           ) : null}
 
           {loading ? (
-            <EmptyState title="Loading research history" body="Reading persisted experiment results." />
+            <EmptyState title={t.research.status.loading} body={t.research.status.loadingBody} />
           ) : visibleExperiments.length === 0 ? (
             <EmptyState
-              title={area === "walk-forward" ? "No walk-forward runs yet" : "No strategy experiments yet"}
+              title={area === "walk-forward" ? t.research.status.noWalkForward : t.research.status.noExperiments}
               body={
                 area === "walk-forward"
-                  ? "New PostgreSQL-backed walk-forward runs will appear here as windows complete."
-                  : "Historical backtests and future research experiments will appear here without affecting trading authority."
+                  ? t.research.status.noWalkForwardBody
+                  : t.research.status.noExperimentsBody
               }
             />
           ) : (
@@ -516,7 +520,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
               <aside className="glass-panel h-fit p-3">
                 <div className="px-2 pb-3 pt-1">
                   <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-                    {area === "walk-forward" ? "Walk-forward Runs" : "Experiment History"}
+                    {area === "walk-forward" ? t.research.list.walkForwardTitle : t.research.list.experimentsTitle}
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -547,7 +551,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         <p className={`text-2xl font-bold tabular-nums ${returnColor(ret)}`}>
                           {pct(ret)}
                         </p>
-                        <p className="text-[10px] text-slate-500">Total avkastning</p>
+                        <p className="text-[10px] text-slate-500">{t.research.list.totalReturn}</p>
                       </div>
 
                       {/* Avkastningsbar */}
@@ -560,8 +564,8 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
                       {/* Sekundär info */}
                       <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
-                        <span>Vann {pct(winRate)} av affärerna</span>
-                        <span>{experiment.window_count} testperioder</span>
+                        <span>{t.research.list.won}{pct(winRate)}</span>
+                        <span>{experiment.window_count}{t.research.list.testPeriods}</span>
                       </div>
                       <p className="mt-1 text-[10px] text-slate-600">
                         {dateRange(experiment.evaluation_start, experiment.evaluation_end)}
@@ -574,7 +578,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
               <div className="min-w-0 space-y-4">
                 {detailLoading || !detail ? (
-                  <EmptyState title="Loading experiment" body="Reading persisted window results." />
+                  <EmptyState title={t.research.status.loadingExperiment} body={t.research.status.loadingExperimentBody} />
                 ) : (
                   <>
                     <div className="glass-panel p-5">
@@ -600,7 +604,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         </div>
                         <div className="text-right text-xs text-slate-300">
                           <p>{detail.strategy_type}</p>
-                          <p className="mt-1">Mode: {detail.mode.toUpperCase()}</p>
+                          <p className="mt-1">{t.research.detail.mode}: {detail.mode.toUpperCase()}</p>
                         </div>
                       </div>
 
@@ -626,37 +630,37 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                     {detailTab === "resultat" ? (
                       <>
                         <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300">
-                          Strategin gick med vinst i{" "}
+                          {t.research.detail.summaryPre}
                           <strong className="text-white">
-                            {strategy.positive_windows ?? 0} av {summary.window_count ?? detail.window_count} testperioder
-                          </strong>{" "}
-                          — snittavkastning{" "}
+                            {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
+                          </strong>
+                          {t.research.detail.summarySuffix}
                           <span className={returnColor(strategy.mean_return_pct)}>
                             {pct(strategy.mean_return_pct)}
-                          </span>{" "}
-                          per period.
+                          </span>
+                          {t.research.detail.summaryEnd}
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                           <Metric
-                            label="Total avkastning"
+                            label={t.research.detail.metrics.totalReturn}
                             value={pct(strategy.compound_return_pct)}
-                            tooltip="Den sammanlagda avkastningen om vinster återinvesterades hela vägen. Positivt = strategin tjänade pengar."
+                            tooltip={t.research.detail.tooltips.totalReturn}
                           />
                           <Metric
-                            label="Vinstfrekvens"
+                            label={t.research.detail.metrics.winRate}
                             value={pct(strategy.win_rate_pct)}
-                            tooltip="Andelen affärer som gick med vinst. 50% = hälften lönsamma, 100% = alla lönsamma."
+                            tooltip={t.research.detail.tooltips.winRate}
                           />
                           <Metric
-                            label="Max förlust"
+                            label={t.research.detail.metrics.maxLoss}
                             value={pct(strategy.worst_max_drawdown_pct)}
-                            tooltip="Den värsta tillfälliga nedgången under en testperiod. Lägre är bättre — visar hur mycket kapital som riskeras i ett dåligt läge."
+                            tooltip={t.research.detail.tooltips.maxLoss}
                           />
                           <Metric
-                            label="Lönsamma perioder"
+                            label={t.research.detail.metrics.profitablePeriods}
                             value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`}
-                            hint="perioder med vinst"
-                            tooltip="Antal testperioder där strategin gick med vinst — av totalt antal perioder."
+                            hint={t.research.detail.metrics.profitablePeriodsHint}
+                            tooltip={t.research.detail.tooltips.profitablePeriods}
                           />
                         </div>
                         <AdapterPreflightCard
@@ -669,16 +673,16 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                     {detailTab === "perioder" ? (
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
-                          <h3 className="text-base font-semibold text-white">Testperioder</h3>
+                          <h3 className="text-base font-semibold text-white">{t.research.detail.perioder.title}</h3>
                           <p className="mt-0.5 text-xs text-slate-400">
-                            Varje rad är en period som strategin testades på — data den aldrig tränat på.
+                            {t.research.detail.perioder.description}
                           </p>
                         </div>
                         <div className="overflow-y-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                           <table className="w-full text-left text-xs">
                             <thead className="bg-white/[0.025] text-slate-300">
                               <tr>
-                                {["#", "Datum", "Avkastning", "Affärer", "Vann / Förlorade"].map((h) => (
+                                {[t.research.detail.perioder.cols.num, t.research.detail.perioder.cols.date, t.research.detail.perioder.cols.ret, t.research.detail.perioder.cols.trades, t.research.detail.perioder.cols.wonLost].map((h) => (
                                   <th key={h} className="px-4 py-3 font-medium">{h}</th>
                                 ))}
                               </tr>
@@ -708,25 +712,25 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                     {detailTab === "jämförelse" ? (
                       <div className="glass-panel overflow-hidden">
                         <div className="border-b border-white/[0.07] px-5 py-4">
-                          <h3 className="text-base font-semibold text-white">Jämförelse mot benchmark</h3>
+                          <h3 className="text-base font-semibold text-white">{t.research.detail.jamforelse.title}</h3>
                           <p className="mt-0.5 text-xs text-slate-400">
-                            Hur strategin presterade jämfört med att bara hålla tillgången eller följa en enkel trendregel.
+                            {t.research.detail.jamforelse.description}
                           </p>
                         </div>
                         <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                           <table className="w-full text-left text-xs">
                             <thead className="bg-white/[0.025] text-slate-300">
                               <tr>
-                                {["", "Total avkastning", "Vinstfrekvens", "Max förlust", "Strategi-fördel"].map((h) => (
+                                {["", t.research.detail.jamforelse.cols.totalReturn, t.research.detail.jamforelse.cols.winRate, t.research.detail.jamforelse.cols.maxLoss, t.research.detail.jamforelse.cols.advantage].map((h) => (
                                   <th key={h} className="px-4 py-3 font-medium">{h}</th>
                                 ))}
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-white/[0.06]">
                               {[
-                                { name: "Strategi", data: strategy, rawDelta: null },
-                                { name: "Köp & håll", data: buyHold, rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                                { name: "SMA Trend", data: sma, rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                                { name: t.research.detail.jamforelse.rows.strategy, data: strategy, rawDelta: null },
+                                { name: t.research.detail.jamforelse.rows.buyHold, data: buyHold, rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                                { name: t.research.detail.jamforelse.rows.smaTrend, data: sma, rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
                               ].map((row) => (
                                 <tr key={row.name} className="hover:bg-white/[0.025]">
                                   <td className="px-4 py-3 font-semibold text-white">{row.name}</td>

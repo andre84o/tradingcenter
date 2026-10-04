@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { usePanels } from "./panels-context";
+import { useT } from "@/app/i18n/useT";
 
 type Module = {
   name: string;
@@ -46,8 +47,8 @@ function workerDot(status: string) {
   return dotColor.amber;
 }
 
-function freshnessAge(ageSeconds: number | null) {
-  if (ageSeconds === null) return "No activity";
+function freshnessAge(ageSeconds: number | null, noActivityLabel: string) {
+  if (ageSeconds === null) return noActivityLabel;
   if (ageSeconds < 60) return `${ageSeconds}s ago`;
   if (ageSeconds < 3600) return `${Math.floor(ageSeconds / 60)}m ago`;
   return `${Math.floor(ageSeconds / 3600)}h ago`;
@@ -111,6 +112,7 @@ function moduleDot(status: string) {
 export function SystemSidebar({ monitoring, intelligenceStatus, generations, modules }: Props) {
   const [open, setOpen] = useState(false);
   const { open: openPanel, active: activePanel } = usePanels();
+  const t = useT();
 
   const indicators: Indicator[] = [
     { key: "risk",        label: "Risk guard",    detail: "Active — daily loss limit enforced",  dot: "green"  },
@@ -141,7 +143,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
         ))}
 
         <div className="mt-2">
-          <Tip text={open ? "Close panel" : "System panel"}>
+          <Tip text={open ? t.sidebar.closePanel : t.sidebar.systemPanel}>
             <button
               onClick={() => setOpen((v) => !v)}
               className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] text-slate-500 hover:bg-white/[0.05] hover:text-slate-300 transition-colors"
@@ -155,7 +157,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
 
         <div className="mx-2 my-1 border-t border-white/[0.06]" />
 
-        <Tip text="Accuracy vs naive baseline">
+        <Tip text={t.sidebar.tipAccuracy}>
           <button
             onClick={() => openPanel("accuracy")}
             className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
@@ -170,7 +172,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           </button>
         </Tip>
 
-        <Tip text="Multi-timeframe quant">
+        <Tip text={t.sidebar.tipQuant}>
           <button
             onClick={() => openPanel("quant")}
             className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
@@ -187,7 +189,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           </button>
         </Tip>
 
-        <Tip text="Agent decisions">
+        <Tip text={t.sidebar.tipDecisions}>
           <button
             onClick={() => openPanel("decisions")}
             className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
@@ -207,7 +209,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
       {/* expanded panel */}
       {open && (
         <div className="border-l border-white/[0.04] px-3 py-4 space-y-5">
-          <Section title="System">
+          <Section title={t.sidebar.system}>
             {indicators.map((ind) => (
               <div key={ind.key} className="flex items-center gap-2">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[ind.dot]}`} />
@@ -220,14 +222,14 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           </Section>
 
           {freshness.length > 0 && (
-            <Section title="Pipeline">
+            <Section title={t.sidebar.pipeline}>
               {freshness.map(([name, item]) => (
                 <div key={name} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${freshnessColor[item.status] ?? dotColor.slate}`} />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-slate-300 truncate capitalize">{name.replaceAll("_", " ")}</p>
                   </div>
-                  <span className="text-[10px] shrink-0 text-slate-500">{freshnessAge(item.age_seconds)}</span>
+                  <span className="text-[10px] shrink-0 text-slate-500">{freshnessAge(item.age_seconds, t.sidebar.noActivity)}</span>
                 </div>
               ))}
               {workers.map((w) => (
@@ -236,14 +238,14 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-slate-300 truncate capitalize">{workerName(w.unit)}</p>
                   </div>
-                  <span className="text-[10px] shrink-0 text-slate-500">{w.restart_count ?? 0} restarts</span>
+                  <span className="text-[10px] shrink-0 text-slate-500">{w.restart_count ?? 0} {t.sidebar.restarts}</span>
                 </div>
               ))}
             </Section>
           )}
 
           {switches.length > 0 && (
-            <Section title="Providers">
+            <Section title={t.sidebar.providers}>
               {switches.map(([name, enabled]) => (
                 <div key={name} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${enabled ? dotColor.green : dotColor.red}`} />
@@ -254,7 +256,7 @@ export function SystemSidebar({ monitoring, intelligenceStatus, generations, mod
           )}
 
           {modules.length > 0 && (
-            <Section title="Modules">
+            <Section title={t.sidebar.modules}>
               {modules.map((m) => (
                 <div key={m.code} className="flex items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[moduleDot(m.status)]}`} />

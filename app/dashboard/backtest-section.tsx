@@ -1,5 +1,7 @@
 "use client";
 
+import { useT } from "@/app/i18n/useT";
+
 type BacktestRun = {
   id: string;
   lineage: string;
@@ -27,23 +29,24 @@ function formatDateTime(iso: string) {
 }
 
 export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
+  const t = useT();
   return (
     <section className="mt-4 glass-panel p-4">
       <div className="mb-3">
-        <p className="eyebrow">Historical simulation</p>
-        <h2 className="mt-0.5 text-base font-semibold text-white">Recent backtests</h2>
+        <p className="eyebrow">{t.backtest.eyebrow}</p>
+        <h2 className="mt-0.5 text-base font-semibold text-white">{t.backtest.title}</h2>
       </div>
       <div className="overflow-x-auto rounded-2xl border border-white/[0.07] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-300">
-              <th className="px-4 py-2.5 font-semibold">Lineage</th>
-              <th className="px-4 py-2.5 font-semibold">Symbol</th>
-              <th className="px-4 py-2.5 font-semibold">TF</th>
-              <th className="px-4 py-2.5 font-semibold">Return</th>
-              <th className="px-4 py-2.5 font-semibold">DD</th>
-              <th className="px-4 py-2.5 font-semibold">Trades</th>
-              <th className="px-4 py-2.5 font-semibold">Datum</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.lineage}</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.symbol}</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.tf}</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.ret}</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.dd}</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.trades}</th>
+              <th className="px-4 py-2.5 font-semibold">{t.backtest.cols.date}</th>
             </tr>
           </thead>
           <tbody>

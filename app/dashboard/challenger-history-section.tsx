@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { useT } from "@/app/i18n/useT";
 
 type ChallengerSummary = {
   id: string;
@@ -134,6 +135,7 @@ export function ChallengerHistorySection({
 }: {
   apiUrl: string;
 }) {
+  const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const [challengers, setChallengers] = useState<ChallengerSummary[]>([]);
   const [history, setHistory] = useState<ChampionHistory[]>([]);
@@ -229,7 +231,7 @@ export function ChallengerHistorySection({
   if (loading) {
     return (
       <div className="glass-panel p-6 text-sm text-slate-300">
-        Loading immutable Challenger Registry…
+        {t.challenger.status.loading}
       </div>
     );
   }
@@ -246,23 +248,15 @@ export function ChallengerHistorySection({
     return (
       <div className="space-y-4">
         <div className="glass-panel p-6">
-          <p className="eyebrow">Observation only</p>
+          <p className="eyebrow">{t.challenger.observationOnly}</p>
           <h2 className="mt-1 text-xl font-semibold text-white">
-            Challenger History
+            {t.challenger.observationTitle}
           </h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-            The registry infrastructure is ready, but no immutable Challenger
-            has been created yet. Creation, validation, shadow execution and
-            promotion are not triggered from this dashboard.
+            {t.challenger.observationBody}
           </p>
           <div className="mt-5 grid gap-2 sm:grid-cols-5">
-            {[
-              "Versioned strategy",
-              "Immutable Challenger",
-              "Historical evidence",
-              "PAPER shadow",
-              "Champion history",
-            ].map((step, index) => (
+            {t.challenger.detail.pipelineSteps.map((step, index) => (
               <div
                 key={step}
                 className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4"
@@ -288,17 +282,16 @@ export function ChallengerHistorySection({
       <div className="glass-panel p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="eyebrow">Append-only strategy history</p>
+            <p className="eyebrow">{t.challenger.eyebrow}</p>
             <h2 className="mt-1 text-xl font-semibold text-white">
-              Challenger Registry + PAPER Shadow
+              {t.challenger.title}
             </h2>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-300">
-              Facts and provenance only. This view cannot mutate a strategy,
-              start PAPER execution, promote a Challenger, or perform rollback.
+              {t.challenger.description}
             </p>
           </div>
           <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-100">
-            execution authority: disabled
+            {t.challenger.executionDisabled}
           </div>
         </div>
       </div>
@@ -306,7 +299,7 @@ export function ChallengerHistorySection({
       <div className="grid gap-5 lg:grid-cols-[330px_minmax(0,1fr)]">
         <aside className="glass-panel h-fit p-3">
           <p className="px-2 pb-3 pt-1 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-            Challengers
+            {t.challenger.detail.challengers}
           </p>
           <div className="space-y-2">
             {challengers.map((item) => (
@@ -350,8 +343,8 @@ export function ChallengerHistorySection({
                   </span>
                 </div>
                 <div className="mt-3 flex justify-between text-[11px] text-slate-400">
-                  <span>{item.linked_experiment_count} experiments</span>
-                  <span>{item.shadow_run_count} shadow runs</span>
+                  <span>{item.linked_experiment_count} {t.challenger.detail.experimentCount}</span>
+                  <span>{item.shadow_run_count} {t.challenger.detail.shadowRunCount}</span>
                 </div>
               </button>
             ))}
@@ -361,7 +354,7 @@ export function ChallengerHistorySection({
         <div className="min-w-0 space-y-4">
           {detailLoading || !detail ? (
             <div className="glass-panel p-6 text-sm text-slate-300">
-              Loading Challenger provenance…
+              {t.challenger.detail.loadingProvenance}
             </div>
           ) : (
             <>
@@ -396,19 +389,19 @@ export function ChallengerHistorySection({
 
                 <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <Metric
-                    label="Parent champion"
+                    label={t.challenger.detail.parentChampion}
                     value={detail.parent_champion_version ?? "none"}
                   />
                   <Metric
-                    label="Experiments"
+                    label={t.challenger.detail.experiments}
                     value={detail.linked_experiment_count}
                   />
                   <Metric
-                    label="Shadow runs"
+                    label={t.challenger.detail.shadowRuns}
                     value={detail.shadow_run_count}
                   />
                   <Metric
-                    label="Latest event"
+                    label={t.challenger.detail.latestEvent}
                     value={dateTime(detail.latest_event_at)}
                   />
                 </div>
@@ -416,9 +409,9 @@ export function ChallengerHistorySection({
 
               <div className="glass-panel overflow-hidden">
                 <Header
-                  eyebrow="Immutable lifecycle"
-                  title="Challenger Events"
-                  body="Status is derived from this append-only event stream. Rejections preserve a structured reason code and details."
+                  eyebrow={t.challenger.detail.lifecycleEyebrow}
+                  title={t.challenger.detail.lifecycleTitle}
+                  body={t.challenger.detail.lifecycleBody}
                 />
                 <div className="divide-y divide-white/[0.06]">
                   {detail.events.map((event) => (
@@ -432,9 +425,9 @@ export function ChallengerHistorySection({
                         </p>
                       </div>
                       <p className="mt-1 text-xs text-slate-400">
-                        source: {event.source}
+                        {t.challenger.detail.source} {event.source}
                         {event.reason_code
-                          ? " · reason: " + event.reason_code.replaceAll("_", " ")
+                          ? " · " + t.challenger.detail.reason + " " + event.reason_code.replaceAll("_", " ")
                           : ""}
                       </p>
                       {Object.keys(event.reason_details ?? {}).length > 0 ? (
@@ -449,18 +442,24 @@ export function ChallengerHistorySection({
 
               <div className="glass-panel overflow-hidden">
                 <Header
-                  eyebrow="Historical provenance"
-                  title="Linked Research Experiments"
-                  body="Evidence is linked to the exact persisted experiment instead of copied into a mutable Challenger record."
+                  eyebrow={t.challenger.detail.provenanceEyebrow}
+                  title={t.challenger.detail.provenanceTitle}
+                  body={t.challenger.detail.provenanceBody}
                 />
                 {detail.research_experiments.length === 0 ? (
-                  <EmptyText text="No historical experiment is linked yet." />
+                  <EmptyText text={t.challenger.detail.noExperiments} />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="min-w-[760px] w-full text-left text-xs">
                       <thead className="bg-white/[0.025] text-slate-300">
                         <tr>
-                          {["Experiment", "Purpose", "Symbol", "Status", "Version"].map(
+                          {[
+                            t.challenger.detail.experimentCols.experiment,
+                            t.challenger.detail.experimentCols.purpose,
+                            t.challenger.detail.experimentCols.symbol,
+                            t.challenger.detail.experimentCols.status,
+                            t.challenger.detail.experimentCols.version,
+                          ].map(
                             (heading) => (
                               <th key={heading} className="px-4 py-3 font-medium">
                                 {heading}
@@ -493,12 +492,12 @@ export function ChallengerHistorySection({
 
               <div className="glass-panel overflow-hidden">
                 <Header
-                  eyebrow="No order authority"
-                  title="PAPER Shadow Runs"
-                  body="Champion and Challenger can be observed on the same market period. The shadow schema enforces execution_authority=false."
+                  eyebrow={t.challenger.detail.shadowEyebrow}
+                  title={t.challenger.detail.shadowTitle}
+                  body={t.challenger.detail.shadowBody}
                 />
                 {detail.paper_shadow_runs.length === 0 ? (
-                  <EmptyText text="No PAPER Shadow run has been recorded yet." />
+                  <EmptyText text={t.challenger.detail.noShadowRuns} />
                 ) : (
                   <div className="divide-y divide-white/[0.06]">
                     {detail.paper_shadow_runs.map((run) => (
@@ -510,7 +509,7 @@ export function ChallengerHistorySection({
                               {run.challenger_strategy_version}
                             </p>
                             <p className="mt-1 text-xs text-slate-400">
-                              {run.current_status} · execution authority:{" "}
+                              {run.current_status} · {t.challenger.detail.executionAuthority}{" "}
                               {String(run.execution_authority)}
                             </p>
                           </div>
@@ -521,28 +520,28 @@ export function ChallengerHistorySection({
                         {run.latest_result ? (
                           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                             <Metric
-                              label="Champion return"
+                              label={t.challenger.detail.championReturn}
                               value={metric(
                                 run.latest_result.champion_metrics,
                                 "return_pct",
                               )}
                             />
                             <Metric
-                              label="Challenger return"
+                              label={t.challenger.detail.challengerReturn}
                               value={metric(
                                 run.latest_result.challenger_metrics,
                                 "return_pct",
                               )}
                             />
                             <Metric
-                              label="Champion drawdown"
+                              label={t.challenger.detail.championDrawdown}
                               value={metric(
                                 run.latest_result.champion_metrics,
                                 "max_drawdown_pct",
                               )}
                             />
                             <Metric
-                              label="Challenger drawdown"
+                              label={t.challenger.detail.challengerDrawdown}
                               value={metric(
                                 run.latest_result.challenger_metrics,
                                 "max_drawdown_pct",
@@ -611,21 +610,29 @@ function ChampionHistoryTable({
 }: {
   history: ChampionHistory[];
 }) {
+  const t = useT();
   return (
     <div className="glass-panel overflow-hidden">
       <Header
-        eyebrow="Rollback provenance"
-        title="Champion History"
-        body="Append-only transitions preserve the previous Champion. This view does not perform promotion or rollback."
+        eyebrow={t.challenger.detail.rollbackEyebrow}
+        title={t.challenger.detail.rollbackTitle}
+        body={t.challenger.detail.rollbackBody}
       />
       {history.length === 0 ? (
-        <EmptyText text="No Champion transition has been recorded yet." />
+        <EmptyText text={t.challenger.detail.noChampionHistory} />
       ) : (
         <div className="overflow-x-auto">
           <table className="min-w-[760px] w-full text-left text-xs">
             <thead className="bg-white/[0.025] text-slate-300">
               <tr>
-                {["Action", "Champion", "Previous", "Lineage", "Reason", "Time"].map(
+                {[
+                  t.challenger.detail.championHistoryCols.action,
+                  t.challenger.detail.championHistoryCols.champion,
+                  t.challenger.detail.championHistoryCols.previous,
+                  t.challenger.detail.championHistoryCols.lineage,
+                  t.challenger.detail.championHistoryCols.reason,
+                  t.challenger.detail.championHistoryCols.time,
+                ].map(
                   (heading) => (
                     <th key={heading} className="px-4 py-3 font-medium">
                       {heading}

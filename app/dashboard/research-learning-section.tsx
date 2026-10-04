@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { useT } from "@/app/i18n/useT";
 
 type SourceMode = "upload" | "url";
 
@@ -51,16 +52,6 @@ type ResearchJob = {
   candidates?: ResearchCandidate[];
 };
 
-const pipelineSteps = [
-  "Ingest source",
-  "Transcribe",
-  "Detect scenes",
-  "Analyze charts",
-  "Extract rules",
-  "Backtest",
-  "Validate",
-] as const;
-
 const stageIndex: Record<string, number> = {
   ingest: 0,
   transcribe: 1,
@@ -87,6 +78,7 @@ export function ResearchLearningSection({
 }: {
   apiUrl: string;
 }) {
+  const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const [mode, setMode] = useState<SourceMode>("upload");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -285,18 +277,16 @@ export function ResearchLearningSection({
     <section className="mt-1">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4 px-1">
         <div>
-          <p className="eyebrow">Research Learning</p>
+          <p className="eyebrow">{t.learningSource.eyebrow}</p>
           <h2 className="mt-1 text-2xl font-semibold tracking-tight text-white">
-            Teach the colony from video
+            {t.learningSource.title}
           </h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-            Upload trading education or queue a YouTube source. The raw material
-            stays isolated from PAPER until deterministic validation approves the
-            extracted strategy.
+            {t.learningSource.description}
           </p>
         </div>
         <span className="status-pill border-violet-300/20 bg-violet-400/10 text-violet-200">
-          Research only
+          {t.learningSource.researchOnly}
         </span>
       </div>
 
@@ -313,7 +303,7 @@ export function ResearchLearningSection({
                   : "text-slate-300 hover:text-slate-200")
               }
             >
-              Upload video
+              {t.learningSource.uploadTab}
             </button>
             <button
               type="button"
@@ -325,7 +315,7 @@ export function ResearchLearningSection({
                   : "text-slate-300 hover:text-slate-200")
               }
             >
-              YouTube URL
+              {t.learningSource.urlTab}
             </button>
           </div>
 
@@ -352,10 +342,10 @@ export function ResearchLearningSection({
                   </svg>
                 </span>
                 <p className="mt-4 text-sm font-medium text-white">
-                  {selectedFile?.name || "Choose a trading video"}
+                  {selectedFile?.name || t.learningSource.dropzoneLabel}
                 </p>
                 <p className="mt-1 text-xs leading-5 text-slate-300">
-                  MP4, MOV, WebM, MKV or M4V. The source is temporary.
+                  {t.learningSource.dropzoneHint}
                 </p>
               </label>
             ) : (
@@ -364,7 +354,7 @@ export function ResearchLearningSection({
                   htmlFor="research-video-url"
                   className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300"
                 >
-                  YouTube URL
+                  {t.learningSource.urlLabel}
                 </label>
                 <input
                   id="research-video-url"
@@ -375,8 +365,7 @@ export function ResearchLearningSection({
                   className="mt-3 w-full rounded-xl border border-white/[0.09] bg-black/20 px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
                 />
                 <p className="mt-3 text-xs leading-5 text-slate-300">
-                  This first ingestion version accepts public HTTPS YouTube links.
-                  It does not bypass login, DRM or access controls.
+                  {t.learningSource.urlHint}
                 </p>
               </div>
             )}
@@ -384,21 +373,21 @@ export function ResearchLearningSection({
 
           <div className="mt-5 grid gap-3 sm:grid-cols-3">
             <div className="metric-card">
-              <p className="metric-label">Source retention</p>
+              <p className="metric-label">{t.learningSource.sourceRetentionLabel}</p>
               <p className="mt-2 text-sm font-medium text-white">
-                Delete after processing
+                {t.learningSource.sourceRetentionValue}
               </p>
             </div>
             <div className="metric-card">
-              <p className="metric-label">Failed jobs</p>
+              <p className="metric-label">{t.learningSource.failedJobsLabel}</p>
               <p className="mt-2 text-sm font-medium text-white">
-                Keep 24h for retry
+                {t.learningSource.failedJobsValue}
               </p>
             </div>
             <div className="metric-card">
-              <p className="metric-label">Knowledge</p>
+              <p className="metric-label">{t.learningSource.knowledgeLabel}</p>
               <p className="mt-2 text-sm font-medium text-cyan-100">
-                Keep + validate
+                {t.learningSource.knowledgeValue}
               </p>
             </div>
           </div>
@@ -420,13 +409,13 @@ export function ResearchLearningSection({
               <div>
                 <p className="text-sm font-medium text-white">
                   {enabled === false
-                    ? "Research backend disabled"
+                    ? t.learningSource.backendDisabled
                     : sourceReady
-                      ? "Source ready"
-                      : "Add a source"}
+                      ? t.learningSource.sourceReady
+                      : t.learningSource.addSource}
                 </p>
                 <p className="text-xs text-slate-300">
-                  Uploads are stored directly on the TradingCenter VPS.
+                  {t.learningSource.uploadsNote}
                 </p>
               </div>
             </div>
@@ -441,14 +430,14 @@ export function ResearchLearningSection({
                   : "border-cyan-300/20 bg-cyan-300/[0.10] text-cyan-100 hover:bg-cyan-300/[0.15]")
               }
             >
-              {busy ? "Queuing..." : "Start research"}
+              {busy ? t.learningSource.queuing : t.learningSource.startResearch}
             </button>
           </div>
 
           {jobs.length > 0 && (
             <div className="mt-5">
               <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-                Recent sources
+                {t.learningSource.recentSources}
               </p>
               <div className="space-y-2">
                 {jobs.slice(0, 5).map((job) => (
@@ -482,9 +471,9 @@ export function ResearchLearningSection({
         <div className="glass-panel p-5 sm:p-6">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="eyebrow">Learning pipeline</p>
+              <p className="eyebrow">{t.learningSource.pipelineEyebrow}</p>
               <h3 className="mt-1 text-lg font-semibold tracking-tight text-white">
-                From source to validated knowledge
+                {t.learningSource.pipelineTitle}
               </h3>
               {activeJob && (
                 <p className="mt-2 text-xs text-slate-300">
@@ -496,7 +485,7 @@ export function ResearchLearningSection({
           </div>
 
           <div className="mt-5 space-y-2">
-            {pipelineSteps.map((step, index) => {
+            {t.learningSource.pipelineSteps.map((step, index) => {
               const done =
                 activeJob?.status === "completed" ||
                 Boolean(activeJob && index < currentStage);
@@ -517,11 +506,7 @@ export function ResearchLearningSection({
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white">{step}</p>
                     <p className="mt-0.5 text-xs text-slate-300">
-                      {index < 4
-                        ? "Multimodal source processing"
-                        : index < 6
-                          ? "Deterministic strategy testing"
-                          : "Eligible for research library"}
+                      {t.learningSource.stepDescriptions[index]}
                     </p>
                   </div>
                   <span
@@ -536,7 +521,7 @@ export function ResearchLearningSection({
                             : "text-slate-500")
                     }
                   >
-                    {done ? "Done" : active ? "Active" : next ? "Next" : "Pending"}
+                    {done ? t.learningSource.done : active ? t.learningSource.active : next ? t.learningSource.next : t.learningSource.pending}
                   </span>
                 </div>
               );
@@ -552,7 +537,7 @@ export function ResearchLearningSection({
           {(activeJob?.candidates?.length ?? 0) > 0 && (
             <div className="mt-5">
               <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-                Strategy candidates
+                {t.learningSource.strategyCandidates}
               </p>
               <div className="space-y-2">
                 {activeJob?.candidates?.map((candidate) => {
@@ -598,7 +583,7 @@ export function ResearchLearningSection({
                         </span>
                       </div>
                       <p className="mt-3 text-xs leading-5 text-slate-300">
-                        Reason: <span className="text-slate-100">{reason}</span>
+                        {t.learningSource.candidateReason} <span className="text-slate-100">{reason}</span>
                       </p>
                       {failedChecks.length > 0 && (
                         <div className="mt-3 flex flex-wrap gap-2">
@@ -627,12 +612,10 @@ export function ResearchLearningSection({
 
           <div className="mt-5 rounded-2xl border border-emerald-300/10 bg-emerald-300/[0.035] p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-200">
-              Safety gate
+              {t.learningSource.safetyGateTitle}
             </p>
             <p className="mt-2 text-sm leading-6 text-slate-300">
-              Raw course claims never reach execution. Video-derived rules become
-              strategy candidates and must survive deterministic backtests and
-              walk-forward validation before they can reach PAPER.
+              {t.learningSource.safetyGateBody}
             </p>
           </div>
         </div>

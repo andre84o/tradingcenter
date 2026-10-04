@@ -1,4 +1,7 @@
+"use client";
+
 import { providerDotClass } from "./provider-colors";
+import { useT } from "@/app/i18n/useT";
 
 export type PaperMonitoring = {
   generated_at: string;
@@ -168,15 +171,17 @@ export function PaperMonitoringSection({
 }: {
   monitoring: PaperMonitoring | null | undefined;
 }) {
+  const t = useT();
+
   if (!monitoring) {
     return (
       <section className="mt-6 glass-panel p-6">
-        <p className="eyebrow">Paper monitoring</p>
+        <p className="eyebrow">{t.paperMonitoring.eyebrow}</p>
         <h2 className="mt-1 text-xl font-semibold text-white">
-          Operational state unavailable
+          {t.paperMonitoring.unavailableTitle}
         </h2>
         <p className="mt-3 text-sm text-slate-400">
-          The dashboard API did not return monitoring data.
+          {t.paperMonitoring.unavailableBody}
         </p>
       </section>
     );
@@ -191,11 +196,11 @@ export function PaperMonitoringSection({
       <article className="glass-panel p-4 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="eyebrow">Risk guard · AI runtime</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">Colony limits &amp; agent outputs</h3>
+            <p className="eyebrow">{t.paperMonitoring.riskEyebrow}</p>
+            <h3 className="mt-0.5 text-base font-semibold text-white">{t.paperMonitoring.riskTitle}</h3>
           </div>
           <span className="status-pill border-emerald-300/20 bg-emerald-400/10 text-emerald-200">
-            Enforced
+            {t.paperMonitoring.enforced}
           </span>
         </div>
 
@@ -203,40 +208,40 @@ export function PaperMonitoringSection({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="text-slate-400">Daily loss</span>
+                <span className="text-slate-400">{t.paperMonitoring.dailyLoss}</span>
                 <span className="font-medium text-white">{money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}</span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                 <div className="h-full rounded-full bg-amber-300/70" style={{ width: utilizationWidth(risk.daily_loss_utilization_pct) }} />
               </div>
               <div className="mt-1 flex justify-between text-[10px] text-slate-400">
-                <span>{pct(risk.daily_loss_pct)} current loss</span>
-                <span>{pct(risk.daily_loss_utilization_pct)} used</span>
+                <span>{pct(risk.daily_loss_pct)} {t.paperMonitoring.currentLoss}</span>
+                <span>{pct(risk.daily_loss_utilization_pct)} {t.paperMonitoring.used}</span>
               </div>
             </div>
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="text-slate-400">Total exposure</span>
+                <span className="text-slate-400">{t.paperMonitoring.totalExposure}</span>
                 <span className="font-medium text-white">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                 <div className="h-full rounded-full bg-cyan-300/70" style={{ width: utilizationWidth(risk.exposure_utilization_pct) }} />
               </div>
               <div className="mt-1 flex justify-between text-[10px] text-slate-400">
-                <span>{pct(risk.exposure_pct)} of net equity</span>
-                <span>{pct(risk.exposure_utilization_pct)} used</span>
+                <span>{pct(risk.exposure_pct)} {t.paperMonitoring.ofNetEquity}</span>
+                <span>{pct(risk.exposure_utilization_pct)} {t.paperMonitoring.used}</span>
               </div>
             </div>
           </div>
         ) : (
           <p className="text-sm text-rose-200">
-            Risk telemetry unavailable: {risk.error ?? "unknown error"}
+            {t.paperMonitoring.riskUnavailable} {risk.error ?? "unknown error"}
           </p>
         )}
 
         <div className="border-t border-white/[0.05] pt-3 space-y-1">
           <div className="mb-3 flex items-center justify-between">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">Agents</p>
+            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t.paperMonitoring.agentsLabel}</p>
             <div className="flex items-center gap-3">
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
                 <span className="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]" />
@@ -278,7 +283,7 @@ export function PaperMonitoringSection({
               <span className={`text-[10px] font-medium ${
                 agent.model === "kill-switch-v1" ? "text-rose-300" : agent.model === "budget-guard-v1" ? "text-amber-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300"
               }`}>
-                {agent.model === "kill-switch-v1" ? "Disabled" : agent.model === "budget-guard-v1" ? "Budget blocked" : agent.reused_cache ? "Cached" : "Fresh"}
+                {agent.model === "kill-switch-v1" ? t.paperMonitoring.disabled : agent.model === "budget-guard-v1" ? t.paperMonitoring.budgetBlocked : agent.reused_cache ? t.paperMonitoring.cached : t.paperMonitoring.fresh}
               </span>
               <span className="w-16 text-right text-[11px] font-mono text-slate-300">{money(agent.estimated_cost_usd)}</span>
             </div>
@@ -287,8 +292,8 @@ export function PaperMonitoringSection({
 
         <div className="border-t border-white/[0.05] pt-3">
           <div className="flex items-center gap-4 text-[11px] text-slate-500">
-            <span>Global hour <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
-            <span>Global day <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
+            <span>{t.paperMonitoring.globalHour} <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
+            <span>{t.paperMonitoring.globalDay} <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
             {budget.blocked_reason && (
               <span className="ml-auto text-rose-300">{budget.blocked_reason}</span>
             )}
@@ -297,7 +302,7 @@ export function PaperMonitoringSection({
           {(budget.providers ?? []).some((item) => item.enabled) ? (
             <div className="mt-3 space-y-1">
               <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-                Provider budgets · soft warns only · hard blocks provider calls
+                {t.paperMonitoring.providerBudgets}
               </p>
               {(budget.providers ?? [])
                 .filter((item) => item.enabled)

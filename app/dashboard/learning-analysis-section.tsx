@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { createClient } from "@/lib/supabase/client";
+import { useT } from "@/app/i18n/useT";
 
 type EvidenceQuality = "insufficient" | "weak" | "medium" | "strong";
 type DataSource =
@@ -389,6 +390,8 @@ function FilterSelect({
 }
 
 export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const la = t.learningAnalysis;
   const supabase = useMemo(() => createClient(), []);
   const [analyses, setAnalyses] = useState<AnalysisSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -543,14 +546,14 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       <div className="glass-panel p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="eyebrow">Lärlingsanalys · observatör</p>
-            <h2 className="mt-1 text-xl font-semibold text-white">Learning Analysis</h2>
+            <p className="eyebrow">{la.eyebrow}</p>
+            <h2 className="mt-1 text-xl font-semibold text-white">{la.title}</h2>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-              Visar vad systemet lärde sig från historiska test eller paper trading. Kan inte påverka handel — bara observera och rapportera.
+              {la.description}
             </p>
           </div>
           <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-100">
-            Observatör · kan ej handla
+            {la.observerBadge}
           </div>
         </div>
 
@@ -559,7 +562,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
             value={evidenceFilter}
             onChange={setEvidenceFilter}
             options={[
-              { value: "all", label: "All evidence" },
+              { value: "all", label: la.filterAllEvidence },
               ...evidenceOptions.map((v) => ({ value: v, label: v })),
             ]}
           />
@@ -567,7 +570,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
             value={sourceFilter}
             onChange={setSourceFilter}
             options={[
-              { value: "all", label: "All sources" },
+              { value: "all", label: la.filterAllSources },
               ...sourceOptions.map((v) => ({ value: v, label: sourceLabel(v) })),
             ]}
           />
@@ -575,7 +578,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
             value={symbolFilter}
             onChange={setSymbolFilter}
             options={[
-              { value: "all", label: "All symbols" },
+              { value: "all", label: la.filterAllSymbols },
               ...symbolOptions.map((v) => ({ value: v, label: v })),
             ]}
           />
@@ -583,7 +586,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
             value={lineageFilter}
             onChange={setLineageFilter}
             options={[
-              { value: "all", label: "All lineages" },
+              { value: "all", label: la.filterAllLineages },
               ...lineageOptions.map((v) => ({ value: v, label: v })),
             ]}
           />
@@ -597,14 +600,14 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       ) : null}
 
       {loading ? (
-        <EmptyState title="Laddar analyser" body="Läser sparade analyskörningar." />
+        <EmptyState title={la.loadingTitle} body={la.loadingBody} />
       ) : visibleAnalyses.length === 0 ? (
         <EmptyState
-          title="Inga analyser matchar"
+          title={la.noMatchTitle}
           body={
             analyses.length === 0
-              ? "Analyser visas här efter att en analyskörning sparats."
-              : "Justera filtren för att se andra analyser."
+              ? la.noMatchBodyEmpty
+              : la.noMatchBodyFilter
           }
         />
       ) : (
@@ -612,7 +615,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
           <aside className="glass-panel h-fit p-3">
             <div className="px-2 pb-3 pt-1">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-                Analyser
+                {la.sidebarHeading}
               </p>
             </div>
             <div className="space-y-2">
@@ -640,18 +643,18 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     <div className="flex items-center gap-2">
                       <span className={`h-2 w-2 shrink-0 rounded-full ${eColor}`} />
                       <p className="truncate text-sm font-semibold text-white">
-                        {analysis.lineage ?? "Utan strategi"}
+                        {analysis.lineage ?? la.noStrategy}
                       </p>
                     </div>
                     <p className="mt-0.5 pl-4 text-[11px] text-slate-500">
-                      {analysis.symbol ?? "Alla symboler"}
+                      {analysis.symbol ?? la.allSymbols}
                     </p>
                     <div className="mt-2 pl-4 flex items-center justify-between">
                       <span className={`text-xs font-medium ${evidenceTextClass(analysis.evidence_quality)}`}>
                         {evidenceSwedish(analysis.evidence_quality)}
                       </span>
                       <span className="text-[11px] text-slate-500">
-                        <span className="text-white">{signals}</span> signaler
+                        <span className="text-white">{signals}</span> {la.signals}
                       </span>
                     </div>
                     <p className="mt-1.5 pl-4 text-[10px] text-slate-600">{dateTime(analysis.created_at)}</p>
@@ -663,7 +666,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
 
           <div className="min-w-0 space-y-4">
             {detailLoading || !detail ? (
-              <EmptyState title="Laddar analys" body="Läser fynd och bedömning." />
+              <EmptyState title={la.detailLoadingTitle} body={la.detailLoadingBody} />
             ) : (
               <>
                 {/* Header */}
@@ -674,13 +677,13 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         <span className="text-xs font-medium capitalize text-cyan-200">{dataSourceSwedish(detail.data_source)}</span>
                         <span className={`text-xs font-semibold ${evidenceTextClass(detail.evidence_quality)}`}>{evidenceSwedish(detail.evidence_quality)}</span>
                       </div>
-                      <h3 className="mt-2 text-xl font-semibold text-white">{detail.lineage ?? "Learning analysis"}</h3>
+                      <h3 className="mt-2 text-xl font-semibold text-white">{detail.lineage ?? la.title}</h3>
                       <p className="mt-1 text-sm text-slate-300">
-                        {detail.symbol ?? "Alla symboler"} · {dateTime(detail.observation_start)} → {dateTime(detail.observation_end)}
+                        {detail.symbol ?? la.allSymbols} · {dateTime(detail.observation_start)} → {dateTime(detail.observation_end)}
                       </p>
                     </div>
                     <div className="text-right text-xs text-slate-400">
-                      <p>Körning {shortId(detail.id)}</p>
+                      <p>{la.runPrefix} {shortId(detail.id)}</p>
                       <p className="mt-1">{dateTime(detail.created_at)}</p>
                     </div>
                   </div>
@@ -689,10 +692,10 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 {/* Nyckeltal */}
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   {[
-                    { label: "Prover", value: detail.sample_size, hint: undefined },
-                    { label: "Vinnare / Förlorare", value: `${detail.winner_count} / ${detail.loser_count}`, hint: detail.flat_count ? `${detail.flat_count} flat` : undefined },
-                    { label: "Fönster observerade", value: detail.windows_observed, hint: undefined },
-                    { label: "Feature-jämförelser", value: detail.comparisons_performed, hint: `${detail.features_tested} registrerade features` },
+                    { label: la.metrics.samples, value: detail.sample_size, hint: undefined },
+                    { label: la.metrics.winnersLosers, value: `${detail.winner_count} / ${detail.loser_count}`, hint: detail.flat_count ? `${detail.flat_count} flat` : undefined },
+                    { label: la.metrics.windowsObserved, value: detail.windows_observed, hint: undefined },
+                    { label: la.metrics.featureComparisons, value: detail.comparisons_performed, hint: `${detail.features_tested} ${la.metrics.registeredFeaturesHint}` },
                   ].map((m) => (
                     <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
@@ -704,29 +707,29 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
 
                 {/* Var kom datan ifrån? */}
                 <div className="glass-panel p-5">
-                  <p className="eyebrow">Ursprung</p>
-                  <h3 className="mt-1 text-lg font-semibold text-white">Var kom datan ifrån?</h3>
+                  <p className="eyebrow">{la.origin.eyebrow}</p>
+                  <h3 className="mt-1 text-lg font-semibold text-white">{la.origin.title}</h3>
                   <div className="mt-4 grid gap-2 md:grid-cols-4">
                     {[
                       {
-                        label: "Research Experiment",
+                        label: la.origin.researchExperiment,
                         value: detail.research_experiment_name ?? shortId(detail.research_experiment_id),
-                        hint: detail.research_experiment_status ?? "inte länkat",
+                        hint: detail.research_experiment_status ?? la.origin.notLinked,
                       },
                       {
-                        label: "Datakälla",
+                        label: la.origin.dataSource,
                         value: dataSourceSwedish(detail.data_source),
-                        hint: "skrivskyddad ingång",
+                        hint: la.origin.readOnlyInput,
                       },
                       {
-                        label: "Analyskörning",
+                        label: la.origin.analysisRun,
                         value: shortId(detail.id),
                         hint: detail.analysis_policy_version,
                       },
                       {
-                        label: "Fynd",
+                        label: la.origin.findings,
                         value: findings.length,
-                        hint: "sparade feature-rader",
+                        hint: la.origin.savedFeaturesHint,
                       },
                     ].map((step, index) => (
                       <div key={step.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
@@ -741,7 +744,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   </div>
                   {detail.research_experiment_id ? (
                     <p className="mt-3 break-all text-[10px] text-slate-400">
-                      Experiment ID: {detail.research_experiment_id}
+                      {la.origin.experimentIdPrefix} {detail.research_experiment_id}
                     </p>
                   ) : null}
                 </div>
@@ -749,10 +752,10 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 {/* Feature-jämförelser */}
                 <div className="glass-panel overflow-hidden">
                   <div className="border-b border-white/[0.07] px-5 py-4">
-                    <p className="eyebrow">Vinnare vs förlorare</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">Feature-jämförelser</h3>
+                    <p className="eyebrow">{la.featureComparisons.eyebrow}</p>
+                    <h3 className="mt-1 text-lg font-semibold text-white">{la.featureComparisons.title}</h3>
                     <p className="mt-1 text-xs text-slate-400">
-                      Visar om en feature är högre eller lägre i vinnande affärer jämfört med förlorande. Observationell — påverkar inte handel.
+                      {la.featureComparisons.description}
                     </p>
                   </div>
                   <div className="overflow-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
@@ -760,15 +763,15 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       <thead className="bg-white/[0.025] text-slate-300">
                         <tr>
                           {[
-                            "Feature",
-                            "Status",
-                            "Vinnare medel",
-                            "Förlorare medel",
-                            "Effekt",
-                            "Riktning",
-                            "Konsekvens",
-                            "Partitioner",
-                            "Prover V/F",
+                            la.featureComparisons.cols.feature,
+                            la.featureComparisons.cols.status,
+                            la.featureComparisons.cols.winnerMean,
+                            la.featureComparisons.cols.loserMean,
+                            la.featureComparisons.cols.effect,
+                            la.featureComparisons.cols.direction,
+                            la.featureComparisons.cols.consistency,
+                            la.featureComparisons.cols.partitions,
+                            la.featureComparisons.cols.samplesWL,
                           ].map((h) => (
                             <th key={h} className="px-3 py-3 font-medium">{h}</th>
                           ))}
@@ -784,7 +787,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                               </div>
                             </td>
                             <td className={`px-3 py-3 ${finding.status === "signal" ? "text-emerald-300 font-medium" : "text-slate-400"}`}>
-                              {finding.status === "signal" ? "Signal" : finding.status === "no_signal" ? "Ingen signal" : finding.status === "unscored" ? "Ej poängsatt" : "Ingen data"}
+                              {finding.status === "signal" ? la.featureComparisons.statusSignal : finding.status === "no_signal" ? la.featureComparisons.statusNoSignal : finding.status === "unscored" ? la.featureComparisons.statusUnscored : la.featureComparisons.statusNoData}
                             </td>
                             <td className="px-3 py-3 tabular-nums text-slate-300">{fixed(finding.winner_mean, 4)}</td>
                             <td className="px-3 py-3 tabular-nums text-slate-300">{fixed(finding.loser_mean, 4)}</td>
@@ -803,22 +806,22 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 {/* Varningszoner (Failure Modes) */}
                 <div className="glass-panel overflow-hidden">
                   <div className="border-b border-white/[0.07] px-5 py-4">
-                    <p className="eyebrow">Diagnostik</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">Varningszoner</h3>
+                    <p className="eyebrow">{la.warningZones.eyebrow}</p>
+                    <h3 className="mt-1 text-lg font-semibold text-white">{la.warningZones.title}</h3>
                     <p className="mt-1 text-xs text-slate-400">
-                      Marknadslägen där strategin presterade dåligt. Bara observationell — kan inte stänga av eller ändra strategin.
+                      {la.warningZones.description}
                     </p>
                   </div>
                   {failureModes.length === 0 ? (
                     <div className="px-5 py-6 text-sm text-slate-400">
-                      Inga varningszoner registrerades för denna körning.
+                      {la.warningZones.emptyState}
                     </div>
                   ) : (
                     <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                       <table className="min-w-[700px] w-full text-left text-xs">
                         <thead className="bg-white/[0.025] text-slate-300">
                           <tr>
-                            {["Trend", "Volatilitet", "Prover", "Vinnare", "Förlorare", "Vinstfrekvens", "Snittavkastning"].map((h) => (
+                            {[la.warningZones.cols.trend, la.warningZones.cols.volatility, la.warningZones.cols.samples, la.warningZones.cols.winners, la.warningZones.cols.losers, la.warningZones.cols.winRate, la.warningZones.cols.avgReturn].map((h) => (
                               <th key={h} className="px-4 py-3 font-medium">{h}</th>
                             ))}
                           </tr>
@@ -844,20 +847,20 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 {/* Regimöversikt */}
                 <div className="glass-panel overflow-hidden">
                   <div className="border-b border-white/[0.07] px-5 py-4">
-                    <p className="eyebrow">Marknadskontext</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">Regimöversikt</h3>
+                    <p className="eyebrow">{la.regimeOverview.eyebrow}</p>
+                    <h3 className="mt-1 text-lg font-semibold text-white">{la.regimeOverview.title}</h3>
                     <p className="mt-1 text-xs text-slate-400">
-                      Hur strategin presterade i olika marknadslägen — t.ex. upptrend med normal volatilitet.
+                      {la.regimeOverview.description}
                     </p>
                   </div>
                   {regimes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-400">Inga regimdata registrerade.</div>
+                    <div className="px-5 py-6 text-sm text-slate-400">{la.regimeOverview.emptyState}</div>
                   ) : (
                     <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                       <table className="min-w-[900px] w-full text-left text-xs">
                         <thead className="bg-white/[0.025] text-slate-300">
                           <tr>
-                            {["Trend", "Volatilitet", "Prover", "V/F", "Vinstfrekvens", "Snittavkastning", "Bästa rörelse", "Sämsta rörelse"].map((h) => (
+                            {[la.regimeOverview.cols.trend, la.regimeOverview.cols.volatility, la.regimeOverview.cols.samples, la.regimeOverview.cols.wl, la.regimeOverview.cols.winRate, la.regimeOverview.cols.avgReturn, la.regimeOverview.cols.bestMove, la.regimeOverview.cols.worstMove].map((h) => (
                               <th key={h} className="px-4 py-3 font-medium">{h}</th>
                             ))}
                           </tr>
@@ -893,10 +896,10 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 <div className="glass-panel p-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                      <p className="eyebrow">Replikeringsgate</p>
-                      <h3 className="mt-1 text-lg font-semibold text-white">Godkänd för vidare test?</h3>
+                      <p className="eyebrow">{la.evidenceGate.eyebrow}</p>
+                      <h3 className="mt-1 text-lg font-semibold text-white">{la.evidenceGate.title}</h3>
                       <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">
-                        Kräver oberoende replikering på samma symbol och bekräftelse på andra symboler innan fynd markeras som stödda. Numeriska trösklar är inte satta i v1.
+                        {la.evidenceGate.description}
                       </p>
                     </div>
                     {policyEvaluation ? (
@@ -905,7 +908,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       </span>
                     ) : (
                       <span className="rounded-full border border-slate-300/15 bg-slate-300/[0.06] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-300">
-                        Ej utvärderad
+                        {la.evidenceGate.notEvaluated}
                       </span>
                     )}
                   </div>
@@ -914,19 +917,19 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] px-4 py-4">
                       <div className="flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-slate-600" />
-                        <p className="text-sm font-medium text-slate-300">Ännu ej utvärderad</p>
+                        <p className="text-sm font-medium text-slate-300">{la.evidenceGate.notYetEvaluatedTitle}</p>
                       </div>
                       <p className="mt-2 text-xs leading-5 text-slate-500">
-                        Bedömningen körs som ett separat steg efter analysen. Den kontrollerar om samma mönster hittats i tillräckligt många oberoende test — från olika tidsperioder eller symboler — innan det räknas som tillförlitligt.
+                        {la.evidenceGate.notYetEvaluatedBody}
                       </p>
                     </div>
                   ) : (
                     <>
                       <div className="mt-4 grid gap-3 sm:grid-cols-3">
                         {[
-                          { label: "Replikationer (samma symbol)", value: policyMetrics?.same_symbol_replications ?? 0 },
-                          { label: "Bekräftelser (andra symboler)", value: policyMetrics?.cross_symbol_confirmations ?? 0 },
-                          { label: "Godkända features", value: policyMetrics?.supported_feature_count ?? 0 },
+                          { label: la.evidenceGate.metrics.sameSymbolReplications, value: policyMetrics?.same_symbol_replications ?? 0 },
+                          { label: la.evidenceGate.metrics.crossSymbolConfirmations, value: policyMetrics?.cross_symbol_confirmations ?? 0 },
+                          { label: la.evidenceGate.metrics.supportedFeatures, value: policyMetrics?.supported_feature_count ?? 0 },
                         ].map((m) => (
                           <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
@@ -952,13 +955,13 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
 
                 {/* Versionsinfo */}
                 <div className="glass-panel p-5">
-                  <p className="eyebrow">Versionsinfo</p>
+                  <p className="eyebrow">{la.versionInfo.eyebrow}</p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     {[
                       { label: "Analyzer", value: detail.analyzer_version },
                       { label: "Policy", value: detail.analysis_policy_version },
                       { label: "Feature registry", value: detail.feature_registry_version },
-                      { label: "Strategiversion", value: detail.strategy_version },
+                      { label: la.versionInfo.strategyVersion, value: detail.strategy_version },
                     ].map((m) => (
                       <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
@@ -967,11 +970,11 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     ))}
                   </div>
                   <p className="mt-4 text-xs text-slate-400">
-                    Jämförelsemetod: {detail.multiple_comparisons_method}. Analyskörningar är oföränderliga — ändrad analyzer, policy eller feature registry kräver en ny version och körning.
+                    {la.versionInfo.comparisonMethodPrefix} {detail.multiple_comparisons_method}{la.versionInfo.comparisonMethodSuffix}
                   </p>
                   {warnings.length > 0 ? (
                     <div className="mt-4 rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-100">Analyzer-varningar</p>
+                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-100">{la.versionInfo.analyzerWarnings}</p>
                       <ul className="mt-2 space-y-1 text-xs leading-5 text-slate-300">
                         {warnings.map((warning) => <li key={warning}>• {warning}</li>)}
                       </ul>

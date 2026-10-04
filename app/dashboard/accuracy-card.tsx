@@ -3,19 +3,10 @@
 import { useState } from "react";
 import { usePanels } from "./panels-context";
 import { providerDotClass } from "./provider-colors";
+import { useT } from "@/app/i18n/useT";
 
-const COL_TIPS: Record<string, string> = {
-  Horizon:  "Hur långt efter AI:ns analys vi kollar om den hade rätt. Exempel: 15 min, 1 timme eller 24 timmar senare.",
-  Samples:  "Hur många AI-analyser som har hunnit utvärderas. Fler samples = mer pålitlig statistik.",
-  Coverage: "Hur stor del av analyserna som faktiskt gick att bedöma. 100% betyder att alla kunde utvärderas.",
-  Accuracy: "Hur ofta AI:n hade rätt. 60% betyder rätt 6 av 10 gånger.",
-  Baseline: "Hur bra en väldigt enkel regel hade klarat sig utan AI, t.ex. att alltid gissa UP.",
-  Edge:     "Hur mycket bättre eller sämre AI:n är jämfört med baseline.",
-};
-
-function ColTip({ label, align = "left" }: { label: string; align?: "left" | "right" }) {
+function ColTip({ label, tip, align = "left" }: { label: string; tip?: string; align?: "left" | "right" }) {
   const [show, setShow] = useState(false);
-  const tip = COL_TIPS[label];
   return (
     <span
       className="relative inline-flex cursor-default"
@@ -76,6 +67,7 @@ function roleLabel(role: string) {
 
 export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
   const { active, close } = usePanels();
+  const t = useT();
   const isOpen = active === "accuracy";
 
   return (
@@ -97,8 +89,8 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">
           <div>
-            <p className="eyebrow">AI shadow evaluation</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">Accuracy versus naive baseline</h3>
+            <p className="eyebrow">{t.accuracy.eyebrow}</p>
+            <h3 className="mt-0.5 text-base font-semibold text-white">{t.accuracy.title}</h3>
           </div>
           <button
             onClick={close}
@@ -113,19 +105,19 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
         {/* Content */}
         <div className="flex-1 overflow-auto px-5 py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {shadowRows.length === 0 ? (
-            <p className="text-sm text-slate-400">No shadow labels are available yet.</p>
+            <p className="text-sm text-slate-400">{t.accuracy.noData}</p>
           ) : (
             <div className="overflow-hidden rounded-2xl border border-white/[0.07] [background:linear-gradient(160deg,rgba(255,255,255,0.04)_0%,rgba(255,255,255,0.01)_50%,rgba(14,35,74,0.06)_100%)]">
 
               {/* Column headers */}
               <div className="grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
                 <span>Agent</span>
-                <span><ColTip label="Horizon" /></span>
-                <span><ColTip label="Samples" /></span>
-                <span><ColTip label="Coverage" /></span>
-                <span><ColTip label="Accuracy" /></span>
-                <span><ColTip label="Baseline" /></span>
-                <span className="text-right"><ColTip label="Edge" align="right" /></span>
+                <span><ColTip label={t.accuracy.cols.horizon} tip={t.accuracy.colTips.horizon} /></span>
+                <span><ColTip label={t.accuracy.cols.samples} tip={t.accuracy.colTips.samples} /></span>
+                <span><ColTip label={t.accuracy.cols.coverage} tip={t.accuracy.colTips.coverage} /></span>
+                <span><ColTip label={t.accuracy.cols.accuracy} tip={t.accuracy.colTips.accuracy} /></span>
+                <span><ColTip label={t.accuracy.cols.baseline} tip={t.accuracy.colTips.baseline} /></span>
+                <span className="text-right"><ColTip label={t.accuracy.cols.edge} tip={t.accuracy.colTips.edge} align="right" /></span>
               </div>
 
               {/* Rows */}

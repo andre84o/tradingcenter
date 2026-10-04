@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { useT } from "@/app/i18n/useT";
 
 type PreflightStatus = "NOT_READY" | "READY_WITH_WARNINGS" | "READY";
 type Severity = "blocking" | "warning" | "info";
@@ -63,6 +64,7 @@ export function AdapterPreflightCard({
   apiUrl: string;
   experimentId: string;
 }) {
+  const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const [preflight, setPreflight] = useState<Preflight | null>(null);
   const [error, setError] = useState("");
@@ -143,13 +145,12 @@ export function AdapterPreflightCard({
     <div className="glass-panel p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="eyebrow">Adapter Preflight v1</p>
+          <p className="eyebrow">{t.preflight.eyebrow}</p>
           <h3 className="mt-1 text-lg font-semibold text-white">
-            Historical Validation readiness
+            {t.preflight.title}
           </h3>
           <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-300">
-            Read-only quality gate before the Historical Validation Adapter
-            may create a Learning Analysis.
+            {t.preflight.description}
           </p>
         </div>
         <span
@@ -164,12 +165,12 @@ export function AdapterPreflightCard({
 
       <div className="mt-4 grid gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {[
-          ["Windows", preflight.metrics.windows_read],
-          ["Trade audit", preflight.metrics.trade_records_seen],
-          ["Mapped", preflight.metrics.trade_records_normalized],
-          ["Skipped", preflight.metrics.trade_records_skipped],
-          ["Wins", preflight.metrics.winner_count],
-          ["Losses", preflight.metrics.loser_count],
+          [t.preflight.metrics.windows, preflight.metrics.windows_read],
+          [t.preflight.metrics.tradeAudit, preflight.metrics.trade_records_seen],
+          [t.preflight.metrics.mapped, preflight.metrics.trade_records_normalized],
+          [t.preflight.metrics.skipped, preflight.metrics.trade_records_skipped],
+          [t.preflight.metrics.wins, preflight.metrics.winner_count],
+          [t.preflight.metrics.losses, preflight.metrics.loser_count],
         ].map(([label, value]) => (
           <div
             key={String(label)}
@@ -185,7 +186,7 @@ export function AdapterPreflightCard({
 
       {blockers.length > 0 ? (
         <div className="mt-4 rounded-2xl border border-rose-300/15 bg-rose-300/[0.04] p-4">
-          <p className="text-xs font-semibold text-rose-100">Blocking</p>
+          <p className="text-xs font-semibold text-rose-100">{t.preflight.blocking}</p>
           <div className="mt-2 space-y-1 text-xs text-slate-300">
             {blockers.map((issue) => (
               <p key={issue.code}>• {issue.message}</p>
@@ -197,14 +198,14 @@ export function AdapterPreflightCard({
       {warnings.length > 0 ? (
         <div className="mt-4 rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] p-4">
           <p className="text-xs font-semibold text-amber-100">
-            Warnings do not block the analysis
+            {t.preflight.warnings}
           </p>
           <div className="mt-2 space-y-1 text-xs text-slate-300">
             {warnings.slice(0, 8).map((issue) => (
               <p key={issue.code}>• {issue.message}</p>
             ))}
             {warnings.length > 8 ? (
-              <p>• {warnings.length - 8} additional coverage warnings</p>
+              <p>• {warnings.length - 8}{t.preflight.additionalWarnings}</p>
             ) : null}
           </div>
         </div>

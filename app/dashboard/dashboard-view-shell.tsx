@@ -3,20 +3,12 @@
 import { type ReactNode, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PanelsProvider } from "./panels-context";
+import { LanguageProvider, useLang } from "@/app/i18n/context";
+import { useT } from "@/app/i18n/useT";
 
 type DashboardView = "overview" | "research" | "agents";
 
-export function DashboardViewShell({
-  children,
-  research,
-  agents,
-  sidebar,
-  panels,
-  headerLeft,
-  headerRight,
-  statusBar,
-  initialView = "overview",
-}: {
+type DashboardViewShellProps = {
   children: ReactNode;
   research: ReactNode;
   agents: ReactNode;
@@ -26,9 +18,23 @@ export function DashboardViewShell({
   headerRight: ReactNode;
   statusBar?: ReactNode;
   initialView?: DashboardView;
-}) {
+};
+
+function ShellInner({
+  children,
+  research,
+  agents,
+  sidebar,
+  panels,
+  headerLeft,
+  headerRight,
+  statusBar,
+  initialView = "overview",
+}: DashboardViewShellProps) {
   const router = useRouter();
   const [activeView, setActiveView] = useState<DashboardView>(initialView);
+  const t = useT();
+  const { lang, setLang } = useLang();
 
   function navigate(view: DashboardView) {
     setActiveView(view);
@@ -37,7 +43,7 @@ export function DashboardViewShell({
   }
 
   return (
-    <PanelsProvider>
+    <>
       <header className="glass-panel mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
         <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
@@ -66,7 +72,7 @@ export function DashboardViewShell({
                 <rect x="1" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
                 <rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
               </svg>
-              Overview
+              {t.nav.overview}
             </button>
 
             <button
@@ -84,7 +90,7 @@ export function DashboardViewShell({
                 <path d="M5 1.5h3M6.5 1.5v2M4 3.5c-1.5 1-2.5 3-1.5 5S5 11 6.5 11s3.5-1 4-2.5S9.5 4.5 8 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
                 <path d="M4.5 8.5h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
               </svg>
-              Research
+              {t.nav.research}
             </button>
 
             <button
@@ -103,9 +109,26 @@ export function DashboardViewShell({
                 <path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
                 <circle cx="6.5" cy="6.5" r="1" fill="currentColor" />
               </svg>
-              Agents
+              {t.nav.agents}
             </button>
           </nav>
+
+          <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-black/20 p-1">
+            <button
+              onClick={() => setLang("sv")}
+              title="Svenska"
+              className={"rounded-lg p-1 text-sm leading-none transition " + (lang === "sv" ? "bg-white/[0.15]" : "opacity-50 hover:opacity-80")}
+            >
+              🇸🇪
+            </button>
+            <button
+              onClick={() => setLang("en")}
+              title="English"
+              className={"rounded-lg p-1 text-sm leading-none transition " + (lang === "en" ? "bg-white/[0.15]" : "opacity-50 hover:opacity-80")}
+            >
+              🇬🇧
+            </button>
+          </div>
 
           <div className="flex flex-1 justify-end items-center gap-2">
             {headerRight}
@@ -138,6 +161,16 @@ export function DashboardViewShell({
         {sidebar}
       </div>
       {panels}
-    </PanelsProvider>
+    </>
+  );
+}
+
+export function DashboardViewShell(props: DashboardViewShellProps) {
+  return (
+    <LanguageProvider>
+      <PanelsProvider>
+        <ShellInner {...props} />
+      </PanelsProvider>
+    </LanguageProvider>
   );
 }

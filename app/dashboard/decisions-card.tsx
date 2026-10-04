@@ -3,18 +3,10 @@
 import { useState } from "react";
 import { usePanels } from "./panels-context";
 import { providerDotClass } from "./provider-colors";
+import { useT } from "@/app/i18n/useT";
 
-const COL_TIPS: Record<string, string> = {
-  Market:     "Vilken marknad beslutet gäller, t.ex. BTC/USD eller ETH/USD.",
-  Action:     "Vad agenten vill göra: BUY = köpa, SELL = sälja, HOLD = göra inget.",
-  Score:      "Agentens sammanlagda poäng efter att den vägt ihop sina signaler. Högre positivt = mer åt köp, mer negativt = mer åt sälj.",
-  Confidence: "Hur säker agenten är på sitt beslut. Exempel: 80% = starkare övertygelse än 55%.",
-  When:       "När signalen skapades.",
-};
-
-function ColTip({ label, align = "left" }: { label: string; align?: "left" | "right" }) {
+function ColTip({ label, tip, align = "left" }: { label: string; tip?: string; align?: "left" | "right" }) {
   const [show, setShow] = useState(false);
-  const tip = COL_TIPS[label];
   return (
     <span
       className="relative inline-flex cursor-default"
@@ -68,6 +60,7 @@ function timeAgo(isoString: string) {
 
 export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
   const { active, close } = usePanels();
+  const t = useT();
   const isOpen = active === "decisions";
 
   return (
@@ -88,8 +81,8 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
 
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">
           <div>
-            <p className="eyebrow">Agent decisions</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">Latest signals</h3>
+            <p className="eyebrow">{t.decisions.eyebrow}</p>
+            <h3 className="mt-0.5 text-base font-semibold text-white">{t.decisions.title}</h3>
           </div>
           <button
             onClick={close}
@@ -110,11 +103,11 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-                    <th className="px-4 py-2.5 font-semibold">Agent · <ColTip label="Market" /></th>
-                    <th className="px-4 py-2.5 font-semibold"><ColTip label="Action" /></th>
-                    <th className="px-4 py-2.5 font-semibold"><ColTip label="Score" /></th>
-                    <th className="px-4 py-2.5 font-semibold"><ColTip label="Confidence" /></th>
-                    <th className="px-4 py-2.5 font-semibold"><ColTip label="When" align="right" /></th>
+                    <th className="px-4 py-2.5 font-semibold">Agent · <ColTip label={t.decisions.cols.market} tip={t.decisions.colTips.market} /></th>
+                    <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.action} tip={t.decisions.colTips.action} /></th>
+                    <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.score} tip={t.decisions.colTips.score} /></th>
+                    <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.confidence} tip={t.decisions.colTips.confidence} /></th>
+                    <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.when} tip={t.decisions.colTips.when} align="right" /></th>
                   </tr>
                 </thead>
                 <tbody>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useT } from "@/app/i18n/useT";
+
 type AgentColor = "emerald" | "sky" | "cyan" | "amber" | "violet";
 
 type SystemAgent = {
@@ -215,6 +217,7 @@ const colorMap: Record<AgentColor, { badge: string; source: string; bar: string;
 };
 
 function AgentCard({ node }: { node: SystemAgent }) {
+  const t = useT();
   const c = colorMap[node.color];
   return (
     <article className="glass-card no-lift flex h-[340px] w-56 flex-col gap-3 p-4">
@@ -240,7 +243,7 @@ function AgentCard({ node }: { node: SystemAgent }) {
 
       {node.feeds.length > 0 && (
         <div className="flex items-center gap-1.5 border-t border-white/[0.08] pt-2.5">
-          <span className="text-[11px] uppercase tracking-[0.1em] text-slate-300">Feeds</span>
+          <span className="text-[11px] uppercase tracking-[0.1em] text-slate-300">{t.agentsSection.feedsLabel}</span>
           <svg width="10" height="8" viewBox="0 0 10 8" fill="none" className="shrink-0 text-slate-300" aria-hidden="true">
             <path d="M1 4h8M6 1l3 3-3 3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -275,6 +278,7 @@ function WeightBar({ label, value, color }: { label: string; value: number; colo
 }
 
 function ArchetypeCard({ a }: { a: Archetype }) {
+  const t = useT();
   const c = colorMap[a.color];
   return (
     <article className="glass-card no-lift flex flex-col gap-4 p-4">
@@ -291,25 +295,26 @@ function ArchetypeCard({ a }: { a: Archetype }) {
       <p className="text-xs leading-relaxed text-white/90">{a.description}</p>
 
       <div className="space-y-2 border-t border-white/[0.06] pt-3">
-        <WeightBar label="Quant" value={a.weights.quant} color={a.color} />
-        <WeightBar label="News" value={a.weights.news} color={a.color} />
-        <WeightBar label="Macro" value={a.weights.macro} color={a.color} />
-        <WeightBar label="Chief" value={a.weights.chief} color={a.color} />
+        <WeightBar label={t.agentsSection.quantLabel} value={a.weights.quant} color={a.color} />
+        <WeightBar label={t.agentsSection.newsLabel} value={a.weights.news} color={a.color} />
+        <WeightBar label={t.agentsSection.macroLabel} value={a.weights.macro} color={a.color} />
+        <WeightBar label={t.agentsSection.chiefLabel} value={a.weights.chief} color={a.color} />
       </div>
     </article>
   );
 }
 
 export function AgentsSection() {
+  const t = useT();
   return (
     <div>
       {/* System pipeline */}
       <section className="pt-4">
         <div className="mb-8 px-1">
-          <p className="eyebrow">Data flow</p>
-          <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">System Agents</h2>
+          <p className="eyebrow">{t.agentsSection.dataFlowEyebrow}</p>
+          <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">{t.agentsSection.systemAgentsTitle}</h2>
           <p className="mt-1.5 text-sm text-slate-300">
-            Seven workers forming a continuous loop from raw market data to learned outcomes.
+            {t.agentsSection.systemAgentsDescription}
           </p>
         </div>
 
@@ -323,10 +328,10 @@ export function AgentsSection() {
       {/* Trading archetypes */}
       <section className="mt-10">
         <div className="mb-5 px-1">
-          <p className="eyebrow">Colony genomes</p>
-          <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">Trading Archetypes</h2>
+          <p className="eyebrow">{t.agentsSection.genomesEyebrow}</p>
+          <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">{t.agentsSection.archetypesTitle}</h2>
           <p className="mt-1.5 text-sm text-slate-400">
-            Five seed genomes. Each defines signal weights, timeframe focus and trading style. Agents mutate from these.
+            {t.agentsSection.archetypesDescription}
           </p>
         </div>
 

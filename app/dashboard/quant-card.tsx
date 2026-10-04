@@ -1,6 +1,7 @@
 "use client";
 
 import { usePanels } from "./panels-context";
+import { useT } from "@/app/i18n/useT";
 
 type QuantRow = {
   symbol: string;
@@ -48,6 +49,7 @@ function biasBadge(bias: string) {
 
 export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
   const { active, close } = usePanels();
+  const t = useT();
   const isOpen = active === "quant";
 
   return (
@@ -69,8 +71,8 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">
           <div>
-            <p className="eyebrow">Multi-timeframe quant</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">Latest market state</h3>
+            <p className="eyebrow">{t.quant.eyebrow}</p>
+            <h3 className="mt-0.5 text-base font-semibold text-white">{t.quant.title}</h3>
           </div>
           <button
             onClick={close}
@@ -91,12 +93,12 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
 
               {/* Column headers */}
               <div className="grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-                <span>Symbol</span>
-                <span>TF</span>
-                <span>Close</span>
-                <span>RSI</span>
-                <span>Score</span>
-                <span>Bias</span>
+                <span>{t.quant.cols.symbol}</span>
+                <span>{t.quant.cols.tf}</span>
+                <span>{t.quant.cols.price}</span>
+                <span>{t.quant.cols.rsi}</span>
+                <span>{t.quant.cols.score}</span>
+                <span>{t.quant.cols.bias}</span>
               </div>
 
               {/* Rows */}
