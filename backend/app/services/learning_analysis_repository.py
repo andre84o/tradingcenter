@@ -84,8 +84,14 @@ class PostgresLearningAnalysisRepository:
                 t.entry_market_regime,
                 t.entry_strategy_snapshot,
                 t.entry_genome,
+                d_entry.id as entry_decision_id,
+                d_entry.action as entry_action,
+                d_entry.created_at as entry_decision_at,
+                d_entry.intelligence_run_id as entry_intelligence_run_id,
                 d_entry.strategy_score as entry_strategy_score,
                 d_entry.confidence as entry_confidence,
+                d_entry.rationale_summary as entry_rationale_summary,
+                d_entry.quant_context as entry_quant_context,
                 d_exit.action as exit_action,
                 d_exit.strategy_score as exit_strategy_score,
                 d_exit.confidence as exit_confidence,
@@ -94,8 +100,14 @@ class PostgresLearningAnalysisRepository:
               join public.agents a
                 on a.id = t.agent_id
               left join lateral (
-                    select ad.strategy_score, ad.confidence
+                    select ad.id, ad.action, ad.created_at,
+                           ad.intelligence_run_id,
+                           ad.strategy_score, ad.confidence,
+                           ad.rationale_summary,
+                           ir.quant_context
                       from public.agent_decisions ad
+                      left join public.intelligence_runs ir
+                        on ir.id = ad.intelligence_run_id
                      where ad.id = any(t.entry_decision_ids)
                      order by ad.created_at asc, ad.id asc
                      limit 1
@@ -119,6 +131,38 @@ class PostgresLearningAnalysisRepository:
         except Exception as exc:
             raise LearningAnalysisRepositoryError(
                 f"Paper learning analysis read failed: {exc}"
+            ) from exc
+
+    async def get_signal_history(
+        self,
+        *,
+        agent_id: UUID | str,
+        symbol: str,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        query = """
+            select id, action, confidence, strategy_score,
+                   strategy_snapshot, created_at
+              from public.agent_decisions
+             where agent_id = %s
+               and symbol = %s
+               and created_at <= %s
+             order by created_at asc, id asc
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        query,
+                        (agent_id, symbol, end),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Entry signal history read failed: {exc}"
             ) from exc
 
     async def get_research_analysis_run_id(
