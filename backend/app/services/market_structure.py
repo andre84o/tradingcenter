@@ -66,7 +66,9 @@ def extract_confirmed_pivots(
     """Return confirmed local pivots used by pivot-cluster-v1.
 
     The symmetric pivot window only emits a pivot after the configured number
-    of later candles exist, so callers never need a second swing detector.
+    of later candles exist. The implementation deliberately uses NumPy arrays
+    for the inner scan because historical research calls this function many
+    thousands of times on short rolling windows.
     """
 
     if pivot_radius < 1:
@@ -76,7 +78,7 @@ def extract_confirmed_pivots(
     if frame.empty:
         raise ValueError("frame cannot be empty")
 
-    work = frame.copy().reset_index(drop=True)
+    work = frame.reset_index(drop=True)
     current_price = _safe_float(
         work["close"].iloc[-1]
     )
@@ -90,13 +92,28 @@ def extract_confirmed_pivots(
         atr * 0.35,
         current_price * 0.0005,
     )
-    volume_values = (
-        work["volume_base"].astype(float)
-    )
+
+    highs = pd.to_numeric(
+        work["high"],
+        errors="coerce",
+    ).to_numpy(dtype=float)
+    lows = pd.to_numeric(
+        work["low"],
+        errors="coerce",
+    ).to_numpy(dtype=float)
+    volumes = pd.to_numeric(
+        work["volume_base"],
+        errors="coerce",
+    ).to_numpy(dtype=float)
+    open_times = work["open_time"].to_numpy()
+
     median_volume = float(
-        volume_values.median()
+        np.nanmedian(volumes)
     )
-    if median_volume <= 0:
+    if (
+        not np.isfinite(median_volume)
+        or median_volume <= 0
+    ):
         median_volume = 1.0
 
     candidates: list[dict[str, Any]] = []
@@ -106,21 +123,43 @@ def extract_confirmed_pivots(
         pivot_radius,
         max(pivot_radius, last_pivot_index),
     ):
-        start = index - pivot_radius
-        end = index + pivot_radius + 1
-        window = work.iloc[start:end]
-        row = work.iloc[index]
-
-        high = _safe_float(row["high"])
-        low = _safe_float(row["low"])
+        window_start = index - pivot_radius
+        window_end = index + pivot_radius + 1
+        high = _safe_float(highs[index])
+        low = _safe_float(lows[index])
         volume_ratio = max(
             0.0,
-            _safe_float(row["volume_base"])
+            _safe_float(volumes[index])
             / median_volume,
         )
-        open_time = row["open_time"]
+        open_time = open_times[index]
 
-        if high >= float(window["high"].max()):
+        reaction_end = min(
+            len(work),
+            index + 1 + reaction_bars,
+        )
+        future_highs = highs[
+            index + 1 : reaction_end
+        ]
+        future_lows = lows[
+            index + 1 : reaction_end
+        ]
+
+        if high >= float(
+            np.nanmax(
+                highs[window_start:window_end]
+            )
+        ):
+            reaction_atr = 0.0
+            if atr > 0 and future_highs.size:
+                excursion = (
+                    float(np.nanmax(future_highs))
+                    - high
+                )
+                reaction_atr = max(
+                    0.0,
+                    excursion / atr,
+                )
             candidates.append(
                 {
                     "price": high,
@@ -128,18 +167,25 @@ def extract_confirmed_pivots(
                     "index": index,
                     "open_time": open_time,
                     "volume_ratio": volume_ratio,
-                    "reaction_atr": _reaction_atr(
-                        work,
-                        index=index,
-                        price=high,
-                        kind="high",
-                        atr=atr,
-                        reaction_bars=reaction_bars,
-                    ),
+                    "reaction_atr": reaction_atr,
                 }
             )
 
-        if low <= float(window["low"].min()):
+        if low <= float(
+            np.nanmin(
+                lows[window_start:window_end]
+            )
+        ):
+            reaction_atr = 0.0
+            if atr > 0 and future_lows.size:
+                excursion = (
+                    low
+                    - float(np.nanmin(future_lows))
+                )
+                reaction_atr = max(
+                    0.0,
+                    excursion / atr,
+                )
             candidates.append(
                 {
                     "price": low,
@@ -147,19 +193,11 @@ def extract_confirmed_pivots(
                     "index": index,
                     "open_time": open_time,
                     "volume_ratio": volume_ratio,
-                    "reaction_atr": _reaction_atr(
-                        work,
-                        index=index,
-                        price=low,
-                        kind="low",
-                        atr=atr,
-                        reaction_bars=reaction_bars,
-                    ),
+                    "reaction_atr": reaction_atr,
                 }
             )
 
     return candidates, tolerance
-
 
 
 def _cluster_candidates(
@@ -381,6 +419,8 @@ def compute_market_structure(
     pivot_radius: int = 2,
     reaction_bars: int = 3,
     max_levels: int = 5,
+    confirmed_pivots: list[dict[str, Any]] | None = None,
+    pivot_tolerance: float | None = None,
 ) -> dict[str, Any]:
     if pivot_radius < 1:
         raise ValueError("pivot_radius must be positive")
@@ -398,12 +438,23 @@ def compute_market_structure(
     if current_price <= 0:
         raise ValueError("current close price must be positive")
 
-    candidates, tolerance = extract_confirmed_pivots(
-        frame=work,
-        atr_14=atr_14,
-        pivot_radius=pivot_radius,
-        reaction_bars=reaction_bars,
-    )
+    if confirmed_pivots is None:
+        candidates, tolerance = extract_confirmed_pivots(
+            frame=work,
+            atr_14=atr_14,
+            pivot_radius=pivot_radius,
+            reaction_bars=reaction_bars,
+        )
+    else:
+        candidates = confirmed_pivots
+        tolerance = (
+            float(pivot_tolerance)
+            if pivot_tolerance is not None
+            else max(
+                max(_safe_float(atr_14), 0.0) * 0.35,
+                current_price * 0.0005,
+            )
+        )
 
     clusters = _cluster_candidates(
         candidates,
