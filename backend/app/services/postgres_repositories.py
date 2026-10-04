@@ -1870,7 +1870,7 @@ class PostgresColonyRepository(_PostgresBase):
                     approval.approved_notional_usd,
                     approval.stop_loss_price_usd,
                     approval.take_profit_price_usd,
-                    _json(snapshot),
+                    _json({**snapshot, **approval.audit_snapshot}),
                 ),
             )
         except Exception as exc:
