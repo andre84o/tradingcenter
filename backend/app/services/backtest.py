@@ -157,6 +157,81 @@ def _detect_intrabar_protective_exit(
     return None
 
 
+def _detect_intrabar_trailing_exit(
+    *,
+    base_candles: list[dict[str, Any]],
+    base_close_times: list[datetime],
+    after: datetime,
+    through: datetime,
+    entry_price: Decimal,
+    activation_pct: Decimal,
+    trail_pct: Decimal,
+    prior_high: Decimal | None,
+) -> tuple[dict[str, Any] | None, Decimal | None]:
+    """Research-only trailing exit using prior closed base-candle highs."""
+
+    if entry_price <= ZERO:
+        raise ValueError("Trailing research entry price must be positive")
+    if (
+        activation_pct <= ZERO
+        or activation_pct >= ONE
+        or trail_pct <= ZERO
+        or trail_pct >= ONE
+    ):
+        raise ValueError(
+            "Trailing research activation/trail must be fractions > 0 and < 1"
+        )
+
+    start = bisect_right(base_close_times, after)
+    end = bisect_right(base_close_times, through)
+    high_water = prior_high
+    activation_price = entry_price * (ONE + activation_pct)
+
+    for index in range(start, end):
+        candle = base_candles[index]
+        candle_open = _d(candle.get("open"))
+        candle_high = _d(candle.get("high"))
+        candle_low = _d(candle.get("low"))
+
+        if (
+            high_water is not None
+            and high_water >= activation_price
+        ):
+            stop_price = high_water * (ONE - trail_pct)
+            if candle_low <= stop_price:
+                market_price = min(stop_price, candle_open)
+                return (
+                    {
+                        "reason": "research_trailing_stop_exit",
+                        "trigger_time": base_close_times[index],
+                        "market_price_usd": market_price,
+                        "base_candle_open_time": _time(
+                            candle["open_time"]
+                        ).isoformat(),
+                        "base_candle_interval_minutes": 1,
+                        "activation_pct": str(activation_pct),
+                        "trail_pct": str(trail_pct),
+                        "entry_reference_price_usd": str(entry_price),
+                        "prior_high_water_usd": str(high_water),
+                        "trailing_stop_price_usd": str(stop_price),
+                        "gap_through": candle_open < stop_price,
+                        "lookahead_rule": (
+                            "prior_closed_base_candles_only"
+                        ),
+                        "trigger_time_resolution": "base_candle_close",
+                    },
+                    high_water,
+                )
+
+        if candle_high > ZERO and (
+            high_water is None
+            or candle_high > high_water
+        ):
+            high_water = candle_high
+
+    return None, high_water
+
+
 def _trade_path_metrics(
     *,
     trade: dict[str, Any],
@@ -856,6 +931,7 @@ def run_multitimeframe_backtest(
     progress_every: int = 250,
     entry_gate: EntryGate | None = None,
     entry_risk_plan: EntryRiskPlan | None = None,
+    research_exit_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
@@ -867,6 +943,47 @@ def run_multitimeframe_backtest(
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
         )
+
+    frozen_research_exit_policy: dict[str, Any] | None = None
+    research_trailing_activation_pct: Decimal | None = None
+    research_trailing_trail_pct: Decimal | None = None
+    if research_exit_policy is not None:
+        if not isinstance(research_exit_policy, dict):
+            raise ValueError(
+                "research_exit_policy must be a mapping"
+            )
+        if (
+            str(research_exit_policy.get("policy_version") or "")
+            != "profit-protection-trailing-v1"
+        ):
+            raise ValueError(
+                "Unsupported research exit policy version"
+            )
+        research_trailing_activation_pct = _d(
+            research_exit_policy.get("activation_pct")
+        )
+        research_trailing_trail_pct = _d(
+            research_exit_policy.get("trail_pct")
+        )
+        if (
+            research_trailing_activation_pct <= ZERO
+            or research_trailing_activation_pct >= ONE
+            or research_trailing_trail_pct <= ZERO
+            or research_trailing_trail_pct >= ONE
+        ):
+            raise ValueError(
+                "Research trailing activation/trail must be "
+                "fractions > 0 and < 1"
+            )
+        frozen_research_exit_policy = {
+            **research_exit_policy,
+            "activation_pct": str(
+                research_trailing_activation_pct
+            ),
+            "trail_pct": str(
+                research_trailing_trail_pct
+            ),
+        }
 
     available_timeframes = sorted(
         int(interval)
@@ -986,6 +1103,7 @@ def run_multitimeframe_backtest(
     take_profit: Decimal | None = None
     last_trade_at: datetime | None = None
     last_protective_check_at: datetime | None = None
+    research_trailing_high_water: Decimal | None = None
 
     peak_net = initial_capital_usd
     max_drawdown = ZERO
@@ -1149,20 +1267,73 @@ def run_multitimeframe_backtest(
         candidate_risk_plan: dict[str, Any] | None = None
 
         if quantity > ZERO and opened_at is not None:
-            protective_hit = _detect_intrabar_protective_exit(
-                base_candles=base_candles,
-                base_close_times=base_close_times,
-                after=(
-                    last_protective_check_at
-                    or opened_at
-                ),
-                through=now,
-                base_interval_minutes=(
-                    base_interval_minutes
-                ),
-                stop_loss=stop_loss,
-                take_profit=take_profit,
+            scan_after = (
+                last_protective_check_at
+                or opened_at
             )
+            standard_protective_hit = (
+                _detect_intrabar_protective_exit(
+                    base_candles=base_candles,
+                    base_close_times=base_close_times,
+                    after=scan_after,
+                    through=now,
+                    base_interval_minutes=(
+                        base_interval_minutes
+                    ),
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                )
+            )
+
+            trailing_hit: dict[str, Any] | None = None
+            updated_trailing_high = research_trailing_high_water
+            if (
+                frozen_research_exit_policy is not None
+                and research_trailing_activation_pct is not None
+                and research_trailing_trail_pct is not None
+            ):
+                entry_reference = _d(
+                    (open_trade or {}).get(
+                        "entry_fill_price_usd"
+                    )
+                    or average_entry
+                )
+                (
+                    trailing_hit,
+                    updated_trailing_high,
+                ) = _detect_intrabar_trailing_exit(
+                    base_candles=base_candles,
+                    base_close_times=base_close_times,
+                    after=scan_after,
+                    through=now,
+                    entry_price=entry_reference,
+                    activation_pct=(
+                        research_trailing_activation_pct
+                    ),
+                    trail_pct=research_trailing_trail_pct,
+                    prior_high=research_trailing_high_water,
+                )
+
+            hits = [
+                row
+                for row in (
+                    standard_protective_hit,
+                    trailing_hit,
+                )
+                if row is not None
+            ]
+            protective_hit = (
+                min(
+                    hits,
+                    key=lambda row: (
+                        _time(row["trigger_time"]),
+                        _d(row["market_price_usd"]),
+                    ),
+                )
+                if hits
+                else None
+            )
+
             if protective_hit is not None:
                 forced_reason = str(
                     protective_hit["reason"]
@@ -1187,6 +1358,9 @@ def run_multitimeframe_backtest(
                 }
             else:
                 last_protective_check_at = now
+                research_trailing_high_water = (
+                    updated_trailing_high
+                )
 
             if (
                 forced_reason is None
@@ -1350,6 +1524,8 @@ def run_multitimeframe_backtest(
         if fill.action == TradeAction.BUY:
             opened_at = opened_at or execution_time
             last_protective_check_at = execution_time
+            if not was_open:
+                research_trailing_high_water = None
             stop_loss = (
                 _d(
                     candidate_risk_plan[
@@ -1444,6 +1620,7 @@ def run_multitimeframe_backtest(
             stop_loss = None
             take_profit = None
             last_protective_check_at = None
+            research_trailing_high_water = None
 
     if evaluated_steps == 0:
         raise ValueError(
@@ -1701,6 +1878,11 @@ def run_multitimeframe_backtest(
         ),
         "protective_exit_model": (
             "base_candle_high_low_stop_first"
+        ),
+        "research_exit_policy": (
+            dict(frozen_research_exit_policy)
+            if frozen_research_exit_policy is not None
+            else None
         ),
         "protective_exit_time_resolution_minutes": (
             base_interval_minutes
