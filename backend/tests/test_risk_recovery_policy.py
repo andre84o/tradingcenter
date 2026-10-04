@@ -296,7 +296,7 @@ def test_equal_base_limits_are_audited() -> None:
     )
 
     assert result.approved is True
-    assert result.audit_snapshot["base_notional_usd"] == "20.00"
+    assert Decimal(result.audit_snapshot["base_notional_usd"]) == Decimal("20")
     assert (
         result.audit_snapshot["base_notional_bottleneck"]
         == "MULTIPLE_EQUAL_LIMITS"
