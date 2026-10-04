@@ -249,26 +249,27 @@ def _compute_quant_snapshot_from_frame(
     if include_price_action:
         price_action["range_high"] = resistance_20
         price_action["range_low"] = support_20
-        has_support = (
-            market_structure.get("nearest_support")
-            is not None
-        )
-        has_resistance = (
-            market_structure.get("nearest_resistance")
-            is not None
-        )
-        if has_support and has_resistance:
-            price_action["support_resistance"] = "both"
-        elif has_support:
-            price_action["support_resistance"] = (
-                "support_only"
+        if include_market_structure:
+            has_support = (
+                market_structure.get("nearest_support")
+                is not None
             )
-        elif has_resistance:
-            price_action["support_resistance"] = (
-                "resistance_only"
+            has_resistance = (
+                market_structure.get("nearest_resistance")
+                is not None
             )
-        else:
-            price_action["support_resistance"] = "none"
+            if has_support and has_resistance:
+                price_action["support_resistance"] = "both"
+            elif has_support:
+                price_action["support_resistance"] = (
+                    "support_only"
+                )
+            elif has_resistance:
+                price_action["support_resistance"] = (
+                    "resistance_only"
+                )
+            else:
+                price_action["support_resistance"] = "none"
 
     rsi_component = _clip(
         (rsi_14 - 50.0) / 20.0
