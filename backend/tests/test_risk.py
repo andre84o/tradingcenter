@@ -42,6 +42,46 @@ def test_buy_is_sized_by_position_cap() -> None:
     assert result.take_profit_price_usd == Decimal("104.000")
 
 
+def test_buy_can_use_fraction_of_remaining_cash() -> None:
+    genome = dict(_context().genome)
+    genome["entry_cash_pct"] = 0.10
+    genome["max_position_pct"] = 0.25
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(
+            cash_balance_usd=Decimal("90"),
+            position_quantity=Decimal("0.10"),
+            genome=genome,
+        ),
+        fee_bps=Decimal("0"),
+    )
+
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("9.00")
+
+
+def test_cash_tranche_still_respects_total_position_cap() -> None:
+    genome = dict(_context().genome)
+    genome["entry_cash_pct"] = 0.10
+    genome["max_position_pct"] = 0.25
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(
+            cash_balance_usd=Decimal("81"),
+            position_quantity=Decimal("0.19"),
+            genome=genome,
+        ),
+        fee_bps=Decimal("0"),
+    )
+
+    assert result.approved is True
+    assert result.approved_notional_usd == Decimal("6.00")
+
+
 def test_drawdown_guard_blocks_new_entry() -> None:
     result = evaluate_risk(
         action=TradeAction.BUY,
