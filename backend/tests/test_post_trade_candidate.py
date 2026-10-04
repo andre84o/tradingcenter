@@ -4,8 +4,16 @@ import ast
 from pathlib import Path
 from uuid import UUID
 
+from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.post_trade_candidate import (
     build_post_trade_candidate,
+)
+from app.services.post_trade_parameter_policy import (
+    decimal_parameter_value,
+)
+from app.services.strategy_baseline import (
+    get_strategy_baseline,
+    get_strategy_baseline_genome,
 )
 
 
@@ -148,3 +156,115 @@ def test_candidate_layer_has_no_execution_imports() -> None:
         module.startswith(forbidden_prefixes)
         for module in imported
     )
+
+
+
+def test_insufficient_paper_evidence_does_not_create_candidate() -> None:
+    analysis = _analysis()
+    analysis["evidence_quality"] = "insufficient"
+
+    assert build_post_trade_candidate(
+        analysis=analysis,
+        analysis_run_id=RUN_ID,
+    ) is None
+
+
+def test_momentum_candidate_filters_out_incompatible_features() -> None:
+    analysis = _analysis()
+    analysis["lineage"] = "momentum-day"
+    analysis["strategy_version"] = "momentum-day"
+    analysis["feature_findings"] = [
+        {
+            "feature": "support_15m_strength",
+            "winner_samples": 13,
+            "loser_samples": 19,
+            "effect_size": "1.20",
+            "direction": "higher_in_wins",
+            "direction_consistency": "0.90",
+        },
+        {
+            "feature": "entry_confidence",
+            "winner_samples": 13,
+            "loser_samples": 19,
+            "effect_size": "0.40",
+            "direction": "higher_in_wins",
+            "direction_consistency": "0.70",
+        },
+    ]
+
+    candidate = build_post_trade_candidate(
+        analysis=analysis,
+        analysis_run_id=RUN_ID,
+    )
+
+    assert candidate is not None
+    assert candidate["lineage"] == "momentum-day"
+    assert candidate["strategy_type"] == "weighted_signal_v1"
+    assert candidate["hypothesis"]["feature"] == "entry_confidence"
+    assert (
+        candidate["hypothesis"]["suggested_experiment"]["parameter"]
+        == "min_confidence"
+    )
+    assert candidate["evidence"]["baseline_source"] == "seed"
+
+
+def test_candidate_parameter_exists_and_is_numeric_in_same_baseline() -> None:
+    candidate = build_post_trade_candidate(
+        analysis=_analysis(),
+        analysis_run_id=RUN_ID,
+    )
+    assert candidate is not None
+
+    baseline = get_strategy_baseline(str(candidate["lineage"]))
+    assert baseline is not None
+    parameter = candidate["hypothesis"]["suggested_experiment"][
+        "parameter"
+    ]
+    assert decimal_parameter_value(
+        baseline.genome,
+        parameter,
+    ) is not None
+
+
+def test_strategy_baseline_resolver_returns_isolated_seed_and_research_copies() -> None:
+    seed = get_strategy_baseline("momentum-day")
+    research = get_strategy_baseline("trend-pullback-v1")
+
+    assert seed is not None
+    assert seed.source == "seed"
+    assert seed.strategy_type == "weighted_signal_v1"
+    assert research is not None
+    assert research.source == "research"
+    assert research.strategy_type == "trend_pullback_v1"
+
+    copy_genome = get_strategy_baseline_genome("momentum-day")
+    assert copy_genome is not None
+    copy_genome["entry_threshold"] = 0.99
+    original = next(
+        item
+        for item in SEED_AGENT_GENOMES
+        if item["lineage"] == "momentum-day"
+    )
+    assert original["entry_threshold"] == 0.26
+
+
+
+def test_momentum_support_only_finding_cannot_create_candidate() -> None:
+    analysis = _analysis()
+    analysis["lineage"] = "momentum-day"
+    analysis["strategy_version"] = "momentum-day"
+    analysis["feature_findings"] = [
+        {
+            "feature": "support_15m_strength",
+            "winner_samples": 13,
+            "loser_samples": 19,
+            "effect_size": "1.20",
+            "direction": "higher_in_wins",
+            "direction_consistency": "0.90",
+        }
+    ]
+
+    assert build_post_trade_candidate(
+        analysis=analysis,
+        analysis_run_id=RUN_ID,
+    ) is None

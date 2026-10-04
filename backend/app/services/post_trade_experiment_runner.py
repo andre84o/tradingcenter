@@ -294,6 +294,7 @@ async def run_post_trade_candidate_experiments(
                     ]
                 ),
                 execution_protocol=execution_protocol,
+                backtest_mode=str(experiment["mode"]),
                 workers=1,
                 prepared_cache_dir=prepared_cache_dir,
                 rebuild_prepared_cache=rebuild_prepared_cache,

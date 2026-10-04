@@ -97,6 +97,7 @@ def test_policy_builds_expected_support_strength_sweep() -> None:
     assert config["sweep"] == ["65", "70", "75", "80", "85"]
     assert config["generation_mode"] == "deterministic"
     assert config["baseline_source"]["lineage"] == "trend-pullback-v1"
+    assert config["baseline_source"]["source"] == "research"
     assert len(config["baseline_source"]["genome_fingerprint"]) == 64
     assert config["baseline_genome_snapshot"][
         "trend_pullback"
@@ -249,4 +250,108 @@ def test_execution_settings_are_part_of_experiment_identity() -> None:
     assert (
         second["config_snapshot"]["execution_protocol"]["fee_bps"]
         == "25"
+    )
+
+
+
+def _momentum_candidate(parameter: str = "entry_threshold") -> dict:
+    feature = (
+        "entry_strategy_score"
+        if parameter == "entry_threshold"
+        else "entry_confidence"
+    )
+    return {
+        "id": CANDIDATE_ID,
+        "origin_type": "post_trade",
+        "status": "draft",
+        "lineage": "momentum-day",
+        "strategy_type": "weighted_signal_v1",
+        "hypothesis": {
+            "hypothesis_type": "feature_direction",
+            "feature": feature,
+            "direction": "higher_in_wins",
+            "authority_level": "none",
+            "suggested_experiment": {
+                "experiment_type": "parameter_sensitivity",
+                "feature": feature,
+                "parameter": parameter,
+                "baseline": None,
+                "proposed": None,
+                "validation_required": True,
+            },
+        },
+        "evidence": {
+            "symbol": "BTC/USD",
+            "data_source": "paper",
+            "evidence_quality": "weak",
+        },
+    }
+
+
+def test_seed_baseline_uses_faithful_mode_and_relative_threshold_sweep() -> None:
+    plans = build_post_trade_experiment_plans(
+        candidate=_momentum_candidate(),
+        settings=_settings(),
+    )
+
+    assert [plan["variant_value"] for plan in plans] == [
+        "0.247",
+        "0.26",
+        "0.273",
+        "0.286",
+        "0.299",
+    ]
+    first = plans[0]
+    config = first["config_snapshot"]
+    assert first["mode"] == "faithful"
+    assert config["backtest_mode"] == "faithful"
+    assert config["baseline_source"]["source"] == "seed"
+    assert config["baseline_source"]["strategy_type"] == (
+        "weighted_signal_v1"
+    )
+    assert config["baseline"] == "0.26"
+    assert config["step_size"] == "0.013"
+    assert config["allowed_range"] == ["0.247", "0.299"]
+    assert config["experiment_identity"]["backtest_mode"] == "faithful"
+
+
+def test_seed_variant_changes_only_selected_parameter_and_not_baseline() -> None:
+    plans = build_post_trade_experiment_plans(
+        candidate=_momentum_candidate(),
+        settings=_settings(),
+    )
+    config = plans[-1]["config_snapshot"]
+    baseline = config["baseline_genome_snapshot"]
+    variant = config["genome"]
+
+    assert baseline["entry_threshold"] == 0.26
+    assert variant["entry_threshold"] == 0.299
+    for key, value in baseline.items():
+        if key == "entry_threshold":
+            continue
+        assert variant[key] == value
+
+    second = build_post_trade_experiment_plans(
+        candidate=_momentum_candidate(),
+        settings=_settings(),
+    )
+    assert second[1]["config_snapshot"][
+        "baseline_genome_snapshot"
+    ]["entry_threshold"] == 0.26
+
+
+def test_research_baseline_keeps_research_backtest_mode() -> None:
+    plan = build_post_trade_experiment_plans(
+        candidate=_candidate(),
+        settings=_settings(),
+    )[0]
+
+    assert plan["mode"] == "research"
+    assert (
+        plan["config_snapshot"]["baseline_source"]["source"]
+        == "research"
+    )
+    assert (
+        plan["config_snapshot"]["experiment_identity"]["backtest_mode"]
+        == "research"
     )

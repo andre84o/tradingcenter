@@ -542,6 +542,7 @@ async def execute_walk_forward(
     benchmark_sma_lookback: int,
     structure_cache_mode: str,
     execution_protocol: dict[str, Any] | None = None,
+    backtest_mode: BacktestMode | str = BacktestMode.RESEARCH,
     workers: int = 1,
     max_windows: int = 0,
     prepared_cache_dir: str | Path = (
@@ -564,7 +565,11 @@ async def execute_walk_forward(
 
     frozen_genome = deepcopy(genome)
     definition = get_strategy_definition(frozen_genome)
-    mode = BacktestMode.RESEARCH
+    mode = (
+        backtest_mode
+        if isinstance(backtest_mode, BacktestMode)
+        else BacktestMode(str(backtest_mode))
+    )
     protocol = dict(
         execution_protocol
         or build_walk_forward_execution_protocol(settings)
