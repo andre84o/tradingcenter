@@ -53,22 +53,26 @@ type Indicator = {
 const dotColor: Record<string, string> = {
   green:  "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]",
   amber:  "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]",
+  orange: "bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.4)]",
+  yellow: "bg-[#FFE46B] shadow-[0_0_5px_2px_rgba(255,228,107,0.4)]",
   red:    "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]",
+  rose:   "bg-rose-400/70 shadow-[0_0_5px_2px_rgba(251,113,133,0.3)]",
   cyan:   "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]",
   violet: "bg-violet-400 shadow-[0_0_5px_2px_rgba(167,139,250,0.4)]",
   slate:  "bg-slate-500",
 };
 
 const freshnessColor: Record<string, string> = {
-  healthy: dotColor.green,
-  delayed: dotColor.amber,
-  stale:   dotColor.red,
+  healthy:  dotColor.green,
+  observed: "bg-[#EFA8B8] shadow-[0_0_5px_2px_rgba(239,168,184,0.4)]",
+  delayed:  dotColor.amber,
+  stale:    dotColor.red,
 };
 
 function workerDot(status: string) {
   if (status === "running" || status === "active") return dotColor.green;
   if (status === "dead" || status === "failed") return dotColor.red;
-  return dotColor.amber;
+  return dotColor.yellow;
 }
 
 function freshnessAge(ageSeconds: number | null, noActivityLabel: string) {
@@ -102,7 +106,7 @@ function intelligenceDot(status: string | null | undefined) {
 
 function indicatorWorkerDot(status: string | undefined) {
   if (status === "healthy") return "green";
-  if (status === "recovering" || status === "degraded") return "amber";
+  if (status === "recovering" || status === "degraded") return "yellow";
   if (status === "failed" || status === "unavailable") return "red";
   return "slate";
 }
@@ -150,7 +154,9 @@ function Tip({ text, children }: { text: string; children: React.ReactNode }) {
 const dotColorFixed: Record<string, string> = {
   green:  "bg-emerald-400",
   amber:  "bg-amber-400",
+  orange: "bg-orange-400",
   red:    "bg-rose-500",
+  rose:   "bg-rose-400/70 shadow-[0_0_5px_2px_rgba(251,113,133,0.3)]",
   cyan:   "bg-cyan-400",
   violet: "bg-violet-400",
   slate:  "bg-slate-500",
@@ -183,7 +189,10 @@ function SectionLegendTip({ legend }: { legend: readonly (readonly [string, stri
         >
           {legend.map(([color, label], i) => (
             <div key={i} className="flex items-center gap-2">
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColorFixed[color]}`} />
+              {color.startsWith("#")
+                ? <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                : <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColorFixed[color]}`} />
+              }
               <span className="text-[10px] text-slate-300 whitespace-nowrap">{label}</span>
             </div>
           ))}
@@ -207,8 +216,8 @@ function Section({ title, children, legend }: { title: string; children: React.R
 
 function moduleDot(status: string) {
   if (status === "Ready")    return "green";
-  if (status === "Building") return "cyan";
-  return "violet";
+  if (status === "Building") return "orange";
+  return "red";
 }
 
 export function SystemSidebar({
@@ -276,7 +285,7 @@ export function SystemSidebar({
           : maxUse >= 100
             ? "red"
             : maxUse >= 80
-              ? "amber"
+              ? "yellow"
               : "green",
     };
   })();
@@ -296,7 +305,7 @@ export function SystemSidebar({
         key: "backtest",
         label: "Backtest",
         detail: `Running — ${experiment.symbol} ${experimentLabel(experiment.experiment_type)}`,
-        dot: "cyan",
+        dot: "yellow",
       };
     }
     return {
@@ -321,7 +330,7 @@ export function SystemSidebar({
         key: "paper",
         label: "Paper trading",
         detail: `Inactive — ${runtime.execution_mode.toUpperCase()} mode selected`,
-        dot: "violet",
+        dot: "rose",
       };
     }
 
@@ -339,7 +348,7 @@ export function SystemSidebar({
         key: "paper",
         label: "Paper trading",
         detail: `Degraded — ${workerDetail(status)}`,
-        dot: "amber",
+        dot: "yellow",
       };
     }
     return {
@@ -364,7 +373,7 @@ export function SystemSidebar({
         key: "live",
         label: "Live trading",
         detail: "Locked — LIVE execution not implemented",
-        dot: "violet",
+        dot: "rose",
       };
     }
     if (!runtime.live_trading_enabled) {
@@ -372,7 +381,7 @@ export function SystemSidebar({
         key: "live",
         label: "Live trading",
         detail: "Locked — backend authorization disabled",
-        dot: "violet",
+        dot: "rose",
       };
     }
     if (runtime.execution_mode === "live") {

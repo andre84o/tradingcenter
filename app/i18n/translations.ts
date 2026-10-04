@@ -27,11 +27,11 @@ export const translations = {
       tipQuant: "Multi-tidsram quant",
       tipDecisions: "Agent-beslut",
       legends: {
-        system:    [["green","Aktiv / klar"],["amber","Körs just nu"],["violet","Låst / ej aktiverad"],["cyan","Koloni / live"]],
-        pipeline:  [["green","Data färsk"],["amber","Data börjar åldras"],["red","Ingen ny data / stale"]],
-        workers:   [["green","Tjänst igång"],["amber","Mellanläge"],["red","Kraschad / misslyckad"]],
+        system:    [["green","Aktiv / klar"],["#FFE46B","Körs just nu / mellanläge"],["rose","Låst / ej aktiverad"]],
+        pipeline:  [["green","Data färsk"],["#EFA8B8","Observerad / passiv källa"],["amber","Data börjar åldras"],["red","Ingen ny data / stale"]],
+        workers:   [["green","Tjänst igång"],["#FFE46B","Mellanläge"],["red","Kraschad / misslyckad"]],
         providers: [["green","Aktiverad"],["red","Inaktiverad / blockerad"]],
-        modules:   [["green","Redo"],["cyan","Byggs"],["violet","Ej tillgänglig"]],
+        modules:   [["green","Redo"],["orange","Byggs"],["red","Ej tillgänglig"]],
       },
     },
 
@@ -610,11 +610,11 @@ export const translations = {
       tipQuant: "Multi-timeframe quant",
       tipDecisions: "Agent decisions",
       legends: {
-        system:    [["green","Active / completed"],["amber","Running now"],["violet","Locked / not activated"],["cyan","Colony / live"]],
-        pipeline:  [["green","Data fresh"],["amber","Data getting old"],["red","No new data / stale"]],
-        workers:   [["green","Service running"],["amber","Transitional state"],["red","Crashed / failed"]],
+        system:    [["green","Active / completed"],["#FFE46B","Running now / transitional"],["rose","Locked / not activated"]],
+        pipeline:  [["green","Data fresh"],["#EFA8B8","Observed / passive source"],["amber","Data getting old"],["red","No new data / stale"]],
+        workers:   [["green","Service running"],["#FFE46B","Transitional state"],["red","Crashed / failed"]],
         providers: [["green","Enabled"],["red","Disabled / blocked"]],
-        modules:   [["green","Ready"],["cyan","Building"],["violet","Not available"]],
+        modules:   [["green","Ready"],["orange","Building"],["red","Not available"]],
       },
     },
 
