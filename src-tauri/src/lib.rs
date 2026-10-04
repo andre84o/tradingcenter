@@ -67,8 +67,17 @@ pub fn run() {
         let server_js = server_dir.join("server.js");
 
         if server_js.exists() {
-          let _ = std::process::Command::new("cmd")
-            .args(["/c", "node", server_js.to_str().unwrap()])
+          // Resolve node.exe — installed apps may not have npm PATH
+          let node_exe = ["node.exe",
+            "C:\\Program Files\\nodejs\\node.exe",
+            "C:\\Program Files (x86)\\nodejs\\node.exe",
+          ].iter()
+            .find(|p| std::path::Path::new(*p).exists() || *p == &"node.exe")
+            .copied()
+            .unwrap_or("node.exe");
+
+          let _ = std::process::Command::new(node_exe)
+            .arg(server_js.to_str().unwrap())
             .current_dir(&server_dir)
             .env("PORT", "3000")
             .env("HOSTNAME", "127.0.0.1")

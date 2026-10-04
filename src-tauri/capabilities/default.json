@@ -7,7 +7,6 @@
   ],
   "permissions": [
     "core:default",
-    "core:event:allow-listen",
-    "core:event:allow-emit"
+    "core:event:default"
   ]
 }
