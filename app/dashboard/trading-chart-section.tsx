@@ -1188,12 +1188,11 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               const isHold = decision.action === "hold";
 
               return (
-                <button
+                <div
                   key={decision.id}
-                  type="button"
                   onClick={() => setActiveDecision(decision)}
                   className={
-                    "w-full border-b border-white/[0.04] px-3 py-3 text-left transition last:border-0 " +
+                    "w-full cursor-pointer border-b border-white/[0.04] px-3 py-3 text-left transition last:border-0 " +
                     (activeDecision?.id === decision.id
                       ? "bg-white/[0.07]"
                       : isHold
@@ -1261,7 +1260,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                       )}
                     </div>
                   )}
-                </button>
+                </div>
               );
             })
           )}
