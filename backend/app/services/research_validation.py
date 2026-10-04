@@ -423,33 +423,61 @@ async def validate_strategy_candidate(
     contradictions = entry_rule_contradictions(
         rule_spec.get("entry_rules") or []
     )
-    required_features = [
-        str(value)
-        for value in (
-            rule_spec.get("required_features")
-            or []
+    required_features = list(
+        dict.fromkeys(
+            str(value).strip()
+            for value in (
+                rule_spec.get("required_features")
+                or []
+            )
+            if str(value).strip()
         )
-        if str(value)
-    ]
+    )
     direction = str(
         rule_spec.get("direction") or ""
     ).lower()
 
-    blockers: list[str] = []
+    hard_blockers: list[str] = []
     if contradictions:
-        blockers.append("contradictory_entry_rules")
-    if required_features:
-        blockers.append(
-            "missing_or_unsupported_features"
-        )
+        hard_blockers.append("contradictory_entry_rules")
     if direction != "long":
-        blockers.append("long_only_spot_adapter")
+        hard_blockers.append("long_only_spot_adapter")
 
     required_timeframes = set(
         required_timeframes_for_genome(genome)
     )
-    if not required_timeframes:
-        blockers.append("no_required_timeframes")
+    if not required_timeframes and not required_features:
+        hard_blockers.append("no_required_timeframes")
+
+    evidence = (
+        candidate.get("evidence")
+        if isinstance(candidate.get("evidence"), dict)
+        else {}
+    )
+    concepts = (
+        evidence.get("concepts")
+        if isinstance(evidence.get("concepts"), list)
+        else []
+    )
+    required_feature_keys = {
+        value.strip().lower().replace("-", "_").replace(" ", "_")
+        for value in required_features
+    }
+    concept_evidence = [
+        {
+            "name": str(item.get("name") or ""),
+            "description": str(item.get("description") or ""),
+            "confidence": item.get("confidence"),
+        }
+        for item in concepts
+        if isinstance(item, dict)
+        and str(item.get("name") or "")
+        .strip()
+        .lower()
+        .replace("-", "_")
+        .replace(" ", "_")
+        in required_feature_keys
+    ]
 
     base_summary: dict[str, Any] = {
         "validation_version": "research-validation-v1",
@@ -462,7 +490,7 @@ async def validate_strategy_candidate(
             "passed": not contradictions,
             "contradictions": contradictions,
         },
-        "adapter_blockers": blockers,
+        "adapter_blockers": hard_blockers,
         "required_timeframes": sorted(
             required_timeframes
         ),
@@ -474,14 +502,35 @@ async def validate_strategy_candidate(
         "paper_promotion_allowed": False,
     }
 
-    if blockers:
+    if hard_blockers:
         return "rejected", {
             **base_summary,
-            "rejection_reason": blockers[0],
+            "rejection_reason": hard_blockers[0],
+            "final_status": "rejected",
             "challenger_eligibility": {
                 "eligible": False,
                 "paper_promotion_allowed": False,
-                "reason": blockers[0],
+                "reason": hard_blockers[0],
+            },
+        }
+
+    if required_features:
+        return "needs_feature", {
+            **base_summary,
+            "final_status": "needs_feature",
+            "feature_gap": {
+                "reason": "feature_support_required",
+                "required_features": required_features,
+                "concept_evidence": concept_evidence,
+                "next_action": "implement_feature_adapter",
+                "resume_policy": (
+                    "reextract_source_after_feature_support"
+                ),
+            },
+            "challenger_eligibility": {
+                "eligible": False,
+                "paper_promotion_allowed": False,
+                "reason": "feature_support_required",
             },
         }
 
