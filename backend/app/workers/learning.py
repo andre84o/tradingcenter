@@ -15,6 +15,9 @@ from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
 )
+from app.services.lifecycle_metrics import (
+    compute_lifecycle_r_evidence,
+)
 
 
 async def run_learning_cycle() -> dict[str, int]:
@@ -24,6 +27,7 @@ async def run_learning_cycle() -> dict[str, int]:
             "forward_labels": 0,
             "ai_shadow_outcomes": 0,
             "trade_outcomes": 0,
+            "lifecycle_r_outcomes": 0,
         }
 
     repository = PostgresLearningRepository(
@@ -162,10 +166,29 @@ async def run_learning_cycle() -> dict[str, int]:
         )
         trade_outcomes += 1
 
+    lifecycle_r_outcomes = 0
+    pending_lifecycle = (
+        await repository.get_pending_lifecycle_evidence()
+    )
+    for lifecycle_outcome in pending_lifecycle:
+        tranches = await repository.get_lifecycle_entry_tranches(
+            list(lifecycle_outcome.get("entry_trade_ids") or [])
+        )
+        evidence = compute_lifecycle_r_evidence(
+            outcome=lifecycle_outcome,
+            entry_tranches=tranches,
+        )
+        await repository.save_lifecycle_r_evidence(
+            outcome_id=lifecycle_outcome["id"],
+            evidence=evidence,
+        )
+        lifecycle_r_outcomes += 1
+
     return {
         "forward_labels": forward_labels,
         "ai_shadow_outcomes": ai_shadow_outcomes,
         "trade_outcomes": trade_outcomes,
+        "lifecycle_r_outcomes": lifecycle_r_outcomes,
     }
 
 
@@ -188,7 +211,9 @@ async def run_forever() -> None:
                     f"forward_labels={result['forward_labels']} "
                     "ai_shadow_outcomes="
                     f"{result['ai_shadow_outcomes']} "
-                    f"trade_outcomes={result['trade_outcomes']}",
+                    f"trade_outcomes={result['trade_outcomes']} "
+                    "lifecycle_r_outcomes="
+                    f"{result['lifecycle_r_outcomes']}",
                     flush=True,
                 )
         except LearningRepositoryError as exc:
@@ -223,7 +248,9 @@ def main() -> None:
             f"forward_labels={result['forward_labels']} "
             "ai_shadow_outcomes="
             f"{result['ai_shadow_outcomes']} "
-            f"trade_outcomes={result['trade_outcomes']}",
+            f"trade_outcomes={result['trade_outcomes']} "
+            "lifecycle_r_outcomes="
+            f"{result['lifecycle_r_outcomes']}",
             flush=True,
         )
         return

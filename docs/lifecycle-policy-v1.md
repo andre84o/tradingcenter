@@ -1,12 +1,12 @@
 # Lifecycle Policy v1
 
-Status: **SPECIFICATION FROZEN — NOT YET IMPLEMENTED**
+Status: **SPECIFICATION FROZEN — IMPLEMENTATION AVAILABLE AS OPT-IN, NOT ACTIVATED**
 
 Policy identifier: `lifecycle-policy-v1`
 
 This document is the normative specification for TradingCenter Agent Lifecycle v2. It defines lifecycle semantics, evidence windows, deterministic metrics, transition precedence, policy versioning, reproduction interaction, audit requirements, and rollout constraints.
 
-The current PAPER runtime still uses the legacy lifecycle implementation in `app/services/lifecycle.py` and `app/workers/colony.py`. Nothing in this specification changes runtime behavior until a separate implementation is reviewed, tested, merged, deployed, and explicitly activated.
+The default PAPER runtime still uses the legacy lifecycle assignment. The Lifecycle v2 implementation is opt-in through `lifecycle_policy_version`; existing agents remain `legacy-lifecycle-v0` and `legacy-risk-v0` until an explicit audited migration assigns the compatible `lifecycle-policy-v1` + `risk-guard-recovery-v1` pair.
 
 ---
 

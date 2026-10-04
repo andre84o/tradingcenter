@@ -15,6 +15,11 @@ from app.services.repository_factory import (
     create_intelligence_repository,
 )
 from app.services.lifecycle import lifecycle_state, mutate_genome
+from app.services.lifecycle_v2 import (
+    LIFECYCLE_POLICY_V1,
+    evaluate_lifecycle_v1,
+    reproduction_eligible_v1,
+)
 from app.services.paper import execute_paper_order
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
@@ -121,6 +126,39 @@ async def _risk_context(
         agent["id"]
     )
 
+    risk_policy_version = str(
+        agent.get("risk_policy_version")
+        or "legacy-risk-v0"
+    )
+    lifecycle_policy_version = str(
+        agent.get("lifecycle_policy_version")
+        or "legacy-lifecycle-v0"
+    )
+    lifecycle_state_value = str(
+        agent.get("lifecycle_state") or "ACTIVE"
+    ).upper()
+    reactivation_completed_episodes: int | None = None
+    reactivated_at = agent.get("reactivated_at")
+    if (
+        risk_policy_version == "risk-guard-recovery-v1"
+        and lifecycle_state_value == "ACTIVE"
+        and reactivated_at is not None
+    ):
+        if not hasattr(
+            repository,
+            "get_reactivation_completed_episode_count",
+        ):
+            raise RuntimeError(
+                "Recovery Risk Guard requires PostgreSQL "
+                "Lifecycle repository support"
+            )
+        reactivation_completed_episodes = (
+            await repository.get_reactivation_completed_episode_count(
+                agent_id=agent["id"],
+                reactivated_at=reactivated_at,
+            )
+        )
+
     return (
         RiskContext(
             agent_status=str(agent["status"]),
@@ -157,6 +195,15 @@ async def _risk_context(
             ),
             colony_max_total_exposure_pct=_d(
                 (colony_risk or {}).get("max_total_exposure_pct")
+            ),
+            risk_policy_version=risk_policy_version,
+            lifecycle_policy_version=lifecycle_policy_version,
+            lifecycle_state=lifecycle_state_value,
+            reactivation_completed_episodes=(
+                reactivation_completed_episodes
+            ),
+            execution_halted=bool(
+                agent.get("execution_halted")
             ),
         ),
         position,
@@ -260,7 +307,76 @@ async def _process_protective_exits(
                 closed += 1
     return closed
 
-async def _process_lifecycle(
+async def _close_all_positions_for_lifecycle(
+    *,
+    repository: Any,
+    agent: dict[str, Any],
+    exchange: str,
+    settings,
+    forced_exit_reason: str,
+) -> bool:
+    for position in await repository.get_open_positions(
+        agent["id"]
+    ):
+        symbol = str(position["symbol"])
+        price = await repository.get_latest_market_price(
+            exchange=exchange,
+            symbol=symbol,
+        )
+        context, _ = await _risk_context(
+            repository=repository,
+            agent=agent,
+            symbol=symbol,
+            price=price,
+        )
+        approval = evaluate_risk(
+            action=TradeAction.CLOSE,
+            confidence=Decimal("1"),
+            context=context,
+            fee_bps=_d(settings.paper_fee_bps),
+            forced_exit_reason=forced_exit_reason,
+        )
+        decision_id = await repository.save_decision(
+            agent_id=agent["id"],
+            symbol=symbol,
+            action=TradeAction.CLOSE,
+            confidence=Decimal("1"),
+            rationale=forced_exit_reason,
+            strategy_score=Decimal("0"),
+            strategy_snapshot={
+                "forced_exit": forced_exit_reason,
+            },
+            intelligence_run_id=None,
+            market_snapshot={
+                "price_usd": str(price),
+                "source": exchange,
+            },
+        )
+        await repository.save_risk_evaluation(
+            decision_id=decision_id,
+            agent_id=agent["id"],
+            symbol=symbol,
+            approval=approval,
+            snapshot={
+                "forced_exit": forced_exit_reason,
+            },
+        )
+        await _execute_approved(
+            repository=repository,
+            agent=agent,
+            symbol=symbol,
+            price=price,
+            decision_id=decision_id,
+            approval=approval,
+        )
+
+    remaining = await repository.get_open_positions(
+        agent["id"]
+    )
+    return len(remaining) == 0
+
+
+async def _process_legacy_lifecycle(
     *,
     repository: Any,
     agent: dict[str, Any],
@@ -274,60 +390,15 @@ async def _process_lifecycle(
     )
 
     if state == "dead":
-        for position in await repository.get_open_positions(
-            refreshed["id"]
-        ):
-            symbol = str(position["symbol"])
-            price = await repository.get_latest_market_price(
-                exchange=exchange,
-                symbol=symbol,
-            )
-            context, _ = await _risk_context(
-                repository=repository,
-                agent=refreshed,
-                symbol=symbol,
-                price=price,
-            )
-            approval = evaluate_risk(
-                action=TradeAction.CLOSE,
-                confidence=Decimal("1"),
-                context=context,
-                fee_bps=_d(settings.paper_fee_bps),
-                forced_exit_reason="lifecycle_death_exit",
-            )
-            decision_id = await repository.save_decision(
-                agent_id=refreshed["id"],
-                symbol=symbol,
-                action=TradeAction.CLOSE,
-                confidence=Decimal("1"),
-                rationale="lifecycle_death_exit",
-                strategy_score=Decimal("0"),
-                strategy_snapshot={
-                    "forced_exit": "lifecycle_death_exit",
-                },
-                intelligence_run_id=None,
-                market_snapshot={
-                    "price_usd": str(price),
-                    "source": exchange,
-                },
-            )
-            await repository.save_risk_evaluation(
-                decision_id=decision_id,
-                agent_id=refreshed["id"],
-                symbol=symbol,
-                approval=approval,
-                snapshot={
-                    "forced_exit": "lifecycle_death_exit",
-                },
-            )
-            await _execute_approved(
-                repository=repository,
-                agent=refreshed,
-                symbol=symbol,
-                price=price,
-                decision_id=decision_id,
-                approval=approval,
-            )
+        closed = await _close_all_positions_for_lifecycle(
+            repository=repository,
+            agent=refreshed,
+            exchange=exchange,
+            settings=settings,
+            forced_exit_reason="lifecycle_death_exit",
+        )
+        if not closed:
+            return "death_close_pending"
 
         await repository.refresh_agent_equity(
             agent=refreshed,
@@ -362,6 +433,146 @@ async def _process_lifecycle(
             return f"reproduced:{child_id}"
 
     return "active"
+
+
+async def _process_lifecycle_v1(
+    *,
+    repository: Any,
+    agent: dict[str, Any],
+    exchange: str,
+    settings,
+) -> str:
+    required = (
+        "get_lifecycle_outcomes",
+        "apply_lifecycle_transition",
+        "update_probation_evidence_status",
+    )
+    if any(
+        not hasattr(repository, name)
+        for name in required
+    ):
+        raise RuntimeError(
+            "Lifecycle Policy v1 requires PostgreSQL "
+            "Lifecycle repository support"
+        )
+
+    refreshed = await repository.get_agent(agent["id"])
+    outcomes = await repository.get_lifecycle_outcomes(
+        agent_id=refreshed["id"],
+    )
+    evaluation = evaluate_lifecycle_v1(
+        agent=refreshed,
+        outcomes=outcomes,
+    )
+
+    if (
+        evaluation.probation_evidence_status is not None
+        and str(refreshed.get("lifecycle_state") or "").upper()
+        == "PROBATION"
+        and not evaluation.transition_applied
+    ):
+        await repository.update_probation_evidence_status(
+            agent_id=refreshed["id"],
+            evidence_status=(
+                evaluation.probation_evidence_status
+            ),
+        )
+
+    if evaluation.transition_applied:
+        target = str(evaluation.to_state)
+        if target in {"RETIRED", "DEAD"}:
+            forced_reason = (
+                "lifecycle_retirement_exit"
+                if target == "RETIRED"
+                else "lifecycle_death_exit"
+            )
+            closed = await _close_all_positions_for_lifecycle(
+                repository=repository,
+                agent=refreshed,
+                exchange=exchange,
+                settings=settings,
+                forced_exit_reason=forced_reason,
+            )
+            if not closed:
+                return (
+                    "retirement_close_pending"
+                    if target == "RETIRED"
+                    else "death_close_pending"
+                )
+            await repository.refresh_agent_equity(
+                agent=refreshed,
+                exchange=exchange,
+            )
+
+        transitioned_at = datetime.now(timezone.utc)
+        await repository.apply_lifecycle_transition(
+            agent_id=refreshed["id"],
+            evaluation=evaluation,
+            transitioned_at=transitioned_at,
+        )
+        if target == "DEAD":
+            return "dead"
+        if target == "RETIRED":
+            return "retired"
+        if target == "PROBATION":
+            return "probation"
+        if target == "ACTIVE":
+            return "reactivated"
+
+    refreshed = await repository.get_agent(agent["id"])
+    if reproduction_eligible_v1(agent=refreshed):
+        account = await repository.get_account(refreshed["id"])
+        birth_capital = _d(refreshed["birth_capital_usd"])
+        if _d(account["cash_balance_usd"]) < birth_capital:
+            return "reproduction_waiting_for_cash"
+
+        child_generation = int(refreshed["generation"]) + 1
+        child_genome = mutate_genome(
+            refreshed.get("genome") or {},
+            parent_id=str(refreshed["id"]),
+            child_generation=child_generation,
+        )
+        child_id = await repository.clone_agent(
+            parent_id=refreshed["id"],
+            child_genome=child_genome,
+        )
+        if child_id is not None:
+            await repository.refresh_agent_equity(
+                agent=refreshed,
+                exchange=exchange,
+            )
+            return f"reproduced:{child_id}"
+
+    state = str(
+        refreshed.get("lifecycle_state") or "ACTIVE"
+    ).lower()
+    return state
+
+
+async def _process_lifecycle(
+    *,
+    repository: Any,
+    agent: dict[str, Any],
+    exchange: str,
+    settings,
+) -> str:
+    policy_version = str(
+        agent.get("lifecycle_policy_version")
+        or "legacy-lifecycle-v0"
+    )
+    if policy_version == LIFECYCLE_POLICY_V1:
+        return await _process_lifecycle_v1(
+            repository=repository,
+            agent=agent,
+            exchange=exchange,
+            settings=settings,
+        )
+    return await _process_legacy_lifecycle(
+        repository=repository,
+        agent=agent,
+        exchange=exchange,
+        settings=settings,
+    )
 
 
 async def run_once() -> None:
