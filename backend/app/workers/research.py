@@ -1299,20 +1299,6 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             )
         )
 
-    features_built = 0
-    if (
-        not ingested
-        and not transcribed
-        and not framed
-        and not visualized
-        and not rules_extracted
-    ):
-        features_built = (
-            await _process_feature_builder_backlog(
-                repository=repository,
-            )
-        )
-
     candidates_validated = 0
     if (
         not ingested
@@ -1320,13 +1306,27 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         and not framed
         and not visualized
         and not rules_extracted
-        and not features_built
     ):
         candidates_validated = (
             await _process_candidate_validation(
                 repository=repository,
                 settings=settings,
                 worker_id=worker_id,
+            )
+        )
+
+    features_built = 0
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+        and not rules_extracted
+        and not candidates_validated
+    ):
+        features_built = (
+            await _process_feature_builder_backlog(
+                repository=repository,
             )
         )
 
@@ -1337,7 +1337,6 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         and not framed
         and not visualized
         and not rules_extracted
-        and not features_built
         and not candidates_validated
     ):
         proposal_service = PostgresStrategyProposalService(
