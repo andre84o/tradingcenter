@@ -178,7 +178,7 @@ function ShellInner({
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-0">
+      <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
         <div className="flex-1 min-w-0 pr-4">
           {activeView === "overview" && (
             <div data-dashboard-view="overview">{children}</div>

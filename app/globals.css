@@ -691,11 +691,20 @@ input {
   }
 }
 
-/* Tauri desktop: remove right padding/max-width so sidebar is flush to right edge */
+/* Tauri desktop: always reserve scrollbar gutter so 100vw stays consistent */
+body.tauri-desktop {
+  scrollbar-gutter: stable;
+}
+
+/* Tauri desktop: remove all padding/max-width — header is naturally full-width, no 100vw tricks */
 body.tauri-desktop .dashboard-outer {
   max-width: none;
+  padding: 0;
+  margin: 0;
+}
+body.tauri-desktop .tauri-content-row {
+  padding-left: 1rem;
   padding-right: 1rem;
-  margin-right: 0;
 }
 body.tauri-desktop .tauri-header-right {
   padding-right: 1.5rem;
@@ -703,9 +712,9 @@ body.tauri-desktop .tauri-header-right {
 
 /* Tauri desktop: header flush with top, full viewport width */
 body.tauri-desktop .tauri-header {
-  width: 100vw;
-  margin-left: calc(50% - 50vw);
-  margin-top: -1.25rem;
+  margin-top: 0;
+  margin-left: 0;
+  margin-right: 0;
   border-radius: 0 !important;
   border-top: none;
   background:
@@ -730,14 +739,4 @@ body.tauri-desktop .tauri-header {
 body.tauri-desktop .tauri-header::before,
 body.tauri-desktop .tauri-header::after {
   display: none;
-}
-@media (min-width: 640px) {
-  body.tauri-desktop .tauri-header {
-    margin-top: -1.5rem;
-  }
-}
-@media (min-width: 768px) {
-  body.tauri-desktop .tauri-header {
-    margin-top: -2rem;
-  }
 }
