@@ -12,8 +12,32 @@ type Module = {
   code: string;
 };
 
+type RuntimeStatus = {
+  execution_mode: "backtest" | "paper" | "live";
+  exchange_provider: string;
+  live_trading_enabled: boolean;
+  live_execution_implemented: boolean;
+  day_max_hold_minutes: number;
+  swing_max_hold_minutes: number;
+};
+
+type RunningResearchExperiment = {
+  id: string;
+  experiment_type: "walk_forward" | "historical_backtest" | "strategy_experiment";
+  status: "running" | "completed" | "failed" | "interrupted";
+  symbol: string;
+  lineage: string;
+};
+
+type ResearchStatus = {
+  available: boolean;
+  experiment: RunningResearchExperiment | null;
+};
+
 type Props = {
   monitoring: PaperMonitoring | null | undefined;
+  runtime: RuntimeStatus | null;
+  researchStatus: ResearchStatus;
   intelligenceStatus: string | null | undefined;
   generations: number;
   modules: readonly Module[];
@@ -71,8 +95,37 @@ function switchLabel(name: string) {
 function intelligenceDot(status: string | null | undefined) {
   if (!status) return "slate";
   if (status === "completed") return "green";
-  if (status === "running") return "amber";
+  if (status === "running") return "cyan";
+  if (status === "failed") return "red";
   return "slate";
+}
+
+function indicatorWorkerDot(status: string | undefined) {
+  if (status === "healthy") return "green";
+  if (status === "recovering" || status === "degraded") return "amber";
+  if (status === "failed" || status === "unavailable") return "red";
+  return "slate";
+}
+
+function workerDetail(status: string | undefined) {
+  if (status === "healthy") return "worker healthy";
+  if (status === "recovering") return "worker recovering";
+  if (status === "degraded") return "worker degraded";
+  if (status === "failed") return "worker failed";
+  if (status === "unavailable") return "worker unavailable";
+  return "worker status unknown";
+}
+
+function compactPct(value: string | number | null | undefined) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "—";
+  return `${Number.isInteger(parsed) ? parsed.toFixed(0) : parsed.toFixed(1)}%`;
+}
+
+function experimentLabel(type: RunningResearchExperiment["experiment_type"]) {
+  if (type === "walk_forward") return "walk-forward";
+  if (type === "historical_backtest") return "historical backtest";
+  return "strategy experiment";
 }
 
 function Tip({ text, children }: { text: string; children: React.ReactNode }) {
@@ -158,23 +211,206 @@ function moduleDot(status: string) {
   return "violet";
 }
 
-export function SystemSidebar({ monitoring, intelligenceStatus, generations, modules }: Props) {
+export function SystemSidebar({
+  monitoring,
+  runtime,
+  researchStatus,
+  intelligenceStatus,
+  generations,
+  modules,
+}: Props) {
   const [open, setOpen] = useState(false);
   const { open: openPanel, active: activePanel } = usePanels();
   const t = useT();
 
-  const indicators: Indicator[] = [
-    { key: "risk",        label: "Risk guard",    detail: "Active — daily loss limit enforced",  dot: "green"  },
-    { key: "intelligence",label: "Intelligence",  detail: `${intelligenceStatus ?? "Unknown"} — last cycle`,    dot: intelligenceDot(intelligenceStatus) },
-    { key: "backtest",    label: "Backtest",       detail: "Ready — engine idle",                 dot: "green"  },
-    { key: "paper",       label: "Paper trading",  detail: "Active — simulated capital running",  dot: "green"  },
-    { key: "live",        label: "Live trading",   detail: "Locked — not authorized",             dot: "violet" },
-    { key: "colony",      label: "Paper colony",   detail: `${generations} generation${generations !== 1 ? "s" : ""}`, dot: "cyan" },
-  ];
-
   const freshness = Object.entries(monitoring?.freshness ?? {});
-  const workers   = monitoring?.worker_health ?? [];
-  const switches  = Object.entries(monitoring?.ai_kill_switches ?? {});
+  const workers = monitoring?.worker_health ?? [];
+  const switches = Object.entries(monitoring?.ai_kill_switches ?? {});
+  const colonyWorker = workers.find(
+    (worker) => worker.unit === "tradingcenter-colony.service",
+  );
+
+  const riskIndicator: Indicator = (() => {
+    const risk = monitoring?.risk;
+    if (!risk) {
+      return {
+        key: "risk",
+        label: "Risk guard",
+        detail: "Unknown — backend status unavailable",
+        dot: "slate",
+      };
+    }
+    if (!risk.available) {
+      return {
+        key: "risk",
+        label: "Risk guard",
+        detail: "Unavailable — risk data error",
+        dot: "red",
+      };
+    }
+
+    const dailyLimit = Number(risk.daily_loss_limit_pct ?? 0);
+    const exposureLimit = Number(risk.exposure_limit_pct ?? 0);
+    const dailyUse = Number(risk.daily_loss_utilization_pct ?? 0);
+    const exposureUse = Number(risk.exposure_utilization_pct ?? 0);
+    const limits = [
+      dailyLimit > 0 ? `daily loss ${compactPct(dailyLimit)}` : null,
+      exposureLimit > 0 ? `exposure ${compactPct(exposureLimit)}` : null,
+    ].filter(Boolean);
+    const detail =
+      limits.length > 0
+        ? `Active — ${limits.join(" · ")}`
+        : "Disabled — no risk limits configured";
+    const maxUse = Math.max(
+      Number.isFinite(dailyUse) ? dailyUse : 0,
+      Number.isFinite(exposureUse) ? exposureUse : 0,
+    );
+
+    return {
+      key: "risk",
+      label: "Risk guard",
+      detail,
+      dot:
+        limits.length === 0
+          ? "violet"
+          : maxUse >= 100
+            ? "red"
+            : maxUse >= 80
+              ? "amber"
+              : "green",
+    };
+  })();
+
+  const backtestIndicator: Indicator = (() => {
+    if (!researchStatus.available) {
+      return {
+        key: "backtest",
+        label: "Backtest",
+        detail: "Unknown — research status unavailable",
+        dot: "slate",
+      };
+    }
+    if (researchStatus.experiment) {
+      const experiment = researchStatus.experiment;
+      return {
+        key: "backtest",
+        label: "Backtest",
+        detail: `Running — ${experiment.symbol} ${experimentLabel(experiment.experiment_type)}`,
+        dot: "cyan",
+      };
+    }
+    return {
+      key: "backtest",
+      label: "Backtest",
+      detail: "Ready — engine idle",
+      dot: "green",
+    };
+  })();
+
+  const paperIndicator: Indicator = (() => {
+    if (!runtime) {
+      return {
+        key: "paper",
+        label: "Paper trading",
+        detail: "Unknown — runtime status unavailable",
+        dot: "slate",
+      };
+    }
+    if (runtime.execution_mode !== "paper") {
+      return {
+        key: "paper",
+        label: "Paper trading",
+        detail: `Inactive — ${runtime.execution_mode.toUpperCase()} mode selected`,
+        dot: "violet",
+      };
+    }
+
+    const status = colonyWorker?.status;
+    if (status === "healthy") {
+      return {
+        key: "paper",
+        label: "Paper trading",
+        detail: "Active — simulated capital · worker healthy",
+        dot: "green",
+      };
+    }
+    if (status === "recovering" || status === "degraded") {
+      return {
+        key: "paper",
+        label: "Paper trading",
+        detail: `Degraded — ${workerDetail(status)}`,
+        dot: "amber",
+      };
+    }
+    return {
+      key: "paper",
+      label: "Paper trading",
+      detail: `Unavailable — ${workerDetail(status)}`,
+      dot: status === "failed" || status === "unavailable" ? "red" : "slate",
+    };
+  })();
+
+  const liveIndicator: Indicator = (() => {
+    if (!runtime) {
+      return {
+        key: "live",
+        label: "Live trading",
+        detail: "Unknown — runtime status unavailable",
+        dot: "slate",
+      };
+    }
+    if (!runtime.live_execution_implemented) {
+      return {
+        key: "live",
+        label: "Live trading",
+        detail: "Locked — LIVE execution not implemented",
+        dot: "violet",
+      };
+    }
+    if (!runtime.live_trading_enabled) {
+      return {
+        key: "live",
+        label: "Live trading",
+        detail: "Locked — backend authorization disabled",
+        dot: "violet",
+      };
+    }
+    if (runtime.execution_mode === "live") {
+      return {
+        key: "live",
+        label: "Live trading",
+        detail: "Active — LIVE execution authorized",
+        dot: "green",
+      };
+    }
+    return {
+      key: "live",
+      label: "Live trading",
+      detail: `Ready — ${runtime.execution_mode.toUpperCase()} mode currently selected`,
+      dot: "cyan",
+    };
+  })();
+
+  const colonyIndicator: Indicator = {
+    key: "colony",
+    label: "Paper colony",
+    detail: `${generations} generation${generations !== 1 ? "s" : ""} — ${workerDetail(colonyWorker?.status)}`,
+    dot: indicatorWorkerDot(colonyWorker?.status),
+  };
+
+  const indicators: Indicator[] = [
+    riskIndicator,
+    {
+      key: "intelligence",
+      label: "Intelligence",
+      detail: `${intelligenceStatus ?? "Unknown"} — last cycle`,
+      dot: intelligenceDot(intelligenceStatus),
+    },
+    backtestIndicator,
+    paperIndicator,
+    liveIndicator,
+    colonyIndicator,
+  ];
 
   return (
     <aside className={`sticky top-0 flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-56 2xl:w-64" : "w-10"}`}>

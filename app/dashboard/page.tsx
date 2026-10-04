@@ -136,6 +136,28 @@ type Overview = {
   };
 };
 
+type RuntimeStatus = {
+  execution_mode: "backtest" | "paper" | "live";
+  exchange_provider: string;
+  live_trading_enabled: boolean;
+  live_execution_implemented: boolean;
+  day_max_hold_minutes: number;
+  swing_max_hold_minutes: number;
+};
+
+type RunningResearchExperiment = {
+  id: string;
+  experiment_type: "walk_forward" | "historical_backtest" | "strategy_experiment";
+  status: "running" | "completed" | "failed" | "interrupted";
+  symbol: string;
+  lineage: string;
+};
+
+type ResearchStatus = {
+  available: boolean;
+  experiment: RunningResearchExperiment | null;
+};
+
 const VALID_VIEWS = ["overview", "research", "agents"] as const;
 type DashboardView = (typeof VALID_VIEWS)[number];
 
@@ -160,21 +182,60 @@ export default async function DashboardPage({
   } = await supabase.auth.getSession();
 
   let overview: Overview | null = null;
+  let runtime: RuntimeStatus | null = null;
+  let researchStatus: ResearchStatus = {
+    available: false,
+    experiment: null,
+  };
   const apiUrl = process.env.TRADING_API_URL?.replace(/\/$/, "");
 
   if (apiUrl && session?.access_token) {
-    try {
-      const response = await fetch(`${apiUrl}/v1/dashboard/overview`, {
+    const request = (path: string) =>
+      fetch(`${apiUrl}${path}`, {
         headers: {
           Authorization: `Bearer ${session.access_token}`,
         },
         cache: "no-store",
-      });
-      if (response.ok) {
-        overview = (await response.json()) as Overview;
+      }).catch(() => null);
+
+    const [overviewResponse, runtimeResponse, researchResponse] =
+      await Promise.all([
+        request("/v1/dashboard/overview"),
+        request("/v1/runtime"),
+        request("/v1/research/experiments?status=running&limit=1"),
+      ]);
+
+    if (overviewResponse?.ok) {
+      try {
+        overview = (await overviewResponse.json()) as Overview;
+      } catch {
+        overview = null;
       }
-    } catch {
-      overview = null;
+    }
+
+    if (runtimeResponse?.ok) {
+      try {
+        runtime = (await runtimeResponse.json()) as RuntimeStatus;
+      } catch {
+        runtime = null;
+      }
+    }
+
+    if (researchResponse?.ok) {
+      try {
+        const payload = (await researchResponse.json()) as {
+          experiments?: RunningResearchExperiment[];
+        };
+        researchStatus = {
+          available: true,
+          experiment: payload.experiments?.[0] ?? null,
+        };
+      } catch {
+        researchStatus = {
+          available: false,
+          experiment: null,
+        };
+      }
     }
   }
 
@@ -208,6 +269,8 @@ export default async function DashboardPage({
           sidebar={
             <SystemSidebar
               monitoring={overview?.monitoring}
+              runtime={runtime}
+              researchStatus={researchStatus}
               intelligenceStatus={overview?.latest_intelligence?.status}
               generations={summary.generations}
               modules={modules}
