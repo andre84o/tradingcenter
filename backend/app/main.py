@@ -42,6 +42,7 @@ from app.domain.research import (
     ResearchExperimentWindowsResponse,
 )
 from app.services.agent_replay import (
+    build_decision_timeline,
     build_episode_replay,
     build_live_replay,
 )
@@ -443,6 +444,68 @@ async def agent_replay_live(
         decisions=decisions,
         positions=positions,
     )
+
+
+@protected_api.get("/agent-replay/timeline")
+async def agent_replay_timeline(
+    symbol: str = "BTC/USD",
+    action: str = "all",
+    day_start: datetime | None = None,
+    agent_id: UUID | None = None,
+    limit: int = 200,
+):
+    settings = get_settings()
+    normalized_symbol = symbol.strip().upper()
+    normalized_action = action.strip().lower()
+
+    if normalized_symbol not in settings.market_data_symbol_list:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported symbol",
+        )
+    if normalized_action not in {"all", "buy", "sell", "hold"}:
+        raise HTTPException(
+            status_code=400,
+            detail="action must be all, buy, sell, or hold",
+        )
+    if not 1 <= limit <= 500:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 500",
+        )
+
+    if day_start is None:
+        start = datetime.now(timezone.utc).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+    elif day_start.tzinfo is None:
+        start = day_start.replace(tzinfo=timezone.utc)
+    else:
+        start = day_start.astimezone(timezone.utc)
+
+    repository = _require_agent_replay_repository()
+    try:
+        decisions = await repository.get_timeline_decisions(
+            symbol=normalized_symbol,
+            start=start,
+            action=(
+                None
+                if normalized_action == "all"
+                else normalized_action
+            ),
+            agent_id=agent_id,
+            limit=limit,
+        )
+    except AgentReplayRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Decision timeline unavailable",
+        ) from exc
+
+    return build_decision_timeline(decisions=decisions)
 
 
 @protected_api.get("/learning/ai-shadow")
