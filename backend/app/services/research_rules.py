@@ -530,6 +530,13 @@ def normalize_extraction(
             "entry_rules": [],
             "exit_rules": [],
         }
+        unresolved_rule_sets: dict[
+            str,
+            list[dict[str, Any]],
+        ] = {
+            "entry_rules": [],
+            "exit_rules": [],
+        }
         missing_features: set[str] = set()
 
         for key in rule_sets:
@@ -550,12 +557,6 @@ def normalize_extraction(
                 operator = str(
                     rule.get("operator") or ""
                 ).strip().lower()
-                if feature not in SUPPORTED_FEATURES:
-                    if feature:
-                        missing_features.add(
-                            feature
-                        )
-                    continue
                 if (
                     timeframe
                     not in SUPPORTED_TIMEFRAMES
@@ -570,19 +571,30 @@ def normalize_extraction(
                         or len(value) != 2
                     ):
                         continue
+
+                normalized_rule = {
+                    "timeframe_minutes": timeframe,
+                    "feature": feature,
+                    "operator": operator,
+                    "value": value,
+                    "rationale": str(
+                        rule.get("rationale")
+                        or ""
+                    )[:1000],
+                }
+                if feature not in SUPPORTED_FEATURES:
+                    if feature:
+                        missing_features.add(
+                            feature
+                        )
+                        unresolved_rule_sets[
+                            key
+                        ].append(
+                            normalized_rule
+                        )
+                    continue
                 rule_sets[key].append(
-                    {
-                        "timeframe_minutes": (
-                            timeframe
-                        ),
-                        "feature": feature,
-                        "operator": operator,
-                        "value": value,
-                        "rationale": str(
-                            rule.get("rationale")
-                            or ""
-                        )[:1000],
-                    }
+                    normalized_rule
                 )
 
         required_features = {
@@ -596,6 +608,94 @@ def normalize_extraction(
         required_features.update(
             missing_features
         )
+
+        feature_specs: list[
+            dict[str, Any]
+        ] = []
+        for raw_spec in (
+            raw.get("feature_specs")
+            or []
+        ):
+            if not isinstance(
+                raw_spec,
+                dict,
+            ):
+                continue
+            feature_key = str(
+                raw_spec.get(
+                    "feature_key"
+                )
+                or raw_spec.get(
+                    "feature"
+                )
+                or ""
+            ).strip()[:200]
+            if (
+                not feature_key
+                or feature_key
+                not in required_features
+            ):
+                continue
+            expression = raw_spec.get(
+                "expression"
+            )
+            if not isinstance(
+                expression,
+                (dict, type(None)),
+            ):
+                expression = None
+            feature_specs.append(
+                {
+                    "feature_key": feature_key,
+                    "mode": str(
+                        raw_spec.get("mode")
+                        or "unimplemented_concept"
+                    )[:100],
+                    "value_type": str(
+                        raw_spec.get(
+                            "value_type"
+                        )
+                        or "boolean"
+                    )[:50],
+                    "primitive_features": [
+                        str(value).strip()[:200]
+                        for value in (
+                            raw_spec.get(
+                                "primitive_features"
+                            )
+                            or []
+                        )
+                        if str(value).strip()
+                    ][:30],
+                    "expression": expression,
+                    "required_context": [
+                        str(value).strip()[:300]
+                        for value in (
+                            raw_spec.get(
+                                "required_context"
+                            )
+                            or []
+                        )
+                        if str(value).strip()
+                    ][:30],
+                    "rationale": str(
+                        raw_spec.get(
+                            "rationale"
+                        )
+                        or ""
+                    )[:2000],
+                    "limitations": [
+                        str(value).strip()[:500]
+                        for value in (
+                            raw_spec.get(
+                                "limitations"
+                            )
+                            or []
+                        )
+                        if str(value).strip()
+                    ][:20],
+                }
+            )
 
         risk_raw = raw.get("risk_rules")
         risk = (
@@ -667,6 +767,12 @@ def normalize_extraction(
                 },
                 "required_features": sorted(
                     required_features
+                ),
+                "unresolved_rules": (
+                    unresolved_rule_sets
+                ),
+                "feature_specs": (
+                    feature_specs
                 ),
                 "evidence_segment_indexes": (
                     evidence_indexes
