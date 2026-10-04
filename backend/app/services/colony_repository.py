@@ -71,7 +71,7 @@ class SupabaseColonyRepository:
                 "GET",
                 "agents",
                 params={
-                    "select": "id,genome",
+                    "select": "id,genome,birth_capital_usd",
                     "lineage": f"eq.{lineage}",
                     "generation": "eq.0",
                     "limit": "1",
@@ -123,7 +123,7 @@ class SupabaseColonyRepository:
                         json_body={
                             "agent_id": agent_id,
                             "cash_balance_usd": str(
-                                birth_capital_usd
+                                rows[0]["birth_capital_usd"]
                             ),
                         },
                         prefer="return=minimal",
