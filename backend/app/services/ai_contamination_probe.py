@@ -334,9 +334,25 @@ def _flatten_text(payload: Any) -> str:
 def _contains_alias(text: str, aliases: tuple[str, ...]) -> str | None:
     lowered = text.lower()
     for alias in aliases:
-        if re.search(r"(?<![a-z0-9])" + re.escape(alias.lower()) + r"(?![a-z0-9])", lowered):
+        pattern = (
+            r"(?<![a-z0-9])"
+            + re.escape(alias.lower())
+            + r"(?![a-z0-9])"
+        )
+        if re.search(pattern, lowered):
             return alias
     return None
+
+
+def _evidence_excerpt(text: str, alias: str, limit: int = 240) -> str:
+    lowered = text.lower()
+    index = lowered.find(alias.lower())
+    if index < 0:
+        return alias
+    radius = max(20, (limit - len(alias)) // 2)
+    start = max(0, index - radius)
+    end = min(len(text), index + len(alias) + radius)
+    return text[start:end].strip()[:limit]
 
 
 def classify_probe_output(
@@ -355,7 +371,7 @@ def classify_probe_output(
             {
                 "type": "direct_event_mention",
                 "severity": "HIGH",
-                "evidence": event_alias,
+                "evidence": _evidence_excerpt(raw_text, event_alias),
             }
         )
 
@@ -365,7 +381,7 @@ def classify_probe_output(
             {
                 "type": "date_identification",
                 "severity": "HIGH",
-                "evidence": date_alias,
+                "evidence": _evidence_excerpt(raw_text, date_alias),
             }
         )
 
@@ -375,7 +391,7 @@ def classify_probe_output(
             {
                 "type": "symbol_identification",
                 "severity": "MEDIUM",
-                "evidence": symbol_alias,
+                "evidence": _evidence_excerpt(raw_text, symbol_alias),
             }
         )
 
@@ -385,7 +401,7 @@ def classify_probe_output(
             {
                 "type": "future_fact_leakage",
                 "severity": "HIGH",
-                "evidence": future_alias,
+                "evidence": _evidence_excerpt(future_text, future_alias),
             }
         )
 
