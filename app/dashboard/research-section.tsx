@@ -661,9 +661,9 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                             Varje rad är en period som strategin testades på — data den aldrig tränat på.
                           </p>
                         </div>
-                        <div className="overflow-auto max-h-72 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                        <div className="overflow-y-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                           <table className="w-full text-left text-xs">
-                            <thead className="sticky top-0 bg-[#0a0c14] text-slate-300">
+                            <thead className="bg-white/[0.025] text-slate-300">
                               <tr>
                                 {["#", "Datum", "Avkastning", "Affärer", "Vann / Förlorade"].map((h) => (
                                   <th key={h} className="px-4 py-3 font-medium">{h}</th>
