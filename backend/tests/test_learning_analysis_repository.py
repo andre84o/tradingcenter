@@ -1,6 +1,7 @@
 import asyncio
 import os
-from uuid import UUID
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import pytest
 from psycopg import AsyncConnection
@@ -139,3 +140,27 @@ async def _exercise() -> None:
         await cleanup.commit()
     finally:
         await cleanup.close()
+
+
+
+def test_entry_analysis_read_queries_execute_on_postgres() -> None:
+    asyncio.run(_exercise_entry_read_queries())
+
+
+async def _exercise_entry_read_queries() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresLearningAnalysisRepository(
+        database_url=DATABASE_URL
+    )
+
+    observations = await repository.get_paper_observations(
+        lineage=f"ci-missing-{uuid4()}",
+    )
+    assert observations == []
+
+    history = await repository.get_signal_history(
+        agent_id=uuid4(),
+        symbol="BTC/USD",
+        end=datetime.now(timezone.utc),
+    )
+    assert history == []

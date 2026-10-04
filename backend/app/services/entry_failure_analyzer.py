@@ -1,0 +1,906 @@
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Iterable
+
+
+ANALYZER_VERSION = "entry-failure-analyzer-v1"
+ANALYSIS_POLICY_VERSION = "point-in-time-cost-aware-diagnostic-v1"
+FEATURE_REGISTRY_VERSION = "entry-context-features-v1"
+MULTIPLE_COMPARISONS_METHOD = "not_applicable_diagnostic_v1"
+
+ZERO = Decimal("0")
+ONE = Decimal("1")
+ONE_HUNDRED = Decimal("100")
+PRE_ENTRY_RUNUP_MINUTES = 60
+RUNUP_MAX_CANDLE_GAP_MINUTES = 2
+
+ENTRY_FEATURE_NAMES = (
+    "entry_strategy_score",
+    "entry_confidence",
+    "entry_threshold",
+    "entry_threshold_margin",
+    "pre_entry_runup_60m_pct",
+    "time_since_last_signal_change_minutes",
+    "consecutive_same_signal_count",
+    "strategy_score_change_from_previous",
+    "positive_weighted_timeframe_count",
+    "nonpositive_weighted_timeframe_count",
+    "primary_regime",
+    "volatility_state",
+    "1m.score",
+    "1m.momentum_10_pct",
+    "1m.macd_histogram_pct",
+    "1m.vwap_distance_pct",
+    "1m.atr_pct",
+    "5m.score",
+    "5m.momentum_10_pct",
+    "5m.macd_histogram_pct",
+    "5m.vwap_distance_pct",
+    "5m.atr_pct",
+    "15m.score",
+    "15m.momentum_10_pct",
+    "15m.macd_histogram_pct",
+    "15m.vwap_distance_pct",
+    "15m.atr_pct",
+    "15m.nearest_support_strength",
+    "15m.nearest_support_distance_pct",
+    "15m.nearest_resistance_strength",
+    "15m.nearest_resistance_distance_pct",
+    "60m.score",
+    "60m.momentum_10_pct",
+    "60m.macd_histogram_pct",
+    "60m.vwap_distance_pct",
+    "60m.atr_pct",
+    "60m.nearest_support_strength",
+    "60m.nearest_support_distance_pct",
+    "60m.nearest_resistance_strength",
+    "60m.nearest_resistance_distance_pct",
+)
+
+PRIMARY_PRIORITY = (
+    "ADVERSE_REGIME",
+    "POOR_RESISTANCE_ROOM",
+    "MOMENTUM_EXHAUSTION",
+    "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
+    "LATE_ENTRY",
+    "HIGH_VOLATILITY_ENTRY",
+    "WEAK_SUPPORT_CONTEXT",
+)
+
+
+def _d(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
+
+
+def _time(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _metric(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _minutes(delta: timedelta) -> str:
+    return _metric(
+        Decimal(str(delta.total_seconds())) / Decimal("60")
+    ) or "0.00000000"
+
+
+def _snapshot(
+    quant_context: dict[str, Any],
+    symbol: str,
+    interval: int,
+) -> dict[str, Any]:
+    symbol_context = quant_context.get(symbol)
+    if not isinstance(symbol_context, dict):
+        return {}
+    value = (
+        symbol_context.get(str(interval))
+        or symbol_context.get(interval)
+        or {}
+    )
+    return value if isinstance(value, dict) else {}
+
+
+def _ratio_pct(
+    numerator: Decimal | None,
+    denominator: Decimal | None,
+    *,
+    subtract_one: bool = False,
+) -> Decimal | None:
+    if (
+        numerator is None
+        or denominator is None
+        or denominator <= ZERO
+    ):
+        return None
+    ratio = numerator / denominator
+    if subtract_one:
+        ratio -= ONE
+    return ratio * ONE_HUNDRED
+
+
+def _timeframe_features(
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    close = _d(snapshot.get("close_price"))
+    macd_hist = _d(snapshot.get("macd_histogram"))
+    vwap = _d(snapshot.get("vwap_20"))
+    atr = _d(snapshot.get("atr_14"))
+    return {
+        "source_candle_open_time": (
+            str(snapshot.get("source_candle_open_time"))
+            if snapshot.get("source_candle_open_time") is not None
+            else None
+        ),
+        "close_price": _metric(close),
+        "score": _metric(_d(snapshot.get("score"))),
+        "bias": snapshot.get("bias"),
+        "rsi_14": _metric(_d(snapshot.get("rsi_14"))),
+        "momentum_10_pct": _metric(
+            _d(snapshot.get("momentum_10_pct"))
+        ),
+        "macd_histogram": _metric(macd_hist),
+        "macd_histogram_pct": _metric(
+            _ratio_pct(macd_hist, close)
+        ),
+        "vwap_20": _metric(vwap),
+        "vwap_distance_pct": _metric(
+            _ratio_pct(close, vwap, subtract_one=True)
+        ),
+        "atr_14": _metric(atr),
+        "atr_pct": _metric(_ratio_pct(atr, close)),
+        "volatility_20_pct": _metric(
+            _d(snapshot.get("volatility_20_pct"))
+        ),
+        "nearest_support_strength": _metric(
+            _d(snapshot.get("nearest_support_strength"))
+        ),
+        "nearest_support_distance_pct": _metric(
+            _d(snapshot.get("nearest_support_distance_pct"))
+        ),
+        "nearest_resistance_strength": _metric(
+            _d(snapshot.get("nearest_resistance_strength"))
+        ),
+        "nearest_resistance_distance_pct": _metric(
+            _d(snapshot.get("nearest_resistance_distance_pct"))
+        ),
+    }
+
+
+def _signal_timing(
+    *,
+    entry_decision_id: str | None,
+    entry_action: str,
+    entry_at: datetime,
+    signal_history: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    rows = sorted(
+        (
+            dict(row)
+            for row in signal_history
+            if row.get("created_at") is not None
+            and _time(row["created_at"]) <= entry_at
+        ),
+        key=lambda row: (
+            _time(row["created_at"]),
+            str(row.get("id") or ""),
+        ),
+    )
+    if entry_decision_id:
+        matching = [
+            index
+            for index, row in enumerate(rows)
+            if str(row.get("id") or "") == entry_decision_id
+        ]
+        if matching:
+            rows = rows[: matching[-1] + 1]
+
+    if not rows:
+        return {
+            "signal_history_available": False,
+            "time_since_last_signal_change_minutes": None,
+            "signal_change_direction": None,
+            "consecutive_same_signal_count": 0,
+            "previous_action": None,
+            "previous_strategy_score": None,
+            "strategy_score_change_from_previous": None,
+            "time_since_previous_decision_minutes": None,
+        }
+
+    current = rows[-1]
+    current_action = str(
+        current.get("action") or entry_action or "unknown"
+    ).lower()
+    current_score = _d(current.get("strategy_score"))
+
+    start_index = len(rows) - 1
+    while (
+        start_index > 0
+        and str(
+            rows[start_index - 1].get("action") or "unknown"
+        ).lower()
+        == current_action
+    ):
+        start_index -= 1
+
+    first_same = rows[start_index]
+    previous_different = (
+        rows[start_index - 1]
+        if start_index > 0
+        else None
+    )
+    previous_decision = rows[-2] if len(rows) >= 2 else None
+
+    duration = entry_at - _time(first_same["created_at"])
+    previous_action = (
+        str(previous_different.get("action") or "unknown").lower()
+        if previous_different is not None
+        else None
+    )
+    previous_score = (
+        _d(previous_decision.get("strategy_score"))
+        if previous_decision is not None
+        else None
+    )
+    previous_time = (
+        _time(previous_decision["created_at"])
+        if previous_decision is not None
+        else None
+    )
+
+    return {
+        "signal_history_available": True,
+        "time_since_last_signal_change_minutes": _minutes(duration),
+        "signal_change_direction": (
+            f"{previous_action}_to_{current_action}"
+            if previous_action is not None
+            else f"unknown_to_{current_action}"
+        ),
+        "consecutive_same_signal_count": len(rows) - start_index,
+        "previous_action": (
+            str(previous_decision.get("action") or "unknown").lower()
+            if previous_decision is not None
+            else None
+        ),
+        "previous_strategy_score": _metric(previous_score),
+        "strategy_score_change_from_previous": _metric(
+            (
+                current_score - previous_score
+                if current_score is not None
+                and previous_score is not None
+                else None
+            )
+        ),
+        "time_since_previous_decision_minutes": (
+            _minutes(entry_at - previous_time)
+            if previous_time is not None
+            else None
+        ),
+    }
+
+
+def _pre_entry_runup(
+    *,
+    entry_at: datetime,
+    entry_reference_price: Decimal | None,
+    candles: Iterable[dict[str, Any]],
+) -> tuple[Decimal | None, str]:
+    if entry_reference_price is None or entry_reference_price <= ZERO:
+        return None, "missing_entry_reference_price"
+
+    rows = sorted(
+        (dict(row) for row in candles),
+        key=lambda row: _time(row["open_time"]),
+    )
+    target = entry_at - timedelta(
+        minutes=PRE_ENTRY_RUNUP_MINUTES
+    )
+    eligible = []
+    for row in rows:
+        close_time = _time(row["open_time"]) + timedelta(minutes=1)
+        if close_time <= target:
+            eligible.append((close_time, row))
+
+    if not eligible:
+        return None, "missing_pre_entry_reference_candle"
+
+    close_time, row = eligible[-1]
+    if (
+        target - close_time
+        > timedelta(minutes=RUNUP_MAX_CANDLE_GAP_MINUTES)
+    ):
+        return None, "pre_entry_reference_gap"
+
+    prior_close = _d(row.get("close"))
+    if prior_close is None or prior_close <= ZERO:
+        return None, "invalid_pre_entry_reference_price"
+
+    return (
+        (entry_reference_price / prior_close - ONE) * ONE_HUNDRED,
+        "complete",
+    )
+
+
+def _validate_quant_context_point_in_time(
+    *,
+    quant_context: dict[str, Any],
+    symbol: str,
+    entry_at: datetime,
+) -> dict[str, int]:
+    symbol_context = quant_context.get(symbol)
+    if not isinstance(symbol_context, dict):
+        return {
+            "snapshots_checked": 0,
+            "future_snapshots": 0,
+        }
+
+    checked = 0
+    future = 0
+    for raw_interval, snapshot in symbol_context.items():
+        if not isinstance(snapshot, dict):
+            continue
+        source_open = snapshot.get("source_candle_open_time")
+        if source_open is None:
+            continue
+        try:
+            interval = int(raw_interval)
+        except (TypeError, ValueError):
+            continue
+        if interval <= 0:
+            continue
+        checked += 1
+        source_close = _time(source_open) + timedelta(
+            minutes=interval
+        )
+        if source_close > entry_at:
+            future += 1
+
+    if future:
+        raise ValueError(
+            "Entry quant_context contains future/unclosed snapshots"
+        )
+    return {
+        "snapshots_checked": checked,
+        "future_snapshots": future,
+    }
+
+
+def _weighted_confirmation(
+    *,
+    genome: dict[str, Any],
+    strategy_snapshot: dict[str, Any],
+    quant_context: dict[str, Any],
+    symbol: str,
+) -> dict[str, Any]:
+    weights = genome.get("timeframe_weights") or {}
+    snapshot_scores = (
+        strategy_snapshot.get("timeframe_scores")
+        if isinstance(strategy_snapshot, dict)
+        else {}
+    )
+    if not isinstance(snapshot_scores, dict):
+        snapshot_scores = {}
+
+    rows: list[dict[str, Any]] = []
+    for raw_interval, raw_weight in weights.items():
+        weight = _d(raw_weight)
+        if weight is None or weight <= ZERO:
+            continue
+        interval = str(raw_interval)
+        score = _d(snapshot_scores.get(interval))
+        if score is None:
+            score = _d(
+                _snapshot(
+                    quant_context,
+                    symbol,
+                    int(interval),
+                ).get("score")
+            )
+        rows.append(
+            {
+                "interval_minutes": int(interval),
+                "weight": _metric(weight),
+                "score": _metric(score),
+                "positive": (
+                    score > ZERO if score is not None else None
+                ),
+            }
+        )
+
+    observed = [
+        row for row in rows if row["positive"] is not None
+    ]
+    positive = sum(1 for row in observed if row["positive"])
+    nonpositive = len(observed) - positive
+    weak = (
+        len(observed) > 0
+        and nonpositive * 2 >= len(observed)
+    )
+    return {
+        "timeframes": rows,
+        "observed_timeframes": len(observed),
+        "positive_weighted_timeframe_count": positive,
+        "nonpositive_weighted_timeframe_count": nonpositive,
+        "weak_multi_timeframe_confirmation": weak,
+    }
+
+
+def _support_is_weaker_than_resistance(
+    timeframe_features: dict[str, dict[str, Any]],
+) -> bool:
+    comparable = 0
+    support_wins = 0
+    for interval in ("15", "60"):
+        features = timeframe_features.get(interval) or {}
+        support = _d(features.get("nearest_support_strength"))
+        resistance = _d(features.get("nearest_resistance_strength"))
+        if support is None or resistance is None:
+            continue
+        comparable += 1
+        if support >= resistance:
+            support_wins += 1
+    return comparable > 0 and support_wins == 0
+
+
+def _poor_resistance_room(
+    *,
+    timeframe_features: dict[str, dict[str, Any]],
+    break_even_mfe_pct: Decimal,
+) -> tuple[bool, Decimal | None]:
+    values: list[Decimal] = []
+    for interval in ("5", "15", "60"):
+        value = _d(
+            (timeframe_features.get(interval) or {}).get(
+                "nearest_resistance_distance_pct"
+            )
+        )
+        if value is not None:
+            values.append(value)
+    if not values:
+        return False, None
+    minimum = min(values)
+    return minimum <= break_even_mfe_pct, minimum
+
+
+def _primary_failure(tags: list[str]) -> str:
+    tag_set = set(tags)
+    for value in PRIMARY_PRIORITY:
+        if value in tag_set:
+            return value
+    return "NO_CLEAR_ENTRY_FAILURE"
+
+
+def analyze_entry_failure(
+    *,
+    observation: dict[str, Any],
+    source_trade: dict[str, Any],
+    signal_history: Iterable[dict[str, Any]],
+    pre_entry_candles: Iterable[dict[str, Any]],
+    break_even_mfe_pct: Decimal,
+) -> dict[str, Any]:
+    if source_trade.get("primary_failure") != "NO_OPPORTUNITY_LOSS":
+        raise ValueError(
+            "Entry Failure Analyzer only accepts NO_OPPORTUNITY_LOSS"
+        )
+    if not source_trade.get("path_complete"):
+        raise ValueError(
+            "Entry Failure Analyzer requires a complete source path"
+        )
+
+    symbol = str(observation.get("symbol") or "")
+    entry_decision_id = str(
+        observation.get("entry_decision_id") or ""
+    ) or None
+    entry_at_raw = (
+        observation.get("entry_decision_at")
+        or observation.get("opened_at")
+    )
+    if entry_at_raw is None:
+        raise ValueError("Entry observation requires entry timestamp")
+    entry_at = _time(entry_at_raw)
+
+    quant_context = observation.get("entry_quant_context") or {}
+    if not isinstance(quant_context, dict):
+        quant_context = {}
+    strategy_snapshot = observation.get("entry_strategy_snapshot") or {}
+    if not isinstance(strategy_snapshot, dict):
+        strategy_snapshot = {}
+    genome = observation.get("entry_genome") or {}
+    if not isinstance(genome, dict):
+        genome = {}
+    regime = observation.get("entry_market_regime") or {}
+    if not isinstance(regime, dict):
+        regime = {}
+
+    point_in_time_validation = (
+        _validate_quant_context_point_in_time(
+            quant_context=quant_context,
+            symbol=symbol,
+            entry_at=entry_at,
+        )
+    )
+
+    timeframe_features = {
+        str(interval): _timeframe_features(
+            _snapshot(quant_context, symbol, interval)
+        )
+        for interval in (1, 5, 15, 60, 240, 1440)
+    }
+
+    entry_reference_price = _d(
+        (timeframe_features.get("1") or {}).get("close_price")
+    )
+    if entry_reference_price is None:
+        for interval in ("5", "15", "60"):
+            entry_reference_price = _d(
+                (timeframe_features.get(interval) or {}).get(
+                    "close_price"
+                )
+            )
+            if entry_reference_price is not None:
+                break
+
+    runup, runup_status = _pre_entry_runup(
+        entry_at=entry_at,
+        entry_reference_price=entry_reference_price,
+        candles=pre_entry_candles,
+    )
+    signal = _signal_timing(
+        entry_decision_id=entry_decision_id,
+        entry_action=str(observation.get("entry_action") or "buy"),
+        entry_at=entry_at,
+        signal_history=signal_history,
+    )
+    confirmation = _weighted_confirmation(
+        genome=genome,
+        strategy_snapshot=strategy_snapshot,
+        quant_context=quant_context,
+        symbol=symbol,
+    )
+
+    entry_score = _d(observation.get("entry_strategy_score"))
+    confidence = _d(observation.get("entry_confidence"))
+    entry_threshold = _d(genome.get("entry_threshold"))
+    threshold_margin = (
+        entry_score - entry_threshold
+        if entry_score is not None and entry_threshold is not None
+        else None
+    )
+
+    poor_room, minimum_room = _poor_resistance_room(
+        timeframe_features=timeframe_features,
+        break_even_mfe_pct=break_even_mfe_pct,
+    )
+    one_minute = timeframe_features.get("1") or {}
+    one_momentum = _d(one_minute.get("momentum_10_pct"))
+    one_macd_pct = _d(one_minute.get("macd_histogram_pct"))
+    exhaustion = (
+        runup is not None
+        and runup >= break_even_mfe_pct
+        and (
+            (one_momentum is not None and one_momentum <= ZERO)
+            or (one_macd_pct is not None and one_macd_pct <= ZERO)
+        )
+    )
+
+    primary_regime = str(
+        regime.get("primary_regime")
+        or regime.get("regime")
+        or "unknown"
+    ).lower()
+    volatility_state = str(
+        regime.get("volatility_state") or "unknown"
+    ).lower()
+
+    late_entry = (
+        str(observation.get("entry_action") or "buy").lower() == "buy"
+        and int(signal["consecutive_same_signal_count"]) >= 2
+        and _d(signal["time_since_last_signal_change_minutes"])
+        not in {None, ZERO}
+    )
+    weak_support = _support_is_weaker_than_resistance(
+        timeframe_features
+    )
+
+    tags: list[str] = []
+    if primary_regime == "trend_down":
+        tags.append("ADVERSE_REGIME")
+    if poor_room:
+        tags.append("POOR_RESISTANCE_ROOM")
+    if exhaustion:
+        tags.append("MOMENTUM_EXHAUSTION")
+    if confirmation["weak_multi_timeframe_confirmation"]:
+        tags.append("WEAK_MULTI_TIMEFRAME_CONFIRMATION")
+    if late_entry:
+        tags.append("LATE_ENTRY")
+    if volatility_state == "expanded":
+        tags.append("HIGH_VOLATILITY_ENTRY")
+    if weak_support:
+        tags.append("WEAK_SUPPORT_CONTEXT")
+    if not tags:
+        tags.append("NO_CLEAR_ENTRY_FAILURE")
+
+    quant_symbol_context = quant_context.get(symbol)
+    context_status = (
+        "complete"
+        if entry_decision_id
+        and isinstance(quant_symbol_context, dict)
+        and bool(quant_symbol_context)
+        else (
+            "missing_entry_decision"
+            if not entry_decision_id
+            else "missing_quant_context"
+        )
+    )
+
+    return {
+        "trade_learning_outcome_id": str(observation.get("id") or ""),
+        "closing_trade_id": str(
+            observation.get("closing_trade_id") or ""
+        ),
+        "agent_id": str(observation.get("agent_id") or ""),
+        "lineage": observation.get("lineage"),
+        "symbol": symbol,
+        "opened_at": _time(observation["opened_at"]).isoformat(),
+        "entry_decision_id": entry_decision_id,
+        "entry_intelligence_run_id": (
+            str(observation.get("entry_intelligence_run_id"))
+            if observation.get("entry_intelligence_run_id")
+            else None
+        ),
+        "entry_decision_at": entry_at.isoformat(),
+        "feature_cutoff_at": entry_at.isoformat(),
+        "entry_context_status": context_status,
+        "future_fields_used_as_entry_features": False,
+        "point_in_time_validation": point_in_time_validation,
+        "primary_entry_failure": _primary_failure(tags),
+        "diagnostic_tags": tags,
+        "outcome_label": {
+            "source_primary_failure": "NO_OPPORTUNITY_LOSS",
+            "source_market_path_mfe_pct": source_trade.get(
+                "market_path_mfe_pct"
+            ),
+            "source_cost_adjusted_mfe_pct": source_trade.get(
+                "cost_adjusted_mfe_pct"
+            ),
+            "source_final_return_pct": source_trade.get(
+                "final_return_pct"
+            ),
+        },
+        "entry_features": {
+            "entry_action": observation.get("entry_action"),
+            "entry_strategy_score": _metric(entry_score),
+            "entry_confidence": _metric(confidence),
+            "entry_threshold": _metric(entry_threshold),
+            "entry_threshold_margin": _metric(threshold_margin),
+            "entry_reference_price_usd": _metric(
+                entry_reference_price
+            ),
+            "pre_entry_runup_60m_pct": _metric(runup),
+            "pre_entry_runup_status": runup_status,
+            "time_since_last_signal_change_minutes": signal[
+                "time_since_last_signal_change_minutes"
+            ],
+            "signal_change_direction": signal[
+                "signal_change_direction"
+            ],
+            "consecutive_same_signal_count": signal[
+                "consecutive_same_signal_count"
+            ],
+            "previous_action": signal["previous_action"],
+            "previous_strategy_score": signal[
+                "previous_strategy_score"
+            ],
+            "strategy_score_change_from_previous": signal[
+                "strategy_score_change_from_previous"
+            ],
+            "time_since_previous_decision_minutes": signal[
+                "time_since_previous_decision_minutes"
+            ],
+            "primary_regime": primary_regime,
+            "volatility_state": volatility_state,
+            "weighted_confirmation": confirmation,
+            "minimum_resistance_room_pct": _metric(minimum_room),
+            "break_even_mfe_pct": _metric(break_even_mfe_pct),
+            "timeframes": timeframe_features,
+        },
+    }
+
+
+def _hypothesis_families(
+    tag_counts: Counter[str],
+) -> list[dict[str, Any]]:
+    families: list[str] = []
+    if tag_counts.get("MOMENTUM_EXHAUSTION", 0):
+        families.extend(
+            (
+                "runup_filter",
+                "momentum_confirmation",
+                "macd_confirmation",
+            )
+        )
+    if tag_counts.get("POOR_RESISTANCE_ROOM", 0):
+        families.append("resistance_room_filter")
+    if tag_counts.get("WEAK_SUPPORT_CONTEXT", 0):
+        families.append("support_strength_filter")
+    if tag_counts.get(
+        "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
+        0,
+    ):
+        families.append("multi_timeframe_confirmation")
+    if (
+        tag_counts.get("ADVERSE_REGIME", 0)
+        or tag_counts.get("HIGH_VOLATILITY_ENTRY", 0)
+    ):
+        families.append("regime_filter")
+    if tag_counts.get("LATE_ENTRY", 0):
+        families.append("entry_timing_filter")
+
+    seen: set[str] = set()
+    outputs: list[dict[str, Any]] = []
+    for family in families:
+        if family in seen:
+            continue
+        seen.add(family)
+        outputs.append(
+            {
+                "family": family,
+                "authority_level": "none",
+                "parameter_values_selected": False,
+                "next_stage": "entry_counterfactual_research",
+            }
+        )
+    return outputs
+
+
+def analyze_entry_failures(
+    *,
+    observations_by_id: dict[str, dict[str, Any]],
+    source_trade_paths: Iterable[dict[str, Any]],
+    signal_history_by_trade_id: dict[str, list[dict[str, Any]]],
+    pre_entry_candles_by_trade_id: dict[
+        str, list[dict[str, Any]]
+    ],
+    break_even_mfe_pct: Decimal,
+    source_loss_path_run_id: str,
+    source_result_fingerprint: str,
+    lineage: str | None = None,
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    source_trades = [
+        dict(row)
+        for row in source_trade_paths
+        if (
+            isinstance(row, dict)
+            and row.get("path_complete")
+            and row.get("primary_failure")
+            == "NO_OPPORTUNITY_LOSS"
+        )
+    ]
+    if not source_trades:
+        raise ValueError(
+            "No complete NO_OPPORTUNITY_LOSS trades in source run"
+        )
+
+    trade_results: list[dict[str, Any]] = []
+    for source_trade in source_trades:
+        trade_id = str(
+            source_trade.get("trade_learning_outcome_id") or ""
+        )
+        observation = observations_by_id.get(trade_id)
+        if observation is None:
+            raise ValueError(
+                f"Missing PAPER observation for source trade {trade_id}"
+            )
+        trade_results.append(
+            analyze_entry_failure(
+                observation=observation,
+                source_trade=source_trade,
+                signal_history=signal_history_by_trade_id.get(
+                    trade_id, []
+                ),
+                pre_entry_candles=pre_entry_candles_by_trade_id.get(
+                    trade_id, []
+                ),
+                break_even_mfe_pct=break_even_mfe_pct,
+            )
+        )
+
+    primary_counts = Counter(
+        str(row["primary_entry_failure"])
+        for row in trade_results
+    )
+    tag_counts = Counter(
+        tag
+        for row in trade_results
+        for tag in row["diagnostic_tags"]
+    )
+    context_complete = sum(
+        1
+        for row in trade_results
+        if row["entry_context_status"] == "complete"
+    )
+
+    times = [
+        row["entry_decision_at"]
+        for row in trade_results
+    ]
+
+    return {
+        "analyzer_version": ANALYZER_VERSION,
+        "analysis_policy_version": ANALYSIS_POLICY_VERSION,
+        "feature_registry_version": FEATURE_REGISTRY_VERSION,
+        "strategy_version": lineage or "unknown",
+        "data_source": "paper",
+        "lineage": lineage,
+        "symbol": symbol,
+        "observation_start": min(times) if times else None,
+        "observation_end": max(times) if times else None,
+        "sample_size": len(trade_results),
+        "winner_count": 0,
+        "loser_count": len(trade_results),
+        "flat_count": 0,
+        "features_tested": len(ENTRY_FEATURE_NAMES),
+        "comparisons_performed": 0,
+        "multiple_comparisons_method": (
+            MULTIPLE_COMPARISONS_METHOD
+        ),
+        "evidence_quality": (
+            "weak" if context_complete else "insufficient"
+        ),
+        "source_loss_path_run_id": source_loss_path_run_id,
+        "source_result_fingerprint": source_result_fingerprint,
+        "source_failure_filter": "NO_OPPORTUNITY_LOSS",
+        "break_even_mfe_pct": _metric(break_even_mfe_pct),
+        "entry_context_complete_count": context_complete,
+        "entry_context_incomplete_count": (
+            len(trade_results) - context_complete
+        ),
+        "primary_failure_counts": dict(
+            sorted(primary_counts.items())
+        ),
+        "diagnostic_tag_counts": dict(
+            sorted(tag_counts.items())
+        ),
+        "hypothesis_families": _hypothesis_families(
+            tag_counts
+        ),
+        "trade_entries": trade_results,
+        "authority": {
+            "execution_authority": False,
+            "paper_mutation_allowed": False,
+            "candidate_creation_allowed": False,
+            "automatic_experiment_start_allowed": False,
+            "promotion_allowed": False,
+        },
+        "next_stage": "entry_counterfactual_research",
+        "warnings": [
+            "Entry Failure Analyzer v1 is descriptive and diagnostic only; primary labels are not causal proof.",
+            "Only information available at or before the entry decision is used as an entry feature.",
+            "Future path fields are retained only as the NO_OPPORTUNITY outcome label and are never used to classify entry context.",
+            "Post-entry signal deterioration is intentionally excluded from the entry-feature registry because it is future information.",
+            "weak means hypothesis discovery only, not strategy mutation or validation.",
+            "No candidate, experiment, strategy version, promotion, or PAPER mutation is started automatically.",
+        ],
+        "feature_findings": [],
+    }
