@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -7,6 +7,16 @@ from app.domain.models import TradeAction
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
+
+LEGACY_RISK_POLICY_VERSION = "legacy-risk-v0"
+RECOVERY_RISK_POLICY_VERSION = "risk-guard-recovery-v1"
+
+DRAWDOWN_CAP_10 = Decimal("0.75")
+DRAWDOWN_CAP_15 = Decimal("0.50")
+DRAWDOWN_CAP_25 = Decimal("0.25")
+PROBATION_CAP = Decimal("0.25")
+REACTIVATION_STAGE_ONE_CAP = Decimal("0.50")
+REACTIVATION_STAGE_TWO_CAP = Decimal("0.75")
 
 
 @dataclass(frozen=True)
@@ -28,6 +38,11 @@ class RiskContext:
     colony_total_exposure_usd: Decimal = ZERO
     colony_max_daily_loss_pct: Decimal = ZERO
     colony_max_total_exposure_pct: Decimal = ZERO
+    risk_policy_version: str = LEGACY_RISK_POLICY_VERSION
+    lifecycle_policy_version: str = "legacy-lifecycle-v0"
+    lifecycle_state: str = "ACTIVE"
+    reactivation_completed_episodes: int | None = None
+    execution_halted: bool = False
 
 
 @dataclass(frozen=True)
@@ -41,6 +56,7 @@ class RiskApproval:
     approved_notional_usd: Decimal
     stop_loss_price_usd: Decimal | None
     take_profit_price_usd: Decimal | None
+    audit_snapshot: dict[str, Any] = field(default_factory=dict)
 
 
 def _decimal(
@@ -68,6 +84,109 @@ def _cooldown_active(
     return elapsed_seconds < cooldown_minutes * 60
 
 
+def _clamp_cap(value: Decimal) -> Decimal:
+    return max(ZERO, min(ONE, value))
+
+
+def _drawdown_cap(drawdown: Decimal) -> Decimal:
+    if drawdown < Decimal("0.10"):
+        return ONE
+    if drawdown < Decimal("0.15"):
+        return DRAWDOWN_CAP_10
+    if drawdown < Decimal("0.25"):
+        return DRAWDOWN_CAP_15
+    return DRAWDOWN_CAP_25
+
+
+def _lifecycle_cap(state: str) -> Decimal:
+    normalized = state.strip().upper()
+    if normalized == "ACTIVE":
+        return ONE
+    if normalized == "PROBATION":
+        return PROBATION_CAP
+    if normalized in {"RETIRED", "DEAD"}:
+        return ZERO
+    return ZERO
+
+
+def _reactivation_cap(
+    completed_episodes: int | None,
+) -> tuple[Decimal, str | None]:
+    if completed_episodes is None:
+        return ONE, None
+    count = max(0, int(completed_episodes))
+    if count < 10:
+        return REACTIVATION_STAGE_ONE_CAP, "STAGE_1"
+    if count < 20:
+        return REACTIVATION_STAGE_TWO_CAP, "STAGE_2"
+    return ONE, "COMPLETE"
+
+
+def _base_notional_bottleneck(
+    *,
+    remaining_position_capacity_usd: Decimal,
+    risk_based_notional_usd: Decimal,
+    entry_cash_capacity_usd: Decimal,
+) -> str:
+    values = {
+        "POSITION_CAPACITY": remaining_position_capacity_usd,
+        "RISK_BASED_NOTIONAL": risk_based_notional_usd,
+        "ENTRY_CASH_CAPACITY": entry_cash_capacity_usd,
+    }
+    minimum = min(values.values())
+    winners = [
+        name
+        for name, value in values.items()
+        if value == minimum
+    ]
+    if len(winners) != 1:
+        return "MULTIPLE_EQUAL_LIMITS"
+    return winners[0]
+
+
+def _recovery_audit(
+    *,
+    context: RiskContext,
+    drawdown: Decimal,
+    remaining_position_capacity_usd: Decimal,
+    risk_based_notional_usd: Decimal,
+    entry_cash_capacity_usd: Decimal,
+    base_notional_usd: Decimal,
+    base_notional_bottleneck: str,
+    lifecycle_cap: Decimal,
+    drawdown_cap: Decimal,
+    reactivation_cap: Decimal,
+    reactivation_stage: str | None,
+    critic_cap: Decimal,
+    effective_sizing_multiplier: Decimal,
+    post_cap_notional_usd: Decimal,
+    min_notional_usd: Decimal,
+) -> dict[str, Any]:
+    return {
+        "risk_policy_version": context.risk_policy_version,
+        "lifecycle_policy_version": context.lifecycle_policy_version,
+        "lifecycle_state": context.lifecycle_state.strip().upper(),
+        "reactivation_stage": reactivation_stage,
+        "peak_drawdown_pct": str(drawdown),
+        "remaining_position_capacity_usd": str(
+            remaining_position_capacity_usd
+        ),
+        "risk_based_notional_usd": str(risk_based_notional_usd),
+        "entry_cash_capacity_usd": str(entry_cash_capacity_usd),
+        "base_notional_usd": str(base_notional_usd),
+        "base_notional_bottleneck": base_notional_bottleneck,
+        "lifecycle_cap": str(lifecycle_cap),
+        "drawdown_cap": str(drawdown_cap),
+        "reactivation_cap": str(reactivation_cap),
+        "critic_cap": str(critic_cap),
+        "effective_sizing_multiplier": str(
+            effective_sizing_multiplier
+        ),
+        "post_cap_notional_usd": str(post_cap_notional_usd),
+        "min_notional_usd": str(min_notional_usd),
+    }
+
+
 def evaluate_risk(
     *,
     action: TradeAction,
@@ -85,7 +204,11 @@ def evaluate_risk(
         else max(ZERO, (peak - context.net_equity_usd) / peak)
     )
 
-    def reject(reason: str) -> RiskApproval:
+    def reject(
+        reason: str,
+        *,
+        audit_snapshot: dict[str, Any] | None = None,
+    ) -> RiskApproval:
         return RiskApproval(
             approved=False,
             requested_action=action,
@@ -96,6 +219,7 @@ def evaluate_risk(
             approved_notional_usd=ZERO,
             stop_loss_price_usd=None,
             take_profit_price_usd=None,
+            audit_snapshot=audit_snapshot or {},
         )
 
     if action == TradeAction.HOLD:
@@ -140,6 +264,19 @@ def evaluate_risk(
             stop_loss_price_usd=None,
             take_profit_price_usd=None,
         )
+
+    recovery_policy = (
+        context.risk_policy_version == RECOVERY_RISK_POLICY_VERSION
+    )
+
+    if recovery_policy:
+        if context.execution_halted:
+            return reject("execution_halted")
+        lifecycle_state = context.lifecycle_state.strip().upper()
+        if lifecycle_state in {"RETIRED", "DEAD"}:
+            return reject("lifecycle_no_new_entry")
+        if lifecycle_state not in {"ACTIVE", "PROBATION"}:
+            return reject("unsupported_lifecycle_state")
 
     colony_start = max(
         ZERO,
@@ -188,13 +325,14 @@ def evaluate_risk(
     if confidence < min_confidence:
         return reject("confidence_below_threshold")
 
-    max_drawdown = _decimal(
-        context.genome,
-        "max_drawdown_pct",
-        "0.20",
-    )
-    if drawdown >= max_drawdown:
-        return reject("max_drawdown_guard")
+    if not recovery_policy:
+        max_drawdown = _decimal(
+            context.genome,
+            "max_drawdown_pct",
+            "0.20",
+        )
+        if drawdown >= max_drawdown:
+            return reject("max_drawdown_guard")
 
     cooldown_minutes = int(
         context.genome.get("cooldown_minutes", 30)
@@ -271,26 +409,77 @@ def evaluate_risk(
         else ZERO
     )
     entry_cash_capacity = cash_capacity * entry_cash_pct
-    approved_notional = min(
+    base_notional = min(
         remaining_capacity,
         risk_based_notional,
         entry_cash_capacity,
     )
 
+    bottleneck = _base_notional_bottleneck(
+        remaining_position_capacity_usd=remaining_capacity,
+        risk_based_notional_usd=risk_based_notional,
+        entry_cash_capacity_usd=entry_cash_capacity,
+    )
+
+    critic_cap = ONE
     critic_reduced = False
     if context.critic_risk_level.strip().lower() == "high":
-        multiplier = max(
-            ZERO,
-            min(ONE, context.critic_high_risk_size_multiplier),
+        critic_cap = _clamp_cap(
+            context.critic_high_risk_size_multiplier
         )
-        approved_notional *= multiplier
-        critic_reduced = True
+        critic_reduced = critic_cap < ONE
+
+    if recovery_policy:
+        lifecycle_cap = _lifecycle_cap(context.lifecycle_state)
+        drawdown_cap = _drawdown_cap(drawdown)
+        reactivation_cap, reactivation_stage = _reactivation_cap(
+            context.reactivation_completed_episodes
+        )
+        effective_multiplier = min(
+            lifecycle_cap,
+            drawdown_cap,
+            reactivation_cap,
+            critic_cap,
+        )
+        approved_notional = base_notional * effective_multiplier
+        audit_snapshot = _recovery_audit(
+            context=context,
+            drawdown=drawdown,
+            remaining_position_capacity_usd=remaining_capacity,
+            risk_based_notional_usd=risk_based_notional,
+            entry_cash_capacity_usd=entry_cash_capacity,
+            base_notional_usd=base_notional,
+            base_notional_bottleneck=bottleneck,
+            lifecycle_cap=lifecycle_cap,
+            drawdown_cap=drawdown_cap,
+            reactivation_cap=reactivation_cap,
+            reactivation_stage=reactivation_stage,
+            critic_cap=critic_cap,
+            effective_sizing_multiplier=effective_multiplier,
+            post_cap_notional_usd=approved_notional,
+            min_notional_usd=min_notional,
+        )
+    else:
+        approved_notional = base_notional * critic_cap
+        audit_snapshot = {
+            "risk_policy_version": context.risk_policy_version,
+            "base_notional_usd": str(base_notional),
+            "base_notional_bottleneck": bottleneck,
+            "critic_cap": str(critic_cap),
+            "effective_sizing_multiplier": str(critic_cap),
+        }
 
     if approved_notional < min_notional:
+        if recovery_policy:
+            return reject(
+                "risk_policy_below_min_notional",
+                audit_snapshot=audit_snapshot,
+            )
         return reject(
             "critic_high_risk_below_min_notional"
             if critic_reduced
-            else "insufficient_risk_capacity"
+            else "insufficient_risk_capacity",
+            audit_snapshot=audit_snapshot,
         )
 
     max_colony_exposure = max(
@@ -312,7 +501,10 @@ def evaluate_risk(
             colony_current <= ZERO
             or projected_exposure > allowed_exposure
         ):
-            return reject("colony_total_exposure_guard")
+            return reject(
+                "colony_total_exposure_guard",
+                audit_snapshot=audit_snapshot,
+            )
 
     stop_loss_price = (
         context.market_price_usd * (ONE - stop_loss_pct)
@@ -322,18 +514,28 @@ def evaluate_risk(
         * (ONE + stop_loss_pct * take_profit_rr)
     )
 
+    if recovery_policy:
+        reason = (
+            "approved_entry_policy_reduced"
+            if approved_notional < base_notional
+            else "approved_entry"
+        )
+    else:
+        reason = (
+            "approved_entry_critic_reduced"
+            if critic_reduced
+            else "approved_entry"
+        )
+
     return RiskApproval(
         approved=True,
         requested_action=action,
         approved_action=TradeAction.BUY,
-        reason=(
-            "approved_entry_critic_reduced"
-            if critic_reduced
-            else "approved_entry"
-        ),
+        reason=reason,
         confidence=confidence,
         drawdown_pct=drawdown,
         approved_notional_usd=approved_notional,
         stop_loss_price_usd=stop_loss_price,
         take_profit_price_usd=take_profit_price,
+        audit_snapshot=audit_snapshot,
     )
