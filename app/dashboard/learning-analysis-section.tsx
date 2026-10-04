@@ -662,36 +662,41 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
               <>
                 {/* BLOCK 1: Vad analyserades? */}
                 <div className="glass-panel p-5">
-                  <p className="eyebrow">Block 1 av 3</p>
+                  <p className="eyebrow">Block 1 av 4</p>
                   <h3 className="mt-1 text-lg font-semibold text-white">Vad analyserades?</h3>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Strategi</p>
-                      <p className="mt-2 text-xl font-semibold text-white">{detail.lineage ?? "—"}</p>
-                      <p className="mt-1 text-xs text-slate-400">{detail.symbol ?? "Alla symboler"}</p>
-                    </div>
-                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Prover &amp; fönster</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Prover</p>
                       <p className="mt-2 text-xl font-semibold text-white">{detail.sample_size}</p>
-                      <p className="mt-1 text-xs text-slate-400">{detail.windows_observed} fönster · {dataSourceSwedish(detail.data_source)}</p>
+                      <p className="mt-1 text-xs text-slate-400">{detail.windows_observed} fönster</p>
                     </div>
                     <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Vinnare / Förlorare</p>
-                      <p className="mt-2 text-xl font-semibold text-white">
+                      <p className="mt-2 text-xl font-semibold">
                         <span className="text-emerald-300">{detail.winner_count}</span>
                         <span className="text-slate-500"> / </span>
                         <span className="text-rose-300">{detail.loser_count}</span>
                       </p>
-                      <p className={`mt-1 text-xs font-medium ${evidenceTextClass(detail.evidence_quality)}`}>
+                      <p className="mt-1 text-xs text-slate-400">{detail.flat_count} flat</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Features testade</p>
+                      <p className="mt-2 text-xl font-semibold text-white">{detail.features_tested}</p>
+                      <p className="mt-1 text-xs text-slate-400">{detail.comparisons_performed} jämförelser</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Datakvalitet</p>
+                      <p className={`mt-2 text-xl font-semibold ${evidenceTextClass(detail.evidence_quality)}`}>
                         {evidenceSwedish(detail.evidence_quality)}
                       </p>
+                      <p className="mt-1 text-xs text-slate-400 capitalize">{dataSourceSwedish(detail.data_source)}</p>
                     </div>
                   </div>
                 </div>
 
                 {/* BLOCK 2: Vad hittades? */}
                 <div className="glass-panel p-5">
-                  <p className="eyebrow">Block 2 av 3</p>
+                  <p className="eyebrow">Block 2 av 4</p>
                   <h3 className="mt-1 text-lg font-semibold text-white">Vad hittades?</h3>
                   {(() => {
                     const signalCount = findings.filter((f) => f.status === "signal").length;
@@ -707,36 +712,99 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   {findings.length === 0 ? (
                     <p className="mt-4 text-sm text-slate-400">Inga fynd sparade för denna analys.</p>
                   ) : (
-                    <div className="mt-4 max-h-[440px] overflow-y-auto space-y-1.5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-                      {[...findings]
-                        .sort((a, b) => {
-                          const order = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
-                          return (order[a.status] ?? 9) - (order[b.status] ?? 9);
-                        })
-                        .map((finding) => (
-                          <div
-                            key={finding.id}
-                            className="flex items-center gap-3 rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2"
-                          >
-                            <span className={`h-2 w-2 shrink-0 rounded-full ${findingDotClass(finding.status)}`} />
-                            <span className="flex-1 text-xs text-slate-300 capitalize">
-                              {finding.feature_name.replaceAll("_", " ")}
-                            </span>
-                            <span className="text-[11px] text-slate-500">
-                              {directionSwedish(finding.direction)}
-                            </span>
-                            <span className={`text-[11px] font-medium ${finding.status === "signal" ? "text-emerald-300" : "text-slate-600"}`}>
-                              {finding.status === "signal" ? "Signal" : finding.status === "no_signal" ? "Ingen signal" : finding.status === "unscored" ? "Ej poängsatt" : "Ingen data"}
-                            </span>
-                          </div>
-                        ))}
-                    </div>
+                    <>
+                      <div className="mt-3 grid grid-cols-[1fr_80px_80px_80px_90px] gap-x-3 px-3 pb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        <span>Feature</span>
+                        <span className="text-right">Vinnare</span>
+                        <span className="text-right">Förlorare</span>
+                        <span className="text-right">Effekt</span>
+                        <span className="text-right">Status</span>
+                      </div>
+                      <div className="max-h-[440px] overflow-y-auto space-y-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                        {[...findings]
+                          .sort((a, b) => {
+                            const order = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
+                            return (order[a.status] ?? 9) - (order[b.status] ?? 9);
+                          })
+                          .map((finding) => (
+                            <div
+                              key={finding.id}
+                              className="grid grid-cols-[1fr_80px_80px_80px_90px] gap-x-3 items-center rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`h-2 w-2 shrink-0 rounded-full ${findingDotClass(finding.status)}`} />
+                                <span className="truncate text-xs text-slate-300 capitalize">
+                                  {finding.feature_name.replaceAll("_", " ")}
+                                </span>
+                              </div>
+                              <span className="text-right text-[11px] tabular-nums text-slate-400">
+                                {fixed(finding.winner_mean, 3)}
+                              </span>
+                              <span className="text-right text-[11px] tabular-nums text-slate-400">
+                                {fixed(finding.loser_mean, 3)}
+                              </span>
+                              <span className="text-right text-[11px] tabular-nums text-slate-300">
+                                {fixed(finding.effect_size, 3)}
+                              </span>
+                              <span className={`text-right text-[11px] font-medium ${finding.status === "signal" ? "text-emerald-300" : "text-slate-600"}`}>
+                                {finding.status === "signal" ? "Signal" : finding.status === "no_signal" ? "Ingen signal" : finding.status === "unscored" ? "Ej poängsatt" : "Ingen data"}
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    </>
                   )}
                 </div>
 
-                {/* BLOCK 3: Godkänd? */}
+                {/* BLOCK 3: Regimer */}
+                {regimes.length > 0 && (
+                  <div className="glass-panel overflow-hidden">
+                    <div className="border-b border-white/[0.07] px-5 py-4">
+                      <p className="eyebrow">Block 3 av 4</p>
+                      <h3 className="mt-1 text-lg font-semibold text-white">Hur gick det per marknadsregim?</h3>
+                      <p className="mt-0.5 text-xs text-slate-400">Varje rad visar prestanda i en specifik marknadstyp — t.ex. upptrend med hög volatilitet.</p>
+                    </div>
+                    <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-white/[0.025] text-slate-300">
+                          <tr>
+                            {["Trend", "Volatilitet", "Prover", "Vann / Förlorade", "Vinstfrekvens", "Snittavkastning"].map((h) => (
+                              <th key={h} className="px-4 py-3 font-medium">{h}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {regimes.map((row, i) => {
+                            const wr = numeric(row.win_rate_pct);
+                            const mr = numeric(row.mean_return_pct);
+                            return (
+                              <tr key={`${row.primary_regime ?? ""}:${row.volatility_state ?? ""}:${i}`} className="hover:bg-white/[0.025]">
+                                <td className="px-4 py-3 font-medium text-white">{row.primary_regime ?? "—"}</td>
+                                <td className="px-4 py-3 text-slate-300">{row.volatility_state ?? "—"}</td>
+                                <td className="px-4 py-3 tabular-nums text-slate-300">{row.samples ?? 0}</td>
+                                <td className="px-4 py-3 tabular-nums">
+                                  <span className="text-emerald-300">{row.wins ?? 0}</span>
+                                  <span className="text-slate-500"> / </span>
+                                  <span className="text-rose-300">{row.losses ?? 0}</span>
+                                </td>
+                                <td className={`px-4 py-3 tabular-nums font-medium ${wr !== null && wr >= 50 ? "text-emerald-300" : "text-rose-300"}`}>
+                                  {pct(row.win_rate_pct)}
+                                </td>
+                                <td className={`px-4 py-3 tabular-nums font-medium ${mr !== null && mr >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                                  {pct(row.mean_return_pct)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* BLOCK 4: Godkänd? */}
                 <div className="glass-panel p-5">
-                  <p className="eyebrow">Block 3 av 3</p>
+                  <p className="eyebrow">{regimes.length > 0 ? "Block 4 av 4" : "Block 3 av 3"}</p>
                   <h3 className="mt-1 text-lg font-semibold text-white">Godkänd för vidare test?</h3>
                   <p className="mt-1 text-sm text-slate-400">
                     Systemet kontrollerar om tillräckligt många oberoende test bekräftar samma mönster.
@@ -758,6 +826,20 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                           </p>
                         </div>
                       </div>
+                      {policyMetrics && (
+                        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                          {[
+                            { label: "Samma symbol (replikationer)", value: policyMetrics.same_symbol_replications ?? 0 },
+                            { label: "Andra symboler (bekräftelser)", value: policyMetrics.cross_symbol_confirmations ?? 0 },
+                            { label: "Godkända features", value: policyMetrics.supported_feature_count ?? 0 },
+                          ].map((m) => (
+                            <div key={m.label} className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">{m.label}</p>
+                              <p className="mt-2 text-xl font-semibold text-white">{m.value}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {policyReasons.length > 0 ? (
                         <div className="mt-3 space-y-2">
                           {policyReasons.map((reason) => (
