@@ -658,7 +658,7 @@ class SupabaseColonyRepository:
                     if approval.take_profit_price_usd
                     else None
                 ),
-                "snapshot": snapshot,
+                "snapshot": {**snapshot, **approval.audit_snapshot},
             },
             prefer="return=minimal",
         )
