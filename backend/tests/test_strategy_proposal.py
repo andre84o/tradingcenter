@@ -210,6 +210,99 @@ async def _validated_candidate_becomes_one_challenger() -> None:
         await conn.close()
 
 
+
+def test_pending_advisory_review_is_not_frozen() -> None:
+    asyncio.run(_pending_advisory_review_is_not_frozen())
+
+
+async def _pending_advisory_review_is_not_frozen() -> None:
+    assert DATABASE_URL is not None
+    source_id = uuid4()
+    candidate_id = uuid4()
+    owner_user_id = uuid4()
+
+    conn = await AsyncConnection.connect(DATABASE_URL)
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                insert into public.research_sources (
+                  id,
+                  owner_user_id,
+                  source_type,
+                  status,
+                  metadata
+                )
+                values (%s, %s, 'text', 'completed', %s)
+                """,
+                (
+                    source_id,
+                    owner_user_id,
+                    Jsonb(
+                        {
+                            "rule_review_state": {
+                                "status": "pending",
+                            }
+                        }
+                    ),
+                ),
+            )
+            await cur.execute(
+                """
+                insert into public.strategy_candidates (
+                  id,
+                  origin_type,
+                  research_source_id,
+                  title,
+                  strategy_type,
+                  lineage,
+                  hypothesis,
+                  genome,
+                  evidence,
+                  status,
+                  validation_summary
+                )
+                values (
+                  %s,
+                  'research_source',
+                  %s,
+                  'CI pending review',
+                  'research_rule_spec_v1',
+                  %s,
+                  '{}'::jsonb,
+                  %s,
+                  '{}'::jsonb,
+                  'validated',
+                  %s
+                )
+                """,
+                (
+                    candidate_id,
+                    source_id,
+                    f"research-pending-{candidate_id.hex[:12]}",
+                    Jsonb({"research_only": True}),
+                    Jsonb(
+                        {
+                            "final_status": "validated",
+                            "challenger_eligibility": {
+                                "eligible": True,
+                            },
+                        }
+                    ),
+                ),
+            )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    service = PostgresStrategyProposalService(
+        database_url=DATABASE_URL
+    )
+    result = await service.create_next_validated_candidate(
+        candidate_id=candidate_id
+    )
+    assert result is None
+
 def test_ineligible_candidate_is_not_bridged() -> None:
     asyncio.run(_ineligible_candidate_is_not_bridged())
 
