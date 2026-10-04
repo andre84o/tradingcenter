@@ -1384,6 +1384,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               ) : (
                 decisions.map((decision) => {
                   const isHold = decision.action === "hold";
+                  const consequence = decisionConsequence(decision);
                   return (
                     <div
                       key={decision.id}
@@ -1415,6 +1416,39 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                         <p className="mt-1.5 text-xs leading-relaxed text-white">
                           {decision.rationale}
                         </p>
+                      )}
+                      {consequence && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                          <span
+                            className={
+                              "rounded-full border px-2 py-1 font-semibold uppercase tracking-[0.08em] " +
+                              (consequence.tone === "blocked"
+                                ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-200"
+                                : consequence.tone === "entry"
+                                  ? "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-200"
+                                  : consequence.tone === "exit"
+                                    ? "border-violet-300/20 bg-violet-300/[0.08] text-violet-200"
+                                    : "border-amber-300/20 bg-amber-300/[0.08] text-amber-200")
+                            }
+                          >
+                            {consequence.label}
+                          </span>
+                          {consequence.detail && (
+                            <span className="text-slate-300">→ {consequence.detail}</span>
+                          )}
+                          {consequence.price && (
+                            <span className="font-mono font-semibold text-white">@ {price(consequence.price)}</span>
+                          )}
+                          {consequence.result && (
+                            <>
+                              <span className="text-slate-400">→</span>
+                              <span className={`font-semibold ${outcomeClass(consequence.result.outcome)}`}>
+                                {t.tradingChart.result} {pct(consequence.result.returnPct)}
+                              </span>
+                              <span className="text-slate-400">· {consequence.result.exitReason}</span>
+                            </>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
