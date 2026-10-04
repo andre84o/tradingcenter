@@ -18,7 +18,7 @@ function LabelTip({ label, tip }: { label: string; tip: string }) {
         <path d="M6 5.5v3M6 4h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
       </svg>
       {show && (
-        <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-64 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
+        <span className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl">
           {tip}
         </span>
       )}
@@ -229,7 +229,7 @@ export function PaperMonitoringSection({
 
         {risk.available ? (
           <div className="grid grid-cols-2 gap-4">
-            <div>
+            <div className="relative z-10">
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <span className="text-slate-400">{t.paperMonitoring.dailyLoss}</span>
                 <span className="font-medium text-white">{money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}</span>
@@ -242,7 +242,7 @@ export function PaperMonitoringSection({
                 <span>{pct(risk.daily_loss_utilization_pct)} {t.paperMonitoring.used}</span>
               </div>
             </div>
-            <div>
+            <div className="relative z-20">
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <LabelTip label={t.paperMonitoring.totalExposure} tip={t.paperMonitoring.totalExposureTip} />
                 <span className="font-medium text-white">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
