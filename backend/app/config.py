@@ -146,6 +146,7 @@ class Settings(BaseSettings):
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
+    research_entry_backfill_min_family_coverage: Decimal = Decimal("0.80")
 
     paper_shadow_enabled: bool = False
     paper_shadow_poll_seconds: int = 60

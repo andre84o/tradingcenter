@@ -228,6 +228,14 @@ def _source_failure(
     }
 
 
+def classify_research_source_failure(
+    trade: dict[str, Any],
+) -> dict[str, Any]:
+    """Public fail-closed source-loss classifier for Research backfills."""
+
+    return _source_failure(trade)
+
+
 def analyze_research_entry_failures(
     trades: list[dict[str, Any]],
 ) -> dict[str, Any]:

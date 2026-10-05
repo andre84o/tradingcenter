@@ -800,3 +800,136 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
                     """,
                     (source_id,),
                 )
+
+
+def test_entry_context_backfill_persistence_is_idempotent() -> None:
+    asyncio.run(_exercise_entry_context_backfill_persistence())
+
+
+async def _exercise_entry_context_backfill_persistence() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="entry-backfill.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="entry backfill persistence test",
+    )
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[
+                _candidate(
+                    candidate_id,
+                    "Entry backfill candidate",
+                )
+            ],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="rejected",
+            validation_summary={
+                "checkpointing": {
+                    "fingerprint": "vf-entry-backfill"
+                }
+            },
+        )
+
+        result = {
+            "run": {
+                "candidate_id": str(candidate_id),
+                "validation_fingerprint": "vf-entry-backfill",
+                "backfill_version": "research-entry-context-backfill-v1",
+                "analyzer_version": "entry-failure-analyzer-v1.1",
+                "feature_engine_version": "research-feature-engine-v2",
+                "market_structure_version": "pivot-cluster-v1",
+                "source": "historical_candles",
+                "request_fingerprint": "request-fingerprint",
+                "input_fingerprint": "input-fingerprint",
+                "minimum_family_coverage": "0.80000000",
+                "coverage_policy_version": "research-entry-family-coverage-v1",
+            },
+            "summary": {
+                "eligible_no_opportunity_losses": 1,
+            },
+            "trade_contexts": [
+                {
+                    "trade_key": "trade-1",
+                    "symbol": "BTC/USD",
+                    "window_index": 1,
+                    "entry_at": "2026-01-01T00:00:00+00:00",
+                    "source_start_at": "2025-12-01T00:00:00+00:00",
+                    "source_cutoff_at": "2026-01-01T00:00:00+00:00",
+                    "context_fingerprint": "context-fingerprint",
+                    "point_in_time_verified": True,
+                    "lookahead_check_passed": True,
+                    "reconstruction_status": "reconstructed",
+                    "context": {
+                        "family_flags": {
+                            "ADVERSE_REGIME": False,
+                        }
+                    },
+                    "features": [
+                        {
+                            "feature_name": "primary_regime",
+                            "value": "trend_up",
+                            "source": "historical_candles",
+                            "algorithm_version": "research-entry-context-backfill-v1",
+                            "point_in_time_verified": True,
+                            "lookahead_check_passed": True,
+                            "reconstruction_status": "reconstructed",
+                            "unavailable_reason": None,
+                        }
+                    ],
+                }
+            ],
+            "failure_family_coverage": [
+                {
+                    "failure_family": "ADVERSE_REGIME",
+                    "eligible_trades": 1,
+                    "covered_trades": 1,
+                    "tagged_trades": 0,
+                    "coverage_rate": "1.00000000",
+                    "coverage_gate_passed": True,
+                    "hypothesis_eligible": False,
+                    "policy_version": "research-entry-family-coverage-v1",
+                }
+            ],
+        }
+
+        first = await repository.save_entry_context_backfill(
+            result=result
+        )
+        second = await repository.save_entry_context_backfill(
+            result=result
+        )
+        assert first == second
+
+        stored = await repository.get_entry_context_backfill(
+            candidate_id=candidate_id
+        )
+        assert stored is not None
+        assert stored["id"] == first
+        assert stored["input_fingerprint"] == "input-fingerprint"
+        assert stored["failure_family_coverage"][0][
+            "covered_trades"
+        ] == 1
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )

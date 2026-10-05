@@ -2635,6 +2635,282 @@ class PostgresResearchRepository:
                 f"Research candidate diagnosis read failed: {exc}"
             ) from exc
 
+    async def save_entry_context_backfill(
+        self,
+        *,
+        result: dict[str, Any],
+    ) -> UUID:
+        run = result.get("run") or {}
+        summary = result.get("summary") or {}
+        contexts = result.get("trade_contexts") or []
+        coverage = result.get(
+            "failure_family_coverage"
+        ) or []
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_entry_backfill_runs (
+                            candidate_id,
+                            validation_fingerprint,
+                            backfill_version,
+                            analyzer_version,
+                            feature_engine_version,
+                            market_structure_version,
+                            source,
+                            request_fingerprint,
+                            input_fingerprint,
+                            status,
+                            minimum_family_coverage,
+                            coverage_policy_version,
+                            summary
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, 'completed',
+                            %s, %s, %s
+                        )
+                        on conflict (
+                            candidate_id,
+                            validation_fingerprint,
+                            backfill_version,
+                            input_fingerprint
+                        )
+                        do update
+                           set analyzer_version = excluded.analyzer_version,
+                               feature_engine_version =
+                                 excluded.feature_engine_version,
+                               market_structure_version =
+                                 excluded.market_structure_version,
+                               source = excluded.source,
+                               request_fingerprint =
+                                 excluded.request_fingerprint,
+                               status = 'completed',
+                               minimum_family_coverage =
+                                 excluded.minimum_family_coverage,
+                               coverage_policy_version =
+                                 excluded.coverage_policy_version,
+                               summary = excluded.summary,
+                               updated_at = now()
+                        returning id
+                        """,
+                        (
+                            run["candidate_id"],
+                            run["validation_fingerprint"],
+                            run["backfill_version"],
+                            run["analyzer_version"],
+                            run["feature_engine_version"],
+                            run["market_structure_version"],
+                            run["source"],
+                            run["request_fingerprint"],
+                            run["input_fingerprint"],
+                            run["minimum_family_coverage"],
+                            run["coverage_policy_version"],
+                            Jsonb(summary),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchRepositoryError(
+                            "Entry backfill upsert returned no row"
+                        )
+                    run_id = UUID(str(row["id"]))
+
+                    await cur.execute(
+                        """
+                        delete from public.research_entry_trade_contexts
+                        where backfill_run_id = %s
+                        """,
+                        (run_id,),
+                    )
+                    await cur.execute(
+                        """
+                        delete from
+                          public.research_entry_failure_family_coverage
+                        where backfill_run_id = %s
+                        """,
+                        (run_id,),
+                    )
+
+                    feature_rows: list[dict[str, Any]] = []
+                    for context in contexts:
+                        await cur.execute(
+                            """
+                            insert into
+                              public.research_entry_trade_contexts (
+                                backfill_run_id,
+                                trade_key,
+                                symbol,
+                                window_index,
+                                entry_at,
+                                source_start_at,
+                                source_cutoff_at,
+                                context_fingerprint,
+                                point_in_time_verified,
+                                lookahead_check_passed,
+                                reconstruction_status,
+                                context
+                              )
+                            values (
+                                %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s, %s
+                            )
+                            returning id
+                            """,
+                            (
+                                run_id,
+                                context["trade_key"],
+                                context["symbol"],
+                                context["window_index"],
+                                context["entry_at"],
+                                context["source_start_at"],
+                                context["source_cutoff_at"],
+                                context["context_fingerprint"],
+                                context["point_in_time_verified"],
+                                context["lookahead_check_passed"],
+                                context["reconstruction_status"],
+                                Jsonb(context["context"]),
+                            ),
+                        )
+                        context_row = await cur.fetchone()
+                        if context_row is None:
+                            raise ResearchRepositoryError(
+                                "Entry trade context insert returned no row"
+                            )
+                        context_id = UUID(
+                            str(context_row["id"])
+                        )
+                        for feature in context.get(
+                            "features"
+                        ) or []:
+                            feature_rows.append(
+                                {
+                                    **feature,
+                                    "trade_context_id": (
+                                        context_id
+                                    ),
+                                    "value": Jsonb(
+                                        feature.get("value")
+                                    ),
+                                }
+                            )
+
+                    if feature_rows:
+                        await cur.executemany(
+                            """
+                            insert into
+                              public.research_entry_feature_reconstructions (
+                                trade_context_id,
+                                feature_name,
+                                value,
+                                source,
+                                algorithm_version,
+                                point_in_time_verified,
+                                lookahead_check_passed,
+                                reconstruction_status,
+                                unavailable_reason
+                              )
+                            values (
+                                %(trade_context_id)s,
+                                %(feature_name)s,
+                                %(value)s,
+                                %(source)s,
+                                %(algorithm_version)s,
+                                %(point_in_time_verified)s,
+                                %(lookahead_check_passed)s,
+                                %(reconstruction_status)s,
+                                %(unavailable_reason)s
+                            )
+                            """,
+                            feature_rows,
+                        )
+
+                    if coverage:
+                        await cur.executemany(
+                            """
+                            insert into
+                              public.research_entry_failure_family_coverage (
+                                backfill_run_id,
+                                failure_family,
+                                eligible_trades,
+                                covered_trades,
+                                tagged_trades,
+                                coverage_rate,
+                                coverage_gate_passed,
+                                hypothesis_eligible,
+                                policy_version
+                              )
+                            values (
+                                %(backfill_run_id)s,
+                                %(failure_family)s,
+                                %(eligible_trades)s,
+                                %(covered_trades)s,
+                                %(tagged_trades)s,
+                                %(coverage_rate)s,
+                                %(coverage_gate_passed)s,
+                                %(hypothesis_eligible)s,
+                                %(policy_version)s
+                            )
+                            """,
+                            [
+                                {
+                                    **item,
+                                    "backfill_run_id": run_id,
+                                }
+                                for item in coverage
+                            ],
+                        )
+                    return run_id
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research entry context backfill save failed: {exc}"
+            ) from exc
+
+    async def get_entry_context_backfill(
+        self,
+        *,
+        candidate_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_entry_backfill_runs
+                        where candidate_id = %s
+                        order by updated_at desc, id
+                        limit 1
+                        """,
+                        (candidate_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    run = dict(row)
+                    await cur.execute(
+                        """
+                        select *
+                        from
+                          public.research_entry_failure_family_coverage
+                        where backfill_run_id = %s
+                        order by failure_family
+                        """,
+                        (run["id"],),
+                    )
+                    run["failure_family_coverage"] = [
+                        dict(item)
+                        for item in await cur.fetchall()
+                    ]
+                    return run
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research entry context backfill read failed: {exc}"
+            ) from exc
+
     async def save_validation_checkpoint(
         self,
         *,

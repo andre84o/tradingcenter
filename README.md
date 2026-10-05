@@ -32,6 +32,7 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the deterministic validation/walk-forward chain. Unknown source concepts are preserved as `needs_feature` research candidates instead of being rejected: the candidate records the missing deterministic features, matching source concept evidence, the required adapter action and a re-extraction resume policy. Only hard-invalid candidates such as contradictory rules or unsupported trading direction are rejected. Kimi review remains advisory only.
 - Research Feature Builder v1 + Feature Engine v2: unknown source concepts flow into a persisted feature-gap backlog instead of a dead-end developer note. The resolver first reuses native features/aliases, then verifies safe snapshot-derived expressions or source-grounded historical specs. Feature Engine v2 can deterministically evaluate bounded stateful sequences, rolling/lag history expressions and slope-based pattern geometry from prior closed candles only. Stateful/pattern specs are executable only when their numeric history parameters carry source-evidence provenance; otherwise they fail closed and are re-extracted once under `price-action-v2` rather than silently guessing semantics. Verified support automatically requeues the candidate into historical validation. Feature Builder/Engine have no PAPER/LIVE execution authority.
 - Research Candidate Failure Diagnosis v1: rejected Research Learning candidates can be diagnosed directly from their saved walk-forward checkpoints without rerunning historical validation. The backend aggregates per-trade MFE/MAE, entry-rule values and threshold margins, exit reasons/holding/post-exit movement, symbol/regime behavior, association-only winner/loser separation, deterministic diagnosis confidence and prioritized single-rule counterfactual recommendations. Rejected-candidate entry diagnosis now reuses the Entry Failure Analyzer v1.1 family classifier for NO_OPPORTUNITY_LOSS-like trades; legacy checkpoints deliberately report partial family coverage when entry structure, pre-entry runup or signal history was not persisted. Recommendations persist structured `baseline_rule` / `proposed_test` objects, start with `causal_evidence_strength=not_tested`, cannot mutate the candidate, and have no PAPER/LIVE execution authority.
+- Research Entry Context Backfill v1: rejected-candidate NO_OPPORTUNITY_LOSS-like entries can be reconstructed from saved entry timestamps plus historical candles without rerunning walk-forward. Backfill persists normalized run/trade/feature provenance, deterministic input/context fingerprints, strict closed-candle point-in-time verification, per-family coverage and an explicit coverage gate. It reuses Entry Failure Analyzer v1.1 family semantics; `LATE_ENTRY` deliberately remains `unsupported_in_backfill_v1` until a separate point-in-time signal replay exists. Backfill has no PAPER/LIVE execution, mutation, candidate-creation or promotion authority.
 
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
@@ -418,9 +419,10 @@ RESEARCH_WALK_FORWARD_EMBARGO_DAYS=7
 RESEARCH_CHALLENGER_MIN_WINDOWS=4
 RESEARCH_CHALLENGER_MIN_TRADES=10
 RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT=20
+RESEARCH_ENTRY_BACKFILL_MIN_FAMILY_COVERAGE=0.80
 ~~~
 
-The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder/diagnosis migrations through `037_research_candidate_failure_diagnosis.sql`, prepares media directories, installs/restarts the research services and restarts the API.
+The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder/diagnosis migrations through `038_research_entry_context_backfill.sql`, prepares media directories, installs/restarts the research services and restarts the API.
 
 Relevant PostgreSQL schema layers:
 
@@ -432,6 +434,7 @@ Relevant PostgreSQL schema layers:
 - `035_research_validation_checkpoints.sql`: persists restart-safe preflight and walk-forward checkpoints.
 - `036_research_feature_builder.sql`: persists the versioned feature registry and per-candidate feature-gap backlog used by Feature Builder v1.
 - `037_research_candidate_failure_diagnosis.sql`: persists rejected-candidate diagnoses plus prioritized, structured single-rule counterfactual recommendations without granting execution authority.
+- `038_research_entry_context_backfill.sql`: persists normalized point-in-time entry-context backfill runs, per-trade provenance, reconstructed features and failure-family coverage gates without granting execution authority.
 
 Authenticated Research API:
 
