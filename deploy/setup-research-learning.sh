@@ -101,6 +101,10 @@ echo "[research-setup] applying Research Entry Context Backfill migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/038_research_entry_context_backfill.sql"
 
+echo "[research-setup] applying Entry Failure Hypothesis Ranking migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/040_research_entry_hypothesis_ranking.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -204,7 +208,9 @@ where table_schema = 'public'
     'research_entry_backfill_runs',
     'research_entry_trade_contexts',
     'research_entry_feature_reconstructions',
-    'research_entry_failure_family_coverage'
+    'research_entry_failure_family_coverage',
+    'research_entry_hypothesis_rankings',
+    'research_entry_hypothesis_ranking_items'
   )
 order by table_name;
 "

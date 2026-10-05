@@ -2905,10 +2905,209 @@ class PostgresResearchRepository:
                         dict(item)
                         for item in await cur.fetchall()
                     ]
+                    await cur.execute(
+                        """
+                        select
+                          id,
+                          trade_key,
+                          symbol,
+                          window_index,
+                          entry_at,
+                          reconstruction_status,
+                          context
+                        from public.research_entry_trade_contexts
+                        where backfill_run_id = %s
+                        order by symbol, window_index, entry_at, trade_key
+                        """,
+                        (run["id"],),
+                    )
+                    run["trade_contexts"] = [
+                        dict(item)
+                        for item in await cur.fetchall()
+                    ]
                     return run
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research entry context backfill read failed: {exc}"
+            ) from exc
+
+    async def save_entry_failure_hypothesis_ranking(
+        self,
+        *,
+        result: dict[str, Any],
+    ) -> UUID:
+        run = result.get("run") or {}
+        summary = result.get("summary") or {}
+        rankings = result.get("rankings") or []
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_entry_hypothesis_rankings (
+                            candidate_id,
+                            backfill_run_id,
+                            source_input_fingerprint,
+                            ranking_version,
+                            policy_version,
+                            result_fingerprint,
+                            status,
+                            selected_failure_family,
+                            summary
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s,
+                            'completed', %s, %s
+                        )
+                        on conflict (
+                            backfill_run_id,
+                            ranking_version,
+                            source_input_fingerprint
+                        )
+                        do update
+                           set policy_version = excluded.policy_version,
+                               result_fingerprint =
+                                 excluded.result_fingerprint,
+                               status = 'completed',
+                               selected_failure_family =
+                                 excluded.selected_failure_family,
+                               summary = excluded.summary,
+                               updated_at = now()
+                        returning id
+                        """,
+                        (
+                            run["candidate_id"],
+                            run["backfill_run_id"],
+                            run["source_input_fingerprint"],
+                            run["ranking_version"],
+                            run["policy_version"],
+                            run["result_fingerprint"],
+                            run.get("selected_failure_family"),
+                            Jsonb(summary),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchRepositoryError(
+                            "Entry hypothesis ranking upsert returned no row"
+                        )
+                    ranking_run_id = UUID(str(row["id"]))
+
+                    await cur.execute(
+                        """
+                        delete from
+                          public.research_entry_hypothesis_ranking_items
+                        where ranking_run_id = %s
+                        """,
+                        (ranking_run_id,),
+                    )
+                    if rankings:
+                        await cur.executemany(
+                            """
+                            insert into
+                              public.research_entry_hypothesis_ranking_items (
+                                ranking_run_id,
+                                failure_family,
+                                rank,
+                                hypothesis_eligible,
+                                coverage_gate_passed,
+                                eligible_trades,
+                                covered_trades,
+                                tagged_trades,
+                                primary_trades,
+                                coverage_rate,
+                                tag_rate,
+                                primary_rate,
+                                symbol_replication_rate,
+                                window_replication_rate,
+                                cross_symbol_replicated,
+                                hypothesis,
+                                proposed_test,
+                                replication
+                              )
+                            values (
+                                %(ranking_run_id)s,
+                                %(failure_family)s,
+                                %(rank)s,
+                                %(hypothesis_eligible)s,
+                                %(coverage_gate_passed)s,
+                                %(eligible_trades)s,
+                                %(covered_trades)s,
+                                %(tagged_trades)s,
+                                %(primary_trades)s,
+                                %(coverage_rate)s,
+                                %(tag_rate)s,
+                                %(primary_rate)s,
+                                %(symbol_replication_rate)s,
+                                %(window_replication_rate)s,
+                                %(cross_symbol_replicated)s,
+                                %(hypothesis)s,
+                                %(proposed_test)s,
+                                %(replication)s
+                            )
+                            """,
+                            [
+                                {
+                                    **item,
+                                    "ranking_run_id": ranking_run_id,
+                                    "proposed_test": Jsonb(
+                                        item.get("proposed_test") or {}
+                                    ),
+                                    "replication": Jsonb(
+                                        item.get("replication") or {}
+                                    ),
+                                }
+                                for item in rankings
+                            ],
+                        )
+                    return ranking_run_id
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Entry hypothesis ranking save failed: {exc}"
+            ) from exc
+
+    async def get_entry_failure_hypothesis_ranking(
+        self,
+        *,
+        candidate_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_entry_hypothesis_rankings
+                        where candidate_id = %s
+                        order by updated_at desc, id
+                        limit 1
+                        """,
+                        (candidate_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    run = dict(row)
+                    await cur.execute(
+                        """
+                        select *
+                        from
+                          public.research_entry_hypothesis_ranking_items
+                        where ranking_run_id = %s
+                        order by rank nulls last, failure_family
+                        """,
+                        (run["id"],),
+                    )
+                    run["rankings"] = [
+                        dict(item)
+                        for item in await cur.fetchall()
+                    ]
+                    return run
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Entry hypothesis ranking read failed: {exc}"
             ) from exc
 
     async def save_validation_checkpoint(

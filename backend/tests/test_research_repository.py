@@ -933,3 +933,178 @@ async def _exercise_entry_context_backfill_persistence() -> None:
                     """,
                     (source_id,),
                 )
+
+
+def test_entry_hypothesis_ranking_persistence_is_idempotent() -> None:
+    asyncio.run(_exercise_entry_hypothesis_ranking_persistence())
+
+
+async def _exercise_entry_hypothesis_ranking_persistence() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="entry-ranking.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="entry hypothesis ranking persistence test",
+    )
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[
+                _candidate(
+                    candidate_id,
+                    "Entry ranking candidate",
+                )
+            ],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="rejected",
+            validation_summary={
+                "checkpointing": {
+                    "fingerprint": "vf-entry-ranking"
+                }
+            },
+        )
+        backfill_result = {
+            "run": {
+                "candidate_id": str(candidate_id),
+                "validation_fingerprint": "vf-entry-ranking",
+                "backfill_version": "research-entry-context-backfill-v1",
+                "analyzer_version": "entry-failure-analyzer-v1.1",
+                "feature_engine_version": "research-feature-engine-v2",
+                "market_structure_version": "pivot-cluster-v1",
+                "source": "historical_candles",
+                "request_fingerprint": "ranking-request-fingerprint",
+                "input_fingerprint": "ranking-input-fingerprint",
+                "minimum_family_coverage": "0.80000000",
+                "coverage_policy_version": "research-entry-family-coverage-v1",
+            },
+            "summary": {
+                "eligible_no_opportunity_losses": 1,
+            },
+            "trade_contexts": [
+                {
+                    "trade_key": "ranking-trade-1",
+                    "symbol": "BTC/USD",
+                    "window_index": 1,
+                    "entry_at": "2026-01-01T00:00:00+00:00",
+                    "source_start_at": "2025-12-01T00:00:00+00:00",
+                    "source_cutoff_at": "2026-01-01T00:00:00+00:00",
+                    "context_fingerprint": "ranking-context-fingerprint",
+                    "point_in_time_verified": True,
+                    "lookahead_check_passed": True,
+                    "reconstruction_status": "reconstructed",
+                    "context": {
+                        "family_flags": {
+                            "POOR_RESISTANCE_ROOM": True,
+                        },
+                        "classification": {
+                            "primary_entry_failure": "POOR_RESISTANCE_ROOM",
+                        },
+                    },
+                    "features": [],
+                }
+            ],
+            "failure_family_coverage": [
+                {
+                    "failure_family": "POOR_RESISTANCE_ROOM",
+                    "eligible_trades": 1,
+                    "covered_trades": 1,
+                    "tagged_trades": 1,
+                    "coverage_rate": "1.00000000",
+                    "coverage_gate_passed": True,
+                    "hypothesis_eligible": True,
+                    "policy_version": "research-entry-family-coverage-v1",
+                }
+            ],
+        }
+        backfill_run_id = (
+            await repository.save_entry_context_backfill(
+                result=backfill_result
+            )
+        )
+
+        ranking_result = {
+            "run": {
+                "candidate_id": str(candidate_id),
+                "backfill_run_id": str(backfill_run_id),
+                "source_input_fingerprint": "ranking-input-fingerprint",
+                "ranking_version": "entry-failure-hypothesis-ranking-v1",
+                "policy_version": "coverage-gated-replication-ranking-v1",
+                "result_fingerprint": "ranking-result-fingerprint",
+                "selected_failure_family": "POOR_RESISTANCE_ROOM",
+            },
+            "summary": {
+                "selected_failure_family": "POOR_RESISTANCE_ROOM",
+            },
+            "rankings": [
+                {
+                    "failure_family": "POOR_RESISTANCE_ROOM",
+                    "rank": 1,
+                    "hypothesis_eligible": True,
+                    "coverage_gate_passed": True,
+                    "eligible_trades": 1,
+                    "covered_trades": 1,
+                    "tagged_trades": 1,
+                    "primary_trades": 1,
+                    "coverage_rate": "1.00000000",
+                    "tag_rate": "1.00000000",
+                    "primary_rate": "1.00000000",
+                    "symbol_replication_rate": "1.00000000",
+                    "window_replication_rate": "1.00000000",
+                    "cross_symbol_replicated": False,
+                    "hypothesis": "test hypothesis",
+                    "proposed_test": {
+                        "test_design": "single_rule_counterfactual",
+                    },
+                    "replication": {
+                        "covered_symbols": 1,
+                    },
+                }
+            ],
+        }
+
+        first = (
+            await repository.save_entry_failure_hypothesis_ranking(
+                result=ranking_result
+            )
+        )
+        second = (
+            await repository.save_entry_failure_hypothesis_ranking(
+                result=ranking_result
+            )
+        )
+        assert first == second
+
+        stored = (
+            await repository.get_entry_failure_hypothesis_ranking(
+                candidate_id=candidate_id
+            )
+        )
+        assert stored is not None
+        assert stored["id"] == first
+        assert stored["selected_failure_family"] == (
+            "POOR_RESISTANCE_ROOM"
+        )
+        assert stored["rankings"][0]["rank"] == 1
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
