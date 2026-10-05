@@ -129,3 +129,89 @@ def test_rejected_candidate_diagnosis_skips_without_checkpoint(
     assert "reason=no_validation_checkpoint_fingerprint" in output
     assert "validation_result_preserved=true" in output
 
+
+
+
+def test_feature_builder_reextract_uses_bounded_same_schema_queue(
+    monkeypatch,
+    capsys,
+) -> None:
+    candidate_id = "8b5025f1-4e80-577a-8d9a-d1d9e684d05d"
+    source_id = "b7b030e8-755d-400f-bbb3-9b112aa5cd65"
+
+    class FakeRepository:
+        def __init__(self):
+            self.queue_args = None
+
+        async def get_next_legacy_spec_ready_candidate(self, **kwargs):
+            return None
+
+        async def list_verified_feature_registry(self):
+            return []
+
+        async def get_next_needs_feature_candidate(self, **kwargs):
+            return {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            }
+
+        async def queue_schema_reextraction(self, **kwargs):
+            self.queue_args = kwargs
+            return {
+                "queued": False,
+                "reason": "attempts_exhausted",
+                "attempt_number": 3,
+            }
+
+    async def fake_apply_feature_builder(**kwargs):
+        return (
+            {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            },
+            {
+                "ready_for_revalidation": False,
+                "summary": {"status": "needs_feature_support"},
+                "resolutions": [
+                    {
+                        "status": "reextract_required",
+                        "reason": (
+                            "feature_engine_v2_requires_"
+                            "source_grounded_history_spec"
+                        ),
+                    }
+                ],
+            },
+        )
+
+    repository = FakeRepository()
+    monkeypatch.setattr(
+        worker,
+        "_apply_feature_builder",
+        fake_apply_feature_builder,
+    )
+
+    result = asyncio.run(
+        worker._process_feature_builder_backlog(
+            repository=repository,
+            settings=Settings(
+                database_url=(
+                    "postgresql://unused:unused@localhost/unused"
+                ),
+                research_max_reextraction_attempts=3,
+            ),
+        )
+    )
+
+    assert result == 1
+    assert repository.queue_args is not None
+    assert repository.queue_args["reason"] == "feature_spec_reextract"
+    assert repository.queue_args["allow_same_schema"] is True
+    assert repository.queue_args["max_attempts"] == 3
+    output = capsys.readouterr().out
+    assert "feature_builder_terminal" in output
+    assert "reason=insufficient_source_evidence" in output

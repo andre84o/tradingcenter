@@ -55,6 +55,7 @@ from app.services.research_rules import (
 )
 from app.services.research_schema_reextraction import (
     INSUFFICIENT_SOURCE_EVIDENCE_REASON,
+    REEXTRACTION_REASON_FEATURE_SPEC,
     REEXTRACTION_REASON_LEGACY_SCHEMA,
     has_terminal_insufficient_source_evidence,
 )
@@ -290,18 +291,47 @@ async def _process_feature_builder_backlog(
             }
         )
         if "reextract_required" in statuses:
-            await repository.requeue_feature_spec_reextraction(
+            reextract = await repository.queue_schema_reextraction(
                 candidate_id=candidate_id,
-                source_id=source_id,
-                builder_summary=summary,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                reason=REEXTRACTION_REASON_FEATURE_SPEC,
+                max_attempts=settings.research_max_reextraction_attempts,
+                allow_same_schema=True,
             )
-            print(
-                "[research] feature_builder_reextract "
-                f"candidate_id={candidate_id} "
-                "automatic_reextract=true "
-                f"schema={RULE_FEATURE_SCHEMA_VERSION}",
-                flush=True,
+            reextract_reason = str(
+                reextract.get("reason") or "unknown"
             )
+            if reextract.get("queued"):
+                print(
+                    "[research] feature_builder_reextract "
+                    f"candidate_id={candidate_id} "
+                    "automatic_reextract=true "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"attempt={reextract.get('attempt_number')} "
+                    "max_attempts="
+                    f"{settings.research_max_reextraction_attempts}",
+                    flush=True,
+                )
+            elif reextract_reason == "attempts_exhausted":
+                print(
+                    "[research] feature_builder_terminal "
+                    f"candidate_id={candidate_id} "
+                    f"reason={INSUFFICIENT_SOURCE_EVIDENCE_REASON} "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"attempts={reextract.get('attempt_number')} "
+                    "automatic_reextract=false "
+                    "execution_authority=false",
+                    flush=True,
+                )
+            else:
+                print(
+                    "[research] feature_builder_reextract_skipped "
+                    f"candidate_id={candidate_id} "
+                    f"reason={reextract_reason} "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    "execution_authority=false",
+                    flush=True,
+                )
         elif has_terminal_insufficient_source_evidence(
             extraction_schema_version=updated.get(
                 "extraction_schema_version"
