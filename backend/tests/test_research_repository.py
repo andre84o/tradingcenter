@@ -1335,3 +1335,172 @@ async def _exercise_insufficient_source_evidence() -> None:
                     """,
                     (source_id,),
                 )
+
+
+def test_feature_builder_reextraction_is_bounded_per_reason() -> None:
+    asyncio.run(_exercise_feature_builder_reextraction_bound())
+
+
+async def _exercise_feature_builder_reextraction_bound() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="feature-reextract.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="feature re-extraction bound test",
+    )
+    try:
+        candidate = _candidate(
+            candidate_id,
+            "Feature re-extraction candidate",
+        )
+        candidate["extraction_schema_version"] = "price-action-v2"
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={"final_status": "needs_feature"},
+        )
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.research_source_reextractions (
+                      research_source_id,
+                      trigger_candidate_id,
+                      original_extraction_schema_version,
+                      target_extraction_schema_version,
+                      reason,
+                      attempt_number,
+                      status,
+                      provenance,
+                      completed_at
+                    )
+                    values (
+                      %s,
+                      %s,
+                      'price-action-v1',
+                      'price-action-v2',
+                      'legacy_schema_detected',
+                      1,
+                      'completed',
+                      '{}'::jsonb,
+                      now()
+                    )
+                    """,
+                    (source_id, candidate_id),
+                )
+
+        for expected_attempt in (1, 2, 3):
+            queued = await repository.queue_schema_reextraction(
+                candidate_id=candidate_id,
+                target_schema_version="price-action-v2",
+                reason="feature_builder_reextract",
+                max_attempts=3,
+                allow_current_schema=True,
+            )
+            assert queued["queued"] is True
+            assert queued["attempt_number"] == expected_attempt
+            assert queued["force_provider_extraction"] is True
+
+            pending = await repository.get_queued_schema_reextraction(
+                source_id=source_id,
+                target_schema_version="price-action-v2",
+            )
+            assert pending is not None
+            assert pending["reason"] == "feature_builder_reextract"
+            assert pending["attempt_number"] == expected_attempt
+
+            completed = await repository.complete_schema_reextraction(
+                source_id=source_id,
+                target_schema_version="price-action-v2",
+            )
+            assert completed == 1
+
+            await repository.update_strategy_candidate_validation(
+                candidate_id=candidate_id,
+                status="needs_feature",
+                validation_summary={"final_status": "needs_feature"},
+            )
+
+        exhausted = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version="price-action-v2",
+            reason="feature_builder_reextract",
+            max_attempts=3,
+            allow_current_schema=True,
+        )
+        assert exhausted["queued"] is False
+        assert exhausted["reason"] == "attempts_exhausted"
+        assert exhausted["attempt_number"] == 3
+        assert exhausted["terminalized_candidate_count"] == 1
+
+        persisted = await repository.get_strategy_candidate(
+            candidate_id=candidate_id
+        )
+        assert persisted is not None
+        assert persisted["status"] == "rejected"
+        assert persisted["validation_summary"][
+            "source_evidence_status"
+        ] == "insufficient_source_evidence"
+        assert persisted["validation_summary"][
+            "challenger_eligibility"
+        ]["eligible"] is False
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select reason, attempt_number, status
+                    from public.research_source_reextractions
+                    where research_source_id = %s
+                    order by reason, attempt_number
+                    """,
+                    (source_id,),
+                )
+                rows = [
+                    dict(row)
+                    for row in await cur.fetchall()
+                ]
+
+        feature_rows = [
+            row
+            for row in rows
+            if row["reason"] == "feature_builder_reextract"
+        ]
+        legacy_rows = [
+            row
+            for row in rows
+            if row["reason"] == "legacy_schema_detected"
+        ]
+        assert [row["attempt_number"] for row in feature_rows] == [
+            1,
+            2,
+            3,
+        ]
+        assert len(legacy_rows) == 1
+        assert legacy_rows[0]["attempt_number"] == 1
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
