@@ -287,6 +287,14 @@ class Settings(BaseSettings):
                 "PAPER Shadow poll, horizon and observation minimum "
                 "must be positive"
             )
+        if (
+            self.paper_champion_activation_enabled
+            and backend != "postgres"
+        ):
+            raise ValueError(
+                "PAPER_CHAMPION_ACTIVATION_ENABLED requires "
+                "DATABASE_BACKEND=postgres"
+            )
         if self.paper_shadow_enabled and backend != "postgres":
             raise ValueError(
                 "PAPER_SHADOW_ENABLED requires DATABASE_BACKEND=postgres"
@@ -298,14 +306,6 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PAPER_PROMOTION_GATE_ENABLED requires "
                 "PAPER_SHADOW_ENABLED=true"
-            )
-        if (
-            self.paper_champion_activation_enabled
-            and backend != "postgres"
-        ):
-            raise ValueError(
-                "PAPER_CHAMPION_ACTIVATION_ENABLED requires "
-                "DATABASE_BACKEND=postgres"
             )
         if (
             self.paper_champion_activation_enabled
