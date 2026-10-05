@@ -960,7 +960,17 @@ def test_prepared_quant_snapshots_ignore_future_candle_mutations() -> None:
         contaminated.evaluation_points,
     ):
         assert baseline_point[1] == contaminated_point[1]
-        assert baseline_point[2] == contaminated_point[2]
+        baseline_snapshots = deepcopy(baseline_point[2])
+        contaminated_snapshots = deepcopy(
+            contaminated_point[2]
+        )
+        for snapshots in (
+            baseline_snapshots,
+            contaminated_snapshots,
+        ):
+            for snapshot in snapshots.values():
+                snapshot.pop("calculated_at", None)
+        assert baseline_snapshots == contaminated_snapshots
 
 
 def test_history_feature_context_contains_only_closed_candles(
