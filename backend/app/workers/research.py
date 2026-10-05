@@ -53,6 +53,11 @@ from app.services.research_rules import (
     concepts_by_segment,
     extract_rules_with_deepseek,
 )
+from app.services.research_schema_reextraction import (
+    INSUFFICIENT_SOURCE_EVIDENCE_REASON,
+    REEXTRACTION_REASON_LEGACY_SCHEMA,
+    has_terminal_insufficient_source_evidence,
+)
 from app.services.research_repository import (
     PostgresResearchRepository,
     ResearchRepositoryError,
@@ -193,7 +198,48 @@ async def _persist_rejected_candidate_diagnosis(
 async def _process_feature_builder_backlog(
     *,
     repository: PostgresResearchRepository,
+    settings,
 ) -> int:
+    legacy = (
+        await repository.get_next_legacy_spec_ready_candidate(
+            current_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+        )
+    )
+    if legacy is not None:
+        candidate_id = UUID(str(legacy["id"]))
+        result = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            reason=REEXTRACTION_REASON_LEGACY_SCHEMA,
+            max_attempts=settings.research_max_reextraction_attempts,
+        )
+        reason = str(result.get("reason") or "unknown")
+        if result.get("queued"):
+            print(
+                "[research] schema_reextract_queued "
+                f"candidate_id={candidate_id} "
+                "from_schema="
+                f"{result.get('original_schema_version') or 'unknown'} "
+                f"to_schema={RULE_FEATURE_SCHEMA_VERSION} "
+                f"attempt={result.get('attempt_number')} "
+                f"max_attempts={settings.research_max_reextraction_attempts} "
+                f"reason={reason} "
+                "execution_authority=false",
+                flush=True,
+            )
+            return 1
+        if reason == "attempts_exhausted":
+            print(
+                "[research] schema_reextract_exhausted "
+                f"candidate_id={candidate_id} "
+                f"target_schema={RULE_FEATURE_SCHEMA_VERSION} "
+                f"attempts={result.get('attempt_number')} "
+                "source_evidence_status=insufficient_source_evidence "
+                "execution_authority=false",
+                flush=True,
+            )
+            return 1
+
     registry_entries = (
         await repository.list_verified_feature_registry()
     )
@@ -253,9 +299,35 @@ async def _process_feature_builder_backlog(
                 "[research] feature_builder_reextract "
                 f"candidate_id={candidate_id} "
                 "automatic_reextract=true "
-                "schema=price-action-v2",
+                f"schema={RULE_FEATURE_SCHEMA_VERSION}",
                 flush=True,
             )
+        elif has_terminal_insufficient_source_evidence(
+            extraction_schema_version=updated.get(
+                "extraction_schema_version"
+            ),
+            current_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            resolutions=result["resolutions"],
+        ):
+            saved = (
+                await repository.mark_candidate_insufficient_source_evidence(
+                    candidate_id=candidate_id,
+                    builder_summary=summary,
+                    extraction_schema_version=(
+                        RULE_FEATURE_SCHEMA_VERSION
+                    ),
+                )
+            )
+            if saved:
+                print(
+                    "[research] feature_builder_terminal "
+                    f"candidate_id={candidate_id} "
+                    f"reason={INSUFFICIENT_SOURCE_EVIDENCE_REASON} "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    "automatic_reextract=false "
+                    "execution_authority=false",
+                    flush=True,
+                )
         else:
             print(
                 "[research] feature_builder_pending "
@@ -1032,6 +1104,20 @@ async def _process_rule_extraction(
                 else "skipped"
             ),
         )
+        completed_reextractions = (
+            await repository.complete_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            )
+        )
+        if completed_reextractions:
+            print(
+                "[research] schema_reextract_completed "
+                f"source_id={source_id} "
+                f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                "execution_authority=false",
+                flush=True,
+            )
         print(
             "[research] rules_ready "
             f"job_id={job_id} "
@@ -1049,6 +1135,12 @@ async def _process_rule_extraction(
             retry_delay_seconds=_retry_delay(attempt),
             retry_status="ready_for_analysis",
         )
+        if status == "failed":
+            await repository.fail_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                error=f"{type(exc).__name__}: {exc}",
+            )
         print(
             "[research] rule_error "
             f"job_id={job_id} "
@@ -1423,6 +1515,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         features_built = (
             await _process_feature_builder_backlog(
                 repository=repository,
+                settings=settings,
             )
         )
 
