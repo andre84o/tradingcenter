@@ -289,6 +289,8 @@ Promotion Gate v2 is the only component allowed to convert the frozen promotion 
 
 Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes[]`, structured `reason_details`, and any `next_evaluation_condition`. Challenger current status remains derived from the latest append-only event. Lifecycle aggregates such as first/latest evaluation time and evaluation counts are derived from append-only decisions rather than duplicated as mutable Challenger columns.
 
+Promotion Gate v2 is functionally frozen after hardening. Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists.
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.

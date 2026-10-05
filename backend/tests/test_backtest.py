@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -909,3 +910,224 @@ def test_research_rule_spec_runs_in_existing_backtest_engine() -> None:
     assert result["score_diagnostics"][
         "entry_signal_count"
     ] >= 1
+
+def test_prepared_quant_snapshots_ignore_future_candle_mutations() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    cutoff = end - timedelta(hours=1)
+    candle_sets = {
+        15: _candles(
+            120,
+            interval_minutes=15,
+            end=end,
+        )
+    }
+    future_mutated = deepcopy(candle_sets)
+    for candle in future_mutated[15]:
+        opened = datetime.fromisoformat(
+            str(candle["open_time"]).replace("Z", "+00:00")
+        )
+        if opened >= cutoff:
+            candle["open"] = "999999"
+            candle["high"] = "1000000"
+            candle["low"] = "1"
+            candle["close"] = "999999"
+            candle["vwap"] = "999999"
+            candle["volume_base"] = "999999999"
+
+    kwargs = {
+        "symbol": "BTC/USD",
+        "base_interval_minutes": 15,
+        "evaluation_interval_minutes": 15,
+        "evaluation_start": cutoff - timedelta(hours=4),
+        "evaluation_end": cutoff,
+        "history_candles": 60,
+        "min_candles": 40,
+    }
+    baseline = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        **kwargs,
+    )
+    contaminated = prepare_multitimeframe_backtest(
+        candle_sets=future_mutated,
+        **kwargs,
+    )
+
+    assert len(baseline.evaluation_points) == len(
+        contaminated.evaluation_points
+    )
+    for baseline_point, contaminated_point in zip(
+        baseline.evaluation_points,
+        contaminated.evaluation_points,
+    ):
+        assert baseline_point[1] == contaminated_point[1]
+        baseline_snapshots = deepcopy(baseline_point[2])
+        contaminated_snapshots = deepcopy(
+            contaminated_point[2]
+        )
+        for snapshots in (
+            baseline_snapshots,
+            contaminated_snapshots,
+        ):
+            for snapshot in snapshots.values():
+                snapshot.pop("calculated_at", None)
+        assert baseline_snapshots == contaminated_snapshots
+
+
+def test_history_feature_context_contains_only_closed_candles(
+    monkeypatch,
+) -> None:
+    import app.services.backtest as backtest_module
+
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        15: _candles(
+            120,
+            interval_minutes=15,
+            end=end,
+        )
+    }
+    history_spec = {
+        "feature_key": "sweep_reclaim",
+        "mode": "stateful_sequence",
+        "value_type": "boolean",
+        "primitive_features": [
+            "candle_low",
+            "candle_close",
+        ],
+        "history_spec": {
+            "lookback_bars": 6,
+            "parameter_provenance": {
+                "source": "source_evidence",
+                "segment_indexes": [0],
+            },
+            "sequence": [
+                {
+                    "condition": {
+                        "op": "lt",
+                        "args": [
+                            {"field": "candle_low"},
+                            {
+                                "rolling": {
+                                    "op": "min",
+                                    "field": "candle_low",
+                                    "lookback": 3,
+                                    "offset": 1,
+                                }
+                            },
+                        ],
+                    }
+                },
+                {
+                    "condition": {
+                        "op": "gt",
+                        "args": [
+                            {"field": "candle_close"},
+                            {"lag": {"field": "candle_close", "bars": 1}},
+                        ],
+                    }
+                },
+            ],
+        },
+    }
+    genome = {
+        "lineage": "no-lookahead-history-test",
+        "strategy_type": "research_rule_spec_v1",
+        "trading_style": "day",
+        "weights": {
+            "quant": 1.0,
+            "news": 0.0,
+            "macro": 0.0,
+            "chief": 0.0,
+        },
+        "timeframe_weights": {"15": 1.0},
+        "entry_threshold": 0.10,
+        "exit_threshold": 0.10,
+        "min_confidence": 0.10,
+        "risk_per_trade_pct": 0.01,
+        "max_position_pct": 0.25,
+        "stop_loss_pct": 0.02,
+        "take_profit_rr": 2.0,
+        "max_drawdown_pct": 0.50,
+        "cooldown_minutes": 0,
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "long",
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "required_features": [],
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "sweep_reclaim",
+                    "operator": "eq",
+                    "value": True,
+                }
+            ],
+            "exit_rules": [],
+            "feature_adapters": {
+                "sweep_reclaim": history_spec,
+            },
+        },
+    }
+    prepared = prepare_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        symbol="BTC/USD",
+        base_interval_minutes=15,
+        evaluation_interval_minutes=15,
+        history_candles=60,
+        min_candles=40,
+    )
+    observed_histories: list[dict[int, list[dict]]] = []
+
+    def capture_strategy_history(
+        *,
+        genome,
+        snapshots,
+        current_price=None,
+        feature_history=None,
+    ):
+        observed_histories.append(
+            deepcopy(feature_history or {})
+        )
+        return None
+
+    monkeypatch.setattr(
+        backtest_module,
+        "evaluate_registered_strategy",
+        capture_strategy_history,
+    )
+
+    run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=15,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        evaluation_interval_minutes=15,
+        history_candles=60,
+        min_candles=40,
+        prepared=prepared,
+    )
+
+    expected_nows = [
+        point[1]
+        for point in prepared.evaluation_points
+    ]
+    assert len(observed_histories) == len(expected_nows)
+    assert observed_histories
+
+    for now, feature_history in zip(
+        expected_nows,
+        observed_histories,
+    ):
+        rows = feature_history[15]
+        assert rows
+        for candle in rows:
+            opened = datetime.fromisoformat(
+                str(candle["open_time"]).replace("Z", "+00:00")
+            )
+            assert opened + timedelta(minutes=15) <= now
+

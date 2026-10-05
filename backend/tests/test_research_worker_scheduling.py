@@ -96,3 +96,36 @@ def test_validation_has_priority_over_feature_builder_backlog(
     assert result["candidates_validated"] == 1
     assert result["features_built"] == 0
     assert events == ["validation"]
+
+def test_rejected_candidate_diagnosis_skips_without_checkpoint(
+    capsys,
+) -> None:
+    class FakeRepository:
+        async def get_validation_checkpoints(self, **kwargs):
+            raise AssertionError(
+                "checkpoint lookup must not run without a fingerprint"
+            )
+
+        async def save_candidate_failure_diagnosis(self, **kwargs):
+            raise AssertionError(
+                "diagnosis must not persist without checkpoints"
+            )
+
+    result = asyncio.run(
+        worker._persist_rejected_candidate_diagnosis(
+            repository=FakeRepository(),
+            candidate={
+                "id": "8a12d96c-7e15-5b0b-a822-22f838d2d053",
+            },
+            validation_summary={
+                "rejection_reason": "long_only_spot_adapter",
+            },
+        )
+    )
+
+    assert result is False
+    output = capsys.readouterr().out
+    assert "candidate_failure_diagnosis_skipped" in output
+    assert "reason=no_validation_checkpoint_fingerprint" in output
+    assert "validation_result_preserved=true" in output
+

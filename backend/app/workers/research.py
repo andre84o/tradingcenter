@@ -13,7 +13,6 @@ from app.services.repository_factory import (
     create_backtest_repository,
 )
 from app.services.research_candidate_failure_diagnosis import (
-    ResearchCandidateDiagnosisError,
     build_research_candidate_failure_diagnosis,
 )
 from app.services.research_feature_builder import (
@@ -132,7 +131,8 @@ async def _persist_rejected_candidate_diagnosis(
     repository: PostgresResearchRepository,
     candidate: dict,
     validation_summary: dict,
-) -> None:
+) -> bool:
+    candidate_id = UUID(str(candidate["id"]))
     checkpointing = (
         validation_summary.get("checkpointing")
         if isinstance(
@@ -145,11 +145,16 @@ async def _persist_rejected_candidate_diagnosis(
         checkpointing.get("fingerprint") or ""
     )
     if not fingerprint:
-        raise ResearchCandidateDiagnosisError(
-            "Rejected candidate has no validation checkpoint fingerprint"
+        print(
+            "[research] candidate_failure_diagnosis_skipped "
+            f"candidate_id={candidate_id} "
+            "reason=no_validation_checkpoint_fingerprint "
+            "validation_result_preserved=true "
+            "execution_authority=false",
+            flush=True,
         )
+        return False
 
-    candidate_id = UUID(str(candidate["id"]))
     persisted_candidate = {
         **candidate,
         "status": "rejected",
@@ -182,6 +187,7 @@ async def _persist_rejected_candidate_diagnosis(
         "execution_authority=false",
         flush=True,
     )
+    return True
 
 
 async def _process_feature_builder_backlog(
