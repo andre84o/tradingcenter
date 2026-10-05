@@ -36,47 +36,40 @@ Current phase: **the controlled self-learning chain is implemented through Champ
 - Entry Failure Hypothesis Ranking v1: completed rejected-candidate entry backfills are ranked only after the family coverage gate passes. Ranking is deterministic and prevalence-based: tag rate, primary-failure rate, then BTC/ETH and walk-forward-window replication are reported with explicit provenance. The selected family is a hypothesis for one-rule counterfactual design only; it is not causal evidence and cannot select a threshold, create a candidate, mutate PAPER/LIVE, or start promotion automatically.
 
 
-#### Deferred research backlog (not current execution order)
+#### Remaining work and deferred backlog
 
-These are preserved follow-up ideas only. They do not change the current research order and do not reopen rejected hypotheses.
+Completed capabilities are intentionally excluded from this list. The verified Video/YouTube research path, Failure Diagnosis, no-lookahead coverage, Feature Builder aliases/stateful rules, Entry Failure Research, Learning Decision Layer, PAPER Shadow, Promotion Gate v2, Champion PAPER Activation and final Risk Guard/PAPER execution E2E are implemented and tested.
 
-- Add a separate point-in-time signal replay for `LATE_ENTRY`, reconstructing only information available before each historical entry from closed candles and frozen historical strategy/genome inputs. It must fail closed when signal history cannot be reproduced and must not grant PAPER/LIVE authority.
-- Extend entry-failure hypothesis ranking with richer cross-symbol and walk-forward stability diagnostics, including BTC-vs-ETH rate differences, window median/min/max/spread or dispersion, and sample-aware fail-closed reporting. These diagnostics remain descriptive and must not become post-hoc pass thresholds.
-- Only if explicitly selected in a later research cycle, rerank the remaining failure families using the improved evidence and design a new frozen single-rule counterfactual. This is not automatic and must not reopen the rejected global `resistance_room_gate` hypothesis.
+**Current execution order**
 
-- Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
-- Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
-- Python-chief trading authority is the default (`PYTHON_CHIEF_TRADER_ENABLED=true`). Python Quant runs every minute, DeepSeek Quant interpretation follows the 15-minute Intelligence cadence, Claude Sonnet 5 Macro is reused for 3 hours by default, the separate Claude Sonnet 5 Critic is called only when DeepSeek Quant and Claude Macro disagree, and OpenAI synthesis is called only on that conflict/risk path. OpenAI has zero decision weight. Claude `block_entry=true` vetoes a Python BUY to HOLD before execution and is rechecked by Risk Guard; Claude `risk_level=high` deterministically halves entry notional by default.
-- Deterministic market-event ingestion for Alpha Vantage, GDELT, Federal Reserve, SEC, BLS and BEA, with fail-soft source handling, deduplication, source-quality scoring, geopolitics taxonomy and deterministic event-risk normalization. The feature is merged but remains disabled by default until controlled VPS deployment.
-- Five generation-0 PAPER agents with distinct genomes.
-- Deterministic Risk Guard, paper fills, fees, slippage, stop loss, take profit and maximum-hold exits.
-- Shared AI cost allocation across active agents.
-- Agent death/reproduction lifecycle with deterministic genome mutation.
-- Multi-timeframe historical backtesting with FAITHFUL and RESEARCH modes.
-- Kraken BTC/USD + ETH/USD historical store: 1m/5m/15m/60m/4h/1d from 2019-01-01 through 2026-06-30. The 1m archive is sparse by design because Kraken OHLCVT omits empty no-trade intervals; database consistency has been checked against stored 5m candles.
-- Exact historical evaluation windows, prepared Quant caching and progress output.
-- Per-trade audit records with entry/exit scores, prices, fees, slippage, reasons and PnL.
-- Historical protective-exit replay on every available 1m high/low, with conservative stop-first handling when stop and target are touched in the same candle.
-- Trade-path diagnostics with MFE/MAE in price, percent and R, plus 15m/60m/240m post-exit movement.
-- Point-in-time market-regime audit metadata derived only from already-closed Quant snapshots.
-- Prepared Quant disk cache keyed by historical candles/config and reusable across monthly research windows.
-- Persistent historical market-structure cache keyed by algorithm version/history length; absolute zones are stored without stale distance percentages.
-- Direct historical market-structure cache adapter with exact source-candle matching, version/history validation, decision-price rebasing, lookahead protection, cache hit/miss reporting and `off` / `prefer` / `require` modes.
-- Separate research-only `trend-pullback-v1` strategy registry entry with 4h/1d trend permission, 15m/60m pullback-to-support, 5m/15m resistance-room checks and 1m/5m bounce confirmation. PAPER is hard-blocked from using it.
-- Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
-- Shared walk-forward execution core for both the manual CLI and post-trade research experiments. Post-trade variants run with frozen genomes plus fingerprinted execution settings, strict PostgreSQL persistence, and a session-level execution lease; the manual CLI keeps best-effort persistence and checkpoint/resume behavior. The post-trade runner is manual/research-only and stops after Research Experiment completion: it does not invoke Historical Validation, Evidence Policy, Strategy Version, Challenger, PAPER Shadow or trading authority.
-- Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
-- Champion PAPER Activation v1: immutable `paper_strategy_activations`, append-only authority events with `activation-state-machine-v1`, a read-only current-status view, exact inherited Promotion Gate evidence fingerprints, and an explicit operator CLI. Promoted Champions register as `PENDING` only. A canonical Champion PAPER agent is provisioned only on an allowed `PENDING -> ACTIVE` transition, is bound to one immutable `strategy_version`, cannot reproduce/mutate, and is gated before the unchanged Risk Guard. `DRAINING`/`SUSPENDED` block new BUY entries while preserving exit authority. Global Champion execution defaults to disabled and ACTIVE transitions fail closed while `PAPER_CHAMPION_EXECUTION_ENABLED=false`.
-- Challenger Registry + PAPER Shadow: immutable versioned strategy/Challenger definitions, append-only lifecycle events, multiple immutable Shadow runs per Challenger and append-only Champion transition history. Automatic Strategy Proposals now fail closed unless the matching immutable Evidence Policy evaluation is `EVIDENCE_SUPPORTED`. PAPER Shadow v1 still reuses already-paid Intelligence snapshots, makes zero provider calls and places zero orders. Promotion Gate v2 consumes an immutable `PromotionEvidenceSnapshot v1` containing the exact `shadow_run_id`, frozen Champion baseline, historical economic/window/regime evidence and Evidence Policy snapshot. Historical net PnL, execution-cost evidence and drawdown evidence now fail closed when missing; bad economics, excessive drawdown and poor window consistency cannot promote. Decisions are `PROMOTED`, `REJECTED`, `DEFERRED` or `INVALIDATED`, linked with `evaluation_sequence_number` + `previous_evaluation_id`. Thin Shadow evidence is retried with a larger observation target; stale-Champion comparisons are INVALIDATED and restarted against the current Champion. Promotion changes only the Champion registry and grants no PAPER/LIVE execution authority. The 192-observation / 24-actionable-per-side Shadow floors are frozen as provisional, uncalibrated policy values until independent forward evidence supports recalibration.
-- Adapter Preflight v1 read-only quality gate: `NOT_READY`, `READY_WITH_WARNINGS` and `READY` separate structural blockers from non-blocking feature-coverage warnings before Historical Validation. No arbitrary coverage threshold is used in v1, and the preflight cannot mutate strategy, PAPER, Risk Guard, proposals, challengers or promotion state.
-- Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
-- Evidence Policy v1 immutable replication gate: `NOT_ENOUGH_EVIDENCE`, `EVIDENCE_SUPPORTED` and `DATA_QUALITY_BLOCKED` are evaluated from version-compatible Historical Validation analyses. v1 requires a same-symbol replication from a **non-overlapping Research Experiment evaluation period**, cross-symbol confirmation and matching feature direction before support; a second experiment over the same BTC history does not count as independent evidence. Numeric sample/window/effect/consistency/coverage thresholds are intentionally unset and recorded rather than invented from the first BTC sample. Evaluations are fingerprinted by their complete Learning Analysis evidence set, append-only, exposed read-only at `GET /v1/learning/analyses/{run_id}/evidence-policy`, and have no Proposal, Challenger, PAPER, Risk Guard, Champion, promotion or LIVE authority.
-- Entry-failure diagnostics that separate all qualifying signals from actual executed entries.
-- Exact support/resistance snapshots per executed entry, including nearest price, strength and distance per available timeframe, all discovered zones in JSON, and explicit 15m/60m support-gate qualification.
-- Frozen Q2 room-to-resistance and ROOM_BOUNCE entry-filter discovery set.
-- Deterministic execution-cost, signal-exit and entry-quality analysis.
-- Pre-entry trajectory analysis and isolated entry-gate experiments.
-- GitHub Actions runs the backend pytest suite for backend changes. Realtime PAPER execution has dedicated Kraken WebSocket parsing and protective-exit tests; the remaining known warning is an upstream Starlette/httpx deprecation warning rather than a TradingCenter test failure.
+1. Complete and review the frozen Profit Protection Historical Adapter comparison for BTC/USD and ETH/USD: unchanged `momentum-day` baseline versus the frozen `+1.0% activation / 0.5% trail` research exit policy. Keep the result research-only until later forward evidence exists.
+2. Add no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions. Historical/stateful adapters currently fail closed with `paper_feature_history_unavailable`; implementation must use only closed candles, preserve the immutable activated Strategy Version and keep unresolved/history-incompatible rules blocked.
+3. After that runtime support exists, add a focused Champion PAPER E2E proving a source-derived history/stateful rule can pass Activation Authority Gate -> Risk Guard -> PAPER simulation without future-candle access.
+4. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the current Shadow floors (192 observations / 24 actionable signals per side) provisional and unchanged until enough forward evidence exists to justify a separately versioned recalibration.
+5. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
+
+**Production hardening required before LIVE**
+
+- stronger login/rate-limit protection;
+- database/RLS review;
+- exchange reconciliation and startup recovery;
+- emergency stop;
+- duplicate-order protection and idempotent execution;
+- persistent exchange-order IDs plus fill/balance/order reconciliation;
+- operational alerts;
+- LIVE-side enforcement equivalent to the existing PAPER colony daily-loss and total-exposure guards.
+
+**Deferred research (not current execution order)**
+
+- Add a separate point-in-time signal replay for `LATE_ENTRY`, reconstructing only information available before each historical entry from closed candles and frozen historical strategy/genome inputs.
+- Extend entry-failure hypothesis ranking with richer BTC-vs-ETH and walk-forward stability diagnostics (rate differences, window median/min/max/spread/dispersion and sample-aware fail-closed reporting).
+- Only if explicitly selected in a later research cycle, rerank the remaining entry-failure families and design one new frozen single-rule counterfactual. Do not reopen the rejected global `resistance_room_gate` hypothesis automatically.
+- Keep Replay Take-Profit Historical Adapter v1 parked unless it is explicitly selected as the next frozen research hypothesis.
+- Keep further staged-entry/scale-in behavior changes research-only and version them separately from the current bounded `entry_cash_pct` PAPER sizing policy.
+- Keep regime-controlled Champion activation as a later separately versioned policy; Champion PAPER Activation v1 must not invent regime thresholds.
+- Delay local ML/meta-labeling until materially more forward labeled data exists.
+
+No backlog item grants PAPER, Challenger, Champion, promotion or LIVE authority automatically.
 
 ### Current self-learning status
 
@@ -113,7 +106,7 @@ PENDING
 automatic execution disabled
 ~~~
 
-The Strategy Proposal bridge, PAPER Shadow worker, Promotion Gate v2 and PENDING activation registration are idempotent. Strategy Proposal requires a matching `EVIDENCE_SUPPORTED` evaluation; Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls and places zero orders. Promotion Gate v2 freezes the exact evidence set before deciding and only appends a Champion registry transition on PROMOTED. Champion PAPER Activation v1 then inherits that exact evidence fingerprint and creates an immutable PENDING activation. It does not recompute the fingerprint and it does not create trading authority. Automatic PENDING -> ACTIVE remains disabled until the separate no-lookahead verification is approved; rollback execution is also still operator-controlled and LIVE remains locked.
+The Strategy Proposal bridge, PAPER Shadow worker, Promotion Gate v2 and PENDING activation registration are idempotent. Strategy Proposal requires a matching `EVIDENCE_SUPPORTED` evaluation; Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls and places zero orders. Promotion Gate v2 freezes the exact evidence set before deciding and only appends a Champion registry transition on PROMOTED. Champion PAPER Activation v1 then inherits that exact evidence fingerprint and creates an immutable PENDING activation. It does not recompute the fingerprint and it does not create trading authority. The no-lookahead boundary and Champion Activation -> Risk Guard -> PAPER execution path are now covered by focused regression/E2E tests. Automatic PENDING -> ACTIVE remains disabled by design: activation still requires the global Champion execution kill switch plus explicit operator approval, rollback execution remains operator-controlled, and LIVE remains locked.
 
 The frozen PAPER diagnostic sample for `momentum-day` remains:
 

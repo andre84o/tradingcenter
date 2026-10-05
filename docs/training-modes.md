@@ -319,10 +319,15 @@ Current order:
 
 #### Deferred research backlog (not current execution order)
 
-These are preserved follow-up ideas only. They do not change the current research order and do not reopen rejected hypotheses.
+The active next work is the frozen Profit Protection historical comparison followed by safe PAPER `feature_history` runtime support. The items below stay parked until explicitly selected:
 
-- Add a separate point-in-time signal replay for `LATE_ENTRY`, reconstructing only information available before each historical entry from closed candles and frozen historical strategy/genome inputs. It must fail closed when signal history cannot be reproduced and must not grant PAPER/LIVE authority.
-- Extend entry-failure hypothesis ranking with richer cross-symbol and walk-forward stability diagnostics, including BTC-vs-ETH rate differences, window median/min/max/spread or dispersion, and sample-aware fail-closed reporting. These diagnostics remain descriptive and must not become post-hoc pass thresholds.
-- Only if explicitly selected in a later research cycle, rerank the remaining failure families using the improved evidence and design a new frozen single-rule counterfactual. This is not automatic and must not reopen the rejected global `resistance_room_gate` hypothesis.
+- Add a separate point-in-time signal replay for `LATE_ENTRY`, using only closed candles plus frozen historical strategy/genome inputs and failing closed when signal history cannot be reproduced.
+- Extend entry-failure hypothesis ranking with richer BTC-vs-ETH and walk-forward stability diagnostics without turning descriptive statistics into post-hoc pass thresholds.
+- Only in a later research cycle, rerank the remaining entry-failure families and design one new frozen single-rule counterfactual. Do not automatically reopen the rejected global `resistance_room_gate` hypothesis.
+- Keep Replay Take-Profit Historical Adapter v1 parked unless explicitly selected as the next frozen hypothesis.
+- Keep additional staged-entry/scale-in behavior changes research-only and separately versioned from the current bounded `entry_cash_pct` PAPER sizing policy.
+- Keep regime-controlled Champion activation for a later separately versioned policy.
+- Delay local ML/meta-labeling until materially more forward labeled data exists.
 
-No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.
+No deferred item grants PAPER, Challenger, Champion, promotion or LIVE authority.
+
