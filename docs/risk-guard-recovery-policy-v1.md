@@ -646,25 +646,31 @@ The final integration test is an activation gate, not a substitute for this spec
 
 ## 22. Activation gate
 
-Risk Guard Recovery Policy v1 may be merged before Lifecycle v2 implementation, but it must not silently alter existing legacy agents unless explicitly enabled/migrated.
+Risk Guard Recovery Policy v1 and Lifecycle Policy v1 are implemented as an opt-in compatible pair. They must not silently alter existing legacy agents.
 
-Lifecycle v2 activation is blocked until all of the following are true:
+Repository-side activation prerequisites are now present:
 
 ```text
-[ ] risk-guard-recovery-v1 implementation merged
-[ ] focused Risk Guard tests green
-[ ] full backend test suite green
-[ ] real repository/integration path proves PROBATION BUY is possible
-[ ] per-entry audit snapshot verified
-[ ] staged-entry audit verified
-[ ] min-notional behavior verified
-[ ] Critic-high composition verified
-[ ] colony exposure behavior verified
-[ ] lifecycle-policy-v1 implementation merged
-[ ] compatible policy assignment/migration path verified
+[x] risk-guard-recovery-v1 implementation
+[x] lifecycle-policy-v1 implementation
+[x] explicit compatible policy-assignment/migration path
+[x] focused Risk Guard/lifecycle tests
+[x] per-entry recovery audit snapshot
+[x] staged-entry/base-notional audit coverage
+[x] min-notional and Critic-high composition coverage
+[x] colony daily-loss/total-exposure guard coverage
 ```
 
-No VPS service restart is implied by this specification.
+Operational activation remains intentionally pending:
+
+```text
+[ ] explicit approval to migrate existing legacy agents
+[ ] paired lifecycle/risk migration on the production PAPER database
+[ ] VPS canary verifies PROBATION can collect new episodes safely
+[ ] recovery/reactivation observability is accepted before broader rollout
+```
+
+No VPS service restart or agent migration is implied merely by this specification.
 
 ---
 

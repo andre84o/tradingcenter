@@ -122,9 +122,9 @@ The evidence-set fingerprint includes the primary run plus every compatible peer
 
 `EVIDENCE_SUPPORTED` remains an immutable evidence fact with no mutation, PAPER, Risk Guard, Champion, promotion or LIVE authority of its own. The automatic Strategy Proposal bridge now consumes that fact as a fail-closed prerequisite: a validated Research candidate is not materialized as a Challenger until a matching `EVIDENCE_SUPPORTED` evaluation exists.
 
-### Challenger Registry / PAPER Shadow persistence
+### Challenger Registry / PAPER Shadow / Promotion Gate v2
 
-The registry layer is now available for later self-learning orchestration:
+The non-executing promotion lifecycle is implemented:
 
 - strategy versions and Challenger definitions are immutable;
 - Challenger lifecycle is append-only through `challenger_events`;
@@ -133,9 +133,11 @@ The registry layer is now available for later self-learning orchestration:
 - PAPER Shadow run definitions are immutable and database-constrained to `execution_authority=false`;
 - shadow observations and evaluator results are append-only facts;
 - Champion transitions are append-only and retain the previous Champion for rollback provenance;
+- Promotion Gate v2 freezes an immutable multi-evidence snapshot and records `PROMOTED`, `REJECTED`, `DEFERRED` or `INVALIDATED` lifecycle decisions;
+- a Challenger may receive multiple immutable Shadow runs/evaluations when new evidence arrives or a stale Champion comparison must be restarted;
 - protected API/dashboard access is read-only.
 
-Evidence Policy evaluation does **not** itself start PAPER Shadow, mutate genomes, place orders, promote a Challenger or perform rollback. Strategy Proposal may only consume an immutable supported evaluation; Promotion Gate v2 later consumes that frozen Evidence Policy snapshot together with historical and forward Shadow evidence.
+Evidence Policy evaluation does **not** itself start PAPER Shadow, mutate genomes, place orders, promote a Challenger or perform rollback. Strategy Proposal may only consume an immutable supported evaluation; Promotion Gate v2 consumes that frozen Evidence Policy snapshot together with historical and forward Shadow evidence. A PROMOTED decision changes only Champion registry provenance and still grants no PAPER/LIVE execution authority.
 
 ### Current historical limitations
 
@@ -274,7 +276,7 @@ Current evidence:
 - that Q1 run also exposed a market-structure reference-price flaw: stored timeframe-relative distances were not equivalent to distance from the actual decision/entry price;
 - full 2019-2026 BTC/USD + ETH/USD 1m+ history is now available for broader regime and execution-path testing;
 - historical structure caching now stores absolute levels so future distance rules can be rebased correctly.
-- blocked scale-in, staged-entry sizing and Profit Protection are implemented as read-only research branches; none is current PAPER behavior.
+- blocked scale-in and staged-entry **research** remain read-only diagnostics; bounded `entry_cash_pct` is now current PAPER sizing policy for new seed genomes, while Profit Protection remains research-only.
 - the frozen Profit Protection historical hypothesis is `+1.0% activation / 0.5% trail` and is evaluated only through an explicit research exit policy.
 
 None of those findings is sufficient to promote a production entry or exit rule. ROOM_0.05pct is archived and must not be retuned on Q1; because its old distance semantics used timeframe snapshot closes, it is not considered validation of the intended entry-price-relative rule.
@@ -289,7 +291,7 @@ Current order:
 2. Preserve Loss/Path, Fixed-Entry Replay, Entry Failure Analyzer v1.1, Entry Counterfactual Research and Entry Baseline Exclusion Audit as frozen diagnostic evidence.
 3. Treat Learning Decision Layer v1 as the end of that controlled diagnostic loop, not as permission to change PAPER.
 4. Keep blocked scale-in and staged-entry research read-only. Whole-population staged-entry replay tests 8%/10% remaining-cash initial sizing while freezing actual exits and excluding multi-BUY episodes from the primary comparison.
-5. Keep current `main` PAPER sizing unchanged. The separate staged-entry production proposal is not current behavior.
+5. Keep the current bounded `entry_cash_pct` PAPER sizing semantics for new seed genomes unchanged; legacy genomes without the field retain legacy sizing. Further staged-entry/scale-in changes stay research-only until separately validated.
 6. Treat Profit Protection Research v1 as a hypothesis-selection layer only. The selected `+1.0% activation / 0.5% trail` rule is frozen for explicit BTC/USD + ETH/USD historical baseline comparison.
 7. Review that historical comparison before any PAPER exit change. Historical validation does not automatically start Evidence Policy, create a Challenger or mutate a strategy.
 8. Keep the replay-derived take-profit historical branch parked unless explicitly selected for the next research cycle.

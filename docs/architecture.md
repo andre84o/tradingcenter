@@ -255,7 +255,7 @@ Protected observability:
 GET /v1/learning/analyses/{run_id}/evidence-policy
 ~~~
 
-## Challenger Registry and PAPER Shadow scaffolding
+## Challenger Registry, PAPER Shadow and Promotion Gate v2
 
 The persistence layer for future champion/challenger evolution is implemented independently from the evidence policy. Existing `strategy_candidates` remain research hypotheses; a Challenger instead references an immutable `strategy_versions` snapshot.
 
@@ -515,7 +515,7 @@ The current repository contains the full separation between deterministic tradin
 - Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
 - Post-Trade Learning + Forward Outcome labeling and AI shadow evaluation;
 - historical BTC/ETH 1m/5m/15m/60m/4h/1d research data, prepared Quant caching and persistent market-structure cache;
-- purged/embargoed walk-forward evaluation, Research Results persistence, Historical Validation Adapter, Evidence Policy v1 and Challenger/PAPER Shadow persistence scaffolding;
+- purged/embargoed walk-forward evaluation, Research Results persistence, Historical Validation Adapter, Evidence Policy v1, immutable Challenger/PAPER Shadow persistence and Promotion Gate v2;
 - Loss/Path Failure Analyzer, Entry Failure Analyzer v1.1, Fixed-Entry Counterfactual Replay, Entry Counterfactual Research, Entry Baseline Exclusion Audit and Learning Decision Layer v1;
 - AI Contamination Probe v1 for historical behavioral-replay diagnostics;
 - Agent Replay Trading Chart with actual ENTRY/SL/TP, decision markers and point-in-time structure;
@@ -523,7 +523,7 @@ The current repository contains the full separation between deterministic tradin
 - Profit Protection Research v1 plus the frozen Profit Protection Historical Adapter v1;
 - multimodal Research Learning for video/YouTube, image + notes and text-only sources, all converging on the same deterministic validation chain.
 
-The latest merged Profit Protection Historical Adapter branch passed 512 backend tests with one known upstream Starlette/httpx deprecation warning.
+Backend behavior is covered by focused regression tests plus the repository GitHub Actions suite. Fixed historical test-count snapshots are not used as architecture status because they become stale as the system grows.
 
 ### Controlled learning boundary
 
@@ -644,8 +644,8 @@ Immediate next work:
 
 1. Complete/review the frozen Profit Protection Historical Adapter comparison for BTC/USD and ETH/USD using the unchanged `momentum-day` baseline.
 2. Treat the `+1.0% activation / 0.5% trail` rule as research-only unless it survives historical and later forward evidence; do not copy it into PAPER from one counterfactual result.
-3. Use whole-population staged-entry results to decide whether lower initial exposure is worth the winner-profit sacrifice. Keep pure scale-in attribution separate.
-4. Keep the production staged-entry proposal outside `main` until the research case is defensible and its full backend suite is green.
+3. Keep whole-population staged-entry and blocked-scale-in analysis as diagnostic research. New seed genomes already use bounded `entry_cash_pct` sizing in PAPER, while legacy genomes without the field retain legacy sizing.
+4. Treat any further staged-entry or scale-in behavior change as a separate versioned policy/research decision rather than silently changing current PAPER semantics.
 5. Keep the replay-derived take-profit historical branch parked unless it becomes the next explicitly selected frozen hypothesis.
 6. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
 7. Keep LLM outputs observational/advisory and delay local ML/meta-labeling until materially more forward labeled data exists.
@@ -813,8 +813,7 @@ Before real-money trading:
 - exchange reconciliation;
 - emergency stop;
 - role-scoped AI provider kill switches are implemented; provider-specific hourly/daily soft+hard spend guards are also implemented. Soft limits are observability-only and must not alter role priority or trading behavior; hard limits isolate/block only the affected provider call with fail-soft PAPER behavior. Any future adaptive prioritization must be a separate versioned policy;
-- maximum daily loss;
-- maximum total exposure;
+- PAPER colony-wide maximum daily loss and total-exposure guards are implemented; the future LIVE adapter must enforce equivalent real-exchange limits;
 - duplicate-order protection;
 - idempotent execution;
 - persistent exchange-order IDs and fill reconciliation;

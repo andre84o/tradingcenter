@@ -762,8 +762,8 @@ Lifecycle may emit a research/challenger request as an auditable side effect, bu
 
 - Lifecycle does not directly promote challengers;
 - Challenger status is not duplicated into lifecycle state;
-- a promoted challenger may lead to retirement of an incumbent only through an explicit, auditable decision path;
-- current Challenger/PAPER Shadow infrastructure remains observation-only until separate promotion authority is implemented.
+- Promotion Gate v2 owns Champion-registry promotion and remains separate from Lifecycle;
+- a promoted Champion still has no automatic PAPER execution authority, and any incumbent retirement/activation must occur through an explicit, auditable policy path.
 
 ---
 
@@ -771,15 +771,13 @@ Lifecycle may emit a research/challenger request as an auditable side effect, bu
 
 Lifecycle v1 requires new post-probation trades to evaluate recovery or retirement.
 
-The current PAPER Risk Guard has a per-genome hard `max_drawdown_pct` entry guard. Current seed values are materially below the proposed DEAD floor and overlap the probation region.
+The default legacy PAPER assignment still uses the per-genome hard `max_drawdown_pct` entry guard. The recovery-compatible `risk-guard-recovery-v1` implementation now exists as an opt-in policy, but existing agents remain on legacy semantics until explicitly migrated.
 
 Therefore:
 
-> **Lifecycle Policy v1 MUST NOT be activated while the existing hard max-drawdown entry stop can prevent PROBATION agents from collecting the required 20/40 new episodes.**
+> **Lifecycle Policy v1 MUST NOT be activated unless the same agent is explicitly assigned the compatible `risk-guard-recovery-v1` policy.**
 
-Before Lifecycle v1 activation, a separate, explicitly reviewed Risk Guard policy must provide recovery-compatible risk control for `PROBATION` agents.
-
-That Risk Guard policy may reduce size, but its exact sizing schedule is outside this lifecycle specification.
+The paired migration is the activation boundary. Deploying the code/schema alone must not change an existing agent's lifecycle or Risk Guard semantics.
 
 This specification does not modify Risk Guard, realtime execution, SL/TP, max-hold, or LIVE behavior.
 
@@ -852,23 +850,22 @@ For v1:
 
 ---
 
-## 24. Implementation order
+## 24. Implementation and rollout status
 
-Implementation must follow this order:
+Repository implementation is complete for the opt-in v1 path:
 
-1. Keep this specification as the normative source.
-2. Define the separate recovery-compatible Risk Guard policy required by Section 20.
-3. Design database migration/schema from this specification.
-4. Add deterministic lifecycle metric/evaluation code.
-5. Add immutable lifecycle-decision/audit persistence.
-6. Add policy-assignment and explicit migration handling.
-7. Separate reproduction eligibility from lifecycle state.
-8. Add focused unit/integration tests for every transition and precedence rule.
-9. Run the full backend suite.
-10. Deploy without automatically migrating existing `legacy-lifecycle-v0` agents.
-11. Explicitly migrate/activate only after production PAPER observability is verified.
+1. The frozen specification and recovery-compatible Risk Guard policy exist.
+2. Database migrations add versioned lifecycle/risk assignment, audit state and clone inheritance without auto-migrating legacy agents.
+3. Deterministic lifecycle evaluation, transition persistence, reproduction separation and explicit paired migration are implemented.
+4. Focused lifecycle, repository, wiring and recovery-Risk-Guard tests cover the policy boundaries.
 
-No step may silently recapitalize an agent, rewrite historical decisions, alter LIVE execution, or automatically promote a Challenger.
+Operational activation is still separate:
+
+5. Existing `legacy-lifecycle-v0` / `legacy-risk-v0` agents remain unchanged.
+6. Explicitly migrate the compatible policy pair only after production PAPER observability is accepted.
+7. Verify probation entry/recovery behavior on the VPS before broad activation.
+
+No rollout step may silently recapitalize an agent, rewrite historical decisions, alter LIVE execution, or make Lifecycle responsible for Challenger promotion.
 
 ---
 

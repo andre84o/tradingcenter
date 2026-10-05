@@ -1432,7 +1432,7 @@ The VPS deployment is installed by `deploy/setup-realtime-execution.sh`, which a
 
 ## Current PAPER Shadow deployment
 
-The production VPS has migration `031_paper_shadow_worker.sql` applied and runs:
+The production VPS is deployed through Promotion Gate v2 migration `039_promotion_gate_v2.sql` and runs:
 
 ~~~text
 tradingcenter-paper-shadow.service
@@ -1440,10 +1440,13 @@ enabled=true
 poll_seconds=60
 forward_horizon_minutes=240
 min_observations=192
+promotion_gate=true
 execution_authority=false
 ~~~
 
-The initial incumbent Champion was seeded from the active PAPER lineage `news-reactive-day` as `paper-incumbent:news-reactive-day` using `weighted_signal_v1`. A Shadow run is created only when an eligible Challenger exists. The worker does not retroactively consume Intelligence runs from before the Shadow run started.
+Migration 039 adds immutable `promotion_evidence_snapshots`, the derived `challenger_promotion_lifecycle` view, lifecycle-linked promotion evaluations and support for multiple Shadow runs/evaluations per Challenger. The setup script is idempotent and no longer restores the old one-Shadow-run-per-Challenger constraint.
+
+The initial incumbent Champion was seeded from the active PAPER lineage `news-reactive-day` as `paper-incumbent:news-reactive-day` using `weighted_signal_v1`. A Shadow run is created only when an eligible Challenger exists. The worker does not retroactively consume Intelligence runs from before the Shadow run started. Promotion remains non-executing: a PROMOTED decision changes Champion registry provenance only.
 
 ## Execution modes
 
