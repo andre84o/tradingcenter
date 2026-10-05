@@ -109,6 +109,10 @@ echo "[research-setup] applying schema re-extraction tracking migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/042_research_schema_reextraction.sql"
 
+echo "[research-setup] applying feature-builder re-extraction guard migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/043_feature_builder_reextract_guard.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
