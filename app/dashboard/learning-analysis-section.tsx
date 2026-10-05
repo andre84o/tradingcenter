@@ -835,7 +835,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       {la.warningZones.emptyState}
                     </div>
                   ) : (
-                    {/* Desktop */}
+                    <>
                     <div className="hidden overflow-x-auto sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-white/[0.025] text-slate-300">
@@ -881,6 +881,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         </div>
                       ))}
                     </div>
+                    </>
                   )}
                 </div>
 
@@ -896,7 +897,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   {regimes.length === 0 ? (
                     <div className="px-5 py-6 text-sm text-slate-300">{la.regimeOverview.emptyState}</div>
                   ) : (
-                    {/* Desktop */}
+                    <>
                     <div className="hidden overflow-x-auto sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-white/[0.025] text-slate-300">
@@ -950,6 +951,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         );
                       })}
                     </div>
+                    </>
                   )}
                 </div>
 

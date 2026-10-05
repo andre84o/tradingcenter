@@ -691,8 +691,8 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
           <span className="text-[9px] text-slate-600">{items.length}{hasMore ? "+" : ""}</span>
         </div>
 
-        {/* Column labels — mirrors card flex layout */}
-        <div className="flex items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600">
+        {/* Column labels — desktop */}
+        <div className="hidden items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:flex">
           <span className="h-1.5 w-1.5 shrink-0" />
           <span className="flex-1 min-w-0">Strategy</span>
           <div className="flex shrink-0 items-center gap-5">
@@ -702,6 +702,11 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
             <span className="w-6 text-center">Per.</span>
             <span className="w-[4.5rem] text-right">Date</span>
           </div>
+        </div>
+        {/* Column labels — mobile */}
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:hidden">
+          <span>Strategy</span>
+          <span className="text-right">Return</span>
         </div>
 
         {/* Scrollable list */}
@@ -733,48 +738,39 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
                 key={exp.id}
                 type="button"
                 onClick={() => openExperiment(exp.id)}
-                className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-white/[0.04] border-b border-white/[0.04] last:border-0 group"
+                className="w-full px-4 py-2 text-left transition-colors hover:bg-white/[0.04] border-b border-white/[0.04] last:border-0 group"
               >
-                {/* Status dot */}
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
-
-                {/* Lineage · symbol — single line, takes remaining space */}
-                <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <span className="truncate text-xs font-medium text-slate-200 group-hover:text-white transition-colors">
-                    {exp.lineage}
-                  </span>
-                  <span className="shrink-0 text-[10px] text-slate-600">{exp.symbol}</span>
-                </div>
-
-                {/* Right-side metrics — fixed widths, never wraps */}
-                <div className="flex shrink-0 items-center gap-5">
-                  {/* Return */}
-                  <span className={`w-[4.5rem] text-right text-xs font-semibold tabular-nums ${returnColor(ret)}`}>
-                    {pct(ret)}
-                  </span>
-
-                  {/* Mini bar */}
-                  <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
-                    <div
-                      className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`}
-                      style={{ width: returnBarWidth(ret) }}
-                    />
+                {/* Desktop row */}
+                <div className="hidden items-center gap-3 sm:flex">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
+                  <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span className="truncate text-xs font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
+                    <span className="shrink-0 text-[10px] text-slate-600">{exp.symbol}</span>
                   </div>
-
-                  {/* Win rate */}
-                  <span className="w-10 text-right text-[10px] tabular-nums text-slate-400">
-                    {pct(winRate)}
-                  </span>
-
-                  {/* Periods */}
-                  <span className="w-6 text-center text-[10px] tabular-nums text-slate-500">
-                    {exp.window_count}
-                  </span>
-
-                  {/* Date */}
-                  <span suppressHydrationWarning className="w-[4.5rem] text-right text-[10px] text-slate-600 truncate">
-                    {dateStr}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-5">
+                    <span className={`w-[4.5rem] text-right text-xs font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
+                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
+                      <div className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`} style={{ width: returnBarWidth(ret) }} />
+                    </div>
+                    <span className="w-10 text-right text-[10px] tabular-nums text-slate-400">{pct(winRate)}</span>
+                    <span className="w-6 text-center text-[10px] tabular-nums text-slate-500">{exp.window_count}</span>
+                    <span suppressHydrationWarning className="w-[4.5rem] text-right text-[10px] text-slate-600 truncate">{dateStr}</span>
+                  </div>
+                </div>
+                {/* Mobile row — 2-line */}
+                <div className="sm:hidden">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
+                    <span className="truncate text-[11px] font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
+                    <span className="flex-1" />
+                    <span className={`shrink-0 text-[11px] font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
+                  </div>
+                  <div className="pl-3 flex items-center gap-3 text-[10px] text-slate-500">
+                    <span>{exp.symbol}</span>
+                    <span>W% {pct(winRate)}</span>
+                    <span>{exp.window_count} per.</span>
+                    <span suppressHydrationWarning className="ml-auto">{dateStr}</span>
+                  </div>
                 </div>
               </button>
             );
