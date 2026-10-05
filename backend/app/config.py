@@ -153,6 +153,8 @@ class Settings(BaseSettings):
     paper_shadow_forward_horizon_minutes: int = 240
     paper_shadow_min_observations: int = 192
     paper_promotion_gate_enabled: bool = False
+    paper_champion_activation_enabled: bool = False
+    paper_champion_execution_enabled: bool = False
 
     cors_allowed_origins: str = "http://localhost:3000"
 
@@ -296,6 +298,30 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PAPER_PROMOTION_GATE_ENABLED requires "
                 "PAPER_SHADOW_ENABLED=true"
+            )
+        if (
+            self.paper_champion_activation_enabled
+            and backend != "postgres"
+        ):
+            raise ValueError(
+                "PAPER_CHAMPION_ACTIVATION_ENABLED requires "
+                "DATABASE_BACKEND=postgres"
+            )
+        if (
+            self.paper_champion_activation_enabled
+            and not self.paper_promotion_gate_enabled
+        ):
+            raise ValueError(
+                "PAPER_CHAMPION_ACTIVATION_ENABLED requires "
+                "PAPER_PROMOTION_GATE_ENABLED=true"
+            )
+        if (
+            self.paper_champion_execution_enabled
+            and not self.paper_champion_activation_enabled
+        ):
+            raise ValueError(
+                "PAPER_CHAMPION_EXECUTION_ENABLED requires "
+                "PAPER_CHAMPION_ACTIVATION_ENABLED=true"
             )
 
         if min(
