@@ -11,7 +11,13 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.domain.models import TradeAction
-from app.services.strategy_registry import get_strategy_definition
+from app.services.research_feature_engine import (
+    history_requirements_for_genome,
+)
+from app.services.strategy_registry import (
+    RESEARCH_RULE_SPEC_V1,
+    get_strategy_definition,
+)
 
 
 ACTIVATION_STATE_MACHINE_VERSION = "activation-state-machine-v1"
@@ -112,6 +118,43 @@ def paper_action_authorized(
         )
 
     return True, "activation_non_entry_action"
+
+
+def paper_runtime_compatibility(
+    *,
+    genome: dict[str, Any],
+    strategy_type: str,
+) -> tuple[bool, list[str]]:
+    """
+    Validate capabilities that the current PAPER decision path can actually
+    supply. This is intentionally stricter than historical/Shadow evaluation.
+    """
+
+    reasons: list[str] = []
+    definition = get_strategy_definition(strategy_type)
+
+    if definition.strategy_type == RESEARCH_RULE_SPEC_V1.strategy_type:
+        rule_spec = (
+            genome.get("rule_spec")
+            if isinstance(genome.get("rule_spec"), dict)
+            else {}
+        )
+        required_features = [
+            str(value)
+            for value in (rule_spec.get("required_features") or [])
+            if str(value).strip()
+        ]
+        if required_features:
+            reasons.append("unresolved_required_features")
+
+        # Historical validation/backtests can pass feature_history. The live
+        # PAPER agent path currently receives point-in-time Quant snapshots
+        # only, so history-dependent adapters must fail closed until that
+        # runtime input is implemented.
+        if history_requirements_for_genome(genome):
+            reasons.append("paper_feature_history_unavailable")
+
+    return not reasons, reasons
 
 
 class PostgresPaperActivationRepository:
@@ -578,12 +621,23 @@ class PostgresPaperActivationRepository:
                                     "config_snapshot"
                                 )
 
-                            # Fail closed when the runtime has no evaluator for
-                            # the frozen Strategy Version. Validate the immutable
-                            # registry identity, not an inferred config default.
-                            get_strategy_definition(
-                                str(current["strategy_type"])
+                            # Fail closed when the runtime has no evaluator
+                            # or lacks deterministic inputs required by this
+                            # exact frozen Strategy Version.
+                            compatible, incompatibility_reasons = (
+                                paper_runtime_compatibility(
+                                    genome=config_snapshot,
+                                    strategy_type=str(
+                                        current["strategy_type"]
+                                    ),
+                                )
                             )
+                            if not compatible:
+                                raise PaperActivationError(
+                                    "Champion Strategy Version is not "
+                                    "PAPER-runtime compatible: "
+                                    + ",".join(incompatibility_reasons)
+                                )
 
                             trading_style = str(
                                 config_snapshot.get("trading_style")
