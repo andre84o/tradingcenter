@@ -783,15 +783,76 @@ def _resolution(
         }
 
     alias = FEATURE_ALIASES.get(normalized)
-    if alias and alias in SUPPORTED_FEATURES:
-        return {
-            "feature_key": normalized,
-            "original_feature": raw_feature,
-            "status": "resolved_existing",
-            "kind": "alias",
-            "canonical_feature": alias,
-            "reason": "canonical_alias",
-        }
+    if alias:
+        if alias in SUPPORTED_FEATURES:
+            return {
+                "feature_key": normalized,
+                "original_feature": raw_feature,
+                "status": "resolved_existing",
+                "kind": "alias",
+                "canonical_feature": alias,
+                "reason": "canonical_alias",
+            }
+
+        generated = proposed_specs.get(normalized)
+        if generated is not None:
+            generated = {
+                **generated,
+                "feature_key": alias,
+            }
+            spec = verify_feature_spec(generated)
+            auto = bool(
+                (spec.get("verification") or {}).get(
+                    "auto_implementable"
+                )
+            )
+            return {
+                "feature_key": normalized,
+                "original_feature": raw_feature,
+                "status": (
+                    "resolved_derived"
+                    if auto
+                    else "reextract_required"
+                ),
+                "kind": (
+                    "derived"
+                    if auto
+                    else "proposed"
+                ),
+                "canonical_feature": alias,
+                "spec": spec,
+                "reason": (
+                    "verified_generated_feature_spec"
+                    if auto
+                    else (
+                        "feature_engine_v2_requires_"
+                        "source_grounded_history_spec"
+                    )
+                ),
+            }
+
+        canonical_proposed = STATIC_PROPOSED_SPECS.get(
+            alias
+        )
+        if canonical_proposed is not None:
+            spec = verify_feature_spec(
+                {
+                    **canonical_proposed,
+                    "feature_key": alias,
+                }
+            )
+            return {
+                "feature_key": normalized,
+                "original_feature": raw_feature,
+                "status": "reextract_required",
+                "kind": "proposed",
+                "canonical_feature": alias,
+                "spec": spec,
+                "reason": (
+                    "feature_engine_v2_requires_"
+                    "source_grounded_history_spec"
+                ),
+            }
 
     registered = registered_features.get(
         normalized
@@ -1323,12 +1384,20 @@ def build_candidate_feature_resolution(
             elif status == "resolved_derived":
                 spec = resolution.get("spec")
                 if isinstance(spec, dict):
-                    compiled_feature = (
-                        feature_key
+                    compiled_feature = str(
+                        resolution.get(
+                            "canonical_feature"
+                        )
+                        or feature_key
                     )
                     adapters[
                         compiled_feature
-                    ] = spec
+                    ] = {
+                        **spec,
+                        "feature_key": (
+                            compiled_feature
+                        ),
+                    }
 
             if compiled_feature is None:
                 remaining_unresolved[
