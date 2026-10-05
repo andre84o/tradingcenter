@@ -7,11 +7,12 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **the controlled self-learning chain is implemented through non-executing PAPER Shadow: validated Research Learning candidates can become immutable Strategy Versions and eligible Challengers, then enter an automatic Champion-vs-Challenger shadow comparison. The production VPS runs PAPER Shadow with `execution_authority=false`; automatic Promotion Gate decisions, Champion replacement/rollback execution and LIVE authority remain locked.**
+Current phase: **the controlled self-learning chain is implemented through non-executing Champion promotion: validated Research Learning candidates can become immutable Strategy Versions and eligible Challengers, enter automatic Champion-vs-Challenger PAPER Shadow, and be evaluated by Promotion Gate v1. A passing gate may append a new non-executing Champion registry transition, but the promoted Champion still receives no PAPER/LIVE order authority. Automatic Champion activation into PAPER, automatic rollback execution and LIVE remain locked.**
 
 ### Done
 
 - Supabase-authenticated Next.js dashboard and protected FastAPI API.
+- Windows desktop shell v1 with Tauri 2 and NSIS packaging. It wraps the same Next.js dashboard and keeps trading authority in the Python/VPS backend. The current packaged runtime starts the bundled Next.js standalone server locally and still depends on `node.exe` being available on Windows, so the installer is not yet a fully self-contained desktop runtime.
 - PAPER monitoring dashboard with same-baseline daily PnL/risk telemetry, colony exposure, global plus provider-specific hourly/daily AI-budget usage, provider soft/hard budget status, current Quant/Macro/Critic provider state, AI-shadow baseline edge and database-activity freshness indicators.
 - Agent Replay Trading Chart v1: authenticated Live/Replay candlestick view backed by persisted PostgreSQL candles, PAPER positions, agent decisions and Risk Guard records. Live chart windows blend `public.historical_candles` with `public.market_candles`, preferring live rows on overlapping timestamps, and expose 4h/24h/7d/30d range controls with a 12k-candle density guard. It overlays BUY/SELL, actual entry/SL/TP, point-in-time support/resistance and a clearly research-only `take_profit:t1.50` target while exposing score, confidence, regime, rationale, event risk and critic state. The chart is read-only, has no trading authority, and its candlestick series does not consume the realtime execution WebSocket feed directly.
 - AI Contamination Probe v1: diagnostic-only masked historical probes for the active DeepSeek/Claude roles before any Historical Behavioral Replay is treated as useful. It separates model contamination from system leakage, stores exact masked inputs/prompts/raw outputs/tokens/cost/evidence, treats system leakage as a hard invalidation, and deliberately maps a clean-looking probe to `INCONCLUSIVE` rather than proof of cleanliness. Probe results are `NOT_ELIGIBLE` for Evidence Policy, Learning Decision Layer, Challenger/Champion promotion or PAPER mutation. See `docs/ai-contamination-probe.md`.
@@ -27,9 +28,10 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Fixed-Entry Counterfactual Replay v1 consumes one frozen Loss/Path run, re-validates each 1m path, freezes fee/slippage/provider provenance, and evaluates deterministic friction-relative breakeven, profit-lock, trailing-stop and take-profit grids with conservative intrabar ambiguity handling. Its rankings are explicitly loss-only recovery rankings for hypothesis selection, never strategy-selection authority; full historical walk-forward remains mandatory before any later evidence stage.
 - Profit Protection Research v1 replays deterministic trailing-stop variants over reconstructed closed PAPER position episodes whose actual final exit was `approved_exit`. It uses prior closed 1m candles only for activation/high-water marks, applies gap-aware stop fills plus configured fee/slippage without double-counting entry slippage, reports symbol/lineage/regime/temporal splits, and fails closed when winner/loser cohorts or replication are missing. Multiple-BUY or multiple-SELL episodes are excluded from v1 comparability. The runner is read-only, makes zero AI calls, writes no database rows, has `promotion_evidence=false`, and cannot mutate PAPER, Risk Guard, strategy versions, Challenger/Champion state or LIVE authority.
 - Profit Protection Historical Adapter v1 freezes the selected `+1.0% activation / 0.5% trail` hypothesis and compares it with the unchanged `momentum-day` seed baseline across full BTC/USD and ETH/USD walk-forward history. The historical engine uses prior closed 1m highs only, conservative gap-through fills, the source research fee/slippage snapshot, resumable persisted windows and shared prepared-Quant caches. The exit policy is passed only as an explicit research parameter; default backtests and PAPER remain unchanged. The adapter creates no candidate, Evidence Policy evaluation, strategy version, Challenger/Champion transition, PAPER mutation or LIVE authority.
-- Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready, but its large baseline/derived walk-forward is intentionally parked until the self-learning loop is structurally complete. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
+- Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready; its large baseline/derived walk-forward is an optional parked research branch rather than a blocker for the now-complete non-executing self-learning architecture. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
 - Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the deterministic validation/walk-forward chain. Unknown source concepts are preserved as `needs_feature` research candidates instead of being rejected: the candidate records the missing deterministic features, matching source concept evidence, the required adapter action and a re-extraction resume policy. Only hard-invalid candidates such as contradictory rules or unsupported trading direction are rejected. Kimi review remains advisory only.
-- Research Feature Builder v1: unknown source concepts flow into a persisted feature-gap backlog instead of a dead-end developer note. The resolver first reuses native features/aliases, then verifies safe derived features through a constrained declarative DSL over already-supported snapshot fields, persists versioned feature specs/registry entries, and automatically requeues candidates when every executable missing rule has deterministic support. Unsupported stateful/pattern concepts remain versioned `spec_ready` research backlog. The verifier permits no arbitrary code, `eval`, file/network execution or AI-invented numeric thresholds, and Feature Builder has no PAPER/LIVE execution authority.
+- Research Feature Builder v1 + Feature Engine v2: unknown source concepts flow into a persisted feature-gap backlog instead of a dead-end developer note. The resolver first reuses native features/aliases, then verifies safe snapshot-derived expressions or source-grounded historical specs. Feature Engine v2 can deterministically evaluate bounded stateful sequences, rolling/lag history expressions and slope-based pattern geometry from prior closed candles only. Stateful/pattern specs are executable only when their numeric history parameters carry source-evidence provenance; otherwise they fail closed and are re-extracted once under `price-action-v2` rather than silently guessing semantics. Verified support automatically requeues the candidate into historical validation. Feature Builder/Engine have no PAPER/LIVE execution authority.
+- Research Candidate Failure Diagnosis v1: rejected Research Learning candidates can be diagnosed directly from their saved walk-forward checkpoints without rerunning historical validation. The backend aggregates per-trade MFE/MAE, entry-rule values and threshold margins, exit reasons/holding/post-exit movement, symbol/regime behavior, association-only winner/loser separation, deterministic diagnosis confidence and prioritized single-rule counterfactual recommendations. Recommendations persist structured `baseline_rule` / `proposed_test` objects, start with `causal_evidence_strength=not_tested`, cannot mutate the candidate, and have no PAPER/LIVE execution authority.
 
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
@@ -207,50 +209,35 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 
 ### Promotion hardening roadmap
 
-The current challenger gate is already implemented and requires minimum walk-forward windows/trades, positive mean return, outperformance versus buy-and-hold and SMA trend benchmarks, and bounded drawdown. Walk-forward already uses purge and embargo. Promotion Gate v1 may update the non-executing Champion registry after PAPER Shadow evidence, but automatic activation of that Champion into PAPER agents remains disabled.
+The non-executing promotion chain is now implemented: deterministic historical validation/walk-forward can create an immutable Strategy Version + eligible Challenger, PAPER Shadow compares it with the incumbent Champion on the same Intelligence snapshots, and Promotion Gate v1 can persist a PROMOTED/REJECTED decision plus a Champion registry transition. None of those steps grants order authority.
 
-Before any challenger may replace a champion, strengthen promotion in this order:
+Before a promoted Champion may control PAPER, harden the boundary in this order:
 
-1. **Complete the purged/embargoed walk-forward first:** finish the out-of-sample evaluation before tuning the promotion rules around partial results. Walk-forward already collects regime information from the same run; no second market replay is required for regime analysis.
-2. **Check evidence per regime:** aggregate the completed walk-forward results by trend, range, transition and volatility regime and verify that each important regime has enough observations/trades to support a meaningful gate. Do not invent regime thresholds from tiny samples.
-3. **Regime-aware safety gate:** once the samples are sufficient, reject a challenger that hides unacceptable risk or losses in an important regime behind a good aggregate result.
-4. **Walk-forward consistency:** require acceptable performance across a defined share of test windows, not only positive mean performance.
-5. **Larger evidence threshold:** raise the technical v1 minimum-trade requirement only after enough observations exist to calibrate a defensible threshold.
-6. **Risk-adjusted validation:** add Sharpe/Sortino or equivalent risk-adjusted metrics once the sample is large enough for them to be meaningful.
-7. **PAPER shadow stage:** run historically accepted challengers alongside the champion without execution authority and compare forward results, regime behavior and full costs.
-8. **Champion promotion:** only after historical gates and PAPER shadow both pass may a challenger become champion. Keep the previous champion versioned for rollback.
-9. **Regime-controlled activation comes later:** only after a strategy has earned champion status should the system consider activating it selectively by market regime. This must not be used as an early optimization layer.
-10. **Require regime-specific evidence for routing:** before regime-controlled activation, require enough trades per regime, positive out-of-sample edge, acceptable drawdown and consistency across multiple walk-forward windows.
-11. **Keep regime classification deterministic:** Market Regime Engine v2 in Python remains the authority for regime state. LLM outputs may comment on regime context but must not define or switch the active regime.
-12. **Add anti-whipsaw switching protection:** require regime confirmation across a minimum number of closed bars before changing the active strategy, then apply hysteresis with separate enter/exit thresholds so the system does not repeatedly switch near one boundary.
-13. **Version and audit every switch:** persist the detected regime, confirmation state, hysteresis state, previous strategy, new strategy and switch reason so regime routing can be replayed and evaluated independently.
+1. **Finish evidence calibration:** collect genuinely independent same-symbol and cross-symbol evidence, then set defensible numeric sample/window/effect/coverage thresholds instead of tuning them to one historical run.
+2. **Add regime/window consistency gates:** require acceptable behavior across important regimes and a defined share of out-of-sample windows so aggregate performance cannot hide one dangerous regime.
+3. **Add risk-adjusted and full-cost promotion metrics:** include drawdown, realized/net performance, exchange friction and AI/API cost where applicable. Current PAPER Shadow promotion is signal-quality evidence, not realized trading PnL evidence.
+4. **Harden Promotion Gate beyond v1 signal quality:** combine the frozen historical evidence package with forward Shadow evidence before any execution activation is possible.
+5. **Build a versioned Champion-to-PAPER activation layer:** activation must be explicit, auditable and reversible. A Champion registry transition must never silently mutate active agents.
+6. **Build automatic rollback:** define deterministic rollback triggers, persist the evidence/reason, and restore the previous version without bypassing Risk Guard.
+7. **Canary the activated Champion in PAPER:** start with constrained allocation/exposure and compare realized behavior against the frozen promotion evidence before broader PAPER use.
+8. **Add regime-controlled routing only later:** keep Market Regime Engine v2 deterministic, add confirmation/hysteresis against whipsaw, and require regime-specific evidence before switching strategies by regime.
+9. **Keep LIVE last:** real exchange authority is blocked until PAPER activation/rollback, reconciliation, emergency controls and operational monitoring are proven.
 
 Target flow:
 
 ~~~text
-challenger
-    -> historical replay
-    -> complete purged/embargoed walk-forward
-    -> regime breakdown from the same walk-forward results
-    -> verify sample size per regime
-    -> regime-aware safety gate
-    -> consistency + larger evidence gate
-    -> risk-adjusted validation
-    -> PAPER shadow
-    -> champion promotion
-    -> later: regime-controlled activation
-    -> confirmation/debounce + hysteresis
-~~~
-
-Important distinction:
-
-~~~text
-confirmation/debounce:
-  require the new regime to remain stable for N closed bars
-
-hysteresis:
-  use different thresholds for entering and leaving a regime
-  example: enter trend above 0.70, leave trend below 0.55
+research source
+    -> deterministic validation / purged walk-forward
+    -> immutable Strategy Version + Challenger
+    -> PAPER Shadow
+    -> Promotion Gate v1
+    -> non-executing Champion registry transition
+    -> hardened activation gate
+    -> constrained PAPER canary
+    -> automatic rollback if required
+    -> broader PAPER
+    -> later: regime routing
+    -> LIVE only after exchange-safety work
 ~~~
 
 ### Future local-ML preparation
@@ -387,6 +374,8 @@ research_rule_spec_v1
        -> Feature Builder / Concept Resolver
        -> native/alias reuse
        -> verified derived-expression adapter when safely representable
+       -> Feature Engine v2 for source-grounded state/pattern history specs
+       -> one-time price-action-v2 re-extraction when an old spec lacks history semantics
        -> otherwise versioned spec_ready backlog
        -> automatic re-validation only after deterministic support exists
   -> contradiction gate
@@ -396,7 +385,7 @@ research_rule_spec_v1
   -> validated / needs_feature / rejected research candidate
 ~~~
 
-Feature Builder v1 uses `feature-dsl-v1`, a constrained expression tree over already-supported point-in-time snapshot features. It rejects unknown primitives, unsafe operators and arbitrary executable code. AI-proposed numeric constants are never auto-implemented, which prevents a language model from quietly inventing a threshold and turning prose into a trading rule. Stateful sequences, pattern geometry and contextual boundaries may be preserved as specs but stay non-executable until a deterministic engine supports them.
+Feature Builder v1 uses `feature-dsl-v1` for point-in-time snapshot expressions. Feature Engine v2 adds a separate bounded historical evaluator for stateful sequences, rolling/lag references and slope-based pattern geometry over prior closed candles. Historical specs require explicit source-evidence provenance for numeric history parameters and still reject arbitrary code, file/network access and non-zero numeric expression constants. Old state/pattern specs without enough semantics are re-extracted once under `price-action-v2`; vague sources remain blocked rather than being converted into guessed trading rules.
 
 A validated candidate remains `research_only=true`. Research Learning and Feature Builder cannot directly mutate PAPER, Risk Guard, Champion/Challenger execution state or LIVE execution.
 
@@ -431,7 +420,7 @@ RESEARCH_CHALLENGER_MIN_TRADES=10
 RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT=20
 ~~~
 
-The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder migrations through `036_research_feature_builder.sql`, prepares media directories, installs/restarts the research services and restarts the API.
+The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder/diagnosis migrations through `037_research_candidate_failure_diagnosis.sql`, prepares media directories, installs/restarts the research services and restarts the API.
 
 Relevant PostgreSQL schema layers:
 
@@ -442,6 +431,7 @@ Relevant PostgreSQL schema layers:
 - `034_research_validation_progress.sql`: persists live validation progress detail.
 - `035_research_validation_checkpoints.sql`: persists restart-safe preflight and walk-forward checkpoints.
 - `036_research_feature_builder.sql`: persists the versioned feature registry and per-candidate feature-gap backlog used by Feature Builder v1.
+- `037_research_candidate_failure_diagnosis.sql`: persists rejected-candidate diagnoses plus prioritized, structured single-rule counterfactual recommendations without granting execution authority.
 
 Authenticated Research API:
 
@@ -692,7 +682,7 @@ Do not use the Q1 validator to retune ROOM_0.05pct. Its result is archived and i
 
 Backtest and research scripts do **not** call Gemini, DeepSeek, Kimi, Claude or OpenAI. Their `--ai-cost` value is simulated accounting only.
 
-The live PAPER Intelligence pipeline does make real provider calls and records estimated usage cost. A deterministic global hourly/daily AI budget is implemented and blocks new provider calls when either configured cap is reached. The production PAPER VPS currently enables those caps. A separate provider-specific kill switch remains a production-hardening item.
+The live PAPER Intelligence pipeline does make real provider calls and records estimated usage cost. A deterministic global hourly/daily AI budget is implemented and blocks new provider calls when either configured cap is reached. The production PAPER VPS currently enables those caps. Provider-specific soft/hard spend guards and role-scoped provider kill switches are also implemented; soft limits are observability-only, hard limits isolate new calls to that provider, and kill switches remain the explicit manual ON/OFF control.
 
 ## Authentication
 
@@ -943,21 +933,11 @@ The enabled Python-chief lifecycle is:
 
 OpenAI remains explanation-only and is excluded from score, confidence and position sizing. Claude Critic is an adversarial risk authority rather than a directional trader: `block_entry=true` vetoes new BUY entries, while `risk_level=high` reduces approved entry notional using `CRITIC_HIGH_RISK_SIZE_MULTIPLIER` (default 0.50).
 
-### Planned free news/data ingestion sources
+### Market-event/news ingestion sources
 
-Gemini Google Search remains **disabled**. The planned production direction is to let Python ingest a small set of fixed free/public sources, deduplicate and classify the raw events locally, and only send the highest-signal events into the AI chain when AI interpretation is useful.
+Gemini Google Search remains **disabled**. Deterministic Python ingestion is implemented behind `MARKET_EVENT_FEEDS_ENABLED=false` by default, with fixed public/API sources, local normalization/deduplication and event-risk classification before selected context reaches the AI chain. Future source additions should remain deliberate rather than maximizing feed count.
 
-Priority order:
-
-1. **Primary macro data:** official central-bank/statistical sources for Fed/FOMC decisions, CPI, PCE, NFP, unemployment and similar releases. Python should calculate structured surprise from actual vs forecast/consensus when those fields are available.
-2. **GDELT:** broad geopolitical and world-news monitoring for conflict, policy shocks and global risk-off events.
-3. **cryptocurrency.cv:** crypto-specific headlines for exchange hacks, blockchain outages, stablecoin problems and other Infrastructure/Market events.
-4. **SEC / EDGAR feeds:** primary-source U.S. regulatory filings, ETF/regulatory milestones and enforcement-related developments.
-5. **CoinGecko Demo, optional later:** supplemental market/stablecoin information only where Kraken or the other feeds do not already provide the needed signal.
-
-The goal is deliberately **not** to maximize source count. Four primary ingestion families are enough for the first version; CoinGecko is optional. Python should first perform source allow-listing, timestamp normalization, deduplication, category mapping and low-signal rejection. Only then may selected events be passed to AI.
-
-Market-event ingestion is now implemented behind `MARKET_EVENT_FEEDS_ENABLED=false` by default. The first deterministic source set is:
+The implemented source set is:
 
 - **Alpha Vantage** for broad market/news sentiment, using `ALPHA_VANTAGE_API_KEY`.
 - **GDELT** for geopolitical/world-event discovery; no API key is required.
@@ -979,7 +959,7 @@ DeepSeek empty-content responses are treated as a recorded provider result rathe
 
 ```env
 INTELLIGENCE_POLL_SECONDS=900
-PYTHON_CHIEF_TRADER_ENABLED=false
+PYTHON_CHIEF_TRADER_ENABLED=true
 MARKET_EVENT_FEEDS_ENABLED=false
 NEWS_RESEARCH_ENABLED=false
 NEWS_CACHE_TTL_SECONDS=3600
@@ -1543,6 +1523,8 @@ With `PYTHON_CHIEF_TRADER_ENABLED=false`, the existing legacy OpenAI chief-decis
 app/                       Next.js control panel
 lib/supabase/              Supabase SSR auth clients
 proxy.ts                   Next.js 16 auth/session proxy
+src-tauri/                 Tauri 2 Windows desktop shell / NSIS packaging
+scripts/                    Frontend/desktop build helpers
 backend/app/               FastAPI trading backend
 backend/app/dependencies/  FastAPI authentication dependencies
 backend/app/services/      Trading and colony services
@@ -1560,6 +1542,18 @@ docs/                      Architecture
 npm install
 npm run dev
 ```
+
+## Windows desktop
+
+The desktop build reuses the same Next.js application and bundles its standalone server as a Tauri resource.
+
+```bash
+npm install
+npm run tauri:dev
+npm run tauri:build
+```
+
+`tauri:build` targets an NSIS Windows installer. The current production shell launches the bundled Next.js server on `127.0.0.1:3000` and looks for a local `node.exe`; bundling a private Node runtime or replacing the local server dependency remains desktop-packaging work. The desktop shell has no direct trading/exchange authority.
 
 ## Backend
 

@@ -12,6 +12,10 @@ from app.config import get_settings
 from app.services.repository_factory import (
     create_backtest_repository,
 )
+from app.services.research_candidate_failure_diagnosis import (
+    ResearchCandidateDiagnosisError,
+    build_research_candidate_failure_diagnosis,
+)
 from app.services.research_feature_builder import (
     FEATURE_BUILDER_VERSION,
     FEATURE_REGISTRY_VERSION,
@@ -123,6 +127,63 @@ async def _apply_feature_builder(
     return updated, result
 
 
+async def _persist_rejected_candidate_diagnosis(
+    *,
+    repository: PostgresResearchRepository,
+    candidate: dict,
+    validation_summary: dict,
+) -> None:
+    checkpointing = (
+        validation_summary.get("checkpointing")
+        if isinstance(
+            validation_summary.get("checkpointing"),
+            dict,
+        )
+        else {}
+    )
+    fingerprint = str(
+        checkpointing.get("fingerprint") or ""
+    )
+    if not fingerprint:
+        raise ResearchCandidateDiagnosisError(
+            "Rejected candidate has no validation checkpoint fingerprint"
+        )
+
+    candidate_id = UUID(str(candidate["id"]))
+    persisted_candidate = {
+        **candidate,
+        "status": "rejected",
+        "validation_summary": validation_summary,
+    }
+    checkpoints = await repository.get_validation_checkpoints(
+        candidate_id=candidate_id,
+        validation_fingerprint=fingerprint,
+    )
+    result = build_research_candidate_failure_diagnosis(
+        candidate=persisted_candidate,
+        checkpoint_rows=checkpoints,
+    )
+    diagnosis_id = (
+        await repository.save_candidate_failure_diagnosis(
+            candidate_id=candidate_id,
+            validation_fingerprint=fingerprint,
+            summary=result["summary"],
+            recommendations=result["recommendations"],
+        )
+    )
+    print(
+        "[research] candidate_failure_diagnosis "
+        f"candidate_id={candidate_id} "
+        f"diagnosis_id={diagnosis_id} "
+        "status=completed "
+        "recommendations="
+        f"{len(result['recommendations'])} "
+        "automatic_strategy_mutation=false "
+        "execution_authority=false",
+        flush=True,
+    )
+
+
 async def _process_feature_builder_backlog(
     *,
     repository: PostgresResearchRepository,
@@ -176,14 +237,28 @@ async def _process_feature_builder_backlog(
                 if isinstance(item, dict)
             }
         )
-        print(
-            "[research] feature_builder_pending "
-            f"candidate_id={candidate_id} "
-            "automatic_revalidation=false "
-            "statuses="
-            f"{','.join(statuses) if statuses else 'none'}",
-            flush=True,
-        )
+        if "reextract_required" in statuses:
+            await repository.requeue_feature_spec_reextraction(
+                candidate_id=candidate_id,
+                source_id=source_id,
+                builder_summary=summary,
+            )
+            print(
+                "[research] feature_builder_reextract "
+                f"candidate_id={candidate_id} "
+                "automatic_reextract=true "
+                "schema=price-action-v2",
+                flush=True,
+            )
+        else:
+            print(
+                "[research] feature_builder_pending "
+                f"candidate_id={candidate_id} "
+                "automatic_revalidation=false "
+                "statuses="
+                f"{','.join(statuses) if statuses else 'none'}",
+                flush=True,
+            )
 
     return 1
 
@@ -1102,6 +1177,21 @@ async def _process_candidate_validation(
                 status=status,
                 validation_summary=summary,
             )
+            if status == "rejected":
+                try:
+                    await _persist_rejected_candidate_diagnosis(
+                        repository=repository,
+                        candidate=candidate,
+                        validation_summary=summary,
+                    )
+                except Exception as exc:
+                    print(
+                        "[research] candidate_failure_diagnosis_error "
+                        f"candidate_id={candidate_id} "
+                        f"error={type(exc).__name__}: {exc} "
+                        "validation_result_preserved=true",
+                        flush=True,
+                    )
             if status == "validated":
                 validated += 1
             elif status == "needs_feature":

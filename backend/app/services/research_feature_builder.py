@@ -7,6 +7,12 @@ import json
 import re
 from typing import Any
 
+from app.services.research_feature_engine import (
+    FEATURE_ENGINE_VERSION,
+    HISTORY_FEATURE_MODES,
+    evaluate_history_feature,
+    verify_history_feature_spec,
+)
 from app.services.research_rules import SUPPORTED_FEATURES
 
 FEATURE_BUILDER_VERSION = "research-feature-builder-v1"
@@ -168,6 +174,25 @@ STATIC_PROPOSED_SPECS: dict[str, dict[str, Any]] = {
         "rationale": (
             "A close can only be classified as beyond a pattern after the "
             "pattern boundary is deterministically defined."
+        ),
+    },
+    "symmetrical_triangle_upper_boundary": {
+        "feature_key": "symmetrical_triangle_upper_boundary",
+        "mode": "pattern_geometry",
+        "value_type": "number",
+        "primitive_features": [
+            "swing_high",
+            "previous_swing_high",
+            "candle_close",
+        ],
+        "required_context": [
+            "pivot_timestamps",
+            "minimum_pivot_count",
+            "line_fit_policy",
+        ],
+        "rationale": (
+            "A triangle boundary is a time-dependent line through qualifying "
+            "pivot highs, not a single snapshot value."
         ),
     },
     "symmetrical_triangle_lower_boundary": {
@@ -367,6 +392,7 @@ def verify_feature_spec(
     refs: set[str] = set()
     errors: list[str] = []
     uses_numeric_constants = False
+    history_verification: dict[str, Any] = {}
 
     if not feature_key:
         errors.append("missing_feature_key")
@@ -378,6 +404,14 @@ def verify_feature_spec(
             _validate_expression(expression)
         )
         errors.extend(expression_errors)
+    elif mode in HISTORY_FEATURE_MODES:
+        history_verification = verify_history_feature_spec(
+            raw_spec
+        )
+        errors.extend(
+            history_verification.get("errors")
+            or []
+        )
     elif expression is not None:
         errors.append(
             "non_expression_mode_must_not_define_expression"
@@ -392,10 +426,7 @@ def verify_feature_spec(
         if normalize_feature_key(value)
     }
     if declared_primitives:
-        unknown_declared = (
-            declared_primitives
-            - SUPPORTED_FEATURES
-        )
+        unknown_declared = declared_primitives - SUPPORTED_FEATURES
         errors.extend(
             f"unsupported_declared_primitive:{value}"
             for value in sorted(unknown_declared)
@@ -406,15 +437,31 @@ def verify_feature_spec(
             )
 
     auto_implementable = (
-        mode == "derived_expression"
-        and not errors
-        and not uses_numeric_constants
+        (
+            mode == "derived_expression"
+            and not errors
+            and not uses_numeric_constants
+        )
+        or (
+            mode in HISTORY_FEATURE_MODES
+            and not errors
+            and bool(
+                history_verification.get(
+                    "auto_implementable"
+                )
+            )
+        )
     )
 
     normalized = {
         "feature_key": feature_key,
         "feature_version": FEATURE_REGISTRY_VERSION,
         "dsl_version": FEATURE_DSL_VERSION,
+        "feature_engine_version": (
+            FEATURE_ENGINE_VERSION
+            if mode in HISTORY_FEATURE_MODES
+            else None
+        ),
         "mode": mode,
         "value_type": value_type,
         "primitive_features": sorted(
@@ -423,6 +470,17 @@ def verify_feature_spec(
         "expression": (
             expression
             if mode == "derived_expression"
+            else None
+        ),
+        "history_spec": (
+            raw_spec.get("history_spec")
+            if (
+                mode in HISTORY_FEATURE_MODES
+                and isinstance(
+                    raw_spec.get("history_spec"),
+                    dict,
+                )
+            )
             else None
         ),
         "required_context": [
@@ -453,6 +511,7 @@ def verify_feature_spec(
             ),
             "arbitrary_code_allowed": False,
             "auto_implementable": auto_implementable,
+            "history": history_verification,
         },
     }
     normalized["fingerprint"] = _fingerprint(
@@ -595,6 +654,7 @@ def evaluate_feature_adapter(
     snapshot: dict[str, Any],
     feature: str,
     adapters: dict[str, Any] | None,
+    history: list[dict[str, Any]] | None = None,
 ) -> Any:
     key = normalize_feature_key(feature)
     if key in snapshot:
@@ -608,6 +668,11 @@ def evaluate_feature_adapter(
     verification = spec.get("verification") or {}
     if not verification.get("auto_implementable"):
         return None
+    if str(spec.get("mode") or "") in HISTORY_FEATURE_MODES:
+        return evaluate_history_feature(
+            spec,
+            candles=history,
+        )
     return evaluate_feature_expression(
         spec.get("expression"),
         snapshot=snapshot,
@@ -650,7 +715,12 @@ def feature_registry_fingerprint(
             item["fingerprint"],
         )
     )
-    return _fingerprint(normalized)
+    return _fingerprint(
+        {
+            "feature_engine_version": FEATURE_ENGINE_VERSION,
+            "features": normalized,
+        }
+    )
 
 
 def _registered_feature_index(
@@ -802,13 +872,22 @@ def _resolution(
                 "auto_implementable"
             )
         )
+        requires_reextract = (
+            str(spec.get("mode") or "")
+            in HISTORY_FEATURE_MODES
+            and not auto
+        )
         return {
             "feature_key": normalized,
             "original_feature": raw_feature,
             "status": (
                 "resolved_derived"
                 if auto
-                else "spec_ready"
+                else (
+                    "reextract_required"
+                    if requires_reextract
+                    else "spec_ready"
+                )
             ),
             "kind": (
                 "derived"
@@ -820,7 +899,11 @@ def _resolution(
             "reason": (
                 "verified_generated_feature_spec"
                 if auto
-                else "generated_spec_requires_engine_support"
+                else (
+                    "feature_engine_v2_requires_source_grounded_history_spec"
+                    if requires_reextract
+                    else "generated_spec_requires_engine_support"
+                )
             ),
         }
 
@@ -834,11 +917,13 @@ def _resolution(
         return {
             "feature_key": normalized,
             "original_feature": raw_feature,
-            "status": "spec_ready",
+            "status": "reextract_required",
             "kind": "proposed",
             "canonical_feature": normalized,
             "spec": spec,
-            "reason": "known_concept_requires_contextual_engine",
+            "reason": (
+                "feature_engine_v2_requires_source_grounded_history_spec"
+            ),
         }
 
     spec = verify_feature_spec(

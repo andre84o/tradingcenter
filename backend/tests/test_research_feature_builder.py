@@ -152,9 +152,9 @@ def test_builder_does_not_guess_liquidity_sweep_semantics() -> None:
     )
     assert "liquidity_sweep" not in rule_spec["feature_adapters"]
     resolution = result["summary"]["resolutions"][0]
-    assert resolution["status"] == "spec_ready"
+    assert resolution["status"] == "reextract_required"
     assert resolution["reason"] == (
-        "known_concept_requires_contextual_engine"
+        "feature_engine_v2_requires_source_grounded_history_spec"
     )
 
 def test_builder_compiles_generated_snapshot_dsl_spec() -> None:
@@ -224,7 +224,7 @@ def test_builder_keeps_old_gap_blocked_when_rule_was_not_preserved() -> None:
     resolution = result[
         "summary"
     ]["resolutions"][0]
-    assert resolution["status"] == "spec_ready"
+    assert resolution["status"] == "reextract_required"
 
 
 def test_builder_requires_reextract_for_resolvable_old_gap_without_rule() -> None:

@@ -2240,6 +2240,96 @@ class PostgresResearchRepository:
                 f"Research feature builder requeue failed: {exc}"
             ) from exc
 
+    async def requeue_feature_spec_reextraction(
+        self,
+        *,
+        candidate_id: UUID,
+        source_id: UUID,
+        builder_summary: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set status = 'draft',
+                               validation_summary = %s,
+                               updated_at = now()
+                         where research_source_id = %s
+                           and origin_type = 'research_source'
+                           and status = 'needs_feature'
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "validation_version": (
+                                        "research-validation-v1"
+                                    ),
+                                    "stage": (
+                                        "feature_engine_v2_reextract"
+                                    ),
+                                    "feature_builder": (
+                                        builder_summary
+                                    ),
+                                    "trigger_candidate_id": str(
+                                        candidate_id
+                                    ),
+                                    "paper_promotion_allowed": False,
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    if not cur.rowcount:
+                        return
+
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'extract_rules',
+                               progress_pct = 70,
+                               progress_detail = %s,
+                               attempt_count = 0,
+                               available_at = now(),
+                               claimed_at = null,
+                               lease_until = null,
+                               worker_id = null,
+                               error = null,
+                               completed_at = null,
+                               updated_at = now()
+                         where source_id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "phase": (
+                                        "feature_engine_v2_reextract"
+                                    ),
+                                    "candidate_id": str(
+                                        candidate_id
+                                    ),
+                                    "automatic_reextract": True,
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (source_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature re-extraction requeue failed: {exc}"
+            ) from exc
+
     async def prune_validation_checkpoints(
         self,
         *,
@@ -2304,6 +2394,245 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research validation checkpoint read failed: {exc}"
+            ) from exc
+
+    async def get_strategy_candidate(
+        self,
+        *,
+        candidate_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.strategy_candidates
+                        where id = %s
+                        """,
+                        (candidate_id,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate read failed: {exc}"
+            ) from exc
+
+    async def save_candidate_failure_diagnosis(
+        self,
+        *,
+        candidate_id: UUID,
+        validation_fingerprint: str,
+        summary: dict[str, Any],
+        recommendations: list[dict[str, Any]],
+    ) -> UUID:
+        diagnosis_version = str(
+            summary.get("diagnosis_version") or ""
+        )
+        if not diagnosis_version:
+            raise ValueError(
+                "Candidate diagnosis requires diagnosis_version"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_candidate_diagnoses (
+                            candidate_id,
+                            diagnosis_version,
+                            validation_fingerprint,
+                            status,
+                            summary
+                        )
+                        values (%s, %s, %s, 'completed', %s)
+                        on conflict (
+                            candidate_id,
+                            diagnosis_version,
+                            validation_fingerprint
+                        )
+                        do update
+                           set status = 'completed',
+                               summary = excluded.summary,
+                               updated_at = now()
+                        returning id
+                        """,
+                        (
+                            candidate_id,
+                            diagnosis_version,
+                            validation_fingerprint,
+                            Jsonb(summary),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchRepositoryError(
+                            "Candidate diagnosis upsert returned no row"
+                        )
+                    diagnosis_id = UUID(str(row["id"]))
+
+                    await cur.execute(
+                        """
+                        delete from
+                          public.research_counterfactual_recommendations
+                        where diagnosis_id = %s
+                        """,
+                        (diagnosis_id,),
+                    )
+
+                    if recommendations:
+                        await cur.executemany(
+                            """
+                            insert into
+                              public.research_counterfactual_recommendations (
+                                diagnosis_id,
+                                candidate_id,
+                                recommendation_key,
+                                priority,
+                                priority_score,
+                                hypothesis,
+                                baseline_rule,
+                                proposed_test,
+                                association_evidence_strength,
+                                causal_evidence_strength,
+                                evidence,
+                                estimated_test_cost,
+                                test_design,
+                                status,
+                                execution_authority
+                              )
+                            values (
+                                %(diagnosis_id)s,
+                                %(candidate_id)s,
+                                %(recommendation_key)s,
+                                %(priority)s,
+                                %(priority_score)s,
+                                %(hypothesis)s,
+                                %(baseline_rule)s,
+                                %(proposed_test)s,
+                                %(association_evidence_strength)s,
+                                %(causal_evidence_strength)s,
+                                %(evidence)s,
+                                %(estimated_test_cost)s,
+                                %(test_design)s,
+                                %(status)s,
+                                false
+                            )
+                            """,
+                            [
+                                {
+                                    "diagnosis_id": diagnosis_id,
+                                    "candidate_id": candidate_id,
+                                    "recommendation_key": item[
+                                        "recommendation_key"
+                                    ],
+                                    "priority": int(
+                                        item["priority"]
+                                    ),
+                                    "priority_score": item[
+                                        "priority_score"
+                                    ],
+                                    "hypothesis": item[
+                                        "hypothesis"
+                                    ],
+                                    "baseline_rule": Jsonb(
+                                        item["baseline_rule"]
+                                    ),
+                                    "proposed_test": Jsonb(
+                                        item["proposed_test"]
+                                    ),
+                                    "association_evidence_strength": (
+                                        item[
+                                            "association_evidence_strength"
+                                        ]
+                                    ),
+                                    "causal_evidence_strength": (
+                                        item[
+                                            "causal_evidence_strength"
+                                        ]
+                                    ),
+                                    "evidence": Jsonb(
+                                        {
+                                            key: value
+                                            for key, value in item.items()
+                                            if key
+                                            not in {
+                                                "recommendation_key",
+                                                "priority",
+                                                "priority_score",
+                                                "hypothesis",
+                                                "baseline_rule",
+                                                "proposed_test",
+                                                "association_evidence_strength",
+                                                "causal_evidence_strength",
+                                                "estimated_test_cost",
+                                                "test_design",
+                                                "status",
+                                                "execution_authority",
+                                            }
+                                        }
+                                    ),
+                                    "estimated_test_cost": item[
+                                        "estimated_test_cost"
+                                    ],
+                                    "test_design": item[
+                                        "test_design"
+                                    ],
+                                    "status": item["status"],
+                                }
+                                for item in recommendations
+                            ],
+                        )
+
+                    return diagnosis_id
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate diagnosis save failed: {exc}"
+            ) from exc
+
+    async def get_candidate_failure_diagnosis(
+        self,
+        *,
+        candidate_id: UUID,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_candidate_diagnoses
+                        where candidate_id = %s
+                        order by updated_at desc, id
+                        limit 1
+                        """,
+                        (candidate_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    diagnosis = dict(row)
+                    await cur.execute(
+                        """
+                        select *
+                        from
+                          public.research_counterfactual_recommendations
+                        where diagnosis_id = %s
+                        order by priority, recommendation_key
+                        """,
+                        (diagnosis["id"],),
+                    )
+                    diagnosis["recommendations"] = [
+                        dict(item)
+                        for item in await cur.fetchall()
+                    ]
+                    return diagnosis
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research candidate diagnosis read failed: {exc}"
             ) from exc
 
     async def save_validation_checkpoint(
