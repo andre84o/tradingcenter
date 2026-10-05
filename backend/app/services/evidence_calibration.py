@@ -477,18 +477,20 @@ def build_evidence_set_manifest(
         key=lambda row: row["id"]
     )
 
-    manifest = {
-        "manifest_version": (
-            EVIDENCE_SET_MANIFEST_VERSION
-        ),
-        "purpose": normalized_purpose,
-        "policy_version": policy_version,
-        "strategy_version": strategy_version,
-        "members": member_rows,
-        "independence_evaluations": (
-            evaluation_rows
-        ),
-    }
+    manifest = _json_safe(
+        {
+            "manifest_version": (
+                EVIDENCE_SET_MANIFEST_VERSION
+            ),
+            "purpose": normalized_purpose,
+            "policy_version": policy_version,
+            "strategy_version": strategy_version,
+            "members": member_rows,
+            "independence_evaluations": (
+                evaluation_rows
+            ),
+        }
+    )
     return manifest, _fingerprint(manifest)
 
 
