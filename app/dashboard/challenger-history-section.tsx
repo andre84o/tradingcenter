@@ -298,12 +298,10 @@ export function ChallengerHistorySection({
             {t.challenger.detail.pipelineSteps.map((step, index) => (
               <div
                 key={step}
-                className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4"
+                className="flex items-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4"
               >
-                <p className="text-[10px] font-semibold tracking-[0.14em] text-cyan-200">
-                  {String(index + 1).padStart(2, "0")}
-                </p>
-                <p className="mt-2 text-xs font-medium text-white sm:text-sm">{step}</p>
+                <span className="text-[10px] font-semibold tracking-[0.14em] text-cyan-200 shrink-0">{index + 1}</span>
+                <p className="text-xs font-medium text-white sm:text-sm">{step}</p>
               </div>
             ))}
           </div>
