@@ -26,6 +26,7 @@ create table public.paper_strategy_activations (
   provenance jsonb not null default '{}'::jsonb
     check (jsonb_typeof(provenance) = 'object'),
   created_at timestamptz not null default now(),
+  unique (id, strategy_version_id),
   check (
     (
       activation_reason = 'PROMOTION_GATE_PROMOTED'
@@ -95,7 +96,13 @@ create table public.paper_strategy_activation_agents (
     references public.agents(id) on delete restrict,
   strategy_version_id uuid not null
     references public.strategy_versions(id) on delete restrict,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (activation_id, strategy_version_id)
+    references public.paper_strategy_activations(
+      id,
+      strategy_version_id
+    )
+    on delete restrict
 );
 
 alter table public.agents
