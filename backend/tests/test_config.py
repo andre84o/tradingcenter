@@ -174,3 +174,44 @@ def test_provider_budget_requires_postgres() -> None:
             ai_openai_hourly_soft_limit_usd="0.08",
             ai_openai_hourly_hard_limit_usd="0.10",
         )
+
+
+def test_champion_paper_activation_defaults_fully_disabled() -> None:
+    settings = Settings()
+
+    assert settings.paper_champion_activation_enabled is False
+    assert settings.paper_champion_execution_enabled is False
+
+
+def test_champion_paper_activation_requires_postgres_and_promotion_gate() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="PAPER_CHAMPION_ACTIVATION_ENABLED requires DATABASE_BACKEND=postgres",
+    ):
+        Settings(
+            paper_shadow_enabled=True,
+            paper_promotion_gate_enabled=True,
+            paper_champion_activation_enabled=True,
+        )
+
+    with pytest.raises(
+        ValidationError,
+        match="PAPER_CHAMPION_ACTIVATION_ENABLED requires PAPER_PROMOTION_GATE_ENABLED=true",
+    ):
+        Settings(
+            database_backend="postgres",
+            database_url="postgresql://test",
+            paper_champion_activation_enabled=True,
+        )
+
+
+def test_champion_paper_execution_requires_activation_enabled() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="PAPER_CHAMPION_EXECUTION_ENABLED requires PAPER_CHAMPION_ACTIVATION_ENABLED=true",
+    ):
+        Settings(
+            database_backend="postgres",
+            database_url="postgresql://test",
+            paper_champion_execution_enabled=True,
+        )
