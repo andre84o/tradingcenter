@@ -38,6 +38,10 @@ end
 $$;
 
 alter table public.research_source_reextractions
+  drop constraint if exists
+    research_reextract_source_target_reason_attempt_uniq;
+
+alter table public.research_source_reextractions
   add constraint research_reextract_source_target_reason_attempt_uniq
   unique (
     research_source_id,
