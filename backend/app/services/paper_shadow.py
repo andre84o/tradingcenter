@@ -464,7 +464,7 @@ class PostgresPaperShadowRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         "select pg_advisory_xact_lock(hashtext(%s))",
-                        ("paper-shadow-start-v1",),
+                        ("paper-shadow-start-v2",),
                     )
                     candidate_filter = (
                         "and c.id = %s"
@@ -483,7 +483,15 @@ class PostgresPaperShadowRepository:
                           c.strategy_version_id,
                           c.provenance as challenger_provenance,
                           sv.config_snapshot as challenger_config,
-                          sv.strategy_type as challenger_strategy_type
+                          sv.strategy_type as challenger_strategy_type,
+                          latest.event_type as latest_challenger_event,
+                          pd.id as previous_evaluation_id,
+                          pd.decision as previous_decision,
+                          pd.reason_codes as previous_reason_codes,
+                          pd.created_at as previous_evaluated_at,
+                          previous_run.id as previous_shadow_run_id,
+                          previous_run.config_snapshot
+                            as previous_shadow_config
                         from public.challengers c
                         join public.strategy_versions sv
                           on sv.id = c.strategy_version_id
@@ -494,11 +502,68 @@ class PostgresPaperShadowRepository:
                           order by ce.created_at desc, ce.id desc
                           limit 1
                         ) latest on true
-                        where latest.event_type = 'marked_eligible'
+                        left join lateral (
+                          select d.*
+                          from public.promotion_gate_decisions d
+                          where d.challenger_id = c.id
+                          order by
+                            d.evaluation_sequence_number desc,
+                            d.id desc
+                          limit 1
+                        ) pd on true
+                        left join lateral (
+                          select psr.*
+                          from public.paper_shadow_runs psr
+                          where psr.challenger_id = c.id
+                          order by psr.created_at desc, psr.id desc
+                          limit 1
+                        ) previous_run on true
+                        where (
+                          (
+                            latest.event_type = 'marked_eligible'
+                            and previous_run.id is null
+                          )
+                          or (
+                            latest.event_type = 'promotion_invalidated'
+                            and pd.decision = 'INVALIDATED'
+                            and not exists (
+                              select 1
+                              from public.paper_shadow_runs newer
+                              where newer.challenger_id = c.id
+                                and newer.created_at > pd.created_at
+                            )
+                          )
+                          or (
+                            latest.event_type = 'promotion_deferred'
+                            and pd.decision = 'DEFERRED'
+                            and (
+                              pd.reason_codes
+                              ?| array[
+                                'insufficient_observations',
+                                'insufficient_actionable_signals',
+                                'incomplete_shadow_metrics'
+                              ]
+                            )
+                            and not exists (
+                              select 1
+                              from public.paper_shadow_runs newer
+                              where newer.challenger_id = c.id
+                                and newer.created_at > pd.created_at
+                            )
+                          )
+                        )
                           and not exists (
                             select 1
-                            from public.paper_shadow_runs psr
-                            where psr.challenger_id = c.id
+                            from public.paper_shadow_runs active_run
+                            join lateral (
+                              select pe.event_type
+                              from public.paper_shadow_events pe
+                              where pe.paper_shadow_run_id = active_run.id
+                              order by pe.created_at desc, pe.id desc
+                              limit 1
+                            ) active_event on true
+                            where active_run.challenger_id = c.id
+                              and active_event.event_type = 'started'
                           )
                           {candidate_filter}
                         order by c.created_at asc, c.id asc
@@ -512,6 +577,32 @@ class PostgresPaperShadowRepository:
                         return None
                     candidate = dict(candidate)
 
+                    previous_decision = str(
+                        candidate.get("previous_decision") or ""
+                    )
+                    previous_config = (
+                        candidate.get("previous_shadow_config")
+                        if isinstance(
+                            candidate.get("previous_shadow_config"),
+                            dict,
+                        )
+                        else {}
+                    )
+                    effective_min_observations = min_observations
+                    retry_kind: str | None = None
+                    if previous_decision == "DEFERRED":
+                        previous_min = int(
+                            previous_config.get("min_observations")
+                            or min_observations
+                        )
+                        effective_min_observations = max(
+                            min_observations,
+                            previous_min + min_observations,
+                        )
+                        retry_kind = "deferred_more_shadow_evidence"
+                    elif previous_decision == "INVALIDATED":
+                        retry_kind = "invalidated_new_champion_baseline"
+
                     config_snapshot = {
                         "shadow_policy_version": SHADOW_POLICY_VERSION,
                         "evaluator_version": SHADOW_EVALUATOR_VERSION,
@@ -519,13 +610,30 @@ class PostgresPaperShadowRepository:
                         "forward_horizon_minutes": (
                             forward_horizon_minutes
                         ),
-                        "min_observations": min_observations,
+                        "min_observations": effective_min_observations,
+                        "base_min_observations": min_observations,
+                        "retry_kind": retry_kind,
                         "result_semantics": "signal_quality_descriptive_only",
                     }
                     provenance = {
                         "execution_authority": False,
                         "additional_ai_provider_calls": 0,
                         "automatic_promotion": False,
+                        "previous_evaluation_id": (
+                            candidate.get("previous_evaluation_id")
+                        ),
+                        "previous_shadow_run_id": (
+                            str(candidate["previous_shadow_run_id"])
+                            if candidate.get("previous_shadow_run_id")
+                            else None
+                        ),
+                        "previous_promotion_decision": (
+                            previous_decision or None
+                        ),
+                        "previous_reason_codes": (
+                            candidate.get("previous_reason_codes") or []
+                        ),
+                        "retry_kind": retry_kind,
                         "challenger_provenance": (
                             candidate.get("challenger_provenance") or {}
                         ),
@@ -570,6 +678,12 @@ class PostgresPaperShadowRepository:
                                         SHADOW_POLICY_VERSION
                                     ),
                                     "execution_authority": False,
+                                    "retry_kind": retry_kind,
+                                    "previous_evaluation_id": (
+                                        candidate.get(
+                                            "previous_evaluation_id"
+                                        )
+                                    ),
                                 }
                             ),
                         ),
@@ -583,19 +697,30 @@ class PostgresPaperShadowRepository:
                           source_ref,
                           reason_details
                         )
-                        values (%s, 'shadow_started', 'paper_shadow', %s, %s)
+                        values (
+                          %s, 'shadow_started', 'paper_shadow', %s, %s
+                        )
                         """,
                         (
                             candidate["challenger_id"],
                             Jsonb(
                                 {
                                     "paper_shadow_run_id": str(run["id"]),
+                                    "previous_evaluation_id": (
+                                        candidate.get(
+                                            "previous_evaluation_id"
+                                        )
+                                    ),
                                 }
                             ),
                             Jsonb(
                                 {
                                     "execution_authority": False,
                                     "automatic_promotion": False,
+                                    "retry_kind": retry_kind,
+                                    "min_observations": (
+                                        effective_min_observations
+                                    ),
                                 }
                             ),
                         ),
