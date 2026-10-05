@@ -21,6 +21,7 @@ from app.services.paper_activation import (
     PostgresPaperActivationRepository,
     activation_authority,
     paper_action_authorized,
+    paper_runtime_compatibility,
     validate_activation_transition,
 )
 from app.services.promotion_gate import PostgresPromotionGateRepository
@@ -133,6 +134,80 @@ def test_activation_authority_is_entry_only_when_active() -> None:
         status=DRAINING,
         action=TradeAction.SELL,
     )[0] is True
+
+
+def test_history_dependent_strategy_is_not_paper_runtime_compatible() -> None:
+    genome = _research_genome()
+    genome["rule_spec"]["entry_rules"] = [
+        {
+            "timeframe_minutes": 15,
+            "feature": "sweep_reclaim",
+            "operator": "eq",
+            "value": True,
+        }
+    ]
+    genome["rule_spec"]["feature_adapters"] = {
+        "sweep_reclaim": {
+            "feature_key": "sweep_reclaim",
+            "mode": "stateful_sequence",
+            "value_type": "boolean",
+            "history_spec": {
+                "lookback_bars": 6,
+                "parameter_provenance": {
+                    "source": "source_evidence",
+                    "segment_indexes": [0],
+                },
+                "sequence": [
+                    {
+                        "condition": {
+                            "op": "lt",
+                            "args": [
+                                {"field": "candle_low"},
+                                {
+                                    "rolling": {
+                                        "op": "min",
+                                        "field": "candle_low",
+                                        "lookback": 3,
+                                        "offset": 1,
+                                    }
+                                },
+                            ],
+                        },
+                    },
+                    {
+                        "condition": {
+                            "op": "gt",
+                            "args": [
+                                {"field": "candle_close"},
+                                {"lag": {"field": "candle_close", "bars": 1}},
+                            ],
+                        },
+                    },
+                ],
+            },
+        }
+    }
+
+    compatible, reasons = paper_runtime_compatibility(
+        genome=genome,
+        strategy_type="research_rule_spec_v1",
+    )
+
+    assert compatible is False
+    assert reasons == ["paper_feature_history_unavailable"]
+
+
+def test_unresolved_research_features_are_not_runtime_compatible() -> None:
+    genome = _research_genome()
+    genome["rule_spec"]["required_features"] = ["liquidity_sweep"]
+
+    compatible, reasons = paper_runtime_compatibility(
+        genome=genome,
+        strategy_type="research_rule_spec_v1",
+    )
+
+    assert compatible is False
+    assert reasons == ["unresolved_required_features"]
 
 
 def test_research_only_strategy_requires_exact_paper_authority() -> None:
