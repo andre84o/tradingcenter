@@ -2125,6 +2125,7 @@ class PostgresResearchRepository:
         self,
         *,
         registry_fingerprint: str,
+        builder_version: str,
     ) -> dict[str, Any] | None:
         try:
             async with self._connection() as conn:
@@ -2136,15 +2137,25 @@ class PostgresResearchRepository:
                         where c.origin_type = 'research_source'
                           and c.status = 'needs_feature'
                           and c.research_source_id is not null
-                          and coalesce(
-                                c.evidence
-                                  #>> '{feature_builder,registry_fingerprint}',
-                                ''
-                              ) <> %s
+                          and (
+                            coalesce(
+                              c.evidence
+                                #>> '{feature_builder,registry_fingerprint}',
+                              ''
+                            ) <> %s
+                            or coalesce(
+                              c.evidence
+                                #>> '{feature_builder,builder_version}',
+                              ''
+                            ) <> %s
+                          )
                         order by c.updated_at, c.created_at
                         limit 1
                         """,
-                        (registry_fingerprint,),
+                        (
+                            registry_fingerprint,
+                            builder_version,
+                        ),
                     )
                     row = await cur.fetchone()
                     return (
