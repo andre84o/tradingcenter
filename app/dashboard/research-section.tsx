@@ -348,66 +348,68 @@ function ExperimentPopup({
     { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
   ];
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" onClick={onClose}>
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
+  const stripeColor = detail?.status === "completed"
+    ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
+    : detail?.status === "running"
+    ? "linear-gradient(90deg,transparent,rgba(34,211,238,0.8),rgba(52,211,153,0.5),transparent)"
+    : detail?.status === "interrupted"
+    ? "linear-gradient(90deg,transparent,rgba(251,191,36,0.7),rgba(252,211,77,0.5),transparent)"
+    : "linear-gradient(90deg,transparent,rgba(244,63,94,0.7),rgba(251,113,133,0.5),transparent)";
 
-      {/* Modal */}
+  return (
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      onMouseDown={onClose}
+    >
       <div
-        className="relative z-10 flex w-full max-w-2xl max-h-[88vh] flex-col overflow-hidden rounded-2xl border border-white/[0.10] bg-[rgba(4,12,28,0.96)] shadow-[0_24px_80px_rgba(0,0,0,0.7),0_0_0_1px_rgba(255,255,255,0.04)]"
-        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-[0_0_60px_rgba(52,211,153,0.10),0_32px_80px_rgba(0,0,0,0.6)]"
+        style={{ border: "1px solid rgba(52,211,153,0.18)", background: "linear-gradient(160deg,rgba(5,20,40,0.97),rgba(2,12,28,0.99))" }}
+        onMouseDown={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="shrink-0 px-5 pt-4 pb-0">
-          {/* Top row: type badge + status + close */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-cyan-400/80">
-                {detail?.experiment_type?.replaceAll("_", " ") ?? "walk forward"}
-              </span>
-              {detail && (
-                <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.10em] ${statusClass(detail.status)}`}>
-                  {detail.status}
-                </span>
-              )}
+        {/* Colored top stripe */}
+        <div className="h-[3px] w-full" style={{ background: stripeColor }} />
+
+        <div className="max-h-[86vh] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="eyebrow">{detail?.experiment_type?.replaceAll("_", " ") ?? "walk forward"}</p>
+                {detail && (
+                  <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.10em] ${statusClass(detail.status)}`}>
+                    {detail.status}
+                  </span>
+                )}
+              </div>
+              <h3 className="mt-1 truncate text-xl font-bold tracking-tight text-white">{detail?.lineage ?? "—"}</h3>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-400">
+                <span>{detail?.symbol ?? "—"}</span>
+                {detail && <span>{dateRange(detail.evaluation_start, detail.evaluation_end)}</span>}
+                {detail?.strategy_type && <span>{detail.strategy_type}</span>}
+                {detail?.mode && <span className="uppercase">{detail.mode}</span>}
+              </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-white/[0.08] hover:text-white transition"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
+              aria-label="Stäng"
             >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               </svg>
             </button>
           </div>
 
-          {/* Lineage */}
-          <h2 className="mt-2 text-sm font-semibold text-white truncate">
-            {detail?.lineage ?? "—"}
-          </h2>
-
-          {/* Meta */}
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
-            <span>{detail?.symbol ?? "—"}</span>
-            {detail && <span>{dateRange(detail.evaluation_start, detail.evaluation_end)}</span>}
-            {detail?.strategy_type && <span>{detail.strategy_type}</span>}
-            {detail?.mode && <span className="uppercase">{detail.mode}</span>}
-          </div>
-
-          {/* Divider */}
-          <div className="mt-3 h-px bg-white/[0.07]" />
-
           {/* Tab bar */}
-          <div className="flex gap-0.5 pt-1 pb-0">
+          <div className="flex gap-0.5 border-b border-white/[0.07] px-6">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => onTabChange(tab.id)}
                 className={
-                  "relative px-3 py-2 text-xs font-medium transition-colors " +
+                  "relative px-3 py-2.5 text-xs font-medium transition-colors " +
                   (detailTab === tab.id ? "text-white" : "text-slate-500 hover:text-slate-300")
                 }
               >
@@ -418,13 +420,9 @@ function ExperimentPopup({
               </button>
             ))}
           </div>
-        </div>
 
-        {/* Thin separator */}
-        <div className="shrink-0 h-px bg-white/[0.07]" />
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto min-h-0 p-5 space-y-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          {/* Content */}
+          <div className="space-y-4 p-6 pt-4">
           {loading || !detail ? (
             <div className="flex items-center justify-center py-16">
               <p className="text-xs text-slate-500">{t.research.status.loadingExperiment}</p>
@@ -536,6 +534,7 @@ function ExperimentPopup({
               )}
             </>
           )}
+          </div>
         </div>
       </div>
     </div>
