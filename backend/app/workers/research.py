@@ -55,6 +55,7 @@ from app.services.research_rules import (
 )
 from app.services.research_schema_reextraction import (
     INSUFFICIENT_SOURCE_EVIDENCE_REASON,
+    REEXTRACTION_REASON_FEATURE_BUILDER,
     REEXTRACTION_REASON_LEGACY_SCHEMA,
     has_terminal_insufficient_source_evidence,
 )
@@ -290,18 +291,40 @@ async def _process_feature_builder_backlog(
             }
         )
         if "reextract_required" in statuses:
-            await repository.requeue_feature_spec_reextraction(
+            reextract = await repository.queue_schema_reextraction(
                 candidate_id=candidate_id,
-                source_id=source_id,
-                builder_summary=summary,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                reason=REEXTRACTION_REASON_FEATURE_BUILDER,
+                max_attempts=settings.research_max_reextraction_attempts,
+                allow_current_schema=True,
             )
-            print(
-                "[research] feature_builder_reextract "
-                f"candidate_id={candidate_id} "
-                "automatic_reextract=true "
-                f"schema={RULE_FEATURE_SCHEMA_VERSION}",
-                flush=True,
+            reextract_reason = str(
+                reextract.get("reason") or "unknown"
             )
+            if reextract.get("queued"):
+                print(
+                    "[research] feature_builder_reextract "
+                    f"candidate_id={candidate_id} "
+                    "automatic_reextract=true "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"attempt={reextract.get('attempt_number')} "
+                    f"max_attempts="
+                    f"{settings.research_max_reextraction_attempts} "
+                    f"reason={reextract_reason} "
+                    "force_provider_extraction=true "
+                    "execution_authority=false",
+                    flush=True,
+                )
+            elif reextract_reason == "attempts_exhausted":
+                print(
+                    "[research] feature_builder_reextract_exhausted "
+                    f"candidate_id={candidate_id} "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"attempts={reextract.get('attempt_number')} "
+                    "source_evidence_status=insufficient_source_evidence "
+                    "execution_authority=false",
+                    flush=True,
+                )
         elif has_terminal_insufficient_source_evidence(
             extraction_schema_version=updated.get(
                 "extraction_schema_version"
@@ -981,11 +1004,26 @@ async def _process_rule_extraction(
         }
         providers = AIProviderClient(settings)
 
+        queued_reextraction = (
+            await repository.get_queued_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            )
+        )
+        force_provider_extraction = bool(
+            queued_reextraction
+            and str(
+                queued_reextraction.get("reason") or ""
+            )
+            == REEXTRACTION_REASON_FEATURE_BUILDER
+        )
+
         extracted = metadata.get(
             "rule_extraction_deepseek"
         )
         if (
-            not isinstance(extracted, dict)
+            force_provider_extraction
+            or not isinstance(extracted, dict)
             or extracted.get(
                 "feature_schema_version"
             )
@@ -1027,7 +1065,9 @@ async def _process_rule_extraction(
                 f"job_id={job_id} "
                 f"concepts={len(extracted.get('concepts') or [])} "
                 f"candidates={len(extracted.get('candidates') or [])} "
-                f"cost_usd={result.estimated_cost_usd}",
+                f"cost_usd={result.estimated_cost_usd} "
+                "forced_reextract="
+                f"{str(force_provider_extraction).lower()}",
                 flush=True,
             )
 
