@@ -72,10 +72,13 @@ def promotion_policy_snapshot() -> dict[str, Any]:
         ),
         "require_supported_evidence_policy": True,
         "require_historical_challenger_eligibility": True,
-        "require_positive_net_pnl_when_available": True,
-        "require_positive_median_window_return_when_available": True,
+        "require_positive_net_pnl": True,
+        "require_execution_cost_evidence": True,
+        "require_drawdown_evidence": True,
+        "require_positive_median_window_return": True,
         "economic_returns_are_cost_aware": True,
         "require_regime_evidence_presence": True,
+        "threshold_calibration_status": "PROVISIONAL_UNCALIBRATED",
         "require_positive_challenger_mean_action_quality": True,
         "require_positive_mean_action_quality_delta": True,
         "require_positive_positive_action_rate_delta": True,
@@ -110,6 +113,9 @@ def _historical_evidence(
     positive_windows = 0
     net_pnl = Decimal("0")
     execution_cost = Decimal("0")
+    strategy_summary_count = 0
+    net_pnl_metric_count = 0
+    execution_cost_metric_count = 0
     benchmark_wins = 0
     sma_wins = 0
     regime_keys: set[str] = set()
@@ -139,6 +145,7 @@ def _historical_evidence(
             if isinstance(walk_forward.get("regime_breakdown"), dict)
             else {}
         )
+        strategy_summary_count += 1
         window_count = int(walk_forward.get("window_count") or 0)
         total_windows += window_count
         total_trades += int(strategy.get("trade_count") or 0)
@@ -153,10 +160,13 @@ def _historical_evidence(
         if strategy_net_pnl is not None:
             net_pnl += strategy_net_pnl
             net_pnl_seen = True
-        execution_cost += (
-            _decimal(strategy.get("total_execution_cost_usd"))
-            or Decimal("0")
+            net_pnl_metric_count += 1
+        strategy_execution_cost = _decimal(
+            strategy.get("total_execution_cost_usd")
         )
+        if strategy_execution_cost is not None:
+            execution_cost += strategy_execution_cost
+            execution_cost_metric_count += 1
         candidate_worst = _decimal(
             strategy.get("worst_window_return_pct")
         )
@@ -215,8 +225,20 @@ def _historical_evidence(
             "net_pnl_usd": (
                 str(net_pnl) if net_pnl_seen else None
             ),
-            "net_pnl_available": net_pnl_seen,
-            "total_execution_cost_usd": str(execution_cost),
+            "net_pnl_available": (
+                strategy_summary_count > 0
+                and net_pnl_metric_count == strategy_summary_count
+            ),
+            "total_execution_cost_usd": (
+                str(execution_cost)
+                if execution_cost_metric_count
+                else None
+            ),
+            "execution_cost_available": (
+                strategy_summary_count > 0
+                and execution_cost_metric_count == strategy_summary_count
+            ),
+            "strategy_summary_count": strategy_summary_count,
             "total_trades": total_trades,
             "eligibility_aggregate": eligibility.get("aggregate") or {},
         },
@@ -285,6 +307,9 @@ def _next_conditions(reason_codes: list[str]) -> dict[str, Any]:
         "missing_historical_evidence",
         "insufficient_window_evidence",
         "insufficient_regime_coverage",
+        "incomplete_economic_evidence",
+        "incomplete_cost_evidence",
+        "incomplete_drawdown_evidence",
     } & reason_set:
         conditions.append(
             {
@@ -438,13 +463,15 @@ def evaluate_promotion_policy(
                     )
                 ):
                     rejected.append("benchmark_underperformance")
-                if isinstance(
-                    eligibility_checks.get("drawdown_limit"),
-                    dict,
-                ) and (
-                    eligibility_checks["drawdown_limit"].get("passed")
-                    is False
+                drawdown_check = eligibility_checks.get(
+                    "drawdown_limit"
+                )
+                if (
+                    not isinstance(drawdown_check, dict)
+                    or drawdown_check.get("passed") is None
                 ):
+                    deferred.append("incomplete_drawdown_evidence")
+                elif drawdown_check.get("passed") is False:
                     rejected.append("excessive_drawdown")
 
                 economic = (
@@ -459,11 +486,22 @@ def evaluate_promotion_policy(
                     economic.get("net_pnl_usd")
                 )
                 if (
-                    economic.get("net_pnl_available") is True
-                    and historical_net_pnl is not None
-                    and historical_net_pnl <= Decimal("0")
+                    economic.get("net_pnl_available") is not True
+                    or historical_net_pnl is None
                 ):
+                    deferred.append("incomplete_economic_evidence")
+                elif historical_net_pnl <= Decimal("0"):
                     rejected.append("negative_economic_evidence")
+
+                historical_execution_cost = _decimal(
+                    economic.get("total_execution_cost_usd")
+                )
+                if (
+                    economic.get("execution_cost_available") is not True
+                    or historical_execution_cost is None
+                    or historical_execution_cost < Decimal("0")
+                ):
+                    deferred.append("incomplete_cost_evidence")
 
                 consistency = (
                     historical.get("window_consistency")
