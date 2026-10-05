@@ -762,21 +762,12 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       {la.featureComparisons.description}
                     </p>
                   </div>
-                  <div className="overflow-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-                    <table className="min-w-[1040px] w-full text-left text-xs">
+                  {/* Desktop */}
+                  <div className="hidden overflow-auto max-h-[440px] sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                    <table className="w-full text-left text-xs">
                       <thead className="bg-white/[0.025] text-slate-300">
                         <tr>
-                          {[
-                            la.featureComparisons.cols.feature,
-                            la.featureComparisons.cols.status,
-                            la.featureComparisons.cols.winnerMean,
-                            la.featureComparisons.cols.loserMean,
-                            la.featureComparisons.cols.effect,
-                            la.featureComparisons.cols.direction,
-                            la.featureComparisons.cols.consistency,
-                            la.featureComparisons.cols.partitions,
-                            la.featureComparisons.cols.samplesWL,
-                          ].map((h) => (
+                          {[la.featureComparisons.cols.feature, la.featureComparisons.cols.status, la.featureComparisons.cols.winnerMean, la.featureComparisons.cols.loserMean, la.featureComparisons.cols.effect, la.featureComparisons.cols.direction, la.featureComparisons.cols.consistency, la.featureComparisons.cols.partitions, la.featureComparisons.cols.samplesWL].map((h) => (
                             <th key={h} className="px-3 py-3 font-medium">{h}</th>
                           ))}
                         </tr>
@@ -790,9 +781,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                                 {finding.feature_name.replaceAll("_", " ")}
                               </div>
                             </td>
-                            <td className={`px-3 py-3 ${finding.status === "signal" ? "text-emerald-300 font-medium" : "text-slate-400"}`}>
-                              {finding.status === "signal" ? la.featureComparisons.statusSignal : finding.status === "no_signal" ? la.featureComparisons.statusNoSignal : finding.status === "unscored" ? la.featureComparisons.statusUnscored : la.featureComparisons.statusNoData}
-                            </td>
+                            <td className={`px-3 py-3 ${finding.status === "signal" ? "text-emerald-300 font-medium" : "text-slate-400"}`}>{finding.status === "signal" ? la.featureComparisons.statusSignal : finding.status === "no_signal" ? la.featureComparisons.statusNoSignal : finding.status === "unscored" ? la.featureComparisons.statusUnscored : la.featureComparisons.statusNoData}</td>
                             <td className="px-3 py-3 tabular-nums text-slate-300">{fixed(finding.winner_mean, 4)}</td>
                             <td className="px-3 py-3 tabular-nums text-slate-300">{fixed(finding.loser_mean, 4)}</td>
                             <td className="px-3 py-3 tabular-nums text-slate-300">{fixed(finding.effect_size, 3)}</td>
@@ -804,6 +793,31 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                  {/* Mobile */}
+                  <div className="max-h-[360px] overflow-y-auto sm:hidden [scrollbar-width:none]">
+                    <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                      <span>Feature</span>
+                      <span>Effect</span>
+                      <span className="text-right">W/L</span>
+                    </div>
+                    {findings.map((finding) => (
+                      <div key={finding.id} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${findingDotClass(finding.status)}`} />
+                          <span className="truncate text-[11px] font-semibold text-white capitalize">{finding.feature_name.replaceAll("_", " ")}</span>
+                          <span className="flex-1" />
+                          <span className={`shrink-0 text-[10px] font-medium ${finding.status === "signal" ? "text-emerald-300" : "text-slate-500"}`}>
+                            {finding.status === "signal" ? la.featureComparisons.statusSignal : finding.status === "no_signal" ? la.featureComparisons.statusNoSignal : finding.status === "unscored" ? la.featureComparisons.statusUnscored : la.featureComparisons.statusNoData}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 pl-3">
+                          <span className="text-[10px] text-slate-500 truncate">{directionSwedish(finding.direction)} · {consistency(finding.direction_consistency)} kons.</span>
+                          <span className="text-[10px] tabular-nums text-slate-400">{fixed(finding.effect_size, 3)}</span>
+                          <span className="text-right text-[10px] tabular-nums text-slate-500">{finding.winner_samples}/{finding.loser_samples}</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
@@ -821,8 +835,9 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                       {la.warningZones.emptyState}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-                      <table className="min-w-[700px] w-full text-left text-xs">
+                    {/* Desktop */}
+                    <div className="hidden overflow-x-auto sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                      <table className="w-full text-left text-xs">
                         <thead className="bg-white/[0.025] text-slate-300">
                           <tr>
                             {[la.warningZones.cols.trend, la.warningZones.cols.volatility, la.warningZones.cols.samples, la.warningZones.cols.winners, la.warningZones.cols.losers, la.warningZones.cols.winRate, la.warningZones.cols.avgReturn].map((h) => (
@@ -845,6 +860,27 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         </tbody>
                       </table>
                     </div>
+                    {/* Mobile */}
+                    <div className="sm:hidden">
+                      <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                        <span>Trend · Volatilitet</span>
+                        <span>W%</span>
+                        <span className="text-right">Avk.</span>
+                      </div>
+                      {failureModes.map((row, index) => (
+                        <div key={`${row.primary_regime ?? ""}:${row.volatility_state ?? ""}:${index}`} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="truncate text-[11px] font-semibold text-white">{row.primary_regime ?? "—"}</span>
+                            <span className="flex-1" />
+                            <span className="shrink-0 text-[10px] tabular-nums text-rose-300">{pct(row.win_rate_pct)}</span>
+                          </div>
+                          <div className="grid grid-cols-[1fr_auto] gap-x-3 pl-0">
+                            <span className="text-[10px] text-slate-500">{row.volatility_state ?? "—"} · {row.samples ?? 0} smp · <span className="text-emerald-300">{row.wins ?? 0}W</span>/<span className="text-rose-300">{row.losses ?? 0}L</span></span>
+                            <span className="text-right text-[10px] tabular-nums text-rose-300">{pct(row.mean_return_pct)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
 
@@ -860,8 +896,9 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   {regimes.length === 0 ? (
                     <div className="px-5 py-6 text-sm text-slate-300">{la.regimeOverview.emptyState}</div>
                   ) : (
-                    <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-                      <table className="min-w-[900px] w-full text-left text-xs">
+                    {/* Desktop */}
+                    <div className="hidden overflow-x-auto sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+                      <table className="w-full text-left text-xs">
                         <thead className="bg-white/[0.025] text-slate-300">
                           <tr>
                             {[la.regimeOverview.cols.trend, la.regimeOverview.cols.volatility, la.regimeOverview.cols.samples, la.regimeOverview.cols.wl, la.regimeOverview.cols.winRate, la.regimeOverview.cols.avgReturn, la.regimeOverview.cols.bestMove, la.regimeOverview.cols.worstMove].map((h) => (
@@ -878,11 +915,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                                 <td className="px-4 py-3 font-medium text-white">{row.primary_regime ?? "—"}</td>
                                 <td className="px-4 py-3 text-slate-300">{row.volatility_state ?? "—"}</td>
                                 <td className="px-4 py-3 tabular-nums text-slate-300">{row.samples ?? 0}</td>
-                                <td className="px-4 py-3 tabular-nums">
-                                  <span className="text-emerald-300">{row.wins ?? 0}</span>
-                                  <span className="text-slate-500">/</span>
-                                  <span className="text-rose-300">{row.losses ?? 0}</span>
-                                </td>
+                                <td className="px-4 py-3 tabular-nums"><span className="text-emerald-300">{row.wins ?? 0}</span><span className="text-slate-500">/</span><span className="text-rose-300">{row.losses ?? 0}</span></td>
                                 <td className={`px-4 py-3 tabular-nums font-medium ${wr !== null && wr >= 50 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.win_rate_pct)}</td>
                                 <td className={`px-4 py-3 tabular-nums font-medium ${mr !== null && mr >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.mean_return_pct)}</td>
                                 <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.mean_mfe_pct)}</td>
@@ -892,6 +925,30 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                           })}
                         </tbody>
                       </table>
+                    </div>
+                    {/* Mobile */}
+                    <div className="sm:hidden">
+                      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                        <span>Trend</span>
+                        <span>W/L</span>
+                        <span>W%</span>
+                        <span className="text-right">Avk.</span>
+                      </div>
+                      {regimes.map((row, index) => {
+                        const wr = numeric(row.win_rate_pct);
+                        const mr = numeric(row.mean_return_pct);
+                        return (
+                          <div key={`${row.primary_regime ?? ""}:${row.volatility_state ?? ""}:${index}`} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                            <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 mb-1">
+                              <span className="truncate text-[11px] font-semibold text-white">{row.primary_regime ?? "—"}</span>
+                              <span className="text-[10px] tabular-nums"><span className="text-emerald-300">{row.wins ?? 0}</span><span className="text-slate-600">/</span><span className="text-rose-300">{row.losses ?? 0}</span></span>
+                              <span className={`text-[10px] tabular-nums font-medium ${wr !== null && wr >= 50 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.win_rate_pct)}</span>
+                              <span className={`text-right text-[10px] tabular-nums font-medium ${mr !== null && mr >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.mean_return_pct)}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-500">{row.volatility_state ?? "—"} · {row.samples ?? 0} smp · bäst {pct(row.mean_mfe_pct)} / sämst {pct(row.mean_mae_pct)}</div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

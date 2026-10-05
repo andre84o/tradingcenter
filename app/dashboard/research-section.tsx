@@ -485,37 +485,52 @@ function ExperimentPopup({
 
               {detailTab === "jämförelse" && (
                 <div className="overflow-hidden rounded-xl border border-white/[0.07]">
-                  <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-white/[0.02] text-slate-500 border-b border-white/[0.07]">
-                        <tr>
-                          <th className="px-3 py-2 font-medium" />
-                          <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
-                          <ThTip label={t.research.detail.jamforelse.cols.winRate}    tip={t.research.detail.jamforelse.colTips.winRate} />
-                          <ThTip label={t.research.detail.jamforelse.cols.maxLoss}    tip={t.research.detail.jamforelse.colTips.maxLoss} />
-                          <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
+                  {/* Desktop */}
+                  <table className="hidden w-full text-left text-xs sm:table">
+                    <thead className="bg-white/[0.02] text-slate-500 border-b border-white/[0.07]">
+                      <tr>
+                        <th className="px-3 py-2 font-medium" />
+                        <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
+                        <ThTip label={t.research.detail.jamforelse.cols.winRate}    tip={t.research.detail.jamforelse.colTips.winRate} />
+                        <ThTip label={t.research.detail.jamforelse.cols.maxLoss}    tip={t.research.detail.jamforelse.colTips.maxLoss} />
+                        <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05]">
+                      {[
+                        { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
+                        { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                        { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                      ].map((row) => (
+                        <tr key={row.name} className="hover:bg-white/[0.02]">
+                          <td className="px-3 py-2 font-semibold text-slate-200">{row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}</td>
+                          <td className={`px-3 py-2 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
+                          <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.data.win_rate_pct)}</td>
+                          <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.data.worst_max_drawdown_pct)}</td>
+                          <td className={`px-3 py-2 tabular-nums ${row.rawDelta === null ? "text-slate-600" : returnColor(row.rawDelta)}`}>{row.rawDelta === null ? "—" : pct(row.rawDelta)}</td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.05]">
-                        {[
-                          { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
-                          { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                          { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
-                        ].map((row) => (
-                          <tr key={row.name} className="hover:bg-white/[0.02]">
-                            <td className="px-3 py-2 font-semibold text-slate-200">
-                              {row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}
-                            </td>
-                            <td className={`px-3 py-2 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.data.win_rate_pct)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.data.worst_max_drawdown_pct)}</td>
-                            <td className={`px-3 py-2 tabular-nums ${row.rawDelta === null ? "text-slate-600" : returnColor(row.rawDelta)}`}>
-                              {row.rawDelta === null ? "—" : pct(row.rawDelta)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                      ))}
+                    </tbody>
+                  </table>
+                  {/* Mobile */}
+                  <div className="sm:hidden divide-y divide-white/[0.05]">
+                    {[
+                      { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
+                      { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                      { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                    ].map((row) => (
+                      <div key={row.name} className="px-4 py-3">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="text-[11px] font-semibold text-slate-200">{row.name}</span>
+                          <span className={`text-[11px] font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</span>
+                        </div>
+                        <div className="flex items-center gap-3 text-[10px] text-slate-500">
+                          <span>W% {pct(row.data.win_rate_pct)}</span>
+                          <span>DD {pct(row.data.worst_max_drawdown_pct)}</span>
+                          {row.rawDelta !== null && <span className={returnColor(row.rawDelta)}>Fördel {pct(row.rawDelta)}</span>}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1096,33 +1111,52 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                           <h3 className="text-base font-semibold text-white">{t.research.detail.jamforelse.title}</h3>
                           <p className="mt-0.5 text-xs text-slate-300">{t.research.detail.jamforelse.description}</p>
                         </div>
-                        <div className="overflow-x-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-white/[0.025] text-slate-300">
-                              <tr>
-                                <th className="px-4 py-3 font-medium" />
-                                <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
-                                <ThTip label={t.research.detail.jamforelse.cols.winRate}    tip={t.research.detail.jamforelse.colTips.winRate} />
-                                <ThTip label={t.research.detail.jamforelse.cols.maxLoss}    tip={t.research.detail.jamforelse.colTips.maxLoss} />
-                                <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
+                        {/* Desktop */}
+                        <table className="hidden w-full text-left text-xs sm:table">
+                          <thead className="bg-white/[0.025] text-slate-300">
+                            <tr>
+                              <th className="px-4 py-3 font-medium" />
+                              <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
+                              <ThTip label={t.research.detail.jamforelse.cols.winRate}    tip={t.research.detail.jamforelse.colTips.winRate} />
+                              <ThTip label={t.research.detail.jamforelse.cols.maxLoss}    tip={t.research.detail.jamforelse.colTips.maxLoss} />
+                              <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/[0.06]">
+                            {[
+                              { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
+                              { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                              { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                            ].map((row) => (
+                              <tr key={row.name} className="hover:bg-white/[0.025]">
+                                <td className="px-4 py-3 font-semibold text-white">{row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}</td>
+                                <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
+                                <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.win_rate_pct)}</td>
+                                <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.worst_max_drawdown_pct)}</td>
+                                <td className={`px-4 py-3 tabular-nums ${row.rawDelta === null ? "text-slate-500" : returnColor(row.rawDelta)}`}>{row.rawDelta === null ? "—" : pct(row.rawDelta)}</td>
                               </tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/[0.06]">
-                              {[
-                                { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
-                                { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                                { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
-                              ].map((row) => (
-                                <tr key={row.name} className="hover:bg-white/[0.025]">
-                                  <td className="px-4 py-3 font-semibold text-white">{row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}</td>
-                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
-                                  <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.win_rate_pct)}</td>
-                                  <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.worst_max_drawdown_pct)}</td>
-                                  <td className={`px-4 py-3 tabular-nums ${row.rawDelta === null ? "text-slate-500" : returnColor(row.rawDelta)}`}>{row.rawDelta === null ? "—" : pct(row.rawDelta)}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                            ))}
+                          </tbody>
+                        </table>
+                        {/* Mobile */}
+                        <div className="sm:hidden divide-y divide-white/[0.06]">
+                          {[
+                            { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
+                            { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
+                            { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
+                          ].map((row) => (
+                            <div key={row.name} className="px-4 py-3">
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <span className="text-[11px] font-semibold text-white">{row.name}</span>
+                                <span className={`text-[11px] font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</span>
+                              </div>
+                              <div className="flex items-center gap-3 text-[10px] text-slate-500">
+                                <span>W% {pct(row.data.win_rate_pct)}</span>
+                                <span>DD {pct(row.data.worst_max_drawdown_pct)}</span>
+                                {row.rawDelta !== null && <span className={returnColor(row.rawDelta)}>Fördel {pct(row.rawDelta)}</span>}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}

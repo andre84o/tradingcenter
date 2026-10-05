@@ -223,8 +223,9 @@ export function AdapterPreflightCard({
         <div className="border-b border-white/[0.07] px-5 py-3">
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Feature Coverage</p>
         </div>
-        <div className="max-h-[272px] overflow-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
-          <table className="min-w-[560px] w-full text-left text-xs">
+        {/* ── Desktop ── */}
+        <div className="hidden max-h-[272px] overflow-auto sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <table className="w-full text-left text-xs">
             <thead className="text-slate-400">
               <tr>
                 <th className="px-5 py-2.5 font-medium">Field</th>
@@ -244,6 +245,22 @@ export function AdapterPreflightCard({
               ))}
             </tbody>
           </table>
+        </div>
+        {/* ── Mobile ── */}
+        <div className="max-h-[320px] overflow-y-auto sm:hidden [scrollbar-width:none]">
+          <div className="grid grid-cols-[1fr_auto] gap-x-2 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+            <span>Field</span>
+            <span className="text-right">Missing</span>
+          </div>
+          {incompleteCoverage.map((row) => (
+            <div key={row.name} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-[11px] font-semibold text-white truncate">{row.name}</span>
+                <span className="shrink-0 text-[11px] font-semibold text-rose-300">{row.missing} saknas</span>
+              </div>
+              <div className="text-[10px] text-slate-500">{row.available}/{row.total} ({row.coverage_pct ?? 0}%) · {row.affects.replaceAll("_", " ")}</div>
+            </div>
+          ))}
         </div>
       </div>
     ) : null}

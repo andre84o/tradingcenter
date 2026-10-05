@@ -473,7 +473,7 @@ export function ChallengerHistorySection({
                           : ""}
                       </p>
                       {Object.keys(event.reason_details ?? {}).length > 0 ? (
-                        <pre className="mt-3 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-5 text-slate-300">
+                        <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-5 text-slate-300">
                           {JSON.stringify(event.reason_details, null, 2)}
                         </pre>
                       ) : null}
@@ -491,43 +491,44 @@ export function ChallengerHistorySection({
                 {detail.research_experiments.length === 0 ? (
                   <EmptyText text={t.challenger.detail.noExperiments} />
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="min-w-[760px] w-full text-left text-xs">
+                  {/* Desktop */}
+                  <div className="hidden overflow-x-auto sm:block">
+                    <table className="w-full text-left text-xs">
                       <thead className="bg-white/[0.025] text-slate-300">
                         <tr>
-                          {[
-                            t.challenger.detail.experimentCols.experiment,
-                            t.challenger.detail.experimentCols.purpose,
-                            t.challenger.detail.experimentCols.symbol,
-                            t.challenger.detail.experimentCols.status,
-                            t.challenger.detail.experimentCols.version,
-                          ].map(
-                            (heading) => (
-                              <th key={heading} className="px-4 py-3 font-medium">
-                                {heading}
-                              </th>
-                            ),
-                          )}
+                          {[t.challenger.detail.experimentCols.experiment, t.challenger.detail.experimentCols.purpose, t.challenger.detail.experimentCols.symbol, t.challenger.detail.experimentCols.status, t.challenger.detail.experimentCols.version].map((heading) => (
+                            <th key={heading} className="px-4 py-3 font-medium">{heading}</th>
+                          ))}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/[0.06] text-slate-100">
                         {detail.research_experiments.map((row) => (
                           <tr key={row.research_experiment_id}>
-                            <td className="px-4 py-3 font-medium text-white">
-                              {row.name}
-                            </td>
-                            <td className="px-4 py-3">
-                              {row.purpose.replaceAll("_", " ")}
-                            </td>
+                            <td className="px-4 py-3 font-medium text-white">{row.name}</td>
+                            <td className="px-4 py-3">{row.purpose.replaceAll("_", " ")}</td>
                             <td className="px-4 py-3">{row.symbol}</td>
                             <td className="px-4 py-3">{row.status}</td>
-                            <td className="px-4 py-3">
-                              {row.strategy_version ?? "—"}
-                            </td>
+                            <td className="px-4 py-3">{row.strategy_version ?? "—"}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                  {/* Mobile */}
+                  <div className="sm:hidden">
+                    <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                      <span>Experiment</span>
+                      <span className="text-right">Status</span>
+                    </div>
+                    {detail.research_experiments.map((row) => (
+                      <div key={row.research_experiment_id} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="truncate text-[11px] font-semibold text-white">{row.name}</span>
+                          <span className="shrink-0 text-[10px] text-slate-400">{row.status}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500">{row.purpose.replaceAll("_", " ")} · {row.symbol} · {row.strategy_version ?? "—"}</div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -875,45 +876,45 @@ function ChampionHistoryTable({
       {history.length === 0 ? (
         <EmptyText text={t.challenger.detail.noChampionHistory} />
       ) : (
-        <div className="overflow-x-auto">
-          <table className="min-w-[760px] w-full text-left text-xs">
+        {/* Desktop */}
+        <div className="hidden overflow-x-auto sm:block">
+          <table className="w-full text-left text-xs">
             <thead className="bg-white/[0.025] text-slate-300">
               <tr>
-                {[
-                  t.challenger.detail.championHistoryCols.action,
-                  t.challenger.detail.championHistoryCols.champion,
-                  t.challenger.detail.championHistoryCols.previous,
-                  t.challenger.detail.championHistoryCols.lineage,
-                  t.challenger.detail.championHistoryCols.reason,
-                  t.challenger.detail.championHistoryCols.time,
-                ].map(
-                  (heading) => (
-                    <th key={heading} className="px-4 py-3 font-medium">
-                      {heading}
-                    </th>
-                  ),
-                )}
+                {[t.challenger.detail.championHistoryCols.action, t.challenger.detail.championHistoryCols.champion, t.challenger.detail.championHistoryCols.previous, t.challenger.detail.championHistoryCols.lineage, t.challenger.detail.championHistoryCols.reason, t.challenger.detail.championHistoryCols.time].map((heading) => (
+                  <th key={heading} className="px-4 py-3 font-medium">{heading}</th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-slate-100">
               {history.map((row) => (
                 <tr key={row.id}>
                   <td className="px-4 py-3">{row.action}</td>
-                  <td className="px-4 py-3 font-medium text-white">
-                    {row.strategy_version}
-                  </td>
-                  <td className="px-4 py-3">
-                    {row.previous_champion_version ?? "—"}
-                  </td>
+                  <td className="px-4 py-3 font-medium text-white">{row.strategy_version}</td>
+                  <td className="px-4 py-3">{row.previous_champion_version ?? "—"}</td>
                   <td className="px-4 py-3">{row.lineage}</td>
-                  <td className="px-4 py-3">
-                    {row.reason_code?.replaceAll("_", " ") ?? "—"}
-                  </td>
+                  <td className="px-4 py-3">{row.reason_code?.replaceAll("_", " ") ?? "—"}</td>
                   <td className="px-4 py-3">{dateTime(row.created_at)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+        {/* Mobile */}
+        <div className="sm:hidden">
+          <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+            <span>Version · Lineage</span>
+            <span className="text-right">Tid</span>
+          </div>
+          {history.map((row) => (
+            <div key={row.id} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="truncate text-[11px] font-semibold text-white">{row.strategy_version}</span>
+                <span suppressHydrationWarning className="shrink-0 text-[10px] text-slate-500 whitespace-nowrap">{dateTime(row.created_at)}</span>
+              </div>
+              <div className="text-[10px] text-slate-500">{row.action} · {row.lineage} · {row.reason_code?.replaceAll("_", " ") ?? "—"}</div>
+            </div>
+          ))}
         </div>
       )}
     </div>
