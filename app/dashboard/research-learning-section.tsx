@@ -390,7 +390,7 @@ export function ResearchLearningSection({
               type="button"
               onClick={() => setMode("upload")}
               className={
-                "flex-1 rounded-xl px-4 py-2.5 text-sm font-medium transition " +
+                "flex-1 rounded-xl px-4 py-2.5 text-xs font-medium transition sm:text-sm " +
                 (mode === "upload"
                   ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
                   : "text-slate-300 hover:text-slate-200")
@@ -402,7 +402,7 @@ export function ResearchLearningSection({
               type="button"
               onClick={() => setMode("url")}
               className={
-                "flex-1 rounded-xl px-4 py-2.5 text-sm font-medium transition " +
+                "flex-1 rounded-xl px-4 py-2.5 text-xs font-medium transition sm:text-sm " +
                 (mode === "url"
                   ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
                   : "text-slate-300 hover:text-slate-200")
@@ -435,7 +435,7 @@ export function ResearchLearningSection({
                       />
                     </svg>
                   </span>
-                  <p className="mt-4 text-sm font-medium text-white">
+                  <p className="mt-4 text-xs font-medium text-white sm:text-sm">
                     {selectedFile?.name || t.learningSource.dropzoneLabel}
                   </p>
                   <p className="mt-1 text-xs leading-5 text-slate-300">
@@ -489,7 +489,7 @@ export function ResearchLearningSection({
           </div>
 
           {error && (
-            <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] px-4 py-3 text-sm text-rose-100">
+            <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] px-4 py-3 text-xs text-rose-100 sm:text-sm">
               {error}
             </div>
           )}
@@ -503,7 +503,7 @@ export function ResearchLearningSection({
                 }
               />
               <div>
-                <p className="text-sm font-medium text-white">
+                <p className="text-xs font-medium text-white sm:text-sm">
                   {enabled === false
                     ? t.learningSource.backendDisabled
                     : sourceReady
@@ -520,7 +520,7 @@ export function ResearchLearningSection({
               onClick={submitSource}
               disabled={!sourceReady || busy || enabled === false}
               className={
-                "rounded-xl border px-4 py-2.5 text-sm font-medium transition " +
+                "rounded-xl border px-4 py-2.5 text-xs font-medium transition sm:text-sm " +
                 (!sourceReady || busy || enabled === false
                   ? "cursor-not-allowed border-white/[0.08] bg-white/[0.04] text-slate-300"
                   : "border-cyan-300/20 bg-cyan-300/[0.10] text-cyan-100 hover:bg-cyan-300/[0.15]")
@@ -550,7 +550,7 @@ export function ResearchLearningSection({
                     }
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-white">
+                      <p className="truncate text-xs font-medium text-white sm:text-sm">
                         {jobLabel(job)}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-300">
@@ -576,7 +576,7 @@ export function ResearchLearningSection({
         <div className="glass-panel p-5 sm:p-6">
           <div>
             <p className="eyebrow">{t.learningSource.pipelineEyebrow}</p>
-            <h3 className="mt-1 text-lg font-semibold tracking-tight text-white">
+            <h3 className="mt-1 text-sm font-semibold tracking-tight text-white sm:text-lg">
               {t.learningSource.pipelineTitle}
             </h3>
             {activeJob && (
@@ -628,7 +628,7 @@ export function ResearchLearningSection({
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
                   {t.learningSource.validationProgress}
                 </p>
-                <span className="text-sm font-semibold tabular-nums text-cyan-100">
+                <span className="text-xs font-semibold tabular-nums text-cyan-100 sm:text-sm">
                   {activeJob.progress_pct ?? 0}%
                 </span>
               </div>
@@ -719,7 +719,7 @@ export function ResearchLearningSection({
           )}
 
           {activeJob?.error && (
-            <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] p-4 text-sm text-rose-100">
+            <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] p-4 text-xs text-rose-100 sm:text-sm">
               {activeJob.error}
             </div>
           )}
@@ -888,7 +888,7 @@ export function ResearchLearningSection({
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-200">
               {t.learningSource.safetyGateTitle}
             </p>
-            <p className="mt-2 text-sm leading-6 text-slate-300">
+            <p className="mt-2 text-xs leading-5 text-slate-300 sm:text-sm sm:leading-6">
               {t.learningSource.safetyGateBody}
             </p>
           </div>
