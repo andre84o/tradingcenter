@@ -288,10 +288,10 @@ export function ChallengerHistorySection({
       <div className="space-y-4">
         <div className="glass-panel p-6">
           <p className="eyebrow">{t.challenger.observationOnly}</p>
-          <h2 className="mt-1 text-xl font-semibold text-white">
+          <h2 className="mt-1 text-base font-semibold text-white sm:text-xl">
             {t.challenger.observationTitle}
           </h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
+          <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-300 sm:text-sm sm:leading-6">
             {t.challenger.observationBody}
           </p>
           <div className="mt-5 grid gap-2 sm:grid-cols-5">
@@ -303,7 +303,7 @@ export function ChallengerHistorySection({
                 <p className="text-[10px] font-semibold tracking-[0.14em] text-cyan-200">
                   {String(index + 1).padStart(2, "0")}
                 </p>
-                <p className="mt-2 text-sm font-medium text-white">{step}</p>
+                <p className="mt-2 text-xs font-medium text-white sm:text-sm">{step}</p>
               </div>
             ))}
           </div>
@@ -323,10 +323,10 @@ export function ChallengerHistorySection({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="eyebrow">{t.challenger.eyebrow}</p>
-            <h2 className="mt-1 text-xl font-semibold text-white">
+            <h2 className="mt-1 text-base font-semibold text-white sm:text-xl">
               {t.challenger.title}
             </h2>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-300">
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-300 sm:text-sm sm:leading-6">
               {t.challenger.description}
             </p>
           </div>
@@ -368,7 +368,7 @@ export function ChallengerHistorySection({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-white">
+                    <p className="truncate text-xs font-semibold text-white sm:text-sm">
                       {item.strategy_version}
                     </p>
                     <p className="mt-1 text-xs text-slate-300">
@@ -416,10 +416,10 @@ export function ChallengerHistorySection({
                         {detail.source_kind.replaceAll("_", " ")}
                       </span>
                     </div>
-                    <h3 className="mt-2 text-xl font-semibold text-white">
+                    <h3 className="mt-2 text-base font-semibold text-white sm:text-xl">
                       {detail.strategy_version}
                     </h3>
-                    <p className="mt-1 text-sm text-slate-300">
+                    <p className="mt-1 text-xs text-slate-300 sm:text-sm">
                       {detail.lineage} · {detail.strategy_type}
                     </p>
                   </div>
@@ -459,7 +459,7 @@ export function ChallengerHistorySection({
                   {detail.events.map((event) => (
                     <div key={event.id} className="px-5 py-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="text-sm font-medium text-white">
+                        <p className="text-xs font-medium text-white sm:text-sm">
                           {event.event_type.replaceAll("_", " ")}
                         </p>
                         <p className="text-xs text-slate-400">
@@ -577,10 +577,10 @@ function CurrentChampionCard({
       {current ? (
         <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h3 className="text-xl font-semibold text-white">
+            <h3 className="text-base font-semibold text-white sm:text-xl">
               {current.strategy_version}
             </h3>
-            <p className="mt-1 text-sm text-slate-300">{current.lineage}</p>
+            <p className="mt-1 text-xs text-slate-300 sm:text-sm">{current.lineage}</p>
           </div>
           <div className="text-right text-xs text-slate-400">
             <p>{t.challenger.detail.currentChampionAction} {current.action}</p>
@@ -588,7 +588,7 @@ function CurrentChampionCard({
           </div>
         </div>
       ) : (
-        <p className="mt-2 text-sm text-slate-300">
+        <p className="mt-2 text-xs text-slate-300 sm:text-sm">
           {t.challenger.detail.noCurrentChampion}
         </p>
       )}
@@ -614,10 +614,10 @@ function ShadowRunCard({ run }: { run: ShadowRun }) {
     <div className="px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-white">
+          <p className="text-xs font-medium text-white sm:text-sm">
             {run.champion_strategy_version} vs {run.challenger_strategy_version}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-400 sm:text-xs">
             {run.current_status} · {t.challenger.detail.executionAuthority}{" "}
             {String(run.execution_authority)}
           </p>
@@ -740,10 +740,10 @@ function PromotionGatePanel({
                     >
                       {decision.decision}
                     </span>
-                    <p className="mt-2 text-sm font-medium text-white">
+                    <p className="mt-2 text-xs font-medium text-white sm:text-sm">
                       {(decision.primary_reason_code ?? decision.reason_code).replaceAll("_", " ")}
                     </p>
-                    <p className="mt-1 text-xs text-slate-400">
+                    <p className="mt-1 text-[11px] text-slate-400 sm:text-xs">
                       {decision.evaluation_sequence_number
                         ? "#" + decision.evaluation_sequence_number + " · "
                         : ""}
@@ -831,7 +831,7 @@ function Metric({
       <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">
         {label}
       </p>
-      <p className="mt-1 break-words text-sm font-semibold text-white">
+      <p className="mt-1 break-words text-xs font-semibold text-white sm:text-sm">
         {value}
       </p>
     </div>
@@ -850,8 +850,8 @@ function Header({
   return (
     <div className="border-b border-white/[0.07] px-5 py-4">
       <p className="eyebrow">{eyebrow}</p>
-      <h3 className="mt-1 text-lg font-semibold text-white">{title}</h3>
-      <p className="mt-1 text-xs leading-5 text-slate-300">{body}</p>
+      <h3 className="mt-1 text-sm font-semibold text-white sm:text-lg">{title}</h3>
+      <p className="mt-1 text-[11px] leading-5 text-slate-300 sm:text-xs">{body}</p>
     </div>
   );
 }
