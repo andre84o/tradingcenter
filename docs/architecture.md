@@ -694,15 +694,15 @@ These findings are discovery-only because they were measured on the same Q2 wind
 
 Immediate next work:
 
-1. Complete/review the frozen Profit Protection Historical Adapter comparison for BTC/USD and ETH/USD using the unchanged `momentum-day` baseline versus the frozen `+1.0% activation / 0.5% trail` research exit policy.
-2. Keep that Profit Protection result research-only unless it survives historical review and later independent forward evidence; do not copy one counterfactual winner directly into PAPER.
-3. Implement no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions. History/stateful adapters currently fail closed with `paper_feature_history_unavailable`.
-4. Prove the new history runtime with a focused source-derived stateful Champion PAPER E2E before permitting such a strategy to become ACTIVE.
-5. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the 192-observation / 24-actionable-per-side Shadow floors provisional until a separately versioned recalibration is supported by data.
-6. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
-7. Complete the remaining pre-LIVE production hardening: authentication/rate limiting, database/RLS review, exchange reconciliation/startup recovery, emergency stop, duplicate-order/idempotency controls, persistent exchange-order/fill reconciliation and operational alerts.
-8. Keep Replay Take-Profit, LATE_ENTRY replay, richer hypothesis ranking, further staged-entry/scale-in policy changes, regime-controlled activation and local ML/meta-labeling deferred unless explicitly selected.
-9. Do not begin Kraken LIVE execution until PAPER strategy/risk behavior, reconciliation and emergency controls are stable.
+The frozen Profit Protection Historical Adapter comparison is complete. The `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL`, remains research-only and is closed for this research cycle. No PAPER exit-policy change follows.
+
+1. Implement no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions. History/stateful adapters currently fail closed with `paper_feature_history_unavailable`.
+2. Prove the new history runtime with a focused source-derived stateful Champion PAPER E2E before permitting such a strategy to become ACTIVE.
+3. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the 192-observation / 24-actionable-per-side Shadow floors provisional until a separately versioned recalibration is supported by data.
+4. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
+5. Complete the remaining pre-LIVE production hardening: authentication/rate limiting, database/RLS review, exchange reconciliation/startup recovery, emergency stop, duplicate-order/idempotency controls, persistent exchange-order/fill reconciliation and operational alerts.
+6. Keep Replay Take-Profit, LATE_ENTRY replay, richer hypothesis ranking, further staged-entry/scale-in policy changes, regime-controlled activation and local ML/meta-labeling deferred unless explicitly selected.
+7. Do not begin Kraken LIVE execution until PAPER strategy/risk behavior, reconciliation and emergency controls are stable.
 
 The previously planned self-learning/activation chain through Champion PAPER Activation and final Risk Guard/PAPER E2E is implemented and verified; it is no longer backlog work.
 

@@ -295,7 +295,7 @@ Current evidence:
 - full 2019-2026 BTC/USD + ETH/USD 1m+ history is now available for broader regime and execution-path testing;
 - historical structure caching now stores absolute levels so future distance rules can be rebased correctly.
 - blocked scale-in and staged-entry **research** remain read-only diagnostics; bounded `entry_cash_pct` is now current PAPER sizing policy for new seed genomes, while Profit Protection remains research-only.
-- the frozen Profit Protection historical hypothesis is `+1.0% activation / 0.5% trail` and is evaluated only through an explicit research exit policy.
+- the frozen Profit Protection historical hypothesis `+1.0% activation / 0.5% trail` completed BTC/USD + ETH/USD historical comparison as `RULE_TESTED_NOT_BENEFICIAL`; it remains research-only, does not change PAPER and is closed for this research cycle rather than retuned.
 
 None of those findings is sufficient to promote a production entry or exit rule. ROOM_0.05pct is archived and must not be retuned on Q1; because its old distance semantics used timeframe snapshot closes, it is not considered validation of the intended entry-price-relative rule.
 
@@ -310,8 +310,8 @@ Current order:
 3. Treat Learning Decision Layer v1 as the end of that controlled diagnostic loop, not as permission to change PAPER.
 4. Keep blocked scale-in and staged-entry research read-only. Whole-population staged-entry replay tests 8%/10% remaining-cash initial sizing while freezing actual exits and excluding multi-BUY episodes from the primary comparison.
 5. Keep the current bounded `entry_cash_pct` PAPER sizing semantics for new seed genomes unchanged; legacy genomes without the field retain legacy sizing. Further staged-entry/scale-in changes stay research-only until separately validated.
-6. Treat Profit Protection Research v1 as a hypothesis-selection layer only. The selected `+1.0% activation / 0.5% trail` rule is frozen for explicit BTC/USD + ETH/USD historical baseline comparison.
-7. Review that historical comparison before any PAPER exit change. Historical validation does not automatically start Evidence Policy, create a Challenger or mutate a strategy.
+6. Profit Protection Research v1 plus the frozen `+1.0% activation / 0.5% trail` BTC/USD + ETH/USD historical comparison are complete. The result is `RULE_TESTED_NOT_BENEFICIAL`; no PAPER exit change follows and the same hypothesis is closed rather than retuned.
+7. Implement no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions before attempting stateful Champion PAPER execution.
 8. Keep the replay-derived take-profit historical branch parked unless explicitly selected for the next research cycle.
 9. Keep LLM outputs in observation/advisory roles and delay ML/meta-labeling until materially more forward labeled evidence exists.
 10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.
@@ -321,7 +321,7 @@ Entry Failure Hypothesis Ranking stability diagnostics v1.1 are implemented as d
 
 #### Deferred research backlog (not current execution order)
 
-The active next work is the frozen Profit Protection historical comparison followed by safe PAPER `feature_history` runtime support. The items below stay parked until explicitly selected:
+The active next work is safe PAPER `feature_history` runtime support. The frozen Profit Protection historical comparison is complete and closed as `RULE_TESTED_NOT_BENEFICIAL`. The items below stay parked until explicitly selected:
 
 - Add a separate point-in-time signal replay for `LATE_ENTRY`, using only closed candles plus frozen historical strategy/genome inputs and failing closed when signal history cannot be reproduced.
 - Only in a later research cycle, rerank the remaining entry-failure families and design one new frozen single-rule counterfactual. Do not automatically reopen the rejected global `resistance_room_gate` hypothesis.
