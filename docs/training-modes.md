@@ -317,12 +317,13 @@ Current order:
 10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.
 
 
+Entry Failure Hypothesis Ranking stability diagnostics v1.1 are implemented as descriptive-only evidence metadata. They do not alter ranking order, add pass/fail thresholds or grant PAPER/LIVE authority.
+
 #### Deferred research backlog (not current execution order)
 
 The active next work is the frozen Profit Protection historical comparison followed by safe PAPER `feature_history` runtime support. The items below stay parked until explicitly selected:
 
 - Add a separate point-in-time signal replay for `LATE_ENTRY`, using only closed candles plus frozen historical strategy/genome inputs and failing closed when signal history cannot be reproduced.
-- Extend entry-failure hypothesis ranking with richer BTC-vs-ETH and walk-forward stability diagnostics without turning descriptive statistics into post-hoc pass thresholds.
 - Only in a later research cycle, rerank the remaining entry-failure families and design one new frozen single-rule counterfactual. Do not automatically reopen the rejected global `resistance_room_gate` hypothesis.
 - Keep Replay Take-Profit Historical Adapter v1 parked unless explicitly selected as the next frozen hypothesis.
 - Keep additional staged-entry/scale-in behavior changes research-only and separately versioned from the current bounded `entry_cash_pct` PAPER sizing policy.
