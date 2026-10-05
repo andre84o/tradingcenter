@@ -91,15 +91,14 @@ async def _exercise_registry() -> None:
     )
     assert shadow["execution_authority"] is False
 
-    with pytest.raises(
-        ChallengerRepositoryError,
-        match="PAPER shadow run persistence failed",
-    ):
-        await repository.create_paper_shadow_run(
-            challenger_id=challenger["id"],
-            champion_strategy_version_id=challenger_version["id"],
-            challenger_strategy_version_id=champion["id"],
-        )
+    second_shadow = await repository.create_paper_shadow_run(
+        challenger_id=challenger["id"],
+        champion_strategy_version_id=champion["id"],
+        challenger_strategy_version_id=challenger_version["id"],
+        config_snapshot={"mode": "shadow", "retry": True},
+    )
+    assert second_shadow["id"] != shadow["id"]
+    assert second_shadow["execution_authority"] is False
 
     await repository.append_paper_shadow_event(
         paper_shadow_run_id=shadow["id"],
@@ -131,13 +130,18 @@ async def _exercise_registry() -> None:
     assert detail is not None
     assert detail["current_status"] == "validating"
     assert detail["linked_experiment_count"] == 1
-    assert detail["shadow_run_count"] == 1
-    assert detail["paper_shadow_runs"][0]["execution_authority"] is False
-    assert detail["paper_shadow_runs"][0]["observation_count"] == 1
+    assert detail["shadow_run_count"] == 2
+    original_shadow = next(
+        run
+        for run in detail["paper_shadow_runs"]
+        if run["id"] == shadow["id"]
+    )
+    assert original_shadow["execution_authority"] is False
+    assert original_shadow["observation_count"] == 1
     assert (
-        detail["paper_shadow_runs"][0]["latest_result"][
-            "comparison_metrics"
-        ]["return_delta_pct"]
+        original_shadow["latest_result"]["comparison_metrics"][
+            "return_delta_pct"
+        ]
         == "0.3"
     )
 

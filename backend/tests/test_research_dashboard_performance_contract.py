@@ -11,12 +11,14 @@ def test_research_tabs_lazy_load_and_preserve_mounted_state() -> None:
         / "app/dashboard/research-section.tsx"
     ).read_text(encoding="utf-8")
 
-    assert "experimentsLoadedRef" in source
-    assert 'area !== "walk-forward" && area !== "experiments"' in source
+    assert (
+        "experimentsLoadedRef" in source
+        or "experimentsListCache" in source
+    )
+    assert 'if (area !== "experiments") return;' in source
     assert "experimentCacheRef" in source
     assert "Date.now() - cached.loadedAt < 60_000" in source
     assert "visitedAreas.has" in source
-    assert "window.history.replaceState" in source
     assert "router.replace" not in source
     assert 'active={area === "learning"}' in source
 

@@ -33,6 +33,10 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     source_id = uuid4()
     candidate_id = uuid4()
     owner_user_id = uuid4()
+    analysis_run_id = uuid4()
+    evidence_policy_id = uuid4()
+    experiment_id = uuid4()
+    lineage = f"research-ci-{suffix}"
 
     conn = await AsyncConnection.connect(
         DATABASE_URL,
@@ -86,11 +90,11 @@ async def _validated_candidate_becomes_one_challenger() -> None:
                     candidate_id,
                     source_id,
                     f"CI proposal {suffix}",
-                    f"research-ci-{suffix}",
+                    lineage,
                     Jsonb({"statement": "CI validated candidate"}),
                     Jsonb(
                         {
-                            "lineage": f"research-ci-{suffix}",
+                            "lineage": lineage,
                             "strategy_type": "research_rule_spec_v1",
                             "research_only": True,
                             "trading_style": "day",
@@ -128,6 +132,110 @@ async def _validated_candidate_becomes_one_challenger() -> None:
                     ),
                 ),
             )
+            await cur.execute(
+                """
+                insert into public.research_experiments (
+                  id,
+                  candidate_id,
+                  name,
+                  experiment_type,
+                  status,
+                  symbol,
+                  lineage,
+                  strategy_type,
+                  mode,
+                  evaluation_start,
+                  evaluation_end,
+                  strategy_version,
+                  config_snapshot,
+                  completed_at
+                )
+                values (
+                  %s, %s, %s, 'walk_forward', 'completed',
+                  'BTC/USD', %s, 'research_rule_spec_v1',
+                  'research',
+                  '2024-01-01T00:00:00Z',
+                  '2024-07-01T00:00:00Z',
+                  %s, '{}'::jsonb, now()
+                )
+                """,
+                (
+                    experiment_id,
+                    candidate_id,
+                    f"CI evidence experiment {suffix}",
+                    lineage,
+                    lineage,
+                ),
+            )
+            await cur.execute(
+                """
+                insert into public.learning_analysis_runs (
+                  id,
+                  analyzer_version,
+                  analysis_policy_version,
+                  feature_registry_version,
+                  strategy_version,
+                  data_source,
+                  lineage,
+                  symbol,
+                  sample_size,
+                  features_tested,
+                  comparisons_performed,
+                  evidence_quality,
+                  config_snapshot,
+                  result_json,
+                  research_experiment_id
+                )
+                values (
+                  %s,
+                  'ci-analyzer-v1',
+                  'ci-analysis-policy-v1',
+                  'ci-feature-registry-v1',
+                  %s,
+                  'historical_validation',
+                  %s,
+                  'BTC/USD',
+                  24,
+                  1,
+                  1,
+                  'weak',
+                  '{}'::jsonb,
+                  '{}'::jsonb,
+                  %s
+                )
+                """,
+                (analysis_run_id, lineage, lineage, experiment_id),
+            )
+            await cur.execute(
+                """
+                insert into public.learning_evidence_policy_evaluations (
+                  id,
+                  learning_analysis_run_id,
+                  evidence_policy_version,
+                  evidence_set_fingerprint,
+                  status,
+                  lineage,
+                  strategy_version,
+                  primary_symbol,
+                  analysis_run_ids,
+                  policy_snapshot,
+                  result_json
+                )
+                values (
+                  %s, %s, 'evidence-policy-v1', %s,
+                  'EVIDENCE_SUPPORTED', %s, %s, 'BTC/USD',
+                  %s, '{}'::jsonb, '{}'::jsonb
+                )
+                """,
+                (
+                    evidence_policy_id,
+                    analysis_run_id,
+                    "a" * 64,
+                    lineage,
+                    lineage,
+                    Jsonb([str(analysis_run_id)]),
+                ),
+            )
         await conn.commit()
     finally:
         await conn.close()
@@ -160,9 +268,13 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     assert detail["config_snapshot"]["research_only"] is True
     assert (
         detail["provenance"]["proposal_policy_version"]
-        == "validated-candidate-challenger-v1"
+        == "validated-candidate-challenger-v2"
     )
     assert detail["provenance"]["paper_promotion_allowed"] is False
+    assert detail["provenance"]["evidence_policy"]["status"] == (
+        "EVIDENCE_SUPPORTED"
+    )
+    assert detail["source_learning_analysis_run_id"] == analysis_run_id
     assert detail["provenance"]["execution_authority"] is False
 
     conn = await AsyncConnection.connect(
@@ -209,6 +321,120 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     finally:
         await conn.close()
 
+
+
+def test_validated_candidate_without_supported_evidence_is_not_bridged() -> None:
+    asyncio.run(_validated_candidate_without_supported_evidence())
+
+
+async def _validated_candidate_without_supported_evidence() -> None:
+    assert DATABASE_URL is not None
+    source_id = uuid4()
+    candidate_id = uuid4()
+    owner_user_id = uuid4()
+    lineage = f"research-no-evidence-{candidate_id.hex[:12]}"
+
+    conn = await AsyncConnection.connect(DATABASE_URL)
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                insert into public.research_sources (
+                  id,
+                  owner_user_id,
+                  source_type,
+                  status,
+                  metadata
+                )
+                values (%s, %s, 'text', 'completed', '{}'::jsonb)
+                """,
+                (source_id, owner_user_id),
+            )
+            await cur.execute(
+                """
+                insert into public.strategy_candidates (
+                  id,
+                  origin_type,
+                  research_source_id,
+                  title,
+                  strategy_type,
+                  lineage,
+                  hypothesis,
+                  genome,
+                  evidence,
+                  status,
+                  validation_summary
+                )
+                values (
+                  %s, 'research_source', %s, 'CI no evidence',
+                  'research_rule_spec_v1', %s, '{}'::jsonb, %s,
+                  '{}'::jsonb, 'validated', %s
+                )
+                """,
+                (
+                    candidate_id,
+                    source_id,
+                    lineage,
+                    Jsonb(
+                        {
+                            "lineage": lineage,
+                            "strategy_type": "research_rule_spec_v1",
+                            "research_only": True,
+                        }
+                    ),
+                    Jsonb(
+                        {
+                            "final_status": "validated",
+                            "challenger_eligibility": {
+                                "eligible": True,
+                            },
+                        }
+                    ),
+                ),
+            )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    service = PostgresStrategyProposalService(
+        database_url=DATABASE_URL
+    )
+    result = await service.create_next_validated_candidate(
+        candidate_id=candidate_id
+    )
+    assert result is None
+
+    conn = await AsyncConnection.connect(
+        DATABASE_URL,
+        row_factory=dict_row,
+    )
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                select status
+                from public.strategy_candidates
+                where id = %s
+                """,
+                (candidate_id,),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            assert row["status"] == "validated"
+
+            await cur.execute(
+                """
+                select count(*) as count
+                from public.challengers
+                where source_candidate_id = %s
+                """,
+                (candidate_id,),
+            )
+            count = await cur.fetchone()
+            assert count is not None
+            assert count["count"] == 0
+    finally:
+        await conn.close()
 
 
 def test_pending_advisory_review_is_not_frozen() -> None:

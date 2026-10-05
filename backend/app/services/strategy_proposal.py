@@ -15,7 +15,7 @@ class StrategyProposalError(RuntimeError):
     pass
 
 
-PROPOSAL_POLICY_VERSION = "validated-candidate-challenger-v1"
+PROPOSAL_POLICY_VERSION = "validated-candidate-challenger-v2"
 
 
 def _fingerprint(payload: dict[str, Any]) -> str:
@@ -195,6 +195,78 @@ class PostgresStrategyProposalService:
                         else {"status": "skipped"}
                     )
 
+                    strategy_version_candidates = list(
+                        dict.fromkeys(
+                            str(value)
+                            for value in (
+                                genome.get("version"),
+                                genome.get("lineage"),
+                                validation_summary.get(
+                                    "strategy_version"
+                                ),
+                                lineage,
+                            )
+                            if value
+                        )
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                          from public.learning_evidence_policy_evaluations
+                         where lineage = %s
+                           and strategy_version = any(%s)
+                         order by created_at desc, id desc
+                         limit 1
+                        """,
+                        (lineage, strategy_version_candidates),
+                    )
+                    evidence_policy = await cur.fetchone()
+                    if evidence_policy is None:
+                        # Automatic proposals fail closed until the immutable
+                        # replication policy explicitly evaluates this exact
+                        # lineage/version.
+                        return None
+                    evidence_policy = dict(evidence_policy)
+                    if evidence_policy.get("status") != "EVIDENCE_SUPPORTED":
+                        # Latest compatible evidence wins. Never resurrect an
+                        # older supported evaluation after newer evidence
+                        # becomes insufficient or data-quality blocked.
+                        return None
+                    evidence_policy_snapshot = {
+                        "id": str(evidence_policy["id"]),
+                        "created_at": (
+                            evidence_policy["created_at"].isoformat()
+                            if evidence_policy.get("created_at")
+                            else None
+                        ),
+                        "learning_analysis_run_id": str(
+                            evidence_policy["learning_analysis_run_id"]
+                        ),
+                        "evidence_policy_version": evidence_policy[
+                            "evidence_policy_version"
+                        ],
+                        "evidence_set_fingerprint": evidence_policy[
+                            "evidence_set_fingerprint"
+                        ],
+                        "status": evidence_policy["status"],
+                        "lineage": evidence_policy.get("lineage"),
+                        "strategy_version": evidence_policy.get(
+                            "strategy_version"
+                        ),
+                        "primary_symbol": evidence_policy.get(
+                            "primary_symbol"
+                        ),
+                        "analysis_run_ids": (
+                            evidence_policy.get("analysis_run_ids") or []
+                        ),
+                        "policy_snapshot": (
+                            evidence_policy.get("policy_snapshot") or {}
+                        ),
+                        "result_json": (
+                            evidence_policy.get("result_json") or {}
+                        ),
+                    }
+
                     evidence_snapshot = {
                         "candidate_id": str(candidate_id),
                         "research_source_id": (
@@ -209,6 +281,7 @@ class PostgresStrategyProposalService:
                         "evidence": evidence,
                         "validation_summary": validation_summary,
                         "rule_review_state": review_state,
+                        "evidence_policy": evidence_policy_snapshot,
                     }
                     fingerprint = _fingerprint(evidence_snapshot)
                     version = f"candidate-{candidate_id}"
@@ -282,6 +355,8 @@ class PostgresStrategyProposalService:
                         "candidate_evidence": evidence,
                         "candidate_validation_summary": validation_summary,
                         "rule_review_state": review_state,
+                        "evidence_policy": evidence_policy_snapshot,
+                        "evidence_policy_required_for_proposal": True,
                         "paper_promotion_allowed": False,
                         "execution_authority": False,
                     }
@@ -294,10 +369,11 @@ class PostgresStrategyProposalService:
                           strategy_type,
                           parent_version_id,
                           source_candidate_id,
+                          source_learning_analysis_run_id,
                           config_snapshot,
                           provenance
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
                         returning *
                         """,
                         (
@@ -306,6 +382,7 @@ class PostgresStrategyProposalService:
                             strategy_type,
                             parent_champion_version_id,
                             candidate_id,
+                            evidence_policy["learning_analysis_run_id"],
                             Jsonb(genome),
                             Jsonb(provenance),
                         ),
@@ -319,16 +396,20 @@ class PostgresStrategyProposalService:
                           parent_champion_version_id,
                           source_kind,
                           source_candidate_id,
+                          source_learning_analysis_run_id,
                           hypothesis,
                           provenance
                         )
-                        values (%s, %s, 'strategy_candidate', %s, %s, %s)
+                        values (
+                          %s, %s, 'strategy_candidate', %s, %s, %s, %s
+                        )
                         returning *
                         """,
                         (
                             strategy_version["id"],
                             parent_champion_version_id,
                             candidate_id,
+                            evidence_policy["learning_analysis_run_id"],
                             Jsonb(hypothesis),
                             Jsonb(provenance),
                         ),
@@ -344,6 +425,12 @@ class PostgresStrategyProposalService:
                         ),
                         "evidence_fingerprint_sha256": fingerprint,
                         "proposal_policy_version": PROPOSAL_POLICY_VERSION,
+                        "evidence_policy_evaluation_id": str(
+                            evidence_policy["id"]
+                        ),
+                        "evidence_policy_fingerprint": evidence_policy[
+                            "evidence_set_fingerprint"
+                        ],
                     }
                     await cur.executemany(
                         """
@@ -411,6 +498,7 @@ class PostgresStrategyProposalService:
                             parent_champion_version_id
                         ),
                         "evidence_fingerprint_sha256": fingerprint,
+                        "evidence_policy_evaluation_id": evidence_policy["id"],
                     }
         except StrategyProposalError:
             raise

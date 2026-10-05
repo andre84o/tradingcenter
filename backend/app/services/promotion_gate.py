@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -12,7 +13,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 
-PROMOTION_POLICY_VERSION = "paper-promotion-gate-v1"
+PROMOTION_POLICY_VERSION = "paper-promotion-gate-v2"
+PROMOTION_EVIDENCE_SNAPSHOT_VERSION = "promotion-evidence-v1"
 MIN_OBSERVATIONS = 192
 MIN_ACTIONABLE_SIGNALS = 24
 MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT = Decimal("50")
@@ -32,9 +34,26 @@ def _decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
+def _normalize(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            str(key): _normalize(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple, set)):
+        return [_normalize(item) for item in value]
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return value
+
+
 def _fingerprint(value: Any) -> str:
     payload = json.dumps(
-        value,
+        _normalize(value),
         sort_keys=True,
         separators=(",", ":"),
         default=str,
@@ -45,19 +64,237 @@ def _fingerprint(value: Any) -> str:
 def promotion_policy_snapshot() -> dict[str, Any]:
     return {
         "policy_version": PROMOTION_POLICY_VERSION,
+        "evidence_snapshot_version": PROMOTION_EVIDENCE_SNAPSHOT_VERSION,
         "min_observations": MIN_OBSERVATIONS,
         "min_actionable_signals_per_side": MIN_ACTIONABLE_SIGNALS,
         "min_challenger_positive_action_rate_pct": str(
             MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT
         ),
+        "require_supported_evidence_policy": True,
+        "require_historical_challenger_eligibility": True,
+        "require_positive_net_pnl_when_available": True,
+        "require_positive_median_window_return_when_available": True,
+        "economic_returns_are_cost_aware": True,
+        "require_regime_evidence_presence": True,
         "require_positive_challenger_mean_action_quality": True,
         "require_positive_mean_action_quality_delta": True,
         "require_positive_positive_action_rate_delta": True,
-        "stale_champion_baseline_rejected": True,
+        "stale_champion_baseline_status": "INVALIDATED",
+        "insufficient_evidence_status": "DEFERRED",
         "execution_authority": False,
         "paper_agent_mutation": False,
         "risk_guard_mutation": False,
         "live_authority": False,
+    }
+
+
+def _historical_evidence(
+    validation_summary: dict[str, Any],
+) -> dict[str, Any]:
+    eligibility = (
+        validation_summary.get("challenger_eligibility")
+        if isinstance(
+            validation_summary.get("challenger_eligibility"),
+            dict,
+        )
+        else {}
+    )
+    per_symbol = (
+        validation_summary.get("per_symbol")
+        if isinstance(validation_summary.get("per_symbol"), dict)
+        else {}
+    )
+
+    total_windows = 0
+    total_trades = 0
+    positive_windows = 0
+    net_pnl = Decimal("0")
+    execution_cost = Decimal("0")
+    benchmark_wins = 0
+    sma_wins = 0
+    regime_keys: set[str] = set()
+    window_returns: list[Decimal] = []
+    worst_window_return: Decimal | None = None
+    net_pnl_seen = False
+
+    for symbol_payload in per_symbol.values():
+        if not isinstance(symbol_payload, dict):
+            continue
+        walk_forward = symbol_payload.get("walk_forward")
+        if not isinstance(walk_forward, dict):
+            continue
+
+        strategy = (
+            walk_forward.get("strategy")
+            if isinstance(walk_forward.get("strategy"), dict)
+            else {}
+        )
+        paired = (
+            walk_forward.get("paired_deltas")
+            if isinstance(walk_forward.get("paired_deltas"), dict)
+            else {}
+        )
+        regimes = (
+            walk_forward.get("regime_breakdown")
+            if isinstance(walk_forward.get("regime_breakdown"), dict)
+            else {}
+        )
+        window_count = int(walk_forward.get("window_count") or 0)
+        total_windows += window_count
+        total_trades += int(strategy.get("trade_count") or 0)
+        positive_windows += int(strategy.get("positive_windows") or 0)
+        benchmark_wins += int(
+            paired.get("strategy_beats_buy_and_hold_windows") or 0
+        )
+        sma_wins += int(
+            paired.get("strategy_beats_sma_trend_windows") or 0
+        )
+        strategy_net_pnl = _decimal(strategy.get("net_pnl_usd"))
+        if strategy_net_pnl is not None:
+            net_pnl += strategy_net_pnl
+            net_pnl_seen = True
+        execution_cost += (
+            _decimal(strategy.get("total_execution_cost_usd"))
+            or Decimal("0")
+        )
+        candidate_worst = _decimal(
+            strategy.get("worst_window_return_pct")
+        )
+        if candidate_worst is not None:
+            worst_window_return = (
+                candidate_worst
+                if worst_window_return is None
+                else min(worst_window_return, candidate_worst)
+            )
+        regime_keys.update(str(key) for key in regimes)
+        for window in walk_forward.get("windows") or []:
+            if not isinstance(window, dict):
+                continue
+            window_strategy = (
+                window.get("strategy")
+                if isinstance(window.get("strategy"), dict)
+                else {}
+            )
+            window_return = _decimal(
+                window_strategy.get("return_pct")
+            )
+            if window_return is not None:
+                window_returns.append(window_return)
+
+    sorted_window_returns = sorted(window_returns)
+    median_window_return: Decimal | None = None
+    if sorted_window_returns:
+        middle = len(sorted_window_returns) // 2
+        if len(sorted_window_returns) % 2:
+            median_window_return = sorted_window_returns[middle]
+        else:
+            median_window_return = (
+                sorted_window_returns[middle - 1]
+                + sorted_window_returns[middle]
+            ) / Decimal("2")
+
+    def rate(count: int) -> str | None:
+        if total_windows <= 0:
+            return None
+        return str(
+            (
+                Decimal(count)
+                / Decimal(total_windows)
+                * Decimal("100")
+            ).quantize(Decimal("0.00000001"))
+        )
+
+    return {
+        "available": bool(validation_summary),
+        "validation_version": validation_summary.get(
+            "validation_version"
+        ),
+        "final_status": validation_summary.get("final_status"),
+        "challenger_eligibility": eligibility,
+        "economic_evidence": {
+            "net_pnl_usd": (
+                str(net_pnl) if net_pnl_seen else None
+            ),
+            "net_pnl_available": net_pnl_seen,
+            "total_execution_cost_usd": str(execution_cost),
+            "total_trades": total_trades,
+            "eligibility_aggregate": eligibility.get("aggregate") or {},
+        },
+        "window_consistency": {
+            "total_windows": total_windows,
+            "positive_windows": positive_windows,
+            "positive_window_rate_pct": rate(positive_windows),
+            "strategy_beats_buy_and_hold_windows": benchmark_wins,
+            "strategy_beats_buy_and_hold_window_rate_pct": rate(
+                benchmark_wins
+            ),
+            "strategy_beats_sma_trend_windows": sma_wins,
+            "strategy_beats_sma_trend_window_rate_pct": rate(sma_wins),
+            "median_window_return_pct": (
+                str(median_window_return)
+                if median_window_return is not None
+                else None
+            ),
+            "worst_window_return_pct": (
+                str(worst_window_return)
+                if worst_window_return is not None
+                else None
+            ),
+        },
+        "regime_evidence": {
+            "regimes_observed": sorted(regime_keys),
+            "regime_group_count": len(regime_keys),
+            "retrospective_only": True,
+            "used_as_entry_feature": False,
+        },
+        "validation_summary": validation_summary,
+    }
+
+
+def _next_conditions(reason_codes: list[str]) -> dict[str, Any]:
+    conditions: list[dict[str, Any]] = []
+    reason_set = set(reason_codes)
+
+    if {
+        "insufficient_observations",
+        "insufficient_actionable_signals",
+        "incomplete_shadow_metrics",
+    } & reason_set:
+        conditions.append(
+            {
+                "type": "new_shadow_evidence",
+                "requirements": {
+                    "observation_count_gte": MIN_OBSERVATIONS,
+                    "champion_actionable_gte": MIN_ACTIONABLE_SIGNALS,
+                    "challenger_actionable_gte": MIN_ACTIONABLE_SIGNALS,
+                },
+            }
+        )
+    if {
+        "missing_evidence_policy",
+        "insufficient_replication_evidence",
+        "data_quality_blocked",
+    } & reason_set:
+        conditions.append(
+            {
+                "type": "evidence_policy_status",
+                "status": "EVIDENCE_SUPPORTED",
+            }
+        )
+    if {
+        "missing_historical_evidence",
+        "insufficient_window_evidence",
+        "insufficient_regime_coverage",
+    } & reason_set:
+        conditions.append(
+            {
+                "type": "new_historical_validation_evidence",
+            }
+        )
+
+    return {
+        "mode": "all",
+        "conditions": conditions,
     }
 
 
@@ -66,6 +303,10 @@ def evaluate_promotion_policy(
     champion_metrics: dict[str, Any],
     challenger_metrics: dict[str, Any],
     comparison_metrics: dict[str, Any],
+    historical_evidence: dict[str, Any] | None = None,
+    evidence_policy: dict[str, Any] | None = None,
+    champion_is_current: bool = True,
+    manual_evidence_override: bool = False,
 ) -> dict[str, Any]:
     observation_count = int(
         comparison_metrics.get("observation_count")
@@ -115,66 +356,279 @@ def evaluate_promotion_policy(
             if positive_rate_delta is not None
             else None
         ),
+        "manual_evidence_override": manual_evidence_override,
     }
 
-    if observation_count < MIN_OBSERVATIONS:
+    if not champion_is_current:
+        reason_codes = ["stale_champion_baseline"]
         return {
-            "decision": "REJECTED",
-            "reason_code": "insufficient_observations",
+            "decision": "INVALIDATED",
+            "primary_reason_code": reason_codes[0],
+            "reason_code": reason_codes[0],
+            "reason_codes": reason_codes,
+            "reason_details": {
+                reason_codes[0]: {
+                    "meaning": (
+                        "Shadow compared against a Champion that is no "
+                        "longer current."
+                    )
+                }
+            },
             "checks": checks,
+            "next_evaluation_condition": {
+                "mode": "all",
+                "conditions": [
+                    {
+                        "type": "new_shadow_run_against_current_champion",
+                    }
+                ],
+            },
         }
+
+    deferred: list[str] = []
+    rejected: list[str] = []
+    reason_details: dict[str, Any] = {}
+
+    if not manual_evidence_override:
+        historical = historical_evidence or {}
+        eligibility = (
+            historical.get("challenger_eligibility")
+            if isinstance(
+                historical.get("challenger_eligibility"),
+                dict,
+            )
+            else {}
+        )
+        if not historical.get("available") or not eligibility:
+            deferred.append("missing_historical_evidence")
+        else:
+            eligibility_checks = (
+                eligibility.get("checks")
+                if isinstance(eligibility.get("checks"), dict)
+                else {}
+            )
+            insufficient_checks = [
+                key
+                for key in ("minimum_windows", "minimum_trades")
+                if isinstance(eligibility_checks.get(key), dict)
+                and eligibility_checks[key].get("passed") is False
+            ]
+            if insufficient_checks:
+                deferred.append("insufficient_window_evidence")
+                reason_details["insufficient_window_evidence"] = {
+                    "failed_checks": insufficient_checks,
+                }
+            else:
+                if isinstance(
+                    eligibility_checks.get("positive_mean_return"),
+                    dict,
+                ) and (
+                    eligibility_checks["positive_mean_return"].get(
+                        "passed"
+                    )
+                    is False
+                ):
+                    rejected.append("negative_economic_evidence")
+                if any(
+                    isinstance(eligibility_checks.get(key), dict)
+                    and eligibility_checks[key].get("passed") is False
+                    for key in (
+                        "beats_buy_and_hold_mean",
+                        "beats_sma_trend_mean",
+                    )
+                ):
+                    rejected.append("benchmark_underperformance")
+                if isinstance(
+                    eligibility_checks.get("drawdown_limit"),
+                    dict,
+                ) and (
+                    eligibility_checks["drawdown_limit"].get("passed")
+                    is False
+                ):
+                    rejected.append("excessive_drawdown")
+
+                economic = (
+                    historical.get("economic_evidence")
+                    if isinstance(
+                        historical.get("economic_evidence"),
+                        dict,
+                    )
+                    else {}
+                )
+                historical_net_pnl = _decimal(
+                    economic.get("net_pnl_usd")
+                )
+                if (
+                    economic.get("net_pnl_available") is True
+                    and historical_net_pnl is not None
+                    and historical_net_pnl <= Decimal("0")
+                ):
+                    rejected.append("negative_economic_evidence")
+
+                consistency = (
+                    historical.get("window_consistency")
+                    if isinstance(
+                        historical.get("window_consistency"),
+                        dict,
+                    )
+                    else {}
+                )
+                median_window_return = _decimal(
+                    consistency.get("median_window_return_pct")
+                )
+                if median_window_return is None:
+                    deferred.append("insufficient_window_evidence")
+                    reason_details[
+                        "insufficient_window_evidence"
+                    ] = {
+                        "missing_metric": (
+                            "median_window_return_pct"
+                        ),
+                    }
+                elif median_window_return <= Decimal("0"):
+                    rejected.append("poor_window_consistency")
+                    reason_details["poor_window_consistency"] = {
+                        "median_window_return_pct": str(
+                            median_window_return
+                        ),
+                        "required": "> 0",
+                    }
+
+                if (
+                    eligibility.get("eligible") is False
+                    and not rejected
+                    and not deferred
+                ):
+                    rejected.append("historical_validation_failed")
+
+        policy_status = str(
+            (evidence_policy or {}).get("status") or ""
+        )
+        if not evidence_policy:
+            deferred.append("missing_evidence_policy")
+        elif policy_status == "NOT_ENOUGH_EVIDENCE":
+            deferred.append("insufficient_replication_evidence")
+        elif policy_status == "DATA_QUALITY_BLOCKED":
+            deferred.append("data_quality_blocked")
+        elif policy_status != "EVIDENCE_SUPPORTED":
+            deferred.append("missing_evidence_policy")
+
+        regime_evidence = (
+            historical.get("regime_evidence")
+            if isinstance(historical.get("regime_evidence"), dict)
+            else {}
+        )
+        if int(regime_evidence.get("regime_group_count") or 0) <= 0:
+            deferred.append("insufficient_regime_coverage")
+
+    if observation_count < MIN_OBSERVATIONS:
+        deferred.append("insufficient_observations")
+        reason_details["insufficient_observations"] = {
+            "actual": observation_count,
+            "required": MIN_OBSERVATIONS,
+        }
+
     if (
         champion_actionable < MIN_ACTIONABLE_SIGNALS
         or challenger_actionable < MIN_ACTIONABLE_SIGNALS
     ):
-        return {
-            "decision": "REJECTED",
-            "reason_code": "insufficient_actionable_signals",
-            "checks": checks,
+        deferred.append("insufficient_actionable_signals")
+        reason_details["insufficient_actionable_signals"] = {
+            "champion_actual": champion_actionable,
+            "challenger_actual": challenger_actionable,
+            "required_per_side": MIN_ACTIONABLE_SIGNALS,
         }
+
     if (
         challenger_quality is None
         or challenger_positive_rate is None
         or quality_delta is None
         or positive_rate_delta is None
     ):
+        deferred.append("incomplete_shadow_metrics")
+
+    if not deferred or rejected:
+        if (
+            challenger_quality is not None
+            and challenger_quality <= Decimal("0")
+        ):
+            rejected.append("non_positive_challenger_quality")
+        if (
+            challenger_positive_rate is not None
+            and challenger_positive_rate
+            < MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT
+        ):
+            rejected.append("challenger_positive_rate_below_floor")
+        if quality_delta is not None and quality_delta <= Decimal("0"):
+            rejected.append("mean_action_quality_not_superior")
+        if (
+            positive_rate_delta is not None
+            and positive_rate_delta <= Decimal("0")
+        ):
+            rejected.append("positive_action_rate_not_superior")
+
+    rejected = list(dict.fromkeys(rejected))
+    deferred = list(dict.fromkeys(deferred))
+
+    if rejected:
+        reason_codes = rejected + [
+            code for code in deferred if code not in rejected
+        ]
         return {
             "decision": "REJECTED",
-            "reason_code": "incomplete_shadow_metrics",
+            "primary_reason_code": rejected[0],
+            "reason_code": rejected[0],
+            "reason_codes": reason_codes,
+            "reason_details": reason_details,
             "checks": checks,
+            "next_evaluation_condition": {},
         }
-    if challenger_quality <= Decimal("0"):
+
+    if deferred:
         return {
-            "decision": "REJECTED",
-            "reason_code": "non_positive_challenger_quality",
+            "decision": "DEFERRED",
+            "primary_reason_code": deferred[0],
+            "reason_code": deferred[0],
+            "reason_codes": deferred,
+            "reason_details": reason_details,
             "checks": checks,
+            "next_evaluation_condition": _next_conditions(deferred),
         }
-    if (
-        challenger_positive_rate
-        < MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT
-    ):
-        return {
-            "decision": "REJECTED",
-            "reason_code": "challenger_positive_rate_below_floor",
-            "checks": checks,
-        }
-    if quality_delta <= Decimal("0"):
-        return {
-            "decision": "REJECTED",
-            "reason_code": "mean_action_quality_not_superior",
-            "checks": checks,
-        }
-    if positive_rate_delta <= Decimal("0"):
-        return {
-            "decision": "REJECTED",
-            "reason_code": "positive_action_rate_not_superior",
-            "checks": checks,
-        }
+
     return {
         "decision": "PROMOTED",
+        "primary_reason_code": "promotion_gate_passed",
         "reason_code": "promotion_gate_passed",
+        "reason_codes": ["promotion_gate_passed"],
+        "reason_details": {},
         "checks": checks,
+        "next_evaluation_condition": {},
     }
+
+
+def _challenger_rejection_reason(reason_codes: list[str]) -> str:
+    if "benchmark_underperformance" in reason_codes:
+        return "benchmark_underperformance"
+    if "excessive_drawdown" in reason_codes:
+        return "excessive_drawdown"
+    if "negative_economic_evidence" in reason_codes:
+        return "historical_underperformance"
+    if "poor_window_consistency" in reason_codes:
+        return "inconsistent_windows"
+    if "data_quality_blocked" in reason_codes:
+        return "data_quality_failure"
+    if any(
+        code
+        in {
+            "non_positive_challenger_quality",
+            "challenger_positive_rate_below_floor",
+            "mean_action_quality_not_superior",
+            "positive_action_rate_not_superior",
+        }
+        for code in reason_codes
+    ):
+        return "shadow_underperformance"
+    return "other"
 
 
 class PostgresPromotionGateRepository:
@@ -210,64 +664,8 @@ class PostgresPromotionGateRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         "select pg_advisory_xact_lock(hashtext(%s))",
-                        ("paper-promotion-gate-v1",),
+                        ("paper-promotion-gate-v2",),
                     )
-                    candidate_filter = (
-                        "and psr.challenger_id = %s"
-                        if challenger_id is not None
-                        else ""
-                    )
-                    params: tuple[Any, ...] = (
-                        (challenger_id,)
-                        if challenger_id is not None
-                        else ()
-                    )
-                    await cur.execute(
-                        f"""
-                        select
-                          psr.id as paper_shadow_run_id,
-                          psr.challenger_id,
-                          psr.champion_strategy_version_id,
-                          psr.challenger_strategy_version_id,
-                          psr.config_snapshot as shadow_config_snapshot,
-                          psr.provenance as shadow_run_provenance,
-                          pr.id as shadow_result_id,
-                          pr.evaluator_version,
-                          pr.champion_metrics,
-                          pr.challenger_metrics,
-                          pr.comparison_metrics,
-                          pr.provenance as shadow_result_provenance
-                        from public.paper_shadow_runs psr
-                        join lateral (
-                          select ce.event_type
-                          from public.challenger_events ce
-                          where ce.challenger_id = psr.challenger_id
-                          order by ce.created_at desc, ce.id desc
-                          limit 1
-                        ) latest_challenger on true
-                        join lateral (
-                          select r.*
-                          from public.paper_shadow_results r
-                          where r.paper_shadow_run_id = psr.id
-                          order by r.created_at desc, r.id desc
-                          limit 1
-                        ) pr on true
-                        where latest_challenger.event_type = 'shadow_completed'
-                          and not exists (
-                            select 1
-                            from public.promotion_gate_decisions pgd
-                            where pgd.challenger_id = psr.challenger_id
-                          )
-                          {candidate_filter}
-                        order by psr.created_at asc, psr.id asc
-                        limit 1
-                        """,
-                        params,
-                    )
-                    candidate = await cur.fetchone()
-                    if candidate is None:
-                        return None
-                    candidate = dict(candidate)
 
                     await cur.execute(
                         """
@@ -284,29 +682,432 @@ class PostgresPromotionGateRepository:
                         )
                     current_champion = dict(current_champion)
 
-                    policy_snapshot = promotion_policy_snapshot()
-                    metrics_snapshot = {
-                        "shadow_result_id": candidate["shadow_result_id"],
-                        "evaluator_version": candidate["evaluator_version"],
-                        "champion_metrics": (
-                            candidate.get("champion_metrics") or {}
-                        ),
-                        "challenger_metrics": (
-                            candidate.get("challenger_metrics") or {}
-                        ),
-                        "comparison_metrics": (
-                            candidate.get("comparison_metrics") or {}
-                        ),
-                    }
+                    candidate_filter = (
+                        "and c.id = %s"
+                        if challenger_id is not None
+                        else ""
+                    )
+                    params: tuple[Any, ...] = (
+                        (challenger_id,)
+                        if challenger_id is not None
+                        else ()
+                    )
+                    await cur.execute(
+                        f"""
+                        select
+                          psr.id as paper_shadow_run_id,
+                          psr.created_at as shadow_started_at,
+                          psr.challenger_id,
+                          psr.champion_strategy_version_id,
+                          psr.challenger_strategy_version_id,
+                          psr.config_snapshot as shadow_config_snapshot,
+                          psr.provenance as shadow_run_provenance,
+                          c.source_kind,
+                          c.provenance as challenger_provenance,
+                          csv.lineage as challenger_lineage,
+                          csv.version as challenger_version,
+                          csv.strategy_type as challenger_strategy_type,
+                          csv.config_snapshot as challenger_config_snapshot,
+                          csv.provenance as challenger_strategy_provenance,
+                          psv.config_snapshot as champion_config_snapshot,
+                          pr.id as shadow_result_id,
+                          pr.created_at as shadow_result_created_at,
+                          pr.observation_start,
+                          pr.observation_end,
+                          pr.evaluator_version,
+                          pr.champion_metrics,
+                          pr.challenger_metrics,
+                          pr.comparison_metrics,
+                          pr.provenance as shadow_result_provenance,
+                          pse.created_at as shadow_completed_at
+                        from public.paper_shadow_runs psr
+                        join public.challengers c
+                          on c.id = psr.challenger_id
+                        join public.strategy_versions csv
+                          on csv.id = psr.challenger_strategy_version_id
+                        join public.strategy_versions psv
+                          on psv.id = psr.champion_strategy_version_id
+                        join lateral (
+                          select ce.event_type
+                          from public.challenger_events ce
+                          where ce.challenger_id = c.id
+                          order by ce.created_at desc, ce.id desc
+                          limit 1
+                        ) latest_challenger on true
+                        join lateral (
+                          select pe.event_type, pe.created_at
+                          from public.paper_shadow_events pe
+                          where pe.paper_shadow_run_id = psr.id
+                          order by pe.created_at desc, pe.id desc
+                          limit 1
+                        ) pse on true
+                        join lateral (
+                          select r.*
+                          from public.paper_shadow_results r
+                          where r.paper_shadow_run_id = psr.id
+                          order by r.created_at desc, r.id desc
+                          limit 1
+                        ) pr on true
+                        join lateral (
+                          select newest.id
+                          from public.paper_shadow_runs newest
+                          where newest.challenger_id = c.id
+                          order by newest.created_at desc, newest.id desc
+                          limit 1
+                        ) latest_run on latest_run.id = psr.id
+                        where latest_challenger.event_type in (
+                            'shadow_completed',
+                            'promotion_deferred',
+                            'promotion_invalidated'
+                          )
+                          and pse.event_type = 'completed'
+                          {candidate_filter}
+                        order by psr.created_at asc, psr.id asc
+                        """,
+                        params,
+                    )
+                    candidates = [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+                    if not candidates:
+                        return None
 
-                    if (
-                        current_champion["strategy_version_id"]
-                        != candidate["champion_strategy_version_id"]
-                    ):
-                        policy_result = {
-                            "decision": "REJECTED",
-                            "reason_code": "stale_champion_baseline",
-                            "checks": {
+                    policy_snapshot = promotion_policy_snapshot()
+                    policy_fingerprint = _fingerprint(policy_snapshot)
+
+                    for candidate in candidates:
+                        strategy_provenance = (
+                            candidate.get(
+                                "challenger_strategy_provenance"
+                            )
+                            if isinstance(
+                                candidate.get(
+                                    "challenger_strategy_provenance"
+                                ),
+                                dict,
+                            )
+                            else {}
+                        )
+                        challenger_provenance = (
+                            candidate.get("challenger_provenance")
+                            if isinstance(
+                                candidate.get("challenger_provenance"),
+                                dict,
+                            )
+                            else {}
+                        )
+                        manual_override = bool(
+                            candidate.get("source_kind") == "manual"
+                            and challenger_provenance.get(
+                                "promotion_evidence_override"
+                            )
+                            is True
+                        )
+
+                        validation_summary = (
+                            strategy_provenance.get(
+                                "candidate_validation_summary"
+                            )
+                            if isinstance(
+                                strategy_provenance.get(
+                                    "candidate_validation_summary"
+                                ),
+                                dict,
+                            )
+                            else {}
+                        )
+                        historical = _historical_evidence(
+                            validation_summary
+                        )
+
+                        evidence_policy = (
+                            strategy_provenance.get("evidence_policy")
+                            if isinstance(
+                                strategy_provenance.get(
+                                    "evidence_policy"
+                                ),
+                                dict,
+                            )
+                            else {}
+                        )
+                        if not manual_override:
+                            config_snapshot = (
+                                candidate.get(
+                                    "challenger_config_snapshot"
+                                )
+                                or {}
+                            )
+                            strategy_version_candidates = list(
+                                dict.fromkeys(
+                                    str(value)
+                                    for value in (
+                                        config_snapshot.get("version"),
+                                        config_snapshot.get("lineage"),
+                                        candidate.get(
+                                            "challenger_version"
+                                        ),
+                                        candidate.get(
+                                            "challenger_lineage"
+                                        ),
+                                    )
+                                    if value
+                                )
+                            )
+                            await cur.execute(
+                                """
+                                select *
+                                from public.learning_evidence_policy_evaluations
+                                where lineage = %s
+                                  and strategy_version = any(%s)
+                                order by created_at desc, id desc
+                                limit 1
+                                """,
+                                (
+                                    candidate.get("challenger_lineage"),
+                                    strategy_version_candidates,
+                                ),
+                            )
+                            live_policy = await cur.fetchone()
+                            if live_policy is not None:
+                                live_policy = dict(live_policy)
+                                evidence_policy = {
+                                    "id": str(live_policy["id"]),
+                                    "created_at": _normalize(
+                                        live_policy.get("created_at")
+                                    ),
+                                    "learning_analysis_run_id": str(
+                                        live_policy[
+                                            "learning_analysis_run_id"
+                                        ]
+                                    ),
+                                    "evidence_policy_version": (
+                                        live_policy[
+                                            "evidence_policy_version"
+                                        ]
+                                    ),
+                                    "evidence_set_fingerprint": (
+                                        live_policy[
+                                            "evidence_set_fingerprint"
+                                        ]
+                                    ),
+                                    "status": live_policy["status"],
+                                    "lineage": live_policy.get("lineage"),
+                                    "strategy_version": live_policy.get(
+                                        "strategy_version"
+                                    ),
+                                    "primary_symbol": live_policy.get(
+                                        "primary_symbol"
+                                    ),
+                                    "analysis_run_ids": (
+                                        live_policy.get(
+                                            "analysis_run_ids"
+                                        )
+                                        or []
+                                    ),
+                                    "policy_snapshot": (
+                                        live_policy.get(
+                                            "policy_snapshot"
+                                        )
+                                        or {}
+                                    ),
+                                    "result_json": (
+                                        live_policy.get("result_json")
+                                        or {}
+                                    ),
+                                }
+
+                        await cur.execute(
+                            """
+                            select *
+                            from public.champion_history
+                            where strategy_version_id = %s
+                              and created_at <= %s
+                            order by created_at desc, id desc
+                            limit 1
+                            """,
+                            (
+                                candidate[
+                                    "champion_strategy_version_id"
+                                ],
+                                candidate["shadow_started_at"],
+                            ),
+                        )
+                        baseline_history = await cur.fetchone()
+                        baseline_history = (
+                            dict(baseline_history)
+                            if baseline_history is not None
+                            else {}
+                        )
+
+                        champion_metrics = (
+                            candidate.get("champion_metrics") or {}
+                        )
+                        challenger_metrics = (
+                            candidate.get("challenger_metrics") or {}
+                        )
+                        comparison_metrics = (
+                            candidate.get("comparison_metrics") or {}
+                        )
+                        metrics_snapshot = {
+                            "shadow_result_id": candidate[
+                                "shadow_result_id"
+                            ],
+                            "evaluator_version": candidate[
+                                "evaluator_version"
+                            ],
+                            "champion_metrics": champion_metrics,
+                            "challenger_metrics": challenger_metrics,
+                            "comparison_metrics": comparison_metrics,
+                        }
+
+                        shadow_core = {
+                            "shadow_run_id": str(
+                                candidate["paper_shadow_run_id"]
+                            ),
+                            "shadow_result_id": candidate[
+                                "shadow_result_id"
+                            ],
+                            "started_at": _normalize(
+                                candidate["shadow_started_at"]
+                            ),
+                            "completed_at": _normalize(
+                                candidate.get("shadow_completed_at")
+                            ),
+                            "observation_start": _normalize(
+                                candidate.get("observation_start")
+                            ),
+                            "observation_end": _normalize(
+                                candidate.get("observation_end")
+                            ),
+                            "observation_count": int(
+                                comparison_metrics.get(
+                                    "observation_count"
+                                )
+                                or challenger_metrics.get(
+                                    "observation_count"
+                                )
+                                or 0
+                            ),
+                            "evaluator_version": candidate[
+                                "evaluator_version"
+                            ],
+                            "metrics": metrics_snapshot,
+                        }
+                        shadow_core["shadow_evidence_fingerprint"] = (
+                            _fingerprint(shadow_core)
+                        )
+
+                        baseline_core = {
+                            "strategy_version_id": str(
+                                candidate[
+                                    "champion_strategy_version_id"
+                                ]
+                            ),
+                            "champion_history_id": (
+                                baseline_history.get("id")
+                            ),
+                            "strategy_config_fingerprint": _fingerprint(
+                                candidate.get(
+                                    "champion_config_snapshot"
+                                )
+                                or {}
+                            ),
+                            "metrics": champion_metrics,
+                            "snapshot_at": _normalize(
+                                candidate["shadow_started_at"]
+                            ),
+                        }
+                        baseline_core["snapshot_fingerprint"] = (
+                            _fingerprint(baseline_core)
+                        )
+
+                        snapshot_core = {
+                            "snapshot_version": (
+                                PROMOTION_EVIDENCE_SNAPSHOT_VERSION
+                            ),
+                            "challenger_id": str(
+                                candidate["challenger_id"]
+                            ),
+                            "challenger_strategy_version_id": str(
+                                candidate[
+                                    "challenger_strategy_version_id"
+                                ]
+                            ),
+                            "shadow_evidence": shadow_core,
+                            "champion_baseline_snapshot": baseline_core,
+                            "historical_evidence": historical,
+                            "evidence_policy": evidence_policy,
+                            "regime_evidence": historical.get(
+                                "regime_evidence"
+                            )
+                            or {},
+                            "window_consistency": historical.get(
+                                "window_consistency"
+                            )
+                            or {},
+                            "economic_evidence": historical.get(
+                                "economic_evidence"
+                            )
+                            or {},
+                            "current_champion_at_evaluation": {
+                                "strategy_version_id": str(
+                                    current_champion[
+                                        "strategy_version_id"
+                                    ]
+                                ),
+                                "champion_history_id": current_champion[
+                                    "id"
+                                ],
+                                "created_at": _normalize(
+                                    current_champion.get("created_at")
+                                ),
+                            },
+                            "manual_evidence_override": manual_override,
+                        }
+                        evidence_fingerprint = _fingerprint(snapshot_core)
+                        evidence_snapshot = {
+                            **snapshot_core,
+                            "snapshot_fingerprint": evidence_fingerprint,
+                        }
+
+                        await cur.execute(
+                            """
+                            select *
+                            from public.promotion_gate_decisions
+                            where challenger_id = %s
+                              and policy_fingerprint = %s
+                              and evidence_fingerprint = %s
+                            limit 1
+                            """,
+                            (
+                                candidate["challenger_id"],
+                                policy_fingerprint,
+                                evidence_fingerprint,
+                            ),
+                        )
+                        if await cur.fetchone() is not None:
+                            continue
+
+                        champion_is_current = (
+                            current_champion["strategy_version_id"]
+                            == candidate[
+                                "champion_strategy_version_id"
+                            ]
+                        )
+                        policy_result = evaluate_promotion_policy(
+                            champion_metrics=champion_metrics,
+                            challenger_metrics=challenger_metrics,
+                            comparison_metrics=comparison_metrics,
+                            historical_evidence=historical,
+                            evidence_policy=evidence_policy,
+                            champion_is_current=champion_is_current,
+                            manual_evidence_override=manual_override,
+                        )
+                        if not champion_is_current:
+                            policy_result["reason_details"][
+                                "stale_champion_baseline"
+                            ] = {
                                 "shadow_champion_strategy_version_id": str(
                                     candidate[
                                         "champion_strategy_version_id"
@@ -317,255 +1118,477 @@ class PostgresPromotionGateRepository:
                                         "strategy_version_id"
                                     ]
                                 ),
-                            },
-                        }
-                    else:
-                        policy_result = evaluate_promotion_policy(
-                            champion_metrics=metrics_snapshot[
-                                "champion_metrics"
-                            ],
-                            challenger_metrics=metrics_snapshot[
-                                "challenger_metrics"
-                            ],
-                            comparison_metrics=metrics_snapshot[
-                                "comparison_metrics"
-                            ],
-                        )
-
-                    policy_fingerprint = _fingerprint(policy_snapshot)
-                    evidence_snapshot = {
-                        "paper_shadow_run_id": str(
-                            candidate["paper_shadow_run_id"]
-                        ),
-                        "shadow_result_id": candidate["shadow_result_id"],
-                        "champion_strategy_version_id": str(
-                            candidate["champion_strategy_version_id"]
-                        ),
-                        "challenger_strategy_version_id": str(
-                            candidate["challenger_strategy_version_id"]
-                        ),
-                        "metrics": metrics_snapshot,
-                    }
-                    evidence_fingerprint = _fingerprint(evidence_snapshot)
-                    provenance = {
-                        "policy_result": policy_result,
-                        "shadow_config_snapshot": (
-                            candidate.get("shadow_config_snapshot") or {}
-                        ),
-                        "shadow_run_provenance": (
-                            candidate.get("shadow_run_provenance") or {}
-                        ),
-                        "shadow_result_provenance": (
-                            candidate.get("shadow_result_provenance") or {}
-                        ),
-                        "current_champion_history_id": (
-                            current_champion["id"]
-                        ),
-                        "execution_authority": False,
-                        "paper_agent_mutation": False,
-                        "risk_guard_mutation": False,
-                        "live_authority": False,
-                        "automatic_rollback": False,
-                    }
-
-                    await cur.execute(
-                        """
-                        insert into public.promotion_gate_decisions (
-                          paper_shadow_run_id,
-                          shadow_result_id,
-                          challenger_id,
-                          champion_strategy_version_id,
-                          challenger_strategy_version_id,
-                          policy_version,
-                          policy_fingerprint,
-                          evidence_fingerprint,
-                          decision,
-                          reason_code,
-                          execution_authority,
-                          policy_snapshot,
-                          metrics_snapshot,
-                          provenance
-                        )
-                        values (
-                          %s, %s, %s, %s, %s, %s, %s, %s,
-                          %s, %s, false, %s, %s, %s
-                        )
-                        on conflict (challenger_id) do nothing
-                        returning *
-                        """,
-                        (
-                            candidate["paper_shadow_run_id"],
-                            candidate["shadow_result_id"],
-                            candidate["challenger_id"],
-                            candidate["champion_strategy_version_id"],
-                            candidate["challenger_strategy_version_id"],
-                            PROMOTION_POLICY_VERSION,
-                            policy_fingerprint,
-                            evidence_fingerprint,
-                            policy_result["decision"],
-                            policy_result["reason_code"],
-                            Jsonb(policy_snapshot),
-                            Jsonb(metrics_snapshot),
-                            Jsonb(provenance),
-                        ),
-                    )
-                    decision_row = await cur.fetchone()
-                    if decision_row is None:
-                        await cur.execute(
-                            """
-                            select *
-                            from public.promotion_gate_decisions
-                            where challenger_id = %s
-                            """,
-                            (candidate["challenger_id"],),
-                        )
-                        existing = await cur.fetchone()
-                        return dict(existing) if existing is not None else None
-
-                    decision_row = dict(decision_row)
-                    source_ref = {
-                        "promotion_gate_decision_id": decision_row["id"],
-                        "paper_shadow_run_id": str(
-                            candidate["paper_shadow_run_id"]
-                        ),
-                        "shadow_result_id": candidate["shadow_result_id"],
-                        "policy_version": PROMOTION_POLICY_VERSION,
-                        "policy_fingerprint": policy_fingerprint,
-                        "evidence_fingerprint": evidence_fingerprint,
-                    }
-
-                    if policy_result["decision"] == "PROMOTED":
-                        await cur.execute(
-                            """
-                            insert into public.challenger_events (
-                              challenger_id,
-                              event_type,
-                              source,
-                              source_ref,
-                              reason_details
-                            )
-                            values (%s, 'promoted', 'policy', %s, %s)
-                            """,
-                            (
-                                candidate["challenger_id"],
-                                Jsonb(source_ref),
-                                Jsonb(
+                            }
+                            policy_result[
+                                "next_evaluation_condition"
+                            ] = {
+                                "mode": "all",
+                                "conditions": [
                                     {
-                                        "reason_code": policy_result[
-                                            "reason_code"
-                                        ],
-                                        "checks": policy_result["checks"],
-                                        "execution_authority": False,
-                                    }
-                                ),
-                            ),
-                        )
-                        await cur.execute(
-                            """
-                            insert into public.champion_history (
-                              strategy_version_id,
-                              previous_champion_version_id,
-                              challenger_id,
-                              action,
-                              reason_code,
-                              reason_details,
-                              provenance
-                            )
-                            values (
-                              %s, %s, %s, 'promoted', %s, %s, %s
-                            )
-                            """,
-                            (
-                                candidate[
-                                    "challenger_strategy_version_id"
-                                ],
-                                current_champion[
-                                    "strategy_version_id"
-                                ],
-                                candidate["challenger_id"],
-                                policy_result["reason_code"],
-                                Jsonb(
-                                    {
-                                        "promotion_gate_decision_id": (
-                                            decision_row["id"]
+                                        "type": (
+                                            "new_shadow_run_against_"
+                                            "current_champion"
                                         ),
-                                        "paper_shadow_run_id": str(
-                                            candidate[
-                                                "paper_shadow_run_id"
-                                            ]
-                                        ),
-                                        "shadow_result_id": candidate[
-                                            "shadow_result_id"
-                                        ],
-                                        "checks": policy_result["checks"],
-                                        "rollback_candidate_strategy_version_id": str(
+                                        "champion_strategy_version_id": str(
                                             current_champion[
                                                 "strategy_version_id"
                                             ]
                                         ),
                                     }
-                                ),
-                                Jsonb(
-                                    {
-                                        "policy_version": (
-                                            PROMOTION_POLICY_VERSION
-                                        ),
-                                        "policy_fingerprint": (
-                                            policy_fingerprint
-                                        ),
-                                        "evidence_fingerprint": (
-                                            evidence_fingerprint
-                                        ),
-                                        "execution_authority": False,
-                                        "paper_agent_mutation": False,
-                                        "risk_guard_mutation": False,
-                                        "live_authority": False,
-                                        "automatic_rollback": False,
-                                    }
-                                ),
-                            ),
-                        )
-                    else:
-                        challenger_reason_code = (
-                            "shadow_underperformance"
-                            if policy_result["reason_code"]
-                            not in {
-                                "stale_champion_baseline",
-                                "incomplete_shadow_metrics",
+                                ],
                             }
-                            else "other"
-                        )
+
                         await cur.execute(
                             """
-                            insert into public.challenger_events (
+                            insert into public.promotion_evidence_snapshots (
                               challenger_id,
-                              event_type,
-                              reason_code,
-                              reason_details,
-                              source,
-                              source_ref
+                              paper_shadow_run_id,
+                              shadow_result_id,
+                              snapshot_version,
+                              champion_strategy_version_id,
+                              champion_history_id,
+                              snapshot_fingerprint,
+                              snapshot
                             )
-                            values (
-                              %s, 'rejected', %s, %s, 'policy', %s
-                            )
+                            values (%s, %s, %s, %s, %s, %s, %s, %s)
+                            on conflict (
+                              challenger_id,
+                              snapshot_fingerprint
+                            ) do nothing
+                            returning *
                             """,
                             (
                                 candidate["challenger_id"],
-                                challenger_reason_code,
-                                Jsonb(
-                                    {
-                                        "promotion_gate_reason_code": (
-                                            policy_result["reason_code"]
-                                        ),
-                                        "checks": policy_result["checks"],
-                                        "execution_authority": False,
-                                    }
-                                ),
-                                Jsonb(source_ref),
+                                candidate["paper_shadow_run_id"],
+                                candidate["shadow_result_id"],
+                                PROMOTION_EVIDENCE_SNAPSHOT_VERSION,
+                                candidate[
+                                    "champion_strategy_version_id"
+                                ],
+                                baseline_history.get("id"),
+                                evidence_fingerprint,
+                                Jsonb(_normalize(evidence_snapshot)),
                             ),
                         )
+                        snapshot_row = await cur.fetchone()
+                        if snapshot_row is None:
+                            await cur.execute(
+                                """
+                                select *
+                                from public.promotion_evidence_snapshots
+                                where challenger_id = %s
+                                  and snapshot_fingerprint = %s
+                                """,
+                                (
+                                    candidate["challenger_id"],
+                                    evidence_fingerprint,
+                                ),
+                            )
+                            snapshot_row = await cur.fetchone()
+                        if snapshot_row is None:
+                            raise PromotionGateError(
+                                "Promotion evidence snapshot was not persisted"
+                            )
+                        snapshot_row = dict(snapshot_row)
 
-                    return decision_row
+                        await cur.execute(
+                            """
+                            select *
+                            from public.promotion_gate_decisions
+                            where challenger_id = %s
+                            order by
+                              evaluation_sequence_number desc,
+                              id desc
+                            limit 1
+                            """,
+                            (candidate["challenger_id"],),
+                        )
+                        previous = await cur.fetchone()
+                        previous = (
+                            dict(previous)
+                            if previous is not None
+                            else None
+                        )
+                        sequence = (
+                            int(
+                                previous[
+                                    "evaluation_sequence_number"
+                                ]
+                            )
+                            + 1
+                            if previous is not None
+                            else 1
+                        )
+
+                        provenance = {
+                            "policy_result": policy_result,
+                            "shadow_config_snapshot": (
+                                candidate.get("shadow_config_snapshot")
+                                or {}
+                            ),
+                            "shadow_run_provenance": (
+                                candidate.get("shadow_run_provenance")
+                                or {}
+                            ),
+                            "shadow_result_provenance": (
+                                candidate.get("shadow_result_provenance")
+                                or {}
+                            ),
+                            "current_champion_history_id": (
+                                current_champion["id"]
+                            ),
+                            "execution_authority": False,
+                            "paper_agent_mutation": False,
+                            "risk_guard_mutation": False,
+                            "live_authority": False,
+                            "automatic_rollback": False,
+                        }
+
+                        await cur.execute(
+                            """
+                            insert into public.promotion_gate_decisions (
+                              paper_shadow_run_id,
+                              shadow_result_id,
+                              challenger_id,
+                              champion_strategy_version_id,
+                              challenger_strategy_version_id,
+                              promotion_evidence_snapshot_id,
+                              evaluation_sequence_number,
+                              previous_evaluation_id,
+                              policy_version,
+                              policy_fingerprint,
+                              evidence_fingerprint,
+                              decision,
+                              reason_code,
+                              primary_reason_code,
+                              reason_codes,
+                              reason_details,
+                              next_evaluation_condition,
+                              execution_authority,
+                              policy_snapshot,
+                              metrics_snapshot,
+                              provenance
+                            )
+                            values (
+                              %s, %s, %s, %s, %s, %s, %s, %s,
+                              %s, %s, %s, %s, %s, %s, %s, %s,
+                              %s, false, %s, %s, %s
+                            )
+                            on conflict (
+                              challenger_id,
+                              policy_fingerprint,
+                              evidence_fingerprint
+                            ) do nothing
+                            returning *
+                            """,
+                            (
+                                candidate["paper_shadow_run_id"],
+                                candidate["shadow_result_id"],
+                                candidate["challenger_id"],
+                                candidate[
+                                    "champion_strategy_version_id"
+                                ],
+                                candidate[
+                                    "challenger_strategy_version_id"
+                                ],
+                                snapshot_row["id"],
+                                sequence,
+                                (
+                                    previous["id"]
+                                    if previous is not None
+                                    else None
+                                ),
+                                PROMOTION_POLICY_VERSION,
+                                policy_fingerprint,
+                                evidence_fingerprint,
+                                policy_result["decision"],
+                                policy_result[
+                                    "primary_reason_code"
+                                ],
+                                policy_result[
+                                    "primary_reason_code"
+                                ],
+                                Jsonb(
+                                    policy_result["reason_codes"]
+                                ),
+                                Jsonb(
+                                    policy_result["reason_details"]
+                                ),
+                                Jsonb(
+                                    policy_result[
+                                        "next_evaluation_condition"
+                                    ]
+                                ),
+                                Jsonb(policy_snapshot),
+                                Jsonb(metrics_snapshot),
+                                Jsonb(_normalize(provenance)),
+                            ),
+                        )
+                        decision_row = await cur.fetchone()
+                        if decision_row is None:
+                            continue
+                        decision_row = dict(decision_row)
+
+                        source_ref = {
+                            "promotion_gate_decision_id": (
+                                decision_row["id"]
+                            ),
+                            "evaluation_sequence_number": sequence,
+                            "promotion_evidence_snapshot_id": (
+                                snapshot_row["id"]
+                            ),
+                            "paper_shadow_run_id": str(
+                                candidate["paper_shadow_run_id"]
+                            ),
+                            "shadow_result_id": candidate[
+                                "shadow_result_id"
+                            ],
+                            "policy_version": PROMOTION_POLICY_VERSION,
+                            "policy_fingerprint": policy_fingerprint,
+                            "evidence_fingerprint": evidence_fingerprint,
+                        }
+
+                        decision = policy_result["decision"]
+                        if decision == "PROMOTED":
+                            await cur.execute(
+                                """
+                                insert into public.challenger_events (
+                                  challenger_id,
+                                  event_type,
+                                  source,
+                                  source_ref,
+                                  reason_details
+                                )
+                                values (
+                                  %s, 'promoted', 'policy', %s, %s
+                                )
+                                """,
+                                (
+                                    candidate["challenger_id"],
+                                    Jsonb(source_ref),
+                                    Jsonb(
+                                        {
+                                            "primary_reason_code": (
+                                                policy_result[
+                                                    "primary_reason_code"
+                                                ]
+                                            ),
+                                            "reason_codes": (
+                                                policy_result[
+                                                    "reason_codes"
+                                                ]
+                                            ),
+                                            "checks": policy_result[
+                                                "checks"
+                                            ],
+                                            "execution_authority": False,
+                                        }
+                                    ),
+                                ),
+                            )
+                            await cur.execute(
+                                """
+                                insert into public.champion_history (
+                                  strategy_version_id,
+                                  previous_champion_version_id,
+                                  challenger_id,
+                                  action,
+                                  reason_code,
+                                  reason_details,
+                                  provenance
+                                )
+                                values (
+                                  %s, %s, %s, 'promoted', %s, %s, %s
+                                )
+                                """,
+                                (
+                                    candidate[
+                                        "challenger_strategy_version_id"
+                                    ],
+                                    current_champion[
+                                        "strategy_version_id"
+                                    ],
+                                    candidate["challenger_id"],
+                                    policy_result[
+                                        "primary_reason_code"
+                                    ],
+                                    Jsonb(
+                                        {
+                                            "promotion_gate_decision_id": (
+                                                decision_row["id"]
+                                            ),
+                                            "evaluation_sequence_number": (
+                                                sequence
+                                            ),
+                                            "promotion_evidence_snapshot_id": (
+                                                snapshot_row["id"]
+                                            ),
+                                            "paper_shadow_run_id": str(
+                                                candidate[
+                                                    "paper_shadow_run_id"
+                                                ]
+                                            ),
+                                            "checks": policy_result[
+                                                "checks"
+                                            ],
+                                        }
+                                    ),
+                                    Jsonb(
+                                        {
+                                            "policy_version": (
+                                                PROMOTION_POLICY_VERSION
+                                            ),
+                                            "policy_fingerprint": (
+                                                policy_fingerprint
+                                            ),
+                                            "evidence_fingerprint": (
+                                                evidence_fingerprint
+                                            ),
+                                            "execution_authority": False,
+                                            "paper_agent_mutation": False,
+                                            "risk_guard_mutation": False,
+                                            "live_authority": False,
+                                            "automatic_rollback": False,
+                                        }
+                                    ),
+                                ),
+                            )
+                        elif decision == "REJECTED":
+                            await cur.execute(
+                                """
+                                insert into public.challenger_events (
+                                  challenger_id,
+                                  event_type,
+                                  reason_code,
+                                  reason_details,
+                                  source,
+                                  source_ref
+                                )
+                                values (
+                                  %s, 'rejected', %s, %s, 'policy', %s
+                                )
+                                """,
+                                (
+                                    candidate["challenger_id"],
+                                    _challenger_rejection_reason(
+                                        policy_result["reason_codes"]
+                                    ),
+                                    Jsonb(
+                                        {
+                                            "primary_reason_code": (
+                                                policy_result[
+                                                    "primary_reason_code"
+                                                ]
+                                            ),
+                                            "reason_codes": (
+                                                policy_result[
+                                                    "reason_codes"
+                                                ]
+                                            ),
+                                            "reason_details": (
+                                                policy_result[
+                                                    "reason_details"
+                                                ]
+                                            ),
+                                            "checks": policy_result[
+                                                "checks"
+                                            ],
+                                            "execution_authority": False,
+                                        }
+                                    ),
+                                    Jsonb(source_ref),
+                                ),
+                            )
+                        elif decision == "DEFERRED":
+                            await cur.execute(
+                                """
+                                insert into public.challenger_events (
+                                  challenger_id,
+                                  event_type,
+                                  reason_details,
+                                  source,
+                                  source_ref
+                                )
+                                values (
+                                  %s,
+                                  'promotion_deferred',
+                                  %s,
+                                  'policy',
+                                  %s
+                                )
+                                """,
+                                (
+                                    candidate["challenger_id"],
+                                    Jsonb(
+                                        {
+                                            "primary_reason_code": (
+                                                policy_result[
+                                                    "primary_reason_code"
+                                                ]
+                                            ),
+                                            "reason_codes": (
+                                                policy_result[
+                                                    "reason_codes"
+                                                ]
+                                            ),
+                                            "next_evaluation_condition": (
+                                                policy_result[
+                                                    "next_evaluation_condition"
+                                                ]
+                                            ),
+                                            "execution_authority": False,
+                                        }
+                                    ),
+                                    Jsonb(source_ref),
+                                ),
+                            )
+                        elif decision == "INVALIDATED":
+                            await cur.execute(
+                                """
+                                insert into public.challenger_events (
+                                  challenger_id,
+                                  event_type,
+                                  reason_details,
+                                  source,
+                                  source_ref
+                                )
+                                values (
+                                  %s,
+                                  'promotion_invalidated',
+                                  %s,
+                                  'policy',
+                                  %s
+                                )
+                                """,
+                                (
+                                    candidate["challenger_id"],
+                                    Jsonb(
+                                        {
+                                            "primary_reason_code": (
+                                                policy_result[
+                                                    "primary_reason_code"
+                                                ]
+                                            ),
+                                            "reason_codes": (
+                                                policy_result[
+                                                    "reason_codes"
+                                                ]
+                                            ),
+                                            "next_evaluation_condition": (
+                                                policy_result[
+                                                    "next_evaluation_condition"
+                                                ]
+                                            ),
+                                            "execution_authority": False,
+                                        }
+                                    ),
+                                    Jsonb(source_ref),
+                                ),
+                            )
+
+                        return decision_row
+
+                    return None
         except PromotionGateError:
             raise
         except Exception as exc:

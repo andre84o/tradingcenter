@@ -26,13 +26,25 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
   exit 1
 fi
 
-echo "[paper-shadow-setup] applying migration 031"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f "$BACKEND_DIR/postgres/migrations/031_paper_shadow_worker.sql"
+if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.promotion_evidence_snapshots') is not null")" == "t" ]]; then
+  echo "[paper-shadow-setup] Promotion Gate v2 migrations already applied"
+else
+  echo "[paper-shadow-setup] applying migration 031"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/031_paper_shadow_worker.sql"
 
-echo "[paper-shadow-setup] applying migration 032"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f "$BACKEND_DIR/postgres/migrations/032_promotion_gate.sql"
+  if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.promotion_gate_decisions') is not null")" != "t" ]]; then
+    echo "[paper-shadow-setup] applying migration 032"
+    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+      -f "$BACKEND_DIR/postgres/migrations/032_promotion_gate.sql"
+  else
+    echo "[paper-shadow-setup] migration 032 already applied"
+  fi
+
+  echo "[paper-shadow-setup] applying migration 039"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/039_promotion_gate_v2.sql"
+fi
 
 echo "[paper-shadow-setup] configuring worker"
 set_env "PAPER_SHADOW_ENABLED" "true"

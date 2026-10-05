@@ -693,6 +693,10 @@ def _aggregate_rows(
             "win_rate_pct": None,
             "gross_profit_usd": "0.00000000",
             "gross_loss_usd": "0.00000000",
+            "net_pnl_usd": "0.00000000",
+            "total_execution_cost_usd": "0.00000000",
+            "positive_window_rate_pct": None,
+            "worst_window_return_pct": None,
             "profit_factor": None,
         }
 
@@ -757,6 +761,18 @@ def _aggregate_rows(
         if gross_loss > ZERO
         else None
     )
+    net_pnl = sum(pnl_values, ZERO)
+    execution_cost = sum(
+        (
+            _d(row.get("exchange_fee_usd"))
+            + _d(row.get("slippage_cost_usd"))
+            for row in rows
+        ),
+        ZERO,
+    )
+    positive_windows = sum(
+        1 for value in returns if value > ZERO
+    )
 
     return {
         "windows": len(rows),
@@ -774,9 +790,13 @@ def _aggregate_rows(
                 for value in returns
             ])))
         ),
-        "positive_windows": sum(
-            1 for value in returns if value > ZERO
+        "positive_windows": positive_windows,
+        "positive_window_rate_pct": _pct(
+            Decimal(positive_windows)
+            / Decimal(len(rows))
+            * ONE_HUNDRED
         ),
+        "worst_window_return_pct": _pct(min(returns)),
         "worst_max_drawdown_pct": _pct(
             max(drawdowns)
         ),
@@ -797,6 +817,8 @@ def _aggregate_rows(
         ),
         "gross_profit_usd": _pct(gross_profit),
         "gross_loss_usd": _pct(gross_loss),
+        "net_pnl_usd": _pct(net_pnl),
+        "total_execution_cost_usd": _pct(execution_cost),
         "profit_factor": (
             _pct(profit_factor)
             if profit_factor is not None
@@ -1065,6 +1087,28 @@ def summarize_walk_forward(
                 1
                 for value in strategy_minus_sma
                 if value > ZERO
+            ),
+            "strategy_beats_buy_and_hold_window_rate_pct": _pct(
+                Decimal(
+                    sum(
+                        1
+                        for value in strategy_minus_bh
+                        if value > ZERO
+                    )
+                )
+                / Decimal(len(strategy_minus_bh))
+                * ONE_HUNDRED
+            ),
+            "strategy_beats_sma_trend_window_rate_pct": _pct(
+                Decimal(
+                    sum(
+                        1
+                        for value in strategy_minus_sma
+                        if value > ZERO
+                    )
+                )
+                / Decimal(len(strategy_minus_sma))
+                * ONE_HUNDRED
             ),
         },
         "regime_breakdown": regime_breakdown,

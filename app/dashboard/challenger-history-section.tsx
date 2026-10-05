@@ -20,6 +20,8 @@ type ChallengerSummary = {
     | "eligible"
     | "shadow"
     | "shadow_completed"
+    | "deferred"
+    | "invalidated"
     | "rejected"
     | "promoted"
     | "archived";
@@ -72,8 +74,15 @@ type ShadowRun = {
 type PromotionGateDecision = {
   id: number;
   policy_version: string;
-  decision: "PROMOTED" | "REJECTED";
+  decision: "PROMOTED" | "REJECTED" | "DEFERRED" | "INVALIDATED";
   reason_code: string;
+  primary_reason_code?: string | null;
+  reason_codes?: string[];
+  reason_details?: Record<string, unknown>;
+  next_evaluation_condition?: Record<string, unknown>;
+  evaluation_sequence_number?: number;
+  previous_evaluation_id?: number | null;
+  promotion_evidence_snapshot_id?: number | null;
   execution_authority: boolean;
   policy_snapshot: Record<string, unknown>;
   metrics_snapshot: Record<string, unknown>;
@@ -128,7 +137,12 @@ function statusClass(status: string) {
   if (status === "rejected" || status === "archived") {
     return "border-rose-300/20 bg-rose-300/[0.08] text-rose-100";
   }
-  if (status.includes("shadow") || status === "validating") {
+  if (
+    status.includes("shadow") ||
+    status === "validating" ||
+    status === "deferred" ||
+    status === "invalidated"
+  ) {
     return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
   }
   return "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-100";
@@ -718,15 +732,20 @@ function PromotionGatePanel({
                         "rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " +
                         (decision.decision === "PROMOTED"
                           ? "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200"
-                          : "border-rose-300/20 bg-rose-300/[0.08] text-rose-100")
+                          : decision.decision === "REJECTED"
+                            ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-100"
+                            : "border-amber-300/20 bg-amber-300/[0.08] text-amber-100")
                       }
                     >
                       {decision.decision}
                     </span>
                     <p className="mt-2 text-sm font-medium text-white">
-                      {decision.reason_code.replaceAll("_", " ")}
+                      {(decision.primary_reason_code ?? decision.reason_code).replaceAll("_", " ")}
                     </p>
                     <p className="mt-1 text-xs text-slate-400">
+                      {decision.evaluation_sequence_number
+                        ? "#" + decision.evaluation_sequence_number + " · "
+                        : ""}
                       {decision.policy_version} ·{" "}
                       {t.challenger.detail.executionAuthority}{" "}
                       {String(decision.execution_authority)}
@@ -736,6 +755,19 @@ function PromotionGatePanel({
                     {dateTime(decision.created_at)}
                   </p>
                 </div>
+
+                {decision.reason_codes && decision.reason_codes.length > 1 ? (
+                  <p className="mt-3 text-xs text-slate-400">
+                    {t.challenger.detail.reasons}:{" "}
+                    {decision.reason_codes.join(", ").replaceAll("_", " ")}
+                  </p>
+                ) : null}
+                {decision.next_evaluation_condition &&
+                Object.keys(decision.next_evaluation_condition).length > 0 ? (
+                  <pre className="mt-3 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-5 text-slate-300">
+                    {JSON.stringify(decision.next_evaluation_condition, null, 2)}
+                  </pre>
+                ) : null}
 
                 <div className="mt-4 grid gap-3 lg:grid-cols-2">
                   <div>

@@ -15,6 +15,8 @@ class ChallengerStatus(StrEnum):
     ELIGIBLE = "eligible"
     SHADOW = "shadow"
     SHADOW_COMPLETED = "shadow_completed"
+    DEFERRED = "deferred"
+    INVALIDATED = "invalidated"
     REJECTED = "rejected"
     PROMOTED = "promoted"
     ARCHIVED = "archived"
@@ -96,11 +98,20 @@ class PromotionGateDecision(BaseModel):
     challenger_id: UUID
     champion_strategy_version_id: UUID
     challenger_strategy_version_id: UUID
+    promotion_evidence_snapshot_id: int | None = None
+    evaluation_sequence_number: int = 1
+    previous_evaluation_id: int | None = None
     policy_version: str
     policy_fingerprint: str
     evidence_fingerprint: str
     decision: str
     reason_code: str
+    primary_reason_code: str | None = None
+    reason_codes: list[str] = Field(default_factory=list)
+    reason_details: dict[str, Any] = Field(default_factory=dict)
+    next_evaluation_condition: dict[str, Any] = Field(
+        default_factory=dict
+    )
     execution_authority: bool
     policy_snapshot: dict[str, Any] = Field(default_factory=dict)
     metrics_snapshot: dict[str, Any] = Field(default_factory=dict)

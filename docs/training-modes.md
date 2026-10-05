@@ -120,7 +120,7 @@ python scripts/run_evidence_policy.py \
 
 The evidence-set fingerprint includes the primary run plus every compatible peer run. An unchanged set returns the existing evaluation; later replication data creates a new append-only evaluation. A new experiment ID over the same or overlapping same-symbol historical period is retained as provenance but rejected as an independent same-symbol replication in v1.
 
-`EVIDENCE_SUPPORTED` is still observation-only. It cannot create a Strategy Proposal or Challenger, mutate a genome, change PAPER/Risk Guard behavior, promote a Champion or enable LIVE execution.
+`EVIDENCE_SUPPORTED` remains an immutable evidence fact with no mutation, PAPER, Risk Guard, Champion, promotion or LIVE authority of its own. The automatic Strategy Proposal bridge now consumes that fact as a fail-closed prerequisite: a validated Research candidate is not materialized as a Challenger until a matching `EVIDENCE_SUPPORTED` evaluation exists.
 
 ### Challenger Registry / PAPER Shadow persistence
 
@@ -135,7 +135,7 @@ The registry layer is now available for later self-learning orchestration:
 - Champion transitions are append-only and retain the previous Champion for rollback provenance;
 - protected API/dashboard access is read-only.
 
-This does **not** start Challenger validation or PAPER Shadow automatically. It does not create Strategy Proposals, assign evidence thresholds, promote a Challenger, change PAPER orders, mutate genomes or perform rollback. Those action layers remain blocked until the post-walk-forward Learning Analysis has been reviewed and a versioned evidence policy exists.
+Evidence Policy evaluation does **not** itself start PAPER Shadow, mutate genomes, place orders, promote a Challenger or perform rollback. Strategy Proposal may only consume an immutable supported evaluation; Promotion Gate v2 later consumes that frozen Evidence Policy snapshot together with historical and forward Shadow evidence.
 
 ### Current historical limitations
 
