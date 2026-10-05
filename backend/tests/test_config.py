@@ -215,3 +215,21 @@ def test_champion_paper_execution_requires_activation_enabled() -> None:
             database_url="postgresql://test",
             paper_champion_execution_enabled=True,
         )
+
+
+def test_champion_paper_execution_requires_paper_mode() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="PAPER_CHAMPION_EXECUTION_ENABLED requires EXECUTION_MODE=paper",
+    ):
+        Settings(
+            database_backend="postgres",
+            database_url="postgresql://test",
+            execution_mode="live",
+            live_trading_enabled=True,
+            exchange_provider="kraken",
+            paper_shadow_enabled=True,
+            paper_promotion_gate_enabled=True,
+            paper_champion_activation_enabled=True,
+            paper_champion_execution_enabled=True,
+        )
