@@ -13,7 +13,7 @@ class ResearchRuleError(RuntimeError):
     pass
 
 
-RULE_FEATURE_SCHEMA_VERSION = "price-action-v1"
+RULE_FEATURE_SCHEMA_VERSION = "price-action-v2"
 
 
 SUPPORTED_TIMEFRAMES = {
@@ -354,7 +354,16 @@ Return this JSON shape:
           },
           "required_context": ["missing context when not snapshot-derivable"],
           "rationale": "source-grounded deterministic meaning",
-          "limitations": ["what the spec cannot prove"]
+          "limitations": ["what the spec cannot prove"],
+          "history_spec": {
+            "lookback_bars": 20,
+            "parameter_provenance": {
+              "source": "source_evidence",
+              "segment_indexes": [0]
+            },
+            "expression": null,
+            "sequence": []
+          }
         }
       ],
       "evidence_segment_indexes": [0],
@@ -371,9 +380,15 @@ For every required feature, preserve the original unsupported entry/exit rule
 with its timeframe, operator, value and rationale. Also include feature_specs
 when the concept can be described deterministically from the available
 features. A derived_expression may reference only the listed deterministic
-features and safe operators. If a concept needs cross-candle state, pattern
-geometry, a boundary, tolerance, or another missing input, use a non-executable
-mode and list that missing context instead of inventing it.
+features and safe operators. For stateful_sequence, pattern_geometry or
+contextual_boundary, include history_spec only when every numeric history
+parameter is explicitly supported by source evidence. Set
+parameter_provenance.source to "source_evidence" and include supporting
+segment_indexes. history_spec may use candle_open/high/low/close, lag, rolling
+min/max/mean, slope, safe arithmetic/comparisons and sequence capture
+references. Numeric expression constants other than zero are not executable.
+If the source does not define enough deterministic history semantics, omit
+history_spec and list the missing context instead of inventing it.
 
 SOURCE EVIDENCE:
 {evidence_bundle}
@@ -644,6 +659,14 @@ def normalize_extraction(
                 (dict, type(None)),
             ):
                 expression = None
+            history_spec = raw_spec.get(
+                "history_spec"
+            )
+            if not isinstance(
+                history_spec,
+                (dict, type(None)),
+            ):
+                history_spec = None
             feature_specs.append(
                 {
                     "feature_key": feature_key,
@@ -668,6 +691,7 @@ def normalize_extraction(
                         if str(value).strip()
                     ][:30],
                     "expression": expression,
+                    "history_spec": history_spec,
                     "required_context": [
                         str(value).strip()[:300]
                         for value in (
