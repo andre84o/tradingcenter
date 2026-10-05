@@ -51,6 +51,13 @@ def _apply_champion_activation_gate(
         status=activation_status,
         action=signal.action,
     )
+    if (
+        signal.action == TradeAction.BUY
+        and agent.get("paper_activation_is_current_champion") is not True
+    ):
+        allowed = False
+        authority_reason = "stale_champion_activation"
+
     snapshot = {
         **signal.snapshot,
         "paper_activation": {
@@ -61,6 +68,9 @@ def _apply_champion_activation_gate(
                 "paper_activation_evidence_fingerprint"
             ),
             "requested_action": signal.action.value,
+            "is_current_champion": agent.get(
+                "paper_activation_is_current_champion"
+            ),
             "authorized": allowed,
             "authority_reason": authority_reason,
         },
