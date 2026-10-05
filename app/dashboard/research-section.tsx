@@ -339,6 +339,7 @@ function Metric({
   return (
     <div
       className="glass-card glass-card-static relative px-4 py-3"
+      
     >
       <div className="flex items-center gap-1.5">
         <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">{label}</p>
@@ -378,14 +379,6 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const searchParams = useSearchParams();
-
-  const areaTabs: Array<{ id: ResearchArea; label: string }> = [
-    { id: "walk-forward", label: t.research.tabs.walkForward },
-    { id: "experiments", label: t.research.tabs.experiments },
-    { id: "challengers", label: t.research.tabs.challengers },
-    { id: "analysis", label: t.research.tabs.analysis },
-    { id: "learning", label: t.research.tabs.learning },
-  ];
 
   const detailTabs: Array<{ id: DetailTab; label: string }> = [
     { id: "resultat", label: t.research.detail.tabs.resultat },
@@ -505,6 +498,20 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     setDetailLoading(false);
   }
 
+  const urlTab = searchParams.get("tab");
+  useEffect(() => {
+    if (!urlTab) return;
+    const tab = urlTab as ResearchArea;
+    if (!validAreas.includes(tab)) return;
+    setArea(tab);
+    setVisitedAreas((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, [urlTab]);
+
   useEffect(() => {
     if (area !== "walk-forward" && area !== "experiments") {
       return;
@@ -560,69 +567,9 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const cache = summary.historical_structure_cache ?? {};
   const deltas = summary.paired_deltas ?? {};
 
-  function handleAreaChange(id: ResearchArea) {
-    setArea(id);
-    setVisitedAreas((current) => {
-      if (current.has(id)) return current;
-      const next = new Set(current);
-      next.add(id);
-      return next;
-    });
-    const params = new URLSearchParams(window.location.search);
-    params.set("tab", id);
-    const query = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
-    );
-  }
 
   return (
     <section className="space-y-5">
-      <div className="glass-panel overflow-hidden">
-        <div className="h-[2px] bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
-
-        <div className="px-5 pt-2.5 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-cyan-100">
-                  {t.research.badge}
-                </span>
-
-              </div>
-            </div>
-            <div className="hidden px-3 py-2 xl:block">
-              <p className="text-[10px] text-white/80 drop-shadow-[0_0_6px_rgba(255,255,255,0.5)]">{t.research.pipeline}</p>
-            </div>
-          </div>
-
-          <div className="mt-2.5 h-px bg-gradient-to-r from-transparent via-white/[0.10] to-transparent" />
-
-          <div className="-mb-px flex items-end justify-center gap-0.5 pt-0.5">
-            {areaTabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleAreaChange(tab.id)}
-                className={
-                  "relative px-3 py-2 text-[11px] font-medium transition-all " +
-                  (area === tab.id
-                    ? "text-[#A1DBFF]"
-                    : "text-white hover:text-white")
-                }
-              >
-                {tab.label}
-                {area === tab.id && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-white/70" />
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       {visitedAreas.has("analysis") ? (
         <div className={area === "analysis" ? "" : "hidden"}>
           <LearningAnalysisSection apiUrl={apiUrl} />

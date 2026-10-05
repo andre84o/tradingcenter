@@ -778,3 +778,13 @@ body.tauri-desktop .tauri-header::before,
 body.tauri-desktop .tauri-header::after {
   display: none;
 }
+
+/* Web version: full-width flush header (mirrors Tauri layout) */
+body:not(.tauri-desktop) .tauri-header {
+  border-radius: 0 !important;
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  border-left: none;
+  border-right: none;
+  border-top: none;
+}

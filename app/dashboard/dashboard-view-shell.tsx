@@ -37,6 +37,8 @@ function ShellInner({
   const router = useRouter();
   const [activeView, setActiveView] = useState<DashboardView>(initialView);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [researchNavOpen, setResearchNavOpen] = useState(false);
+  const [researchTab, setResearchTab] = useState("walk-forward");
   const t = useT();
   const { lang, setLang } = useLang();
 
@@ -60,9 +62,16 @@ function ShellInner({
     router.replace(url, { scroll: false });
   }
 
+  function navigateToResearchTab(tab: string) {
+    setActiveView("research");
+    setResearchTab(tab);
+    setMobileMenuOpen(false);
+    router.replace(`/dashboard?view=research&tab=${tab}`, { scroll: false });
+  }
+
   return (
     <>
-      <header className="tauri-header glass-panel mb-6 overflow-hidden max-sm:-mx-4 max-sm:rounded-none">
+      <header className="tauri-header glass-panel mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
         <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -91,24 +100,6 @@ function ShellInner({
                 <rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
               </svg>
               {t.nav.overview}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate("research")}
-              aria-pressed={activeView === "research"}
-              className={
-                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
-                (activeView === "research"
-                  ? "bg-cyan-400/[0.12] text-cyan-100 shadow-[inset_0_1px_0_rgba(103,232,249,0.10)]"
-                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-              }
-            >
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                <path d="M5 1.5h3M6.5 1.5v2M4 3.5c-1.5 1-2.5 3-1.5 5S5 11 6.5 11s3.5-1 4-2.5S9.5 4.5 8 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                <path d="M4.5 8.5h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              </svg>
-              {t.nav.research}
             </button>
 
             <button
@@ -241,8 +232,6 @@ function ShellInner({
                 [
                   { view: "overview" as DashboardView, label: t.nav.overview, activeColor: "bg-white/[0.08] text-white",
                     icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><rect x="1" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="7.5" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="1" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /></svg> },
-                  { view: "research" as DashboardView, label: t.nav.research, activeColor: "bg-cyan-400/[0.10] text-cyan-100",
-                    icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><path d="M5 1.5h3M6.5 1.5v2M4 3.5c-1.5 1-2.5 3-1.5 5S5 11 6.5 11s3.5-1 4-2.5S9.5 4.5 8 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /><path d="M4.5 8.5h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg> },
                   { view: "agents" as DashboardView, label: t.nav.agents, activeColor: "bg-violet-400/[0.10] text-violet-100",
                     icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><rect x="4" y="3" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /><circle cx="6.5" cy="6.5" r="1" fill="currentColor" /></svg> },
                   { view: "chart" as DashboardView, label: t.nav.chart, activeColor: "bg-emerald-400/[0.10] text-emerald-100",
@@ -294,6 +283,50 @@ function ShellInner({
       {/* end mobile drawer */}
 
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
+        {/* Left Research Sidebar — desktop only, opens from right to left */}
+        <aside className={`hidden sm:flex shrink-0 border-r border-white/[0.06] transition-[width] duration-200 flex-row-reverse ${researchNavOpen ? "w-52" : "w-9"}`}>
+          {/* Toggle strip — always on the right edge */}
+          <div className="flex w-9 shrink-0 flex-col items-center py-4">
+            <button
+              type="button"
+              onClick={() => setResearchNavOpen((v) => !v)}
+              title={researchNavOpen ? t.sidebar.closePanel : t.nav.research}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.2] text-slate-200 shadow-[0_0_12px_rgba(255,255,255,0.22),0_0_4px_rgba(255,255,255,0.14)] hover:bg-white/[0.06] hover:text-white hover:shadow-[0_0_18px_rgba(255,255,255,0.32),0_0_6px_rgba(255,255,255,0.18)] transition-all"
+            >
+              <svg viewBox="0 0 16 16" className={`h-3 w-3 transition-transform duration-200 ${researchNavOpen ? "rotate-180" : ""}`} fill="none">
+                <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
+          {/* Expanded nav panel — appears to the left of the toggle strip */}
+          {researchNavOpen && (
+            <div className="flex-1 overflow-hidden border-r border-white/[0.04] px-2 py-4 space-y-0.5">
+              <p className="px-2 pb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">{t.nav.research}</p>
+              {[
+                { id: "walk-forward", label: t.research.tabs.walkForward },
+                { id: "experiments", label: t.research.tabs.experiments },
+                { id: "challengers", label: t.research.tabs.challengers },
+                { id: "analysis", label: t.research.tabs.analysis },
+                { id: "learning", label: t.research.tabs.learning },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateToResearchTab(item.id)}
+                  className={
+                    "w-full rounded-xl px-3 py-2 text-left text-xs font-medium transition " +
+                    (activeView === "research" && researchTab === item.id
+                      ? "bg-cyan-400/[0.10] text-cyan-100"
+                      : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                  }
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </aside>
+
         <div className="flex-1 min-w-0 pr-4">
           {activeView === "overview" && (
             <div data-dashboard-view="overview">{children}</div>
