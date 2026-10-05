@@ -562,25 +562,24 @@ class PostgresPaperActivationRepository:
                                 "current Champion"
                             )
 
-                        if from_status == PENDING:
-                            if (
-                                evidence_payload.get(
-                                    "no_lookahead_approved"
-                                )
-                                is not True
-                            ):
-                                raise PaperActivationError(
-                                    "PENDING -> ACTIVE requires "
-                                    "no_lookahead_approved=true"
-                                )
-                            if (
-                                evidence_payload.get("operator_approved")
-                                is not True
-                            ):
-                                raise PaperActivationError(
-                                    "PENDING -> ACTIVE requires "
-                                    "operator_approved=true"
-                                )
+                        if (
+                            evidence_payload.get("operator_approved")
+                            is not True
+                        ):
+                            raise PaperActivationError(
+                                "Transition to ACTIVE requires "
+                                "operator_approved=true"
+                            )
+                        if from_status == PENDING and (
+                            evidence_payload.get(
+                                "no_lookahead_approved"
+                            )
+                            is not True
+                        ):
+                            raise PaperActivationError(
+                                "PENDING -> ACTIVE requires "
+                                "no_lookahead_approved=true"
+                            )
 
                         await cur.execute(
                             """
