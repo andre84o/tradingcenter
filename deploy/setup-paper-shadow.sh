@@ -34,6 +34,10 @@ echo "[paper-shadow-setup] applying migration 032"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/032_promotion_gate.sql"
 
+echo "[paper-shadow-setup] applying migration 038"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/038_promotion_gate_v2.sql"
+
 echo "[paper-shadow-setup] configuring worker"
 set_env "PAPER_SHADOW_ENABLED" "true"
 set_env "PAPER_SHADOW_POLL_SECONDS" "60"
