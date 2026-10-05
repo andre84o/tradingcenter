@@ -4,6 +4,17 @@ begin;
 -- Activation identity is immutable. Authority state is append-only in events.
 -- No row in this migration grants execution authority by itself.
 
+create unique index if not exists
+  champion_history_id_strategy_version_unique_idx
+  on public.champion_history(id, strategy_version_id);
+
+create unique index if not exists
+  promotion_gate_decisions_id_strategy_version_unique_idx
+  on public.promotion_gate_decisions(
+    id,
+    challenger_strategy_version_id
+  );
+
 create table public.paper_strategy_activations (
   id bigserial primary key,
   champion_history_id bigint not null unique
@@ -27,6 +38,21 @@ create table public.paper_strategy_activations (
     check (jsonb_typeof(provenance) = 'object'),
   created_at timestamptz not null default now(),
   unique (id, strategy_version_id),
+  foreign key (champion_history_id, strategy_version_id)
+    references public.champion_history(id, strategy_version_id)
+    on delete restrict,
+  foreign key (promotion_gate_decision_id, strategy_version_id)
+    references public.promotion_gate_decisions(
+      id,
+      challenger_strategy_version_id
+    )
+    on delete restrict,
+  foreign key (source_activation_id, strategy_version_id)
+    references public.paper_strategy_activations(
+      id,
+      strategy_version_id
+    )
+    on delete restrict,
   check (
     (
       activation_reason = 'PROMOTION_GATE_PROMOTED'
@@ -53,9 +79,12 @@ create table public.paper_strategy_activation_events (
     references public.paper_strategy_activations(id) on delete restrict,
   from_status text,
   to_status text not null,
-  reason_code text not null,
-  state_machine_version text not null,
-  actor text not null,
+  reason_code text not null
+    check (btrim(reason_code) <> ''),
+  state_machine_version text not null
+    check (btrim(state_machine_version) <> ''),
+  actor text not null
+    check (btrim(actor) <> ''),
   evidence jsonb not null default '{}'::jsonb
     check (jsonb_typeof(evidence) = 'object'),
   created_at timestamptz not null default now(),
