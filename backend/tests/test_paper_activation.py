@@ -250,6 +250,7 @@ def test_colony_activation_gate_blocks_entries_but_not_exits() -> None:
         "paper_activation_status": DRAINING,
         "paper_activation_reason": "PROMOTION_GATE_PROMOTED",
         "paper_activation_evidence_fingerprint": "a" * 64,
+        "paper_activation_is_current_champion": True,
     }
     buy = AgentSignal(
         action=TradeAction.BUY,
@@ -282,6 +283,36 @@ def test_colony_activation_gate_blocks_entries_but_not_exits() -> None:
     )
     assert gated_sell.action == TradeAction.SELL
     assert gated_sell.snapshot["paper_activation"]["authorized"] is True
+
+
+def test_stale_active_champion_cannot_open_new_entry() -> None:
+    agent = {
+        "execution_role": "champion",
+        "paper_activation_id": 8,
+        "paper_activation_status": ACTIVE,
+        "paper_activation_reason": "PROMOTION_GATE_PROMOTED",
+        "paper_activation_evidence_fingerprint": "b" * 64,
+        "paper_activation_is_current_champion": False,
+    }
+    buy = AgentSignal(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.9"),
+        score=Decimal("0.8"),
+        rationale="stale champion entry",
+        snapshot={},
+    )
+
+    gated = _apply_champion_activation_gate(
+        agent=agent,
+        signal=buy,
+    )
+
+    assert gated.action == TradeAction.HOLD
+    assert (
+        gated.snapshot["paper_activation"]["authority_reason"]
+        == "stale_champion_activation"
+    )
+    assert gated.snapshot["paper_activation"]["authorized"] is False
 
 
 @pytest.mark.skipif(
