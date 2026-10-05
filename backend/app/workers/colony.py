@@ -7,6 +7,7 @@ from typing import Any
 from app.config import get_settings
 from app.domain.models import ExecutionMode, PaperOrderRequest, TradeAction
 from app.services.agent_strategy import (
+    AgentSignal,
     SEED_AGENT_GENOMES,
     evaluate_agent_signal,
 )
@@ -21,6 +22,7 @@ from app.services.lifecycle_v2 import (
     reproduction_eligible_v1,
 )
 from app.services.paper import execute_paper_order
+from app.services.paper_activation import paper_action_authorized
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
 )
@@ -32,6 +34,66 @@ def _d(value: Any, default: str = "0") -> Decimal:
         return Decimal(str(value))
     except Exception:
         return Decimal(default)
+
+
+def _apply_champion_activation_gate(
+    *,
+    agent: dict[str, Any],
+    signal: AgentSignal,
+) -> AgentSignal:
+    if str(agent.get("execution_role") or "evolution") != "champion":
+        return signal
+
+    activation_status = str(
+        agent.get("paper_activation_status") or ""
+    ).upper()
+    allowed, authority_reason = paper_action_authorized(
+        status=activation_status,
+        action=signal.action,
+    )
+    if (
+        signal.action == TradeAction.BUY
+        and agent.get("paper_activation_is_current_champion") is not True
+    ):
+        allowed = False
+        authority_reason = "stale_champion_activation"
+
+    snapshot = {
+        **signal.snapshot,
+        "paper_activation": {
+            "activation_id": agent.get("paper_activation_id"),
+            "status": activation_status or None,
+            "reason": agent.get("paper_activation_reason"),
+            "evidence_fingerprint": agent.get(
+                "paper_activation_evidence_fingerprint"
+            ),
+            "requested_action": signal.action.value,
+            "is_current_champion": agent.get(
+                "paper_activation_is_current_champion"
+            ),
+            "authorized": allowed,
+            "authority_reason": authority_reason,
+        },
+    }
+    if allowed:
+        return AgentSignal(
+            action=signal.action,
+            confidence=signal.confidence,
+            score=signal.score,
+            rationale=signal.rationale,
+            snapshot=snapshot,
+        )
+
+    return AgentSignal(
+        action=TradeAction.HOLD,
+        confidence=signal.confidence,
+        score=signal.score,
+        rationale=(
+            f"{signal.rationale}; "
+            f"activation_gate={authority_reason}"
+        ),
+        snapshot=snapshot,
+    )
 
 
 def _position_values(
@@ -689,10 +751,25 @@ async def run_once() -> None:
                     exchange=exchange,
                     symbol=symbol,
                 )
+                execution_role = str(
+                    agent.get("execution_role") or "evolution"
+                )
+                activation_status = str(
+                    agent.get("paper_activation_status") or ""
+                ).upper()
                 signal = evaluate_agent_signal(
                     genome=agent.get("genome") or {},
                     symbol=symbol,
                     intelligence_run=intelligence_run,
+                    paper_execution_authorized=(
+                        execution_role == "champion"
+                        and activation_status
+                        in {"ACTIVE", "DRAINING", "SUSPENDED"}
+                    ),
+                )
+                signal = _apply_champion_activation_gate(
+                    agent=agent,
+                    signal=signal,
                 )
                 colony_risk = initial_colony_risk
                 if (
@@ -816,16 +893,24 @@ async def run_once() -> None:
                 agent=agent,
                 exchange=exchange,
             )
-            lifecycle_result = await _process_lifecycle(
-                repository=colony,
-                agent=agent,
-                exchange=exchange,
-                settings=settings,
-            )
-            if lifecycle_result == "dead":
-                deaths += 1
-            elif lifecycle_result.startswith("reproduced:"):
-                births += 1
+            if (
+                str(agent.get("execution_role") or "evolution")
+                == "champion"
+            ):
+                # A canonical Champion represents one immutable
+                # strategy_version. It must never reproduce or mutate.
+                lifecycle_result = "champion_managed"
+            else:
+                lifecycle_result = await _process_lifecycle(
+                    repository=colony,
+                    agent=agent,
+                    exchange=exchange,
+                    settings=settings,
+                )
+                if lifecycle_result == "dead":
+                    deaths += 1
+                elif lifecycle_result.startswith("reproduced:"):
+                    births += 1
 
             await colony.complete_cycle(
                 agent_id=agent["id"],

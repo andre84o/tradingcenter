@@ -241,6 +241,7 @@ def evaluate_agent_signal(
     genome: dict[str, Any],
     symbol: str,
     intelligence_run: dict[str, Any],
+    paper_execution_authorized: bool = False,
 ) -> AgentSignal:
     quant_context = intelligence_run.get("quant_context") or {}
     symbol_snapshots = quant_context.get(symbol) or {}
@@ -253,7 +254,7 @@ def evaluate_agent_signal(
     definition = get_strategy_definition(genome)
     if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
 
-        if definition.research_only:
+        if definition.research_only and not paper_execution_authorized:
             return AgentSignal(
                 action=TradeAction.HOLD,
                 confidence=ZERO,
@@ -264,6 +265,7 @@ def evaluate_agent_signal(
                 snapshot={
                     "strategy_type": definition.strategy_type,
                     "research_only": True,
+                    "paper_execution_authorized": False,
                     "paper_entry_allowed": False,
                     "deterministic_market_regime": (
                         deterministic_regime
@@ -289,6 +291,10 @@ def evaluate_agent_signal(
             rationale=registered.rationale,
             snapshot={
                 **registered.snapshot,
+                "research_only": definition.research_only,
+                "paper_execution_authorized": (
+                    paper_execution_authorized
+                ),
                 "deterministic_market_regime": (
                     deterministic_regime
                 ),

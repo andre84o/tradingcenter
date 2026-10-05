@@ -1290,11 +1290,38 @@ class PostgresColonyRepository(_PostgresBase):
         try:
             return await self._fetchall(
                 """
-                select *
-                  from public.agents
-                 where status = 'active'
-                   and execution_mode = 'paper'
-                 order by born_at asc
+                select
+                    a.*,
+                    current_activation.activation_id
+                      as paper_activation_id,
+                    current_activation.execution_authority_status
+                      as paper_activation_status,
+                    current_activation.activation_reason
+                      as paper_activation_reason,
+                    current_activation.activation_evidence_fingerprint
+                      as paper_activation_evidence_fingerprint,
+                    current_activation.champion_history_id
+                      as paper_activation_champion_history_id,
+                    latest_champion.id as current_champion_history_id,
+                    (
+                      current_activation.champion_history_id
+                      = latest_champion.id
+                    ) as paper_activation_is_current_champion
+                  from public.agents a
+                  left join public.paper_strategy_activation_agents aa
+                    on aa.agent_id = a.id
+                  left join public.current_paper_strategy_activations
+                    current_activation
+                    on current_activation.activation_id = aa.activation_id
+                  left join lateral (
+                    select ch.id
+                    from public.champion_history ch
+                    order by ch.created_at desc, ch.id desc
+                    limit 1
+                  ) latest_champion on true
+                 where a.status = 'active'
+                   and a.execution_mode = 'paper'
+                 order by a.born_at asc
                 """
             )
         except Exception as exc:
@@ -1319,8 +1346,17 @@ class PostgresColonyRepository(_PostgresBase):
                   from public.agents
                  where execution_mode = 'paper'
                    and (
-                       status <> 'dead'
-                       or died_at >= %s
+                     (
+                       coalesce(execution_role, 'evolution') = 'champion'
+                       and status = 'active'
+                     )
+                     or (
+                       coalesce(execution_role, 'evolution') <> 'champion'
+                       and (
+                         status <> 'dead'
+                         or died_at >= %s
+                       )
+                     )
                    )
                 """,
                 (day_start,),

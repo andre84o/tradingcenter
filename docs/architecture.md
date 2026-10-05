@@ -289,6 +289,56 @@ Promotion Gate v2 is the only component allowed to convert the frozen promotion 
 
 Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes[]`, structured `reason_details`, and any `next_evaluation_condition`. Challenger current status remains derived from the latest append-only event. Lifecycle aggregates such as first/latest evaluation time and evaluation counts are derived from append-only decisions rather than duplicated as mutable Challenger columns.
 
+## Champion PAPER Activation v1
+
+Champion registry status and PAPER execution authority remain separate concerns.
+
+~~~text
+champion_history
+      |
+      v
+paper_strategy_activations (immutable)
+      |
+      +--> paper_strategy_activation_events (append-only)
+      |      PENDING -> ACTIVE
+      |      ACTIVE -> DRAINING / SUSPENDED / REVOKED
+      |      SUSPENDED -> ACTIVE / REVOKED
+      |      DRAINING -> REVOKED
+      |
+      +--> current_paper_strategy_activations (read-only view)
+      |
+      +--> paper_strategy_activation_agents
+             |
+             v
+        canonical Champion PAPER agent
+             |
+             v
+       Activation Authority Gate
+             |
+             v
+          Risk Guard
+             |
+             v
+         PAPER execution
+~~~
+
+Every promoted Champion first becomes an immutable `PENDING` activation. The activation copies the exact Promotion Gate `evidence_fingerprint`; it never recomputes it. Each authority event stores `state_machine_version=activation-state-machine-v1`, actor, reason and evidence. Activation status is derived from the latest append-only event rather than stored as mutable truth.
+
+The canonical Champion agent is provisioned only when a valid transition to `ACTIVE` is attempted. It is bound to the exact immutable `strategy_version.config_snapshot`, uses `execution_role=champion`, and is excluded from colony genome mutation/reproduction. Research-only strategy types remain globally blocked in ordinary PAPER agents; the exact activated Champion strategy version is the only path that can receive PAPER execution permission.
+
+The Activation Authority Gate runs before the existing deterministic Risk Guard. `ACTIVE` may request entries and exits. `DRAINING` and `SUSPENDED` block new entries while preserving exits and protective execution. `REVOKED` is terminal and may only be applied after the canonical Champion agent is flat.
+
+Two separate kill switches preserve rollout safety:
+
+~~~text
+PAPER_CHAMPION_ACTIVATION_ENABLED=false
+PAPER_CHAMPION_EXECUTION_ENABLED=false
+~~~
+
+Activation registration may be enabled independently so promoted Champions can be recorded as `PENDING`. `PENDING -> ACTIVE` fails closed while Champion execution is disabled and additionally requires explicit `no_lookahead_approved=true` plus `operator_approved=true`. No MANUAL_OVERRIDE activation reason exists in v1; only `PROMOTION_GATE_PROMOTED` and `ROLLBACK` are valid.
+
+Regime-controlled activation remains a later, separately versioned policy. v1 does not invent regime thresholds inside the activation service.
+
 Promotion Gate v2 is functionally frozen after hardening. Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists.
 
 ## Shared AI Intelligence
