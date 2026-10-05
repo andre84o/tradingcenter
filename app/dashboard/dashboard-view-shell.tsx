@@ -283,56 +283,71 @@ function ShellInner({
       {/* end mobile drawer */}
 
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
-        {/* Left Research Sidebar — desktop only, opens from right to left */}
-        <aside className={`hidden sm:flex shrink-0 border-r border-white/[0.06] transition-[width] duration-200 flex-row-reverse ${researchNavOpen ? "w-52" : "w-9"}`}>
-          {/* Toggle strip — always on the right edge */}
-          <div className="flex w-9 shrink-0 flex-col items-center py-4">
-            <button
-              type="button"
-              onClick={() => setResearchNavOpen((v) => !v)}
-              title={researchNavOpen ? t.sidebar.closePanel : t.nav.research}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.2] text-slate-200 shadow-[0_0_12px_rgba(255,255,255,0.22),0_0_4px_rgba(255,255,255,0.14)] hover:bg-white/[0.06] hover:text-white hover:shadow-[0_0_18px_rgba(255,255,255,0.32),0_0_6px_rgba(255,255,255,0.18)] transition-all"
-            >
-              <svg viewBox="0 0 16 16" className={`h-3 w-3 transition-transform duration-200 ${researchNavOpen ? "rotate-180" : ""}`} fill="none">
-                <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-          {/* Expanded nav panel — appears to the left of the toggle strip */}
-          {researchNavOpen && (
-            <div className="flex-1 overflow-hidden border-r border-white/[0.04] px-2 py-4 space-y-0.5">
-              <p className="px-2 pb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">{t.nav.research}</p>
-              {[
-                { id: "walk-forward", label: t.research.tabs.walkForward },
-                { id: "experiments", label: t.research.tabs.experiments },
-                { id: "challengers", label: t.research.tabs.challengers },
-                { id: "analysis", label: t.research.tabs.analysis },
-                { id: "learning", label: t.research.tabs.learning },
-              ].map((item) => (
+        {/* Left Research Sidebar — desktop only */}
+        <aside className={`hidden sm:flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-52" : "w-8"}`}>
+          {researchNavOpen ? (
+            /* Open: full panel with close button inside */
+            <div className="flex w-full flex-col py-3">
+              <div className="flex items-center justify-between px-3 pb-2">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">{t.nav.research}</p>
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => navigateToResearchTab(item.id)}
-                  className={
-                    "w-full rounded-xl px-3 py-2 text-left text-xs font-medium transition " +
-                    (activeView === "research" && researchTab === item.id
-                      ? "bg-cyan-400/[0.10] text-cyan-100"
-                      : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-                  }
+                  onClick={() => setResearchNavOpen(false)}
+                  title={t.sidebar.closePanel}
+                  className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:text-white transition shadow-[0_0_8px_rgba(255,255,255,0.15)] hover:shadow-[0_0_14px_rgba(255,255,255,0.3)]"
                 >
-                  {item.label}
+                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+                    <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </button>
-              ))}
+              </div>
+              <div className="space-y-0.5 px-2">
+                {[
+                  { id: "walk-forward", label: t.research.tabs.walkForward },
+                  { id: "experiments", label: t.research.tabs.experiments },
+                  { id: "challengers", label: t.research.tabs.challengers },
+                  { id: "analysis", label: t.research.tabs.analysis },
+                  { id: "learning", label: t.research.tabs.learning },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateToResearchTab(item.id)}
+                    className={
+                      "w-full rounded-xl px-3 py-2 text-left text-xs font-medium transition " +
+                      (activeView === "research" && researchTab === item.id
+                        ? "bg-cyan-400/[0.10] text-cyan-100"
+                        : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                    }
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            /* Closed: thin strip, open button centered */
+            <div className="flex w-full flex-1 flex-col items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setResearchNavOpen(true)}
+                title={t.nav.research}
+                className="flex h-8 w-6 items-center justify-center rounded text-slate-400 hover:text-white transition shadow-[0_0_8px_rgba(255,255,255,0.15)] hover:shadow-[0_0_14px_rgba(255,255,255,0.3)]"
+              >
+                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
             </div>
           )}
         </aside>
 
-        <div className="flex-1 min-w-0 pr-4">
+        <div className="flex-1 min-w-0 pl-4 pr-4">
           {activeView === "overview" && (
             <div data-dashboard-view="overview">{children}</div>
           )}
           {activeView === "research" && (
-            <div data-dashboard-view="research">{research}</div>
+            <div data-dashboard-view="research" className="pt-5">{research}</div>
           )}
           {activeView === "agents" && (
             <div data-dashboard-view="agents">{agents}</div>

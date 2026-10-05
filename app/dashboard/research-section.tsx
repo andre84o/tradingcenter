@@ -531,15 +531,23 @@ function ExperimentPopup({
 
 const FETCH_LIMIT = 20;
 
+// Module-level cache — survives navigation, never expires
+// Background refresh updates it silently whenever the component mounts
+let wfListCache: {
+  items: ResearchExperiment[];
+  offset: number;
+  hasMore: boolean;
+} | null = null;
+
 function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
 
-  // List state
-  const [items, setItems] = useState<ResearchExperiment[]>([]);
-  const [apiOffset, setApiOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(true);
-  const [listLoading, setListLoading] = useState(true);
+  // Always initialise from cache — no loading flash on return visits
+  const [items, setItems] = useState<ResearchExperiment[]>(wfListCache?.items ?? []);
+  const [apiOffset, setApiOffset] = useState(wfListCache?.offset ?? 0);
+  const [hasMore, setHasMore] = useState(wfListCache?.hasMore ?? true);
+  const [listLoading, setListLoading] = useState(!wfListCache); // only true on very first load
   const [listError, setListError] = useState("");
   const loadingRef = useRef(false);
 
@@ -574,9 +582,13 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
       if (!res.ok) throw new Error("Could not load experiments");
       const payload = (await res.json()) as { experiments: ResearchExperiment[] };
       const batch = (payload.experiments ?? []).filter((e) => e.experiment_type === "walk_forward");
-      setItems((prev) => (offset === 0 ? batch : [...prev, ...batch]));
-      setApiOffset(offset + (payload.experiments?.length ?? 0));
-      setHasMore((payload.experiments?.length ?? 0) >= FETCH_LIMIT);
+      const nextItems = offset === 0 ? batch : [...(wfListCache?.items ?? []), ...batch];
+      const nextOffset = offset + (payload.experiments?.length ?? 0);
+      const nextHasMore = (payload.experiments?.length ?? 0) >= FETCH_LIMIT;
+      wfListCache = { items: nextItems, offset: nextOffset, hasMore: nextHasMore };
+      setItems(nextItems);
+      setApiOffset(nextOffset);
+      setHasMore(nextHasMore);
     } catch (e) {
       setListError(e instanceof Error ? e.message : "Error loading experiments");
     } finally {
@@ -585,7 +597,10 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
     }
   }
 
-  useEffect(() => { fetchPage(0); }, [apiUrl]);
+  useEffect(() => {
+    // Always fetch page 0 in background — updates cache silently if new data arrives
+    fetchPage(0);
+  }, [apiUrl]);
 
   // IntersectionObserver on sentinel inside the scroll container
   useEffect(() => {
