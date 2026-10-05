@@ -389,16 +389,19 @@ function FilterSelect({
   );
 }
 
+// Module-level cache — persists across navigations
+let analysisListCache: { analyses: AnalysisSummary[] } | null = null;
+
 export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const la = t.learningAnalysis;
   const supabase = useMemo(() => createClient(), []);
-  const [analyses, setAnalyses] = useState<AnalysisSummary[]>([]);
+  const [analyses, setAnalyses] = useState<AnalysisSummary[]>(analysisListCache?.analyses ?? []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AnalysisDetail | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [policyEvaluation, setPolicyEvaluation] = useState<EvidencePolicyEvaluation | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!analysisListCache);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
   const [evidenceFilter, setEvidenceFilter] = useState("all");
@@ -416,14 +419,13 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     return session.access_token;
   }
 
-  async function loadAnalyses() {
+  async function loadAnalyses(silent = false) {
     if (!apiUrl) {
       setError("Trading API URL is not configured");
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError("");
+    if (!silent) { setLoading(true); setError(""); }
     const token = await accessToken();
     const response = await fetch(`${apiUrl}/v1/learning/analyses?limit=100`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -435,8 +437,10 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     const payload = (await response.json()) as {
       analyses: AnalysisSummary[];
     };
-    setAnalyses(payload.analyses ?? []);
-    setLoading(false);
+    const nextAnalyses = payload.analyses ?? [];
+    analysisListCache = { analyses: nextAnalyses };
+    setAnalyses(nextAnalyses);
+    if (!silent) setLoading(false);
   }
 
   async function loadDetail(runId: string) {
@@ -478,7 +482,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   }
 
   useEffect(() => {
-    loadAnalyses().catch((reason) => {
+    loadAnalyses(!!analysisListCache).catch((reason) => {
       setLoading(false);
       setError(reason instanceof Error ? reason.message : "Learning analyses unavailable");
     });

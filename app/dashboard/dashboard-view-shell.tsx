@@ -71,10 +71,31 @@ function ShellInner({
 
   return (
     <>
-      <header className="tauri-header glass-panel mb-6 overflow-hidden">
+      <header className="tauri-header glass-panel mb-1 sm:mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
-        <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <div className="relative flex items-center px-4 py-3 sm:gap-3 sm:px-5">
+          {/* Mobile sidebar toggle — left side */}
+          <button
+            type="button"
+            onClick={() => setResearchNavOpen((v) => !v)}
+            aria-label={researchNavOpen ? t.sidebar.closePanel : t.nav.research}
+            className={`flex sm:hidden items-center justify-center h-9 w-9 shrink-0 rounded-xl border transition-all ${
+              researchNavOpen
+                ? "border-cyan-400/30 bg-cyan-400/[0.10] text-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.18)]"
+                : "border-white/[0.08] bg-black/25 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <svg viewBox="0 0 16 16" className={`h-3.5 w-3.5 transition-transform duration-200 ${researchNavOpen ? "rotate-180" : ""}`} fill="none">
+              <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+
+          {/* Mobile: logo absolutely centered */}
+          <div className="pointer-events-none absolute inset-x-0 flex justify-center sm:hidden">
+            <div className="pointer-events-auto flex items-center gap-2.5">{headerLeft}</div>
+          </div>
+          {/* Desktop: logo left */}
+          <div className="hidden min-w-0 flex-1 items-center gap-2.5 sm:flex">
             {headerLeft}
           </div>
 
@@ -140,7 +161,7 @@ function ShellInner({
             </button>
           </nav>
 
-          <div className="tauri-header-right flex flex-1 justify-end items-center gap-2">
+          <div className="tauri-header-right ml-auto flex items-center gap-2 sm:ml-0 sm:flex-1 sm:justify-end">
             {/* Hamburger — mobile only */}
             <button
               type="button"
@@ -254,6 +275,7 @@ function ShellInner({
                   )}
                 </button>
               ))}
+
             </div>
 
             {/* Sign out */}
@@ -282,9 +304,12 @@ function ShellInner({
         </div>
       {/* end mobile drawer */}
 
+      {/* Mobile system bar portal target — sits in document flow below header */}
+      <div id="mobile-system-bar" className="sm:hidden" />
+
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
         {/* Left Research Sidebar — desktop only */}
-        <aside className={`hidden sm:flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-52" : "w-8"}`}>
+        <aside className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-52" : "w-0 sm:w-8"}`}>
           {researchNavOpen ? (
             /* Open: full panel with close button inside */
             <div className="flex w-full flex-col py-3">
@@ -327,7 +352,7 @@ function ShellInner({
             </div>
           ) : (
             /* Closed: thin strip, open button centered */
-            <div className="flex w-full flex-1 flex-col items-center justify-center">
+            <div className="flex w-full flex-col items-center pt-3">
               <button
                 type="button"
                 onClick={() => setResearchNavOpen(true)}

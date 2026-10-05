@@ -569,10 +569,10 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
     return session.access_token;
   }
 
-  async function fetchPage(offset: number) {
+  async function fetchPage(offset: number, silent = false) {
     if (loadingRef.current || !apiUrl) return;
     loadingRef.current = true;
-    setListLoading(true);
+    if (!silent) setListLoading(true);
     try {
       const token = await getToken();
       const res = await fetch(
@@ -598,8 +598,8 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   }
 
   useEffect(() => {
-    // Always fetch page 0 in background — updates cache silently if new data arrives
-    fetchPage(0);
+    // If cache exists: silent background refresh. If not: show loading.
+    fetchPage(0, !!wfListCache);
   }, [apiUrl]);
 
   // IntersectionObserver on sentinel inside the scroll container
@@ -658,25 +658,15 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
     setPopupWindows([]);
   }
 
-  if (listError) {
-    return (
-      <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
-        {listError}
-      </div>
-    );
-  }
-
-  if (listLoading && items.length === 0) {
-    return <EmptyState title={t.research.status.loading} body={t.research.status.loadingBody} />;
-  }
-
-  if (!listLoading && items.length === 0) {
-    return <EmptyState title={t.research.status.noWalkForward} body={t.research.status.noWalkForwardBody} />;
-  }
-
   return (
     <>
-      {/* List container */}
+      {listError && (
+        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
+          {listError}
+        </div>
+      )}
+
+      {/* List container — always rendered so cached data shows immediately */}
       <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
@@ -704,6 +694,20 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
           ref={scrollContainerRef}
           className="overflow-y-auto max-h-[396px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]"
         >
+          {/* First-time loading — only when cache is empty */}
+          {listLoading && items.length === 0 && (
+            <div className="flex items-center justify-center py-10">
+              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+            </div>
+          )}
+
+          {/* Empty state — no runs exist */}
+          {!listLoading && items.length === 0 && (
+            <div className="flex items-center justify-center py-10">
+              <span className="text-[10px] text-slate-600">{t.research.status.noWalkForward}</span>
+            </div>
+          )}
+
           {items.map((exp) => {
             const ret     = exp.summary?.strategy?.compound_return_pct;
             const winRate = exp.summary?.strategy?.win_rate_pct;
@@ -789,6 +793,9 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   );
 }
 
+// Module-level cache for strategy experiments list
+let experimentsListCache: { experiments: ResearchExperiment[] } | null = null;
+
 // ── Research Section ───────────────────────────────────────────────────────────
 
 export function ResearchSection({ apiUrl }: { apiUrl: string }) {
@@ -812,14 +819,13 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
   // Strategy experiments state (separate from walk-forward)
   const [detailTab, setDetailTab] = useState<DetailTab>("resultat");
-  const [experiments, setExperiments] = useState<ResearchExperiment[]>([]);
+  const [experiments, setExperiments] = useState<ResearchExperiment[]>(experimentsListCache?.experiments ?? []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ResearchExperimentDetail | null>(null);
   const [windows, setWindows] = useState<ResearchWindow[]>([]);
-  const [loading, setLoading] = useState(resolvedInitialArea === "experiments");
+  const [loading, setLoading] = useState(!experimentsListCache && resolvedInitialArea === "experiments");
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
-  const experimentsLoadedRef = useRef(false);
   const experimentsLoadingRef = useRef(false);
   const experimentCacheRef = useRef(new Map<string, { detail: ResearchExperimentDetail; windows: ResearchWindow[]; loadedAt: number }>());
 
@@ -829,11 +835,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     return session.access_token;
   }
 
-  async function loadExperiments() {
-    if (experimentsLoadedRef.current || experimentsLoadingRef.current) return;
+  async function loadExperiments(silent = false) {
+    if (experimentsLoadingRef.current) return;
     if (!apiUrl) { setError("Trading API URL is not configured"); setLoading(false); return; }
     experimentsLoadingRef.current = true;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const token = await accessToken();
       const response = await fetch(`${apiUrl}/v1/research/experiments?limit=20`, {
@@ -841,11 +847,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       });
       if (!response.ok) throw new Error("Could not load research experiments");
       const payload = (await response.json()) as { experiments: ResearchExperiment[] };
+      experimentsListCache = { experiments: payload.experiments ?? [] };
       setExperiments(payload.experiments ?? []);
-      experimentsLoadedRef.current = true;
     } finally {
       experimentsLoadingRef.current = false;
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
@@ -881,7 +887,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
   useEffect(() => {
     if (area !== "experiments") return;
-    loadExperiments().catch((e) => {
+    loadExperiments(!!experimentsListCache).catch((e) => {
       setLoading(false);
       setError(e instanceof Error ? e.message : "Research results unavailable");
     });

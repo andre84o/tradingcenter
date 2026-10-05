@@ -145,6 +145,12 @@ function metric(
   return String(value);
 }
 
+// Module-level cache — persists across navigations
+let challengerCache: {
+  challengers: ChallengerSummary[];
+  history: ChampionHistory[];
+} | null = null;
+
 export function ChallengerHistorySection({
   apiUrl,
 }: {
@@ -152,11 +158,11 @@ export function ChallengerHistorySection({
 }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
-  const [challengers, setChallengers] = useState<ChallengerSummary[]>([]);
-  const [history, setHistory] = useState<ChampionHistory[]>([]);
+  const [challengers, setChallengers] = useState<ChallengerSummary[]>(challengerCache?.challengers ?? []);
+  const [history, setHistory] = useState<ChampionHistory[]>(challengerCache?.history ?? []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ChallengerDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!challengerCache);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -194,6 +200,8 @@ export function ChallengerHistorySection({
       if (!apiUrl) {
         throw new Error("Trading API URL is not configured");
       }
+      const silent = !!challengerCache;
+      if (!silent) setLoading(true);
       const token = await accessToken();
       const [challengersResponse, historyResponse] = await Promise.all([
         fetch(apiUrl + "/v1/research/challengers?limit=100", {
@@ -217,8 +225,10 @@ export function ChallengerHistorySection({
       if (cancelled) return;
 
       const items = challengersPayload.challengers ?? [];
+      const nextHistory = historyPayload.history ?? [];
+      challengerCache = { challengers: items, history: nextHistory };
       setChallengers(items);
-      setHistory(historyPayload.history ?? []);
+      setHistory(nextHistory);
       setLoading(false);
       if (items[0]?.id) {
         setSelectedId(items[0].id);
