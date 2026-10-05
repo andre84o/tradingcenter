@@ -46,12 +46,25 @@ else
     -f "$BACKEND_DIR/postgres/migrations/039_promotion_gate_v2.sql"
 fi
 
+if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.paper_strategy_activations') is not null")" == "t" ]]; then
+  echo "[paper-shadow-setup] Champion PAPER Activation migration already applied"
+else
+  echo "[paper-shadow-setup] applying migration 041"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/041_champion_paper_activation.sql"
+fi
+
 echo "[paper-shadow-setup] configuring worker"
 set_env "PAPER_SHADOW_ENABLED" "true"
 set_env "PAPER_SHADOW_POLL_SECONDS" "60"
 set_env "PAPER_SHADOW_FORWARD_HORIZON_MINUTES" "240"
 set_env "PAPER_SHADOW_MIN_OBSERVATIONS" "192"
 set_env "PAPER_PROMOTION_GATE_ENABLED" "true"
+set_env "PAPER_CHAMPION_ACTIVATION_ENABLED" "true"
+# Hard safety boundary: registration may create PENDING activations, but
+# no Champion can become ACTIVE until no-lookahead verification is approved
+# and this switch is explicitly changed later.
+set_env "PAPER_CHAMPION_EXECUTION_ENABLED" "false"
 
 echo "[paper-shadow-setup] installing systemd service"
 sudo install -m 0644 \
