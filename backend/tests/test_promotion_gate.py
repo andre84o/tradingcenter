@@ -235,6 +235,10 @@ async def _exercise_promotion_gate() -> None:
         challenger_strategy_version_id=stale_version["id"],
         provenance={"execution_authority": False},
     )
+    await registry.append_paper_shadow_event(
+        paper_shadow_run_id=stale_run["id"],
+        event_type="started",
+    )
     await registry.save_paper_shadow_result(
         paper_shadow_run_id=stale_run["id"],
         evaluator_version="ci-shadow-v1",
@@ -242,6 +246,10 @@ async def _exercise_promotion_gate() -> None:
         challenger_metrics=challenger_metrics,
         comparison_metrics=comparison_metrics,
         provenance={"execution_authority": False},
+    )
+    await registry.append_paper_shadow_event(
+        paper_shadow_run_id=stale_run["id"],
+        event_type="completed",
     )
     await registry.append_challenger_event(
         challenger_id=stale_challenger["id"],
