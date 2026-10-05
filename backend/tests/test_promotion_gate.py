@@ -9,6 +9,7 @@ from app.services.paper_shadow import PostgresPaperShadowRepository
 from app.services.promotion_gate import (
     PostgresPromotionGateRepository,
     evaluate_promotion_policy,
+    promotion_policy_snapshot,
 )
 
 
@@ -39,6 +40,167 @@ def _passing_metrics() -> tuple[dict, dict, dict]:
         "positive_action_rate_delta_pct": "6",
     }
     return champion, challenger, comparison
+
+
+def _passing_historical_evidence() -> dict:
+    return {
+        "available": True,
+        "challenger_eligibility": {
+            "eligible": True,
+            "checks": {
+                "minimum_windows": {"passed": True},
+                "minimum_trades": {"passed": True},
+                "positive_mean_return": {"passed": True},
+                "beats_buy_and_hold_mean": {"passed": True},
+                "beats_sma_trend_mean": {"passed": True},
+                "drawdown_limit": {"passed": True},
+            },
+        },
+        "economic_evidence": {
+            "net_pnl_available": True,
+            "net_pnl_usd": "12.50",
+            "execution_cost_available": True,
+            "total_execution_cost_usd": "1.25",
+        },
+        "window_consistency": {
+            "median_window_return_pct": "0.25",
+        },
+        "regime_evidence": {
+            "regime_group_count": 3,
+        },
+    }
+
+
+def test_promotion_policy_snapshot_marks_thresholds_provisional() -> None:
+    snapshot = promotion_policy_snapshot()
+
+    assert snapshot["min_observations"] == 192
+    assert snapshot["min_actionable_signals_per_side"] == 24
+    assert (
+        snapshot["threshold_calibration_status"]
+        == "PROVISIONAL_UNCALIBRATED"
+    )
+    assert snapshot["require_positive_net_pnl"] is True
+    assert snapshot["require_execution_cost_evidence"] is True
+    assert snapshot["require_drawdown_evidence"] is True
+
+
+def test_promotion_policy_promotes_with_complete_hardening_evidence() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=_passing_historical_evidence(),
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+
+    assert result["decision"] == "PROMOTED"
+
+
+def test_promotion_policy_defers_missing_net_pnl_evidence() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = _passing_historical_evidence()
+    historical["economic_evidence"]["net_pnl_available"] = False
+    historical["economic_evidence"]["net_pnl_usd"] = None
+
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+
+    assert result["decision"] == "DEFERRED"
+    assert "incomplete_economic_evidence" in result["reason_codes"]
+
+
+def test_promotion_policy_defers_missing_execution_cost_evidence() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = _passing_historical_evidence()
+    historical["economic_evidence"]["execution_cost_available"] = False
+    historical["economic_evidence"]["total_execution_cost_usd"] = None
+
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+
+    assert result["decision"] == "DEFERRED"
+    assert "incomplete_cost_evidence" in result["reason_codes"]
+
+
+def test_promotion_policy_rejects_excessive_drawdown() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = _passing_historical_evidence()
+    historical["challenger_eligibility"]["eligible"] = False
+    historical["challenger_eligibility"]["checks"][
+        "drawdown_limit"
+    ] = {"passed": False}
+
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+
+    assert result["decision"] == "REJECTED"
+    assert "excessive_drawdown" in result["reason_codes"]
+
+
+def test_promotion_policy_defers_missing_drawdown_evidence() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = _passing_historical_evidence()
+    historical["challenger_eligibility"]["checks"].pop("drawdown_limit")
+
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+
+    assert result["decision"] == "DEFERRED"
+    assert "incomplete_drawdown_evidence" in result["reason_codes"]
+
+
+def test_promotion_policy_defers_missing_regime_evidence() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = _passing_historical_evidence()
+    historical["regime_evidence"]["regime_group_count"] = 0
+
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+
+    assert result["decision"] == "DEFERRED"
+    assert "insufficient_regime_coverage" in result["reason_codes"]
+
+
+def test_promotion_policy_defers_insufficient_replication_evidence() -> None:
+    champion, challenger, comparison = _passing_metrics()
+
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=_passing_historical_evidence(),
+        evidence_policy={"status": "NOT_ENOUGH_EVIDENCE"},
+    )
+
+    assert result["decision"] == "DEFERRED"
+    assert "insufficient_replication_evidence" in result["reason_codes"]
 
 
 def test_frozen_promotion_policy_promotes_only_superior_quality() -> None:
@@ -401,7 +563,91 @@ async def _exercise_promotion_gate() -> None:
         "deferred_more_shadow_evidence"
     )
 
+    rejected_version = await registry.create_strategy_version(
+        lineage=f"ci-promotion-rejected-{suffix}",
+        version=f"v1-{suffix}",
+        strategy_type="weighted_signal_v1",
+        config_snapshot={
+            "lineage": f"ci-promotion-rejected-{suffix}",
+            "entry_threshold": 0.42,
+            "exit_threshold": 0.5,
+        },
+        provenance={"test": True, "promotion_evidence_override": True},
+    )
+    rejected_challenger = await registry.create_challenger(
+        strategy_version_id=rejected_version["id"],
+        parent_champion_version_id=challenger_version["id"],
+        source_kind="manual",
+        provenance={"test": True, "promotion_evidence_override": True},
+    )
+    await registry.append_challenger_event(
+        challenger_id=rejected_challenger["id"],
+        event_type="validation_passed",
+        source="research",
+    )
+    await registry.append_challenger_event(
+        challenger_id=rejected_challenger["id"],
+        event_type="marked_eligible",
+        source="research",
+    )
+    rejected_run = await registry.create_paper_shadow_run(
+        challenger_id=rejected_challenger["id"],
+        champion_strategy_version_id=challenger_version["id"],
+        challenger_strategy_version_id=rejected_version["id"],
+        provenance={"execution_authority": False},
+    )
+    await registry.append_paper_shadow_event(
+        paper_shadow_run_id=rejected_run["id"],
+        event_type="started",
+    )
+    rejected_challenger_metrics = {
+        **challenger_metrics,
+        "mean_action_quality_pct": "-0.05",
+    }
+    rejected_comparison_metrics = {
+        **comparison_metrics,
+        "mean_action_quality_delta_pct": "-0.25",
+    }
+    await registry.save_paper_shadow_result(
+        paper_shadow_run_id=rejected_run["id"],
+        evaluator_version="ci-shadow-v1",
+        champion_metrics=champion_metrics,
+        challenger_metrics=rejected_challenger_metrics,
+        comparison_metrics=rejected_comparison_metrics,
+        provenance={"execution_authority": False},
+    )
+    await registry.append_paper_shadow_event(
+        paper_shadow_run_id=rejected_run["id"],
+        event_type="completed",
+    )
+    await registry.append_challenger_event(
+        challenger_id=rejected_challenger["id"],
+        event_type="shadow_completed",
+        source="paper_shadow",
+    )
 
+    rejected_decision = await gate.evaluate_next(
+        challenger_id=rejected_challenger["id"]
+    )
+    assert rejected_decision is not None
+    assert rejected_decision["decision"] == "REJECTED"
+    assert rejected_decision["evaluation_sequence_number"] == 1
+    assert rejected_decision["promotion_evidence_snapshot_id"] is not None
+    assert (
+        "non_positive_challenger_quality"
+        in rejected_decision["reason_codes"]
+    )
+
+    rejected_detail = await registry.get_challenger(
+        challenger_id=rejected_challenger["id"]
+    )
+    assert rejected_detail is not None
+    assert rejected_detail["current_status"] == "rejected"
+
+    history_after_rejection = await registry.list_champion_history(limit=1)
+    assert history_after_rejection[0]["strategy_version_id"] == (
+        challenger_version["id"]
+    )
 
     stale_version = await registry.create_strategy_version(
         lineage=f"ci-promotion-stale-{suffix}",
