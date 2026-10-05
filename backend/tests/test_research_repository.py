@@ -1108,3 +1108,230 @@ async def _exercise_entry_hypothesis_ranking_persistence() -> None:
                     """,
                     (source_id,),
                 )
+
+
+def test_legacy_schema_reextraction_is_idempotent_and_provenanced() -> None:
+    asyncio.run(_exercise_legacy_schema_reextraction())
+
+
+async def _exercise_legacy_schema_reextraction() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="legacy-schema.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="legacy schema re-extraction test",
+    )
+    try:
+        candidate = _candidate(
+            candidate_id,
+            "Legacy schema candidate",
+        )
+        candidate["extraction_schema_version"] = "price-action-v1"
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={
+                "final_status": "needs_feature",
+                "challenger_eligibility": {
+                    "eligible": False,
+                    "paper_promotion_allowed": False,
+                },
+            },
+        )
+        await repository.sync_feature_gaps(
+            candidate_id=candidate_id,
+            source_id=source_id,
+            resolver_version="pytest-builder",
+            registry_version="pytest-registry",
+            resolutions=[
+                {
+                    "feature_key": "bull_flag_breakout",
+                    "original_feature": "bull_flag_breakout",
+                    "status": "spec_ready",
+                    "reason": (
+                        "deterministic_semantics_not_yet_verified"
+                    ),
+                    "spec": {
+                        "mode": "unimplemented_concept",
+                    },
+                    "source_evidence": [],
+                }
+            ],
+        )
+
+        legacy = (
+            await repository.get_next_legacy_spec_ready_candidate(
+                current_schema_version="price-action-v2",
+            )
+        )
+        assert legacy is not None
+        assert legacy["id"] == candidate_id
+        assert legacy["schema_reextraction_attempts"] == 0
+
+        first = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version="price-action-v2",
+            reason="legacy_schema_detected",
+            max_attempts=3,
+        )
+        assert first["queued"] is True
+        assert first["attempt_number"] == 1
+        assert first["original_schema_version"] == "price-action-v1"
+
+        second = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version="price-action-v2",
+            reason="legacy_schema_detected",
+            max_attempts=3,
+        )
+        assert second["queued"] is False
+        assert second["reason"] == "candidate_not_needs_feature"
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select
+                      original_extraction_schema_version,
+                      target_extraction_schema_version,
+                      reason,
+                      attempt_number,
+                      status
+                    from public.research_source_reextractions
+                    where research_source_id = %s
+                    """,
+                    (source_id,),
+                )
+                rows = [
+                    dict(row)
+                    for row in await cur.fetchall()
+                ]
+                await cur.execute(
+                    """
+                    select status, stage, progress_detail
+                    from public.research_jobs
+                    where source_id = %s
+                    """,
+                    (source_id,),
+                )
+                job = dict(await cur.fetchone())
+
+        assert len(rows) == 1
+        assert rows[0]["original_extraction_schema_version"] == (
+            "price-action-v1"
+        )
+        assert rows[0]["target_extraction_schema_version"] == (
+            "price-action-v2"
+        )
+        assert rows[0]["reason"] == "legacy_schema_detected"
+        assert rows[0]["attempt_number"] == 1
+        assert rows[0]["status"] == "queued"
+        assert job["status"] == "ready_for_analysis"
+        assert job["stage"] == "extract_rules"
+        assert job["progress_detail"]["automatic_reextract"] is True
+
+        completed = await repository.complete_schema_reextraction(
+            source_id=source_id,
+            target_schema_version="price-action-v2",
+        )
+        assert completed == 1
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
+
+
+def test_insufficient_source_evidence_is_fail_closed() -> None:
+    asyncio.run(_exercise_insufficient_source_evidence())
+
+
+async def _exercise_insufficient_source_evidence() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="insufficient-source.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="insufficient source evidence test",
+    )
+    try:
+        candidate = _candidate(
+            candidate_id,
+            "Insufficient source candidate",
+        )
+        candidate["extraction_schema_version"] = "price-action-v2"
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={"final_status": "needs_feature"},
+        )
+
+        saved = (
+            await repository.mark_candidate_insufficient_source_evidence(
+                candidate_id=candidate_id,
+                builder_summary={
+                    "status": "needs_feature_support",
+                },
+                extraction_schema_version="price-action-v2",
+            )
+        )
+        assert saved is True
+
+        persisted = await repository.get_strategy_candidate(
+            candidate_id=candidate_id
+        )
+        assert persisted is not None
+        assert persisted["status"] == "rejected"
+        assert persisted["validation_summary"]["rejection_reason"] == (
+            "insufficient_source_evidence"
+        )
+        assert persisted["validation_summary"][
+            "source_evidence_status"
+        ] == "insufficient_source_evidence"
+        assert persisted["validation_summary"][
+            "challenger_eligibility"
+        ]["eligible"] is False
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
