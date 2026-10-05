@@ -142,6 +142,26 @@ STATIC_PROPOSED_SPECS: dict[str, dict[str, Any]] = {
             "reversal confirmation."
         ),
     },
+    "bull_trap_reversal": {
+        "feature_key": "bull_trap_reversal",
+        "mode": "stateful_sequence",
+        "value_type": "boolean",
+        "primitive_features": [
+            "candle_high",
+            "candle_close",
+            "candle_direction",
+            "previous_swing_high",
+        ],
+        "required_context": [
+            "breakout_reference",
+            "failure_policy",
+            "reversal_confirmation",
+        ],
+        "rationale": (
+            "Bull-trap semantics require source-defined breakout failure "
+            "and reversal confirmation."
+        ),
+    },
     "breakout_retest_confirmation": {
         "feature_key": "breakout_retest_confirmation",
         "mode": "stateful_sequence",

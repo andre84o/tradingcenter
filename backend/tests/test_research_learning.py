@@ -1002,3 +1002,8 @@ def test_extraction_prompt_renders_history_spec_without_runtime_placeholders() -
     assert '"capture": "boundary"' in prompt
     assert "internal history helpers" in prompt
     assert "never a string" in prompt
+    assert "Bear/bull trap rules are stateful" in prompt
+    assert "bear_trap_reversal" in prompt
+    assert "bull_trap_reversal" in prompt
+    assert "Do not translate" in prompt
+    assert "previous swing low/high" in prompt

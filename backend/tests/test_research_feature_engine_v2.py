@@ -220,3 +220,136 @@ def test_pattern_geometry_uses_source_grounded_slope_expression() -> None:
         {"open": "100", "high": "102", "low": "98", "close": "100"},
     ]
     assert evaluate_history_feature(spec, candles=candles) is True
+
+def _trap_spec(
+    *,
+    feature_key: str,
+    side: str,
+) -> dict:
+    if side == "bear":
+        comparator = "lt"
+        rolling_op = "min"
+        rolling_field = "candle_low"
+        reclaim_comparator = "gt"
+        direction_comparator = "gt"
+    else:
+        comparator = "gt"
+        rolling_op = "max"
+        rolling_field = "candle_high"
+        reclaim_comparator = "lt"
+        direction_comparator = "lt"
+
+    boundary = {
+        "rolling": {
+            "op": rolling_op,
+            "field": rolling_field,
+            "lookback": 3,
+            "offset": 1,
+        }
+    }
+    return {
+        "feature_key": feature_key,
+        "mode": "stateful_sequence",
+        "value_type": "boolean",
+        "primitive_features": [
+            "candle_open",
+            rolling_field,
+            "candle_close",
+        ],
+        "history_spec": {
+            "lookback_bars": 6,
+            "parameter_provenance": {
+                "source": "source_evidence",
+                "segment_indexes": [1],
+            },
+            "sequence": [
+                {
+                    "condition": {
+                        "op": comparator,
+                        "args": [
+                            {"field": rolling_field},
+                            boundary,
+                        ],
+                    },
+                    "captures": {
+                        "boundary": boundary,
+                    },
+                },
+                {
+                    "condition": {
+                        "op": "and",
+                        "args": [
+                            {
+                                "op": reclaim_comparator,
+                                "args": [
+                                    {"field": "candle_close"},
+                                    {"capture": "boundary"},
+                                ],
+                            },
+                            {
+                                "op": direction_comparator,
+                                "args": [
+                                    {"field": "candle_close"},
+                                    {"field": "candle_open"},
+                                ],
+                            },
+                        ],
+                    },
+                },
+            ],
+        },
+    }
+
+
+def test_source_grounded_bear_and_bull_trap_sequences_execute_symmetrically() -> None:
+    bear_candles = [
+        {"open": "100", "high": "102", "low": "99", "close": "101"},
+        {"open": "101", "high": "103", "low": "100", "close": "102"},
+        {"open": "102", "high": "104", "low": "101", "close": "103"},
+        {"open": "103", "high": "104", "low": "98", "close": "99"},
+        {"open": "99", "high": "102", "low": "98.5", "close": "101"},
+        {"open": "101", "high": "103", "low": "100", "close": "102"},
+    ]
+    bull_candles = [
+        {"open": "100", "high": "101", "low": "99", "close": "100"},
+        {"open": "100", "high": "102", "low": "99.5", "close": "101"},
+        {"open": "101", "high": "103", "low": "100", "close": "102"},
+        {"open": "102", "high": "104", "low": "101", "close": "103.5"},
+        {"open": "103.5", "high": "103.7", "low": "101", "close": "102"},
+        {"open": "102", "high": "102.5", "low": "99", "close": "100"},
+    ]
+
+    bear = _trap_spec(
+        feature_key="bear_trap_reversal",
+        side="bear",
+    )
+    bull = _trap_spec(
+        feature_key="bull_trap_reversal",
+        side="bull",
+    )
+
+    assert verify_history_feature_spec(bear)["auto_implementable"] is True
+    assert verify_history_feature_spec(bull)["auto_implementable"] is True
+    assert evaluate_history_feature(
+        bear,
+        candles=bear_candles,
+    ) is True
+    assert evaluate_history_feature(
+        bull,
+        candles=bull_candles,
+    ) is True
+
+    bear_without_reclaim = deepcopy(bear_candles)
+    bear_without_reclaim[-1]["close"] = "98"
+    assert evaluate_history_feature(
+        bear,
+        candles=bear_without_reclaim,
+    ) is False
+
+    bull_without_failure = deepcopy(bull_candles)
+    bull_without_failure[-1]["close"] = "104"
+    assert evaluate_history_feature(
+        bull,
+        candles=bull_without_failure,
+    ) is False
+
