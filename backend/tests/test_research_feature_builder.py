@@ -589,3 +589,82 @@ def test_builder_compiles_source_grounded_bear_bull_traps() -> None:
         assert feature in rule_spec["feature_adapters"]
         assert feature not in rule_spec["required_features"]
 
+def test_real_e2e_triangle_boundary_aliases_compile_to_canonical_features() -> None:
+    candidate = _candidate(
+        required_features=[
+            "triangle_upper_boundary",
+            "triangle_lower_boundary",
+        ],
+        unresolved_rules={
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "triangle_upper_boundary",
+                    "operator": "gt",
+                    "value": 0,
+                    "rationale": "Preserved E2E rule using the shorter name.",
+                },
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "triangle_lower_boundary",
+                    "operator": "gt",
+                    "value": 0,
+                    "rationale": "Preserved E2E rule using the shorter name.",
+                },
+            ],
+            "exit_rules": [],
+        },
+    )
+
+    result = build_candidate_feature_resolution(candidate)
+    rule_spec = result["candidate"]["genome"]["rule_spec"]
+
+    assert result["ready_for_revalidation"] is True
+    assert rule_spec["required_features"] == []
+    assert rule_spec["unresolved_rules"]["entry_rules"] == []
+    assert [
+        rule["feature"]
+        for rule in rule_spec["entry_rules"]
+    ] == [
+        "symmetrical_triangle_upper_boundary",
+        "symmetrical_triangle_lower_boundary",
+    ]
+    assert {
+        item["feature_key"]: item["reason"]
+        for item in result["summary"]["resolutions"]
+    } == {
+        "triangle_lower_boundary": "canonical_alias",
+        "triangle_upper_boundary": "canonical_alias",
+    }
+
+
+def test_semantic_triangle_rule_is_not_misclassified_as_alias() -> None:
+    candidate = _candidate(
+        required_features=[
+            "settle_beyond_upper_boundary",
+        ],
+        unresolved_rules={
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "settle_beyond_upper_boundary",
+                    "operator": "eq",
+                    "value": True,
+                    "rationale": (
+                        "This needs boundary semantics, not a name rewrite."
+                    ),
+                }
+            ],
+            "exit_rules": [],
+        },
+    )
+
+    result = build_candidate_feature_resolution(candidate)
+    resolution = result["summary"]["resolutions"][0]
+
+    assert result["ready_for_revalidation"] is False
+    assert resolution["status"] == "spec_ready"
+    assert resolution["reason"] == (
+        "deterministic_semantics_not_yet_verified"
+    )
+

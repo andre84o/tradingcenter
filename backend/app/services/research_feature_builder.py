@@ -53,6 +53,8 @@ FEATURE_ALIASES = {
     "resistance_distance_pct": "nearest_resistance_distance_pct",
     "market_trend": "trend_direction",
     "trend": "trend_direction",
+    "triangle_upper_boundary": "symmetrical_triangle_upper_boundary",
+    "triangle_lower_boundary": "symmetrical_triangle_lower_boundary",
 }
 
 INFORMATIONAL_CONCEPTS = {
