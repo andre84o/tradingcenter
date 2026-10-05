@@ -996,6 +996,315 @@ def _primary_failure(
     return "INSUFFICIENT_ENTRY_FEATURES"
 
 
+def classify_entry_failure_families(
+    *,
+    family_flags: dict[str, bool | None],
+) -> dict[str, Any]:
+    """Classify normalized entry-failure family flags.
+
+    True means the family is observed, False means it is testable and not
+    observed, and None means the available evidence cannot test that family.
+    This keeps PAPER and Research adapters on the same priority semantics
+    without pretending missing historical features are negative evidence.
+    """
+
+    unknown = sorted(
+        set(family_flags) - set(FAILURE_FAMILIES)
+    )
+    if unknown:
+        raise ValueError(
+            "Unknown entry failure families: "
+            + ", ".join(unknown)
+        )
+
+    normalized: dict[str, bool | None] = {}
+    for family in FAILURE_FAMILIES:
+        value = family_flags.get(family)
+        if value is not None and not isinstance(value, bool):
+            raise ValueError(
+                f"Entry failure family {family} must be bool or None"
+            )
+        normalized[family] = value
+
+    testable = [
+        family
+        for family in FAILURE_FAMILIES
+        if normalized[family] is not None
+    ]
+    untestable = [
+        family
+        for family in FAILURE_FAMILIES
+        if normalized[family] is None
+    ]
+    tags = [
+        family
+        for family in PRIMARY_PRIORITY
+        if normalized.get(family) is True
+    ]
+
+    all_testable = len(testable) == len(FAILURE_FAMILIES)
+    primary = _primary_failure(
+        tags,
+        all_failure_families_testable=all_testable,
+    )
+    if not tags:
+        tags = [primary]
+
+    if all_testable:
+        coverage = "ENTRY_FEATURES_COMPLETE"
+    elif testable:
+        coverage = "ENTRY_FEATURES_PARTIAL"
+    else:
+        coverage = "ENTRY_FEATURES_INSUFFICIENT"
+
+    return {
+        "family_flags": normalized,
+        "feature_coverage": coverage,
+        "testable_failure_families": testable,
+        "untestable_failure_families": untestable,
+        "primary_entry_failure": primary,
+        "diagnostic_tags": tags,
+    }
+
+
+def build_entry_failure_family_context(
+    *,
+    symbol: str,
+    entry_at: Any,
+    quant_context: dict[str, Any],
+    strategy_snapshot: dict[str, Any],
+    genome: dict[str, Any],
+    pre_entry_candles: Iterable[dict[str, Any]],
+    break_even_mfe_pct: Decimal,
+    signal_history: Iterable[dict[str, Any]] | None = None,
+    late_entry_supported: bool = False,
+) -> dict[str, Any]:
+    """Evaluate Entry Failure Analyzer v1.1 families from point-in-time data.
+
+    Missing families remain untestable instead of being interpreted as
+    negative evidence. LATE_ENTRY is unsupported unless explicit point-in-time
+    signal history is supplied by a future signal replay.
+    """
+
+    resolved_entry_at = _time(entry_at)
+    quant_context = (
+        quant_context if isinstance(quant_context, dict) else {}
+    )
+    strategy_snapshot = (
+        strategy_snapshot
+        if isinstance(strategy_snapshot, dict)
+        else {}
+    )
+    genome = genome if isinstance(genome, dict) else {}
+
+    point_in_time_validation = (
+        _validate_quant_context_point_in_time(
+            quant_context=quant_context,
+            symbol=symbol,
+            entry_at=resolved_entry_at,
+        )
+    )
+    timeframe_features = {
+        str(interval): _timeframe_features(
+            _snapshot(quant_context, symbol, interval)
+        )
+        for interval in (1, 5, 15, 60, 240, 1440)
+    }
+
+    entry_reference_price = _d(
+        (timeframe_features.get("1") or {}).get("close_price")
+    )
+    if entry_reference_price is None:
+        for interval in ("5", "15", "60"):
+            entry_reference_price = _d(
+                (timeframe_features.get(interval) or {}).get(
+                    "close_price"
+                )
+            )
+            if entry_reference_price is not None:
+                break
+
+    runup, runup_status = _pre_entry_runup(
+        entry_at=resolved_entry_at,
+        entry_reference_price=entry_reference_price,
+        candles=pre_entry_candles,
+    )
+    signal = _signal_timing(
+        entry_decision_id=None,
+        entry_action="buy",
+        entry_at=resolved_entry_at,
+        signal_history=(
+            signal_history
+            if late_entry_supported and signal_history is not None
+            else []
+        ),
+    )
+    confirmation = _weighted_confirmation(
+        genome=genome,
+        strategy_snapshot=strategy_snapshot,
+        quant_context=quant_context,
+        symbol=symbol,
+    )
+
+    poor_room, minimum_room = _poor_resistance_room(
+        timeframe_features=timeframe_features,
+        break_even_mfe_pct=break_even_mfe_pct,
+    )
+    one_minute = timeframe_features.get("1") or {}
+    one_momentum = _d(one_minute.get("momentum_10_pct"))
+    one_macd_pct = _d(one_minute.get("macd_histogram_pct"))
+    exhaustion = (
+        runup is not None
+        and runup >= break_even_mfe_pct
+        and (
+            (one_momentum is not None and one_momentum <= ZERO)
+            or (one_macd_pct is not None and one_macd_pct <= ZERO)
+        )
+    )
+
+    resolved_regime = _regime_context(
+        recorded_regime={},
+        quant_context=quant_context,
+        symbol=symbol,
+    )
+    primary_regime = str(resolved_regime["primary_regime"])
+    volatility_state = str(resolved_regime["volatility_state"])
+    late_entry = (
+        late_entry_supported
+        and int(signal["consecutive_same_signal_count"]) >= 2
+        and _d(signal["time_since_last_signal_change_minutes"])
+        not in {None, ZERO}
+    )
+    weak_support = _support_is_weaker_than_resistance(
+        timeframe_features
+    )
+
+    coverage = _family_testability(
+        quant_context=quant_context,
+        symbol=symbol,
+        timeframe_features=timeframe_features,
+        genome=genome,
+        runup=runup,
+        runup_status=runup_status,
+        signal=signal,
+        confirmation=confirmation,
+        regime_context=resolved_regime,
+    )
+    testable = set(coverage["testable_failure_families"])
+
+    family_flags: dict[str, bool | None] = {
+        "ADVERSE_REGIME": (
+            primary_regime == "trend_down"
+            if "ADVERSE_REGIME" in testable
+            else None
+        ),
+        "POOR_RESISTANCE_ROOM": (
+            poor_room
+            if "POOR_RESISTANCE_ROOM" in testable
+            else None
+        ),
+        "MOMENTUM_EXHAUSTION": (
+            exhaustion
+            if "MOMENTUM_EXHAUSTION" in testable
+            else None
+        ),
+        "WEAK_MULTI_TIMEFRAME_CONFIRMATION": (
+            bool(
+                confirmation[
+                    "weak_multi_timeframe_confirmation"
+                ]
+            )
+            if "WEAK_MULTI_TIMEFRAME_CONFIRMATION" in testable
+            else None
+        ),
+        "LATE_ENTRY": (
+            late_entry
+            if late_entry_supported and "LATE_ENTRY" in testable
+            else None
+        ),
+        "HIGH_VOLATILITY_ENTRY": (
+            volatility_state == "expanded"
+            if "HIGH_VOLATILITY_ENTRY" in testable
+            else None
+        ),
+        "WEAK_SUPPORT_CONTEXT": (
+            weak_support
+            if "WEAK_SUPPORT_CONTEXT" in testable
+            else None
+        ),
+    }
+
+    missing_features = [
+        dict(item)
+        for item in coverage["missing_features"]
+        if not (
+            str(item.get("feature") or "")
+            == "point_in_time_signal_change_history"
+            and not late_entry_supported
+        )
+    ]
+    if not late_entry_supported:
+        missing_features.append(
+            _missing_feature(
+                "point_in_time_signal_change_history",
+                "unsupported_in_backfill_v1",
+            )
+        )
+
+    classification = classify_entry_failure_families(
+        family_flags=family_flags
+    )
+    return {
+        "analyzer_version": ANALYZER_VERSION,
+        "analysis_policy_version": ANALYSIS_POLICY_VERSION,
+        "feature_registry_version": FEATURE_REGISTRY_VERSION,
+        "feature_cutoff_at": resolved_entry_at.isoformat(),
+        "point_in_time_validation": point_in_time_validation,
+        "family_flags": family_flags,
+        "classification": classification,
+        "feature_coverage": classification["feature_coverage"],
+        "testable_failure_families": classification[
+            "testable_failure_families"
+        ],
+        "untestable_failure_families": classification[
+            "untestable_failure_families"
+        ],
+        "missing_features": _dedupe_missing_features(
+            missing_features
+        ),
+        "entry_features": {
+            "entry_reference_price_usd": _metric(
+                entry_reference_price
+            ),
+            "pre_entry_runup_60m_pct": _metric(runup),
+            "pre_entry_runup_status": runup_status,
+            "primary_regime": primary_regime,
+            "volatility_state": volatility_state,
+            "regime_provenance": resolved_regime["provenance"],
+            "regime_reconstruction_inputs": resolved_regime[
+                "reconstruction_inputs"
+            ],
+            "weighted_confirmation": confirmation,
+            "minimum_resistance_room_pct": _metric(
+                minimum_room
+            ),
+            "break_even_mfe_pct": _metric(
+                break_even_mfe_pct
+            ),
+            "timeframes": timeframe_features,
+        },
+        "late_entry": {
+            "supported": late_entry_supported,
+            "status": (
+                "evaluated"
+                if late_entry_supported
+                and family_flags["LATE_ENTRY"] is not None
+                else "unsupported_in_backfill_v1"
+            ),
+        },
+    }
+
+
 def analyze_entry_failure(
     *,
     observation: dict[str, Any],
@@ -1146,40 +1455,53 @@ def analyze_entry_failure(
         coverage["testable_failure_families"]
     )
 
-    tags: list[str] = []
-    if (
-        "ADVERSE_REGIME" in testable
-        and primary_regime == "trend_down"
-    ):
-        tags.append("ADVERSE_REGIME")
-    if "POOR_RESISTANCE_ROOM" in testable and poor_room:
-        tags.append("POOR_RESISTANCE_ROOM")
-    if "MOMENTUM_EXHAUSTION" in testable and exhaustion:
-        tags.append("MOMENTUM_EXHAUSTION")
-    if (
-        "WEAK_MULTI_TIMEFRAME_CONFIRMATION" in testable
-        and confirmation["weak_multi_timeframe_confirmation"]
-    ):
-        tags.append("WEAK_MULTI_TIMEFRAME_CONFIRMATION")
-    if "LATE_ENTRY" in testable and late_entry:
-        tags.append("LATE_ENTRY")
-    if (
-        "HIGH_VOLATILITY_ENTRY" in testable
-        and volatility_state == "expanded"
-    ):
-        tags.append("HIGH_VOLATILITY_ENTRY")
-    if "WEAK_SUPPORT_CONTEXT" in testable and weak_support:
-        tags.append("WEAK_SUPPORT_CONTEXT")
-
-    all_families_testable = (
-        len(testable) == len(FAILURE_FAMILIES)
+    classification = classify_entry_failure_families(
+        family_flags={
+            "ADVERSE_REGIME": (
+                primary_regime == "trend_down"
+                if "ADVERSE_REGIME" in testable
+                else None
+            ),
+            "POOR_RESISTANCE_ROOM": (
+                poor_room
+                if "POOR_RESISTANCE_ROOM" in testable
+                else None
+            ),
+            "MOMENTUM_EXHAUSTION": (
+                exhaustion
+                if "MOMENTUM_EXHAUSTION" in testable
+                else None
+            ),
+            "WEAK_MULTI_TIMEFRAME_CONFIRMATION": (
+                bool(
+                    confirmation[
+                        "weak_multi_timeframe_confirmation"
+                    ]
+                )
+                if "WEAK_MULTI_TIMEFRAME_CONFIRMATION" in testable
+                else None
+            ),
+            "LATE_ENTRY": (
+                late_entry
+                if "LATE_ENTRY" in testable
+                else None
+            ),
+            "HIGH_VOLATILITY_ENTRY": (
+                volatility_state == "expanded"
+                if "HIGH_VOLATILITY_ENTRY" in testable
+                else None
+            ),
+            "WEAK_SUPPORT_CONTEXT": (
+                weak_support
+                if "WEAK_SUPPORT_CONTEXT" in testable
+                else None
+            ),
+        }
     )
-    primary_failure = _primary_failure(
-        tags,
-        all_failure_families_testable=all_families_testable,
-    )
-    if not tags:
-        tags.append(primary_failure)
+    primary_failure = classification[
+        "primary_entry_failure"
+    ]
+    tags = classification["diagnostic_tags"]
 
     quant_symbol_context = quant_context.get(symbol)
     context_status = (

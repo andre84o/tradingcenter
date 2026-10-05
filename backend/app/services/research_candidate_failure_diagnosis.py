@@ -8,6 +8,10 @@ from math import sqrt
 from statistics import median
 from typing import Any, Iterable
 
+from app.services.research_entry_failure_adapter import (
+    analyze_research_entry_failures,
+)
+
 
 DIAGNOSIS_VERSION = "research-candidate-failure-diagnosis-v1"
 RECOMMENDATION_POLICY_VERSION = (
@@ -337,6 +341,14 @@ def _flatten_checkpoint_trades(
                     "total_cost_pct": _trade_cost_pct(raw),
                     "entry_regime": entry_regime,
                     "entry_strategy_snapshot": entry_snapshot,
+                    "entry_failure_context": (
+                        raw.get("entry_failure_context")
+                        if isinstance(
+                            raw.get("entry_failure_context"),
+                            dict,
+                        )
+                        else None
+                    ),
                     "post_exit": post_exit,
                     "retrospective_window_regime": (
                         retrospective_regime
@@ -1318,6 +1330,9 @@ def build_research_candidate_failure_diagnosis(
         "entry_analysis": {
             "rule_behavior": behaviors,
             "mfe_mae": _mfe_mae_analysis(trades),
+            "entry_failure_analyzer": (
+                analyze_research_entry_failures(trades)
+            ),
         },
         "exit_analysis": _exit_analysis(trades),
         "feature_loss_association": associations,

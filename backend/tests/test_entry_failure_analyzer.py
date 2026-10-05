@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.services.entry_failure_analyzer import (
+    build_entry_failure_family_context,
+    classify_entry_failure_families,
     analyze_entry_failure,
     analyze_entry_failures,
 )
@@ -549,3 +551,55 @@ def test_aggregate_reports_coverage_and_testability_counts() -> None:
         "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
         "LATE_ENTRY",
     }
+
+
+def test_shared_family_classifier_preserves_priority_and_partial_coverage() -> None:
+    result = classify_entry_failure_families(
+        family_flags={
+            "POOR_RESISTANCE_ROOM": True,
+            "MOMENTUM_EXHAUSTION": None,
+            "ADVERSE_REGIME": True,
+            "HIGH_VOLATILITY_ENTRY": False,
+            "WEAK_SUPPORT_CONTEXT": None,
+            "WEAK_MULTI_TIMEFRAME_CONFIRMATION": None,
+            "LATE_ENTRY": None,
+        }
+    )
+
+    assert result["feature_coverage"] == "ENTRY_FEATURES_PARTIAL"
+    assert result["primary_entry_failure"] == "ADVERSE_REGIME"
+    assert result["diagnostic_tags"] == [
+        "ADVERSE_REGIME",
+        "POOR_RESISTANCE_ROOM",
+    ]
+    assert "MOMENTUM_EXHAUSTION" in result[
+        "untestable_failure_families"
+    ]
+
+
+def test_historical_family_context_keeps_late_entry_unsupported() -> None:
+    observation = _observation()
+    result = build_entry_failure_family_context(
+        symbol="BTC/USD",
+        entry_at=observation["entry_decision_at"],
+        quant_context=observation["entry_quant_context"],
+        strategy_snapshot=observation["entry_strategy_snapshot"],
+        genome=observation["entry_genome"],
+        pre_entry_candles=_candles(),
+        break_even_mfe_pct=Decimal("0.85363967"),
+        signal_history=None,
+        late_entry_supported=False,
+    )
+
+    assert result["family_flags"]["LATE_ENTRY"] is None
+    assert result["late_entry"] == {
+        "supported": False,
+        "status": "unsupported_in_backfill_v1",
+    }
+    assert any(
+        row["reason"] == "unsupported_in_backfill_v1"
+        for row in result["missing_features"]
+    )
+    assert result["point_in_time_validation"][
+        "future_snapshots"
+    ] == 0

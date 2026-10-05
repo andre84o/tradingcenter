@@ -97,6 +97,10 @@ echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
 
+echo "[research-setup] applying Research Entry Context Backfill migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/038_research_entry_context_backfill.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -144,6 +148,7 @@ set_env "RESEARCH_WALK_FORWARD_EMBARGO_DAYS" "7"
 set_env "RESEARCH_CHALLENGER_MIN_WINDOWS" "4"
 set_env "RESEARCH_CHALLENGER_MIN_TRADES" "10"
 set_env "RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT" "20"
+set_env "RESEARCH_ENTRY_BACKFILL_MIN_FAMILY_COVERAGE" "0.80"
 set_env "CORS_ALLOWED_ORIGINS" "$FRONTEND_ORIGINS"
 
 echo "[research-setup] installing systemd worker"
@@ -195,7 +200,11 @@ where table_schema = 'public'
     'research_feature_registry',
     'research_feature_gaps',
     'research_candidate_diagnoses',
-    'research_counterfactual_recommendations'
+    'research_counterfactual_recommendations',
+    'research_entry_backfill_runs',
+    'research_entry_trade_contexts',
+    'research_entry_feature_reconstructions',
+    'research_entry_failure_family_coverage'
   )
 order by table_name;
 "
