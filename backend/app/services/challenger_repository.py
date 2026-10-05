@@ -22,6 +22,8 @@ case coalesce(le.event_type, 'created')
   when 'marked_eligible' then 'eligible'
   when 'shadow_started' then 'shadow'
   when 'shadow_completed' then 'shadow_completed'
+  when 'promotion_deferred' then 'deferred'
+  when 'promotion_invalidated' then 'invalidated'
   when 'rejected' then 'rejected'
   when 'promoted' then 'promoted'
   when 'archived' then 'archived'
