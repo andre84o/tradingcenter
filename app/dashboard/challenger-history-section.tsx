@@ -748,7 +748,8 @@ function PromotionGatePanel({
 
                 {decision.reason_codes && decision.reason_codes.length > 1 ? (
                   <p className="mt-3 text-xs text-slate-400">
-                    Reasons: {decision.reason_codes.join(", ").replaceAll("_", " ")}
+                    {t.challenger.detail.reasons}:{" "}
+                    {decision.reason_codes.join(", ").replaceAll("_", " ")}
                   </p>
                 ) : null}
                 {decision.next_evaluation_condition &&
