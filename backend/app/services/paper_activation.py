@@ -130,6 +130,20 @@ def paper_runtime_compatibility(
 
     reasons: list[str] = []
     definition = get_strategy_definition(strategy_type)
+    snapshot_strategy_type = str(
+        genome.get("strategy_type") or ""
+    ).strip()
+
+    if (
+        definition.strategy_type != "weighted_signal_v1"
+        and snapshot_strategy_type != definition.strategy_type
+    ):
+        reasons.append("strategy_type_snapshot_mismatch")
+    elif (
+        snapshot_strategy_type
+        and snapshot_strategy_type != definition.strategy_type
+    ):
+        reasons.append("strategy_type_snapshot_mismatch")
 
     if definition.strategy_type == RESEARCH_RULE_SPEC_V1.strategy_type:
         rule_spec = (
@@ -308,6 +322,20 @@ class PostgresPaperActivationRepository:
                                 "Activation requires a PROMOTED decision"
                             )
                         if (
+                            str(decision.get("policy_version") or "")
+                            != "paper-promotion-gate-v2"
+                        ):
+                            raise PaperActivationError(
+                                "Activation requires paper-promotion-gate-v2"
+                            )
+                        if decision.get(
+                            "promotion_evidence_snapshot_id"
+                        ) is None:
+                            raise PaperActivationError(
+                                "Activation requires an immutable "
+                                "PromotionEvidenceSnapshot"
+                            )
+                        if (
                             decision["challenger_strategy_version_id"]
                             != champion["strategy_version_id"]
                         ):
@@ -318,6 +346,27 @@ class PostgresPaperActivationRepository:
                         evidence_fingerprint = str(
                             decision["evidence_fingerprint"]
                         )
+                        champion_provenance = (
+                            champion.get("provenance")
+                            if isinstance(
+                                champion.get("provenance"),
+                                dict,
+                            )
+                            else {}
+                        )
+                        if (
+                            str(
+                                champion_provenance.get(
+                                    "evidence_fingerprint"
+                                )
+                                or ""
+                            )
+                            != evidence_fingerprint
+                        ):
+                            raise PaperActivationError(
+                                "Champion registry evidence fingerprint "
+                                "does not match Promotion Gate"
+                            )
                         activation_reason = "PROMOTION_GATE_PROMOTED"
                         pending_reason = "PROMOTION_REGISTERED"
                         event_evidence = {
