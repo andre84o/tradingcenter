@@ -2256,7 +2256,8 @@ class PostgresResearchRepository:
                            set status = 'draft',
                                validation_summary = %s,
                                updated_at = now()
-                         where id = %s
+                         where research_source_id = %s
+                           and origin_type = 'research_source'
                            and status = 'needs_feature'
                         """,
                         (
@@ -2271,10 +2272,13 @@ class PostgresResearchRepository:
                                     "feature_builder": (
                                         builder_summary
                                     ),
+                                    "trigger_candidate_id": str(
+                                        candidate_id
+                                    ),
                                     "paper_promotion_allowed": False,
                                 }
                             ),
-                            candidate_id,
+                            source_id,
                         ),
                     )
                     if not cur.rowcount:

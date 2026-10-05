@@ -289,6 +289,133 @@ def extraction_prompt(
     evidence_bundle: str,
     max_candidates: int,
 ) -> str:
+    schema = {
+        "source_summary": (
+            "short factual summary of what the source teaches"
+        ),
+        "concepts": [
+            {
+                "name": "snake_case concept",
+                "description": "what the source claims",
+                "confidence": 0.0,
+                "segment_indexes": [0],
+            }
+        ],
+        "candidates": [
+            {
+                "title": "short strategy hypothesis name",
+                "hypothesis": "falsifiable statement",
+                "direction": "long|short|both",
+                "trading_style": "day|swing|unspecified",
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "gt",
+                        "value": 0,
+                        "rationale": "source-supported reason",
+                    }
+                ],
+                "exit_rules": [],
+                "risk_rules": {
+                    "stop_reference": (
+                        "source wording or unspecified"
+                    ),
+                    "target_reference": (
+                        "source wording or unspecified"
+                    ),
+                    "max_hold_minutes": None,
+                },
+                "required_features": [
+                    (
+                        "concepts the source needs that are "
+                        "not in available features"
+                    )
+                ],
+                "feature_specs": [
+                    {
+                        "feature_key": (
+                            "snake_case required feature"
+                        ),
+                        "mode": (
+                            "derived_expression|stateful_sequence|"
+                            "pattern_geometry|contextual_boundary|"
+                            "informational"
+                        ),
+                        "value_type": "boolean|number|string",
+                        "primitive_features": [
+                            (
+                                "available deterministic "
+                                "feature names only"
+                            )
+                        ],
+                        "expression": {
+                            "op": (
+                                "and|or|not|eq|lt|lte|gt|gte|"
+                                "add|sub|mul|div|abs|midpoint|"
+                                "min|max"
+                            ),
+                            "args": [
+                                {
+                                    "field": (
+                                        "available_feature_name"
+                                    )
+                                },
+                                {
+                                    "const": (
+                                        "source-supported "
+                                        "categorical value"
+                                    )
+                                },
+                            ],
+                        },
+                        "required_context": [
+                            (
+                                "missing context when not "
+                                "snapshot-derivable"
+                            )
+                        ],
+                        "rationale": (
+                            "source-grounded deterministic meaning"
+                        ),
+                        "limitations": [
+                            "what the spec cannot prove"
+                        ],
+                        "history_spec": {
+                            "lookback_bars": (
+                                "<source-stated integer>"
+                            ),
+                            "parameter_provenance": {
+                                "source": "source_evidence",
+                                "segment_indexes": [0],
+                            },
+                            "expression": (
+                                "<pattern/context expression or omit>"
+                            ),
+                            "sequence": [
+                                {
+                                    "condition": (
+                                        "<state condition expression>"
+                                    ),
+                                    "captures": {},
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "evidence_segment_indexes": [0],
+                "uncertainties": [
+                    "what remains ambiguous"
+                ],
+            }
+        ],
+    }
+    schema_json = json.dumps(
+        schema,
+        ensure_ascii=False,
+        indent=2,
+    )
+
     return f"""
 Available deterministic features:
 {sorted(SUPPORTED_FEATURES)}
@@ -304,72 +431,8 @@ Supported comparison operators:
 
 Extract at most {max_candidates} distinct strategy hypotheses.
 
-Return this JSON shape:
-{{
-  "source_summary": "short factual summary of what the source teaches",
-  "concepts": [
-    {{
-      "name": "snake_case concept",
-      "description": "what the source claims",
-      "confidence": 0.0,
-      "segment_indexes": [0]
-    }}
-  ],
-  "candidates": [
-    {{
-      "title": "short strategy hypothesis name",
-      "hypothesis": "falsifiable statement",
-      "direction": "long|short|both",
-      "trading_style": "day|swing|unspecified",
-      "entry_rules": [
-        {{
-          "timeframe_minutes": 15,
-          "feature": "macd_histogram",
-          "operator": "gt",
-          "value": 0,
-          "rationale": "source-supported reason"
-        }}
-      ],
-      "exit_rules": [],
-      "risk_rules": {{
-        "stop_reference": "source wording or unspecified",
-        "target_reference": "source wording or unspecified",
-        "max_hold_minutes": null
-      }},
-      "required_features": [
-        "concepts the source needs that are not in available features"
-      ],
-      "feature_specs": [
-        {
-          "feature_key": "snake_case required feature",
-          "mode": "derived_expression|stateful_sequence|pattern_geometry|contextual_boundary|informational",
-          "value_type": "boolean|number|string",
-          "primitive_features": ["available deterministic feature names only"],
-          "expression": {
-            "op": "and|or|not|eq|lt|lte|gt|gte|add|sub|mul|div|abs|midpoint|min|max",
-            "args": [
-              {"field": "available_feature_name"},
-              {"const": "source-supported categorical value"}
-            ]
-          },
-          "required_context": ["missing context when not snapshot-derivable"],
-          "rationale": "source-grounded deterministic meaning",
-          "limitations": ["what the spec cannot prove"],
-          "history_spec": {
-            "lookback_bars": 20,
-            "parameter_provenance": {
-              "source": "source_evidence",
-              "segment_indexes": [0]
-            },
-            "sequence": []
-          }
-        }
-      ],
-      "evidence_segment_indexes": [0],
-      "uncertainties": ["what remains ambiguous"]
-    }}
-  ]
-}}
+Return JSON matching this shape:
+{schema_json}
 
 Do not convert vague source language into arbitrary numeric thresholds.
 If a concept such as liquidity sweep/retest is described but no deterministic
@@ -379,15 +442,22 @@ For every required feature, preserve the original unsupported entry/exit rule
 with its timeframe, operator, value and rationale. Also include feature_specs
 when the concept can be described deterministically from the available
 features. A derived_expression may reference only the listed deterministic
-features and safe operators. For stateful_sequence, pattern_geometry or
-contextual_boundary, include history_spec only when every numeric history
-parameter is explicitly supported by source evidence. Set
-parameter_provenance.source to "source_evidence" and include supporting
-segment_indexes. history_spec may use candle_open/high/low/close, lag, rolling
-min/max/mean, slope, safe arithmetic/comparisons and sequence capture
-references. Numeric expression constants other than zero are not executable.
-If the source does not define enough deterministic history semantics, omit
-history_spec and list the missing context instead of inventing it.
+features and safe operators.
+
+For stateful_sequence, pattern_geometry or contextual_boundary, include
+history_spec only when every numeric history parameter is explicitly supported
+by source evidence. Replace schema placeholders with the actual source-stated
+integers. Set parameter_provenance.source to "source_evidence" and include only
+supporting segment_indexes from the supplied evidence. history_spec may use
+candle_open/high/low/close, lag, rolling min/max/mean, slope, safe
+arithmetic/comparisons and sequence capture references. Numeric expression
+constants other than zero are not executable.
+
+For stateful_sequence use sequence and omit history_spec.expression. For
+pattern_geometry/contextual_boundary use history_spec.expression and omit
+history_spec.sequence. If the source does not define enough deterministic
+history semantics, omit history_spec and list the missing context instead of
+inventing it.
 
 SOURCE EVIDENCE:
 {evidence_bundle}
@@ -666,6 +736,35 @@ def normalize_extraction(
                 (dict, type(None)),
             ):
                 history_spec = None
+            if isinstance(history_spec, dict):
+                history_spec = dict(
+                    history_spec
+                )
+                parameter_provenance = (
+                    history_spec.get(
+                        "parameter_provenance"
+                    )
+                )
+                if isinstance(
+                    parameter_provenance,
+                    dict,
+                ):
+                    parameter_provenance = dict(
+                        parameter_provenance
+                    )
+                    parameter_provenance[
+                        "segment_indexes"
+                    ] = _segment_indexes(
+                        parameter_provenance.get(
+                            "segment_indexes"
+                        ),
+                        valid_indexes=(
+                            valid_segment_indexes
+                        ),
+                    )
+                    history_spec[
+                        "parameter_provenance"
+                    ] = parameter_provenance
             feature_specs.append(
                 {
                     "feature_key": feature_key,
