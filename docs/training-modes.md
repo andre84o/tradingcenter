@@ -316,4 +316,13 @@ Current order:
 9. Keep LLM outputs in observation/advisory roles and delay ML/meta-labeling until materially more forward labeled evidence exists.
 10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.
 
+
+#### Deferred research backlog (not current execution order)
+
+These are preserved follow-up ideas only. They do not change the current research order and do not reopen rejected hypotheses.
+
+- Add a separate point-in-time signal replay for `LATE_ENTRY`, reconstructing only information available before each historical entry from closed candles and frozen historical strategy/genome inputs. It must fail closed when signal history cannot be reproduced and must not grant PAPER/LIVE authority.
+- Extend entry-failure hypothesis ranking with richer cross-symbol and walk-forward stability diagnostics, including BTC-vs-ETH rate differences, window median/min/max/spread or dispersion, and sample-aware fail-closed reporting. These diagnostics remain descriptive and must not become post-hoc pass thresholds.
+- Only if explicitly selected in a later research cycle, rerank the remaining failure families using the improved evidence and design a new frozen single-rule counterfactual. This is not automatic and must not reopen the rejected global `resistance_room_gate` hypothesis.
+
 No item in this sequence grants PAPER, Challenger, Champion, promotion or LIVE authority.
