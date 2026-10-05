@@ -110,7 +110,9 @@ def _historical_evidence(
     benchmark_wins = 0
     sma_wins = 0
     regime_keys: set[str] = set()
+    window_returns: list[Decimal] = []
     worst_window_return: Decimal | None = None
+    net_pnl_seen = False
 
     for symbol_payload in per_symbol.values():
         if not isinstance(symbol_payload, dict):
@@ -144,7 +146,10 @@ def _historical_evidence(
         sma_wins += int(
             paired.get("strategy_beats_sma_trend_windows") or 0
         )
-        net_pnl += _decimal(strategy.get("net_pnl_usd")) or Decimal("0")
+        strategy_net_pnl = _decimal(strategy.get("net_pnl_usd"))
+        if strategy_net_pnl is not None:
+            net_pnl += strategy_net_pnl
+            net_pnl_seen = True
         execution_cost += (
             _decimal(strategy.get("total_execution_cost_usd"))
             or Decimal("0")
@@ -159,6 +164,31 @@ def _historical_evidence(
                 else min(worst_window_return, candidate_worst)
             )
         regime_keys.update(str(key) for key in regimes)
+        for window in walk_forward.get("windows") or []:
+            if not isinstance(window, dict):
+                continue
+            window_strategy = (
+                window.get("strategy")
+                if isinstance(window.get("strategy"), dict)
+                else {}
+            )
+            window_return = _decimal(
+                window_strategy.get("return_pct")
+            )
+            if window_return is not None:
+                window_returns.append(window_return)
+
+    sorted_window_returns = sorted(window_returns)
+    median_window_return: Decimal | None = None
+    if sorted_window_returns:
+        middle = len(sorted_window_returns) // 2
+        if len(sorted_window_returns) % 2:
+            median_window_return = sorted_window_returns[middle]
+        else:
+            median_window_return = (
+                sorted_window_returns[middle - 1]
+                + sorted_window_returns[middle]
+            ) / Decimal("2")
 
     def rate(count: int) -> str | None:
         if total_windows <= 0:
@@ -179,7 +209,10 @@ def _historical_evidence(
         "final_status": validation_summary.get("final_status"),
         "challenger_eligibility": eligibility,
         "economic_evidence": {
-            "net_pnl_usd": str(net_pnl),
+            "net_pnl_usd": (
+                str(net_pnl) if net_pnl_seen else None
+            ),
+            "net_pnl_available": net_pnl_seen,
             "total_execution_cost_usd": str(execution_cost),
             "total_trades": total_trades,
             "eligibility_aggregate": eligibility.get("aggregate") or {},
@@ -194,6 +227,11 @@ def _historical_evidence(
             ),
             "strategy_beats_sma_trend_windows": sma_wins,
             "strategy_beats_sma_trend_window_rate_pct": rate(sma_wins),
+            "median_window_return_pct": (
+                str(median_window_return)
+                if median_window_return is not None
+                else None
+            ),
             "worst_window_return_pct": (
                 str(worst_window_return)
                 if worst_window_return is not None
@@ -404,6 +442,41 @@ def evaluate_promotion_policy(
             ):
                 rejected.append("excessive_drawdown")
 
+            economic = (
+                historical.get("economic_evidence")
+                if isinstance(
+                    historical.get("economic_evidence"),
+                    dict,
+                )
+                else {}
+            )
+            historical_net_pnl = _decimal(
+                economic.get("net_pnl_usd")
+            )
+            if (
+                economic.get("net_pnl_available") is True
+                and historical_net_pnl is not None
+                and historical_net_pnl <= Decimal("0")
+            ):
+                rejected.append("negative_economic_evidence")
+
+            consistency = (
+                historical.get("window_consistency")
+                if isinstance(
+                    historical.get("window_consistency"),
+                    dict,
+                )
+                else {}
+            )
+            median_window_return = _decimal(
+                consistency.get("median_window_return_pct")
+            )
+            if (
+                median_window_return is not None
+                and median_window_return <= Decimal("0")
+            ):
+                rejected.append("poor_window_consistency")
+
             if (
                 eligibility.get("eligible") is False
                 and not insufficient_checks
@@ -523,6 +596,8 @@ def _challenger_rejection_reason(reason_codes: list[str]) -> str:
         return "excessive_drawdown"
     if "negative_economic_evidence" in reason_codes:
         return "historical_underperformance"
+    if "poor_window_consistency" in reason_codes:
+        return "inconsistent_windows"
     if "data_quality_blocked" in reason_codes:
         return "data_quality_failure"
     if any(
