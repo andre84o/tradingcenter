@@ -3,7 +3,7 @@ from pathlib import Path
 
 def test_promotion_gate_v2_schema_supports_lifecycle_re_evaluation() -> None:
     migration = Path(
-        "postgres/migrations/038_promotion_gate_v2.sql"
+        "postgres/migrations/039_promotion_gate_v2.sql"
     ).read_text(encoding="utf-8").lower()
 
     assert "drop index if exists public.paper_shadow_runs_one_per_challenger_idx" in migration
