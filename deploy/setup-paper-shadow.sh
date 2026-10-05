@@ -41,7 +41,7 @@ else
     echo "[paper-shadow-setup] migration 032 already applied"
   fi
 
-  echo "[paper-shadow-setup] applying migration 038"
+  echo "[paper-shadow-setup] applying migration 039"
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
     -f "$BACKEND_DIR/postgres/migrations/039_promotion_gate_v2.sql"
 fi
