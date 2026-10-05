@@ -58,6 +58,7 @@ from app.services.research_schema_reextraction import (
     REEXTRACTION_REASON_FEATURE_BUILDER,
     REEXTRACTION_REASON_LEGACY_SCHEMA,
     has_terminal_insufficient_source_evidence,
+    should_force_provider_reextraction,
 )
 from app.services.research_repository import (
     PostgresResearchRepository,
@@ -1010,12 +1011,10 @@ async def _process_rule_extraction(
                 target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
             )
         )
-        force_provider_extraction = bool(
-            queued_reextraction
-            and str(
-                queued_reextraction.get("reason") or ""
+        force_provider_extraction = (
+            should_force_provider_reextraction(
+                queued_reextraction
             )
-            == REEXTRACTION_REASON_FEATURE_BUILDER
         )
 
         extracted = metadata.get(
