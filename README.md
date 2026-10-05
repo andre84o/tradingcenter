@@ -214,9 +214,9 @@ The non-executing promotion chain is now hardened through Promotion Gate v2: his
 Before a promoted Champion may control PAPER, harden the boundary in this order:
 
 1. **Finish evidence calibration:** collect genuinely independent same-symbol and cross-symbol evidence, then set defensible numeric sample/window/effect/coverage thresholds instead of tuning them to one historical run.
-2. **Add regime/window consistency gates:** require acceptable behavior across important regimes and a defined share of out-of-sample windows so aggregate performance cannot hide one dangerous regime.
-3. **Add risk-adjusted and full-cost promotion metrics:** include drawdown, realized/net performance, exchange friction and AI/API cost where applicable. Current PAPER Shadow promotion is signal-quality evidence, not realized trading PnL evidence.
-4. **Calibrate Promotion Gate v2 thresholds:** keep the evidence contracts fixed, then set defensible numeric consistency/regime thresholds from accumulated real evidence rather than one sample.
+2. **Calibrate regime/window evidence:** v2 already freezes retrospective regime coverage and rejects non-positive median OOS window performance; add stricter regime/window thresholds only after enough independent evidence exists.
+3. **Extend risk-adjusted economics where justified:** v2 already consumes cost-aware net PnL, drawdown and explicit exchange fee/slippage totals from Historical Validation. Add further risk-adjusted or AI/API-cost thresholds only when their measurement basis is stable.
+4. **Calibrate Promotion Gate v2 thresholds:** keep the evidence contracts fixed, then version defensible numeric consistency/regime thresholds from accumulated real evidence rather than one sample.
 5. **Build a versioned Champion-to-PAPER activation layer:** activation must be explicit, auditable and reversible. A Champion registry transition must never silently mutate active agents.
 6. **Build automatic rollback:** define deterministic rollback triggers, persist the evidence/reason, and restore the previous version without bypassing Risk Guard.
 7. **Canary the activated Champion in PAPER:** start with constrained allocation/exposure and compare realized behavior against the frozen promotion evidence before broader PAPER use.
