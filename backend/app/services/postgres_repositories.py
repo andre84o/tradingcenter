@@ -1333,8 +1333,17 @@ class PostgresColonyRepository(_PostgresBase):
                   from public.agents
                  where execution_mode = 'paper'
                    and (
-                       status <> 'dead'
-                       or died_at >= %s
+                     (
+                       coalesce(execution_role, 'evolution') = 'champion'
+                       and status = 'active'
+                     )
+                     or (
+                       coalesce(execution_role, 'evolution') <> 'champion'
+                       and (
+                         status <> 'dead'
+                         or died_at >= %s
+                       )
+                     )
                    )
                 """,
                 (day_start,),
