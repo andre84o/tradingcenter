@@ -2176,6 +2176,7 @@ class PostgresResearchRepository:
                               where r.research_source_id =
                                     c.research_source_id
                                 and r.target_extraction_schema_version = %s
+                                and r.reason = 'legacy_schema_detected'
                             ),
                             0
                           ) as schema_reextraction_attempts
@@ -2211,6 +2212,34 @@ class PostgresResearchRepository:
             raise ResearchRepositoryError(
                 "Legacy schema candidate queue read failed: "
                 f"{exc}"
+            ) from exc
+
+    async def get_queued_schema_reextraction(
+        self,
+        *,
+        source_id: UUID,
+        target_schema_version: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_source_reextractions
+                        where research_source_id = %s
+                          and target_extraction_schema_version = %s
+                          and status = 'queued'
+                        order by created_at desc, id desc
+                        limit 1
+                        """,
+                        (source_id, target_schema_version),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Queued schema re-extraction read failed: {exc}"
             ) from exc
 
     async def queue_schema_reextraction(
@@ -2271,11 +2300,12 @@ class PostgresResearchRepository:
                         from public.research_source_reextractions
                         where research_source_id = %s
                           and target_extraction_schema_version = %s
+                          and reason = %s
                           and status = 'queued'
                         order by attempt_number desc, id desc
                         limit 1
                         """,
-                        (source_id, target),
+                        (source_id, target, reason),
                     )
                     queued = await cur.fetchone()
                     if queued is not None:
@@ -2293,8 +2323,9 @@ class PostgresResearchRepository:
                         from public.research_source_reextractions
                         where research_source_id = %s
                           and target_extraction_schema_version = %s
+                          and reason = %s
                         """,
-                        (source_id, target),
+                        (source_id, target, reason),
                     )
                     attempts = int(
                         (await cur.fetchone())["attempts"]
@@ -2312,7 +2343,8 @@ class PostgresResearchRepository:
                                      )
                                      || %s,
                                    updated_at = now()
-                             where id = %s
+                             where research_source_id = %s
+                               and origin_type = 'research_source'
                                and status = 'needs_feature'
                             """,
                             (
@@ -2346,13 +2378,16 @@ class PostgresResearchRepository:
                                         "paper_promotion_allowed": False,
                                     }
                                 ),
-                                candidate_id,
+                                source_id,
                             ),
                         )
+                        terminalized = int(cur.rowcount or 0)
                         return {
                             "queued": False,
                             "reason": "attempts_exhausted",
                             "attempt_number": attempts,
+                            "terminalized_candidate_count": terminalized,
+                            "source_id": source_id,
                         }
 
                     attempt_number = attempts + 1
@@ -2382,6 +2417,7 @@ class PostgresResearchRepository:
                                     "automatic": True,
                                     "execution_authority": False,
                                     "paper_promotion_allowed": False,
+                                    "allow_same_schema": allow_same_schema,
                                 }
                             ),
                         ),
@@ -2457,6 +2493,7 @@ class PostgresResearchRepository:
                                     "target_schema_version": target,
                                     "reason": reason,
                                     "automatic_reextract": True,
+                                    "force_provider_extraction": allow_same_schema,
                                 }
                             ),
                             source_id,
@@ -2484,6 +2521,7 @@ class PostgresResearchRepository:
                         "attempt_number": attempt_number,
                         "original_schema_version": original_schema,
                         "target_schema_version": target,
+                        "force_provider_extraction": allow_same_schema,
                     }
         except ResearchRepositoryError:
             raise
@@ -2708,96 +2746,6 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research feature builder requeue failed: {exc}"
-            ) from exc
-
-    async def requeue_feature_spec_reextraction(
-        self,
-        *,
-        candidate_id: UUID,
-        source_id: UUID,
-        builder_summary: dict[str, Any],
-    ) -> None:
-        try:
-            async with self._connection() as conn:
-                async with conn.cursor() as cur:
-                    await cur.execute(
-                        """
-                        update public.strategy_candidates
-                           set status = 'draft',
-                               validation_summary = %s,
-                               updated_at = now()
-                         where research_source_id = %s
-                           and origin_type = 'research_source'
-                           and status = 'needs_feature'
-                        """,
-                        (
-                            Jsonb(
-                                {
-                                    "validation_version": (
-                                        "research-validation-v1"
-                                    ),
-                                    "stage": (
-                                        "feature_engine_v2_reextract"
-                                    ),
-                                    "feature_builder": (
-                                        builder_summary
-                                    ),
-                                    "trigger_candidate_id": str(
-                                        candidate_id
-                                    ),
-                                    "paper_promotion_allowed": False,
-                                }
-                            ),
-                            source_id,
-                        ),
-                    )
-                    if not cur.rowcount:
-                        return
-
-                    await cur.execute(
-                        """
-                        update public.research_jobs
-                           set status = 'ready_for_analysis',
-                               stage = 'extract_rules',
-                               progress_pct = 70,
-                               progress_detail = %s,
-                               attempt_count = 0,
-                               available_at = now(),
-                               claimed_at = null,
-                               lease_until = null,
-                               worker_id = null,
-                               error = null,
-                               completed_at = null,
-                               updated_at = now()
-                         where source_id = %s
-                        """,
-                        (
-                            Jsonb(
-                                {
-                                    "phase": (
-                                        "feature_engine_v2_reextract"
-                                    ),
-                                    "candidate_id": str(
-                                        candidate_id
-                                    ),
-                                    "automatic_reextract": True,
-                                }
-                            ),
-                            source_id,
-                        ),
-                    )
-                    await cur.execute(
-                        """
-                        update public.research_sources
-                           set status = 'ready_for_analysis',
-                               updated_at = now()
-                         where id = %s
-                        """,
-                        (source_id,),
-                    )
-        except Exception as exc:
-            raise ResearchRepositoryError(
-                f"Research feature re-extraction requeue failed: {exc}"
             ) from exc
 
     async def prune_validation_checkpoints(

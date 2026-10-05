@@ -58,6 +58,7 @@ from app.services.research_schema_reextraction import (
     REEXTRACTION_REASON_FEATURE_SPEC,
     REEXTRACTION_REASON_LEGACY_SCHEMA,
     has_terminal_insufficient_source_evidence,
+    should_force_provider_reextraction,
 )
 from app.services.research_repository import (
     PostgresResearchRepository,
@@ -1011,11 +1012,24 @@ async def _process_rule_extraction(
         }
         providers = AIProviderClient(settings)
 
+        queued_reextraction = (
+            await repository.get_queued_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            )
+        )
+        force_provider_extraction = (
+            should_force_provider_reextraction(
+                queued_reextraction
+            )
+        )
+
         extracted = metadata.get(
             "rule_extraction_deepseek"
         )
         if (
-            not isinstance(extracted, dict)
+            force_provider_extraction
+            or not isinstance(extracted, dict)
             or extracted.get(
                 "feature_schema_version"
             )
@@ -1057,7 +1071,9 @@ async def _process_rule_extraction(
                 f"job_id={job_id} "
                 f"concepts={len(extracted.get('concepts') or [])} "
                 f"candidates={len(extracted.get('candidates') or [])} "
-                f"cost_usd={result.estimated_cost_usd}",
+                f"cost_usd={result.estimated_cost_usd} "
+                "forced_reextract="
+                f"{str(force_provider_extraction).lower()}",
                 flush=True,
             )
 

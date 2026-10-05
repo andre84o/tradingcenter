@@ -1350,6 +1350,7 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
     source_id = uuid4()
     owner_id = uuid4()
     candidate_id = uuid4()
+    sibling_id = uuid4()
 
     await repository.create_upload_source(
         source_id=source_id,
@@ -1366,10 +1367,45 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
             "Bounded feature re-extraction candidate",
         )
         candidate["extraction_schema_version"] = "price-action-v2"
+        sibling = _candidate(
+            sibling_id,
+            "Sibling feature re-extraction candidate",
+        )
+        sibling["extraction_schema_version"] = "price-action-v2"
         await repository.save_strategy_candidates(
             source_id=source_id,
-            candidates=[candidate],
+            candidates=[candidate, sibling],
         )
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.research_source_reextractions (
+                      research_source_id,
+                      trigger_candidate_id,
+                      original_extraction_schema_version,
+                      target_extraction_schema_version,
+                      reason,
+                      attempt_number,
+                      status,
+                      provenance,
+                      completed_at
+                    )
+                    values (
+                      %s,
+                      %s,
+                      'price-action-v1',
+                      'price-action-v2',
+                      'legacy_schema_detected',
+                      1,
+                      'completed',
+                      '{}'::jsonb,
+                      now()
+                    )
+                    """,
+                    (source_id, candidate_id),
+                )
 
         for expected_attempt in (1, 2):
             await repository.update_strategy_candidate_validation(
@@ -1398,6 +1434,11 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
             status="needs_feature",
             validation_summary={"final_status": "needs_feature"},
         )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=sibling_id,
+            status="needs_feature",
+            validation_summary={"final_status": "needs_feature"},
+        )
         exhausted = await repository.queue_schema_reextraction(
             candidate_id=candidate_id,
             target_schema_version="price-action-v2",
@@ -1408,6 +1449,7 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
         assert exhausted["queued"] is False
         assert exhausted["reason"] == "attempts_exhausted"
         assert exhausted["attempt_number"] == 2
+        assert exhausted["terminalized_candidate_count"] == 2
 
         persisted = await repository.get_strategy_candidate(
             candidate_id=candidate_id
@@ -1420,6 +1462,15 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
         assert persisted["validation_summary"][
             "challenger_eligibility"
         ]["eligible"] is False
+
+        sibling_persisted = await repository.get_strategy_candidate(
+            candidate_id=sibling_id
+        )
+        assert sibling_persisted is not None
+        assert sibling_persisted["status"] == "rejected"
+        assert sibling_persisted["validation_summary"][
+            "source_evidence_status"
+        ] == "insufficient_source_evidence"
     finally:
         async with repository._connection() as conn:
             async with conn.cursor() as cur:
