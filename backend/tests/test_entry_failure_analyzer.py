@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.services.entry_failure_analyzer import (
+    classify_entry_failure_families,
     analyze_entry_failure,
     analyze_entry_failures,
 )
@@ -549,3 +550,27 @@ def test_aggregate_reports_coverage_and_testability_counts() -> None:
         "WEAK_MULTI_TIMEFRAME_CONFIRMATION",
         "LATE_ENTRY",
     }
+
+
+def test_shared_family_classifier_preserves_priority_and_partial_coverage() -> None:
+    result = classify_entry_failure_families(
+        family_flags={
+            "POOR_RESISTANCE_ROOM": True,
+            "MOMENTUM_EXHAUSTION": None,
+            "ADVERSE_REGIME": True,
+            "HIGH_VOLATILITY_ENTRY": False,
+            "WEAK_SUPPORT_CONTEXT": None,
+            "WEAK_MULTI_TIMEFRAME_CONFIRMATION": None,
+            "LATE_ENTRY": None,
+        }
+    )
+
+    assert result["feature_coverage"] == "ENTRY_FEATURES_PARTIAL"
+    assert result["primary_entry_failure"] == "ADVERSE_REGIME"
+    assert result["diagnostic_tags"] == [
+        "ADVERSE_REGIME",
+        "POOR_RESISTANCE_ROOM",
+    ]
+    assert "MOMENTUM_EXHAUSTION" in result[
+        "untestable_failure_families"
+    ]
