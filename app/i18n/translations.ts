@@ -1002,7 +1002,7 @@ export const translations = {
         promotionEyebrow: "Deterministic policy",
         promotionTitle: "Promotion Gate",
         promotionBody:
-          "Append-only decisions from frozen Shadow rules. PROMOTED changes only the Champion registry and grants no execution authority.",
+          "Append-only Promotion Gate v2 lifecycle decisions from frozen multi-evidence snapshots. DEFERRED waits for more evidence, INVALIDATED restarts an invalid comparison, and PROMOTED changes only the Champion registry with no execution authority.",
         noPromotionDecision: "No Promotion Gate decision has been recorded yet.",
         promotionRules: "Frozen rules",
         promotionChecks: "Observed checks",
