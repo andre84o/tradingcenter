@@ -202,6 +202,94 @@ async def _exercise_promotion_gate() -> None:
     assert history[0]["provenance"]["execution_authority"] is False
 
 
+    deferred_version = await registry.create_strategy_version(
+        lineage=f"ci-promotion-deferred-{suffix}",
+        version=f"v1-{suffix}",
+        strategy_type="weighted_signal_v1",
+        config_snapshot={
+            "lineage": f"ci-promotion-deferred-{suffix}",
+            "entry_threshold": 0.45,
+            "exit_threshold": 0.5,
+        },
+        provenance={"test": True},
+    )
+    deferred_challenger = await registry.create_challenger(
+        strategy_version_id=deferred_version["id"],
+        parent_champion_version_id=challenger_version["id"],
+        source_kind="manual",
+        provenance={"test": True, "promotion_evidence_override": True},
+    )
+    await registry.append_challenger_event(
+        challenger_id=deferred_challenger["id"],
+        event_type="validation_passed",
+        source="research",
+    )
+    await registry.append_challenger_event(
+        challenger_id=deferred_challenger["id"],
+        event_type="marked_eligible",
+        source="research",
+    )
+    deferred_run = await registry.create_paper_shadow_run(
+        challenger_id=deferred_challenger["id"],
+        champion_strategy_version_id=challenger_version["id"],
+        challenger_strategy_version_id=deferred_version["id"],
+        config_snapshot={"min_observations": 192},
+        provenance={"execution_authority": False},
+    )
+    await registry.append_paper_shadow_event(
+        paper_shadow_run_id=deferred_run["id"],
+        event_type="started",
+    )
+    thin_challenger_metrics = {
+        **challenger_metrics,
+        "actionable_signals": 12,
+    }
+    await registry.save_paper_shadow_result(
+        paper_shadow_run_id=deferred_run["id"],
+        evaluator_version="ci-shadow-v1",
+        champion_metrics=champion_metrics,
+        challenger_metrics=thin_challenger_metrics,
+        comparison_metrics=comparison_metrics,
+        provenance={"execution_authority": False},
+    )
+    await registry.append_paper_shadow_event(
+        paper_shadow_run_id=deferred_run["id"],
+        event_type="completed",
+    )
+    await registry.append_challenger_event(
+        challenger_id=deferred_challenger["id"],
+        event_type="shadow_completed",
+        source="paper_shadow",
+    )
+
+    deferred_decision = await gate.evaluate_next(
+        challenger_id=deferred_challenger["id"]
+    )
+    assert deferred_decision is not None
+    assert deferred_decision["decision"] == "DEFERRED"
+    assert deferred_decision["evaluation_sequence_number"] == 1
+    assert "insufficient_actionable_signals" in (
+        deferred_decision["reason_codes"]
+    )
+
+    shadow_retry_service = PostgresPaperShadowRepository(
+        database_url=DATABASE_URL
+    )
+    deferred_retry = await shadow_retry_service.start_next_shadow_run(
+        champion_strategy_version_id=challenger_version["id"],
+        challenger_id=deferred_challenger["id"],
+        symbols=["BTC/USD", "ETH/USD"],
+        forward_horizon_minutes=240,
+        min_observations=192,
+    )
+    assert deferred_retry is not None
+    assert deferred_retry["config_snapshot"]["min_observations"] == 384
+    assert deferred_retry["config_snapshot"]["retry_kind"] == (
+        "deferred_more_shadow_evidence"
+    )
+
+
+
     stale_version = await registry.create_strategy_version(
         lineage=f"ci-promotion-stale-{suffix}",
         version=f"v1-{suffix}",
