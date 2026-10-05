@@ -2213,6 +2213,34 @@ class PostgresResearchRepository:
                 f"{exc}"
             ) from exc
 
+    async def get_queued_schema_reextraction(
+        self,
+        *,
+        source_id: UUID,
+        target_schema_version: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_source_reextractions
+                        where research_source_id = %s
+                          and target_extraction_schema_version = %s
+                          and status = 'queued'
+                        order by created_at desc, id desc
+                        limit 1
+                        """,
+                        (source_id, target_schema_version),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Queued schema re-extraction read failed: {exc}"
+            ) from exc
+
     async def queue_schema_reextraction(
         self,
         *,
@@ -2220,12 +2248,16 @@ class PostgresResearchRepository:
         target_schema_version: str,
         reason: str,
         max_attempts: int,
+        allow_current_schema: bool = False,
     ) -> dict[str, Any]:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
         target = str(target_schema_version or "").strip()
         if not target:
             raise ValueError("target_schema_version is required")
+        normalized_reason = str(reason or "").strip()
+        if not normalized_reason:
+            raise ValueError("reason is required")
 
         try:
             async with self._connection() as conn:
@@ -2258,7 +2290,10 @@ class PostgresResearchRepository:
                     original_schema = str(
                         candidate["extraction_schema_version"] or ""
                     ).strip() or None
-                    if original_schema == target:
+                    if (
+                        original_schema == target
+                        and not allow_current_schema
+                    ):
                         return {
                             "queued": False,
                             "reason": "schema_already_current",
@@ -2270,11 +2305,16 @@ class PostgresResearchRepository:
                         from public.research_source_reextractions
                         where research_source_id = %s
                           and target_extraction_schema_version = %s
+                          and reason = %s
                           and status = 'queued'
                         order by attempt_number desc, id desc
                         limit 1
                         """,
-                        (source_id, target),
+                        (
+                            source_id,
+                            target,
+                            normalized_reason,
+                        ),
                     )
                     queued = await cur.fetchone()
                     if queued is not None:
@@ -2292,14 +2332,47 @@ class PostgresResearchRepository:
                         from public.research_source_reextractions
                         where research_source_id = %s
                           and target_extraction_schema_version = %s
+                          and reason = %s
                         """,
-                        (source_id, target),
+                        (
+                            source_id,
+                            target,
+                            normalized_reason,
+                        ),
                     )
                     attempts = int(
                         (await cur.fetchone())["attempts"]
                         or 0
                     )
                     if attempts >= max_attempts:
+                        terminal_summary = Jsonb(
+                            {
+                                "validation_version": (
+                                    "research-validation-v1"
+                                ),
+                                "final_status": "rejected",
+                                "rejection_reason": (
+                                    "reextraction_attempts_exhausted"
+                                ),
+                                "source_evidence_status": (
+                                    "insufficient_source_evidence"
+                                ),
+                                "schema_reextraction": {
+                                    "target_schema_version": target,
+                                    "attempt_count": attempts,
+                                    "max_attempts": max_attempts,
+                                    "reason": normalized_reason,
+                                },
+                                "challenger_eligibility": {
+                                    "eligible": False,
+                                    "paper_promotion_allowed": False,
+                                    "reason": (
+                                        "insufficient_source_evidence"
+                                    ),
+                                },
+                                "paper_promotion_allowed": False,
+                            }
+                        )
                         await cur.execute(
                             """
                             update public.strategy_candidates
@@ -2311,43 +2384,22 @@ class PostgresResearchRepository:
                                      )
                                      || %s,
                                    updated_at = now()
-                             where id = %s
+                             where research_source_id = %s
+                               and origin_type = 'research_source'
                                and status = 'needs_feature'
                             """,
                             (
-                                Jsonb(
-                                    {
-                                        "final_status": "rejected",
-                                        "rejection_reason": (
-                                            "schema_reextraction_"
-                                            "attempts_exhausted"
-                                        ),
-                                        "source_evidence_status": (
-                                            "insufficient_source_evidence"
-                                        ),
-                                        "schema_reextraction": {
-                                            "target_schema_version": target,
-                                            "attempt_count": attempts,
-                                            "max_attempts": max_attempts,
-                                            "reason": reason,
-                                        },
-                                        "challenger_eligibility": {
-                                            "eligible": False,
-                                            "paper_promotion_allowed": False,
-                                            "reason": (
-                                                "insufficient_source_evidence"
-                                            ),
-                                        },
-                                        "paper_promotion_allowed": False,
-                                    }
-                                ),
-                                candidate_id,
+                                terminal_summary,
+                                source_id,
                             ),
                         )
+                        terminalized = int(cur.rowcount or 0)
                         return {
                             "queued": False,
                             "reason": "attempts_exhausted",
                             "attempt_number": attempts,
+                            "terminalized_candidate_count": terminalized,
+                            "source_id": source_id,
                         }
 
                     attempt_number = attempts + 1
@@ -2370,13 +2422,16 @@ class PostgresResearchRepository:
                             candidate_id,
                             original_schema,
                             target,
-                            reason,
+                            normalized_reason,
                             attempt_number,
                             Jsonb(
                                 {
                                     "automatic": True,
                                     "execution_authority": False,
                                     "paper_promotion_allowed": False,
+                                    "allow_current_schema": (
+                                        allow_current_schema
+                                    ),
                                 }
                             ),
                         ),
@@ -2412,7 +2467,7 @@ class PostgresResearchRepository:
                                         "target_schema_version": target,
                                         "attempt_number": attempt_number,
                                         "max_attempts": max_attempts,
-                                        "reason": reason,
+                                        "reason": normalized_reason,
                                     },
                                     "paper_promotion_allowed": False,
                                 }
@@ -2450,8 +2505,11 @@ class PostgresResearchRepository:
                                     "reextraction_id": reextraction_id,
                                     "attempt_number": attempt_number,
                                     "target_schema_version": target,
-                                    "reason": reason,
+                                    "reason": normalized_reason,
                                     "automatic_reextract": True,
+                                    "force_provider_extraction": (
+                                        allow_current_schema
+                                    ),
                                 }
                             ),
                             source_id,
@@ -2473,12 +2531,13 @@ class PostgresResearchRepository:
                     )
                     return {
                         "queued": True,
-                        "reason": reason,
+                        "reason": normalized_reason,
                         "reextraction_id": reextraction_id,
                         "source_id": source_id,
                         "attempt_number": attempt_number,
                         "original_schema_version": original_schema,
                         "target_schema_version": target,
+                        "force_provider_extraction": allow_current_schema,
                     }
         except ResearchRepositoryError:
             raise
