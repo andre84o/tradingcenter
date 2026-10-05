@@ -4,6 +4,7 @@ from app.services.research_schema_reextraction import (
     REEXTRACTION_REASON_FEATURE_SPEC,
     has_legacy_extraction_schema,
     has_terminal_insufficient_source_evidence,
+    should_force_provider_reextraction,
 )
 
 
@@ -96,3 +97,26 @@ def test_feature_spec_reextraction_reason_is_migrated_and_explicit() -> None:
     assert REEXTRACTION_REASON_FEATURE_SPEC == "feature_spec_reextract"
     assert "feature_spec_reextract" in migration
     assert "research_source_reextractions_reason_check" in migration
+
+
+
+def test_feature_reextraction_attempts_are_reason_scoped() -> None:
+    migration = Path(
+        "postgres/migrations/044_feature_reextract_reason_scope.sql"
+    ).read_text(encoding="utf-8").lower()
+
+    assert "reason," in migration
+    assert (
+        "research_reextract_source_target_reason_attempt_uniq"
+        in migration
+    )
+
+
+def test_only_feature_spec_retry_forces_provider_reextraction() -> None:
+    assert should_force_provider_reextraction(
+        {"reason": REEXTRACTION_REASON_FEATURE_SPEC}
+    )
+    assert not should_force_provider_reextraction(
+        {"reason": "legacy_schema_detected"}
+    )
+    assert not should_force_provider_reextraction(None)
