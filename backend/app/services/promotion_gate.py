@@ -418,74 +418,88 @@ def evaluate_promotion_policy(
                 reason_details["insufficient_window_evidence"] = {
                     "failed_checks": insufficient_checks,
                 }
-
-            if isinstance(
-                eligibility_checks.get("positive_mean_return"),
-                dict,
-            ) and (
-                eligibility_checks["positive_mean_return"].get("passed")
-                is False
-            ):
-                rejected.append("negative_economic_evidence")
-            if any(
-                isinstance(eligibility_checks.get(key), dict)
-                and eligibility_checks[key].get("passed") is False
-                for key in (
-                    "beats_buy_and_hold_mean",
-                    "beats_sma_trend_mean",
-                )
-            ):
-                rejected.append("benchmark_underperformance")
-            if isinstance(
-                eligibility_checks.get("drawdown_limit"),
-                dict,
-            ) and (
-                eligibility_checks["drawdown_limit"].get("passed")
-                is False
-            ):
-                rejected.append("excessive_drawdown")
-
-            economic = (
-                historical.get("economic_evidence")
+            else:
                 if isinstance(
-                    historical.get("economic_evidence"),
+                    eligibility_checks.get("positive_mean_return"),
                     dict,
-                )
-                else {}
-            )
-            historical_net_pnl = _decimal(
-                economic.get("net_pnl_usd")
-            )
-            if (
-                economic.get("net_pnl_available") is True
-                and historical_net_pnl is not None
-                and historical_net_pnl <= Decimal("0")
-            ):
-                rejected.append("negative_economic_evidence")
-
-            consistency = (
-                historical.get("window_consistency")
+                ) and (
+                    eligibility_checks["positive_mean_return"].get(
+                        "passed"
+                    )
+                    is False
+                ):
+                    rejected.append("negative_economic_evidence")
+                if any(
+                    isinstance(eligibility_checks.get(key), dict)
+                    and eligibility_checks[key].get("passed") is False
+                    for key in (
+                        "beats_buy_and_hold_mean",
+                        "beats_sma_trend_mean",
+                    )
+                ):
+                    rejected.append("benchmark_underperformance")
                 if isinstance(
-                    historical.get("window_consistency"),
+                    eligibility_checks.get("drawdown_limit"),
                     dict,
-                )
-                else {}
-            )
-            median_window_return = _decimal(
-                consistency.get("median_window_return_pct")
-            )
-            if (
-                median_window_return is not None
-                and median_window_return <= Decimal("0")
-            ):
-                rejected.append("poor_window_consistency")
+                ) and (
+                    eligibility_checks["drawdown_limit"].get("passed")
+                    is False
+                ):
+                    rejected.append("excessive_drawdown")
 
-            if (
-                eligibility.get("eligible") is False
-                and not insufficient_checks
-                and not rejected
-            ):
-                rejected.append("historical_validation_failed")
+                economic = (
+                    historical.get("economic_evidence")
+                    if isinstance(
+                        historical.get("economic_evidence"),
+                        dict,
+                    )
+                    else {}
+                )
+                historical_net_pnl = _decimal(
+                    economic.get("net_pnl_usd")
+                )
+                if (
+                    economic.get("net_pnl_available") is True
+                    and historical_net_pnl is not None
+                    and historical_net_pnl <= Decimal("0")
+                ):
+                    rejected.append("negative_economic_evidence")
+
+                consistency = (
+                    historical.get("window_consistency")
+                    if isinstance(
+                        historical.get("window_consistency"),
+                        dict,
+                    )
+                    else {}
+                )
+                median_window_return = _decimal(
+                    consistency.get("median_window_return_pct")
+                )
+                if median_window_return is None:
+                    deferred.append("insufficient_window_evidence")
+                    reason_details[
+                        "insufficient_window_evidence"
+                    ] = {
+                        "missing_metric": (
+                            "median_window_return_pct"
+                        ),
+                    }
+                elif median_window_return <= Decimal("0"):
+                    rejected.append("poor_window_consistency")
+                    reason_details["poor_window_consistency"] = {
+                        "median_window_return_pct": str(
+                            median_window_return
+                        ),
+                        "required": "> 0",
+                    }
+
+                if (
+                    eligibility.get("eligible") is False
+                    and not rejected
+                    and not deferred
+                ):
+                    rejected.append("historical_validation_failed")
 
         policy_status = str(
             (evidence_policy or {}).get("status") or ""
