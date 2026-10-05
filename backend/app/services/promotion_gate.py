@@ -763,7 +763,6 @@ class PostgresPromotionGateRepository:
                           and pse.event_type = 'completed'
                           {candidate_filter}
                         order by psr.created_at asc, psr.id asc
-                        limit 50
                         """,
                         params,
                     )
