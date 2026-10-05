@@ -369,9 +369,9 @@ function ExperimentPopup({
         {/* Colored top stripe */}
         <div className="h-[3px] w-full" style={{ background: stripeColor }} />
 
-        <div className="max-h-[86vh] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+        <div className="flex h-[80vh] flex-col">
           {/* Header */}
-          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
+          <div className="shrink-0 flex items-start justify-between gap-4 px-6 pt-5 pb-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="eyebrow">{detail?.experiment_type?.replaceAll("_", " ") ?? "walk forward"}</p>
@@ -402,7 +402,7 @@ function ExperimentPopup({
           </div>
 
           {/* Tab bar */}
-          <div className="flex gap-0.5 border-b border-white/[0.07] px-6">
+          <div className="shrink-0 flex gap-0.5 border-b border-white/[0.07] px-6">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -422,7 +422,7 @@ function ExperimentPopup({
           </div>
 
           {/* Content */}
-          <div className="space-y-4 p-6 pt-4">
+          <div className="flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
           {loading || !detail ? (
             <div className="flex items-center justify-center py-16">
               <p className="text-xs text-slate-500">{t.research.status.loadingExperiment}</p>
