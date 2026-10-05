@@ -35,6 +35,7 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     owner_user_id = uuid4()
     analysis_run_id = uuid4()
     evidence_policy_id = uuid4()
+    experiment_id = uuid4()
     lineage = f"research-ci-{suffix}"
 
     conn = await AsyncConnection.connect(
@@ -133,6 +134,41 @@ async def _validated_candidate_becomes_one_challenger() -> None:
             )
             await cur.execute(
                 """
+                insert into public.research_experiments (
+                  id,
+                  candidate_id,
+                  name,
+                  experiment_type,
+                  status,
+                  symbol,
+                  lineage,
+                  strategy_type,
+                  mode,
+                  evaluation_start,
+                  evaluation_end,
+                  strategy_version,
+                  config_snapshot,
+                  completed_at
+                )
+                values (
+                  %s, %s, %s, 'walk_forward', 'completed',
+                  'BTC/USD', %s, 'research_rule_spec_v1',
+                  'research',
+                  '2024-01-01T00:00:00Z',
+                  '2024-07-01T00:00:00Z',
+                  %s, '{}'::jsonb, now()
+                )
+                """,
+                (
+                    experiment_id,
+                    candidate_id,
+                    f"CI evidence experiment {suffix}",
+                    lineage,
+                    lineage,
+                ),
+            )
+            await cur.execute(
+                """
                 insert into public.learning_analysis_runs (
                   id,
                   analyzer_version,
@@ -147,7 +183,8 @@ async def _validated_candidate_becomes_one_challenger() -> None:
                   comparisons_performed,
                   evidence_quality,
                   config_snapshot,
-                  result_json
+                  result_json,
+                  research_experiment_id
                 )
                 values (
                   %s,
@@ -163,10 +200,11 @@ async def _validated_candidate_becomes_one_challenger() -> None:
                   1,
                   'weak',
                   '{}'::jsonb,
-                  '{}'::jsonb
+                  '{}'::jsonb,
+                  %s
                 )
                 """,
-                (analysis_run_id, lineage, lineage),
+                (analysis_run_id, lineage, lineage, experiment_id),
             )
             await cur.execute(
                 """
