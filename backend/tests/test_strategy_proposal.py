@@ -35,7 +35,7 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     owner_user_id = uuid4()
     analysis_run_id = uuid4()
     evidence_policy_id = uuid4()
-    lineage = lineage
+    lineage = f"research-ci-{suffix}"
 
     conn = await AsyncConnection.connect(
         DATABASE_URL,
