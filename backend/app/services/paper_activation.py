@@ -378,6 +378,7 @@ class PostgresPaperActivationRepository:
 
                     return {
                         **activation,
+                        "activation_id": activation["id"],
                         "execution_authority_status": PENDING,
                         "state_machine_version": (
                             ACTIVATION_STATE_MACHINE_VERSION
@@ -476,7 +477,6 @@ class PostgresPaperActivationRepository:
                             current_activation.strategy_version_id
                         where current_activation.activation_id = %s
                         limit 1
-                        for update of sv
                         """,
                         (activation_id,),
                     )
@@ -539,6 +539,29 @@ class PostgresPaperActivationRepository:
                                     "operator_approved=true"
                                 )
 
+                        await cur.execute(
+                            """
+                            select activation_id
+                            from public.current_paper_strategy_activations
+                            where activation_id <> %s
+                              and execution_authority_status in (
+                                'ACTIVE',
+                                'DRAINING',
+                                'SUSPENDED'
+                              )
+                              and agent_id is not null
+                            order by latest_event_at desc, activation_id desc
+                            limit 1
+                            """,
+                            (activation_id,),
+                        )
+                        conflicting = await cur.fetchone()
+                        if conflicting is not None:
+                            raise PaperActivationError(
+                                "Another canonical Champion activation is "
+                                "still ACTIVE/DRAINING/SUSPENDED"
+                            )
+
                         agent_id = current.get("agent_id")
                         if agent_id is None:
                             config_snapshot = (
@@ -556,8 +579,11 @@ class PostgresPaperActivationRepository:
                                 )
 
                             # Fail closed when the runtime has no evaluator for
-                            # the frozen Strategy Version.
-                            get_strategy_definition(config_snapshot)
+                            # the frozen Strategy Version. Validate the immutable
+                            # registry identity, not an inferred config default.
+                            get_strategy_definition(
+                                str(current["strategy_type"])
+                            )
 
                             trading_style = str(
                                 config_snapshot.get("trading_style")
