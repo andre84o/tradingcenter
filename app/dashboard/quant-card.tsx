@@ -62,7 +62,7 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
       )}
 
       <div
-        className={`fixed inset-y-0 right-0 z-50 flex w-[600px] 2xl:w-[740px] 3xl:w-[880px] max-w-[90vw] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
+        className={`fixed inset-y-0 right-0 z-50 flex w-full sm:w-[600px] sm:max-w-[90vw] 2xl:w-[740px] 3xl:w-[880px] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -91,69 +91,103 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
           ) : (
             <div className="overflow-hidden rounded-2xl border border-white/[0.07] [background:linear-gradient(160deg,rgba(255,255,255,0.04)_0%,rgba(255,255,255,0.01)_50%,rgba(14,35,74,0.06)_100%)]">
 
-              {/* Column headers */}
-              <div className="grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-                <span>{t.quant.cols.symbol}</span>
-                <span>{t.quant.cols.tf}</span>
-                <span>{t.quant.cols.price}</span>
-                <span>{t.quant.cols.rsi}</span>
-                <span>{t.quant.cols.score}</span>
-                <span>{t.quant.cols.bias}</span>
+              {/* ── Desktop: 6-column grid ── */}
+              <div className="hidden sm:block">
+                <div className="grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                  <span>{t.quant.cols.symbol}</span>
+                  <span>{t.quant.cols.tf}</span>
+                  <span>{t.quant.cols.price}</span>
+                  <span>{t.quant.cols.rsi}</span>
+                  <span>{t.quant.cols.score}</span>
+                  <span>{t.quant.cols.bias}</span>
+                </div>
+                {quantRows.map((row, i) => {
+                  const rsi   = Number(row.rsi_14);
+                  const score = Number(row.score);
+                  const bias  = biasBadge(row.bias);
+                  const isLast = i === quantRows.length - 1;
+                  return (
+                    <div
+                      key={`${row.symbol}-${row.interval_minutes}-desktop`}
+                      className={`grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]" />
+                        <span className="truncate text-xs font-semibold text-white">{row.symbol}</span>
+                      </div>
+                      <span className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 w-fit">
+                        {timeframeLabel(row.interval_minutes)}
+                      </span>
+                      <span suppressHydrationWarning className="font-mono text-xs text-slate-200">
+                        {Number(row.close_price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className={`w-8 shrink-0 text-xs font-semibold tabular-nums ${rsiColor(rsi)}`}>{rsi.toFixed(1)}</span>
+                        <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                          <div className={`h-full rounded-full ${rsiBarColor(rsi)}`} style={{ width: `${Math.min(rsi, 100)}%` }} />
+                        </div>
+                      </div>
+                      <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold w-fit ${scoreColor(score)}`}>
+                        {score >= 0 ? "+" : ""}{score.toFixed(2)}
+                      </span>
+                      <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold w-fit ${bias.cls}`}>
+                        {bias.label}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Rows */}
-              {quantRows.map((row, i) => {
-                const rsi   = Number(row.rsi_14);
-                const score = Number(row.score);
-                const bias  = biasBadge(row.bias);
-                const isLast = i === quantRows.length - 1;
-
-                return (
-                  <div
-                    key={`${row.symbol}-${row.interval_minutes}`}
-                    className={`grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}
-                  >
-                    {/* Symbol */}
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]" />
-                      <span className="truncate text-xs font-semibold text-white">{row.symbol}</span>
-                    </div>
-
-                    {/* Timeframe */}
-                    <span className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 w-fit">
-                      {timeframeLabel(row.interval_minutes)}
-                    </span>
-
-                    {/* Close price */}
-                    <span suppressHydrationWarning className="font-mono text-xs text-slate-200">
-                      {Number(row.close_price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-
-                    {/* RSI + bar */}
-                    <div className="flex items-center gap-2">
-                      <span className={`w-8 shrink-0 text-xs font-semibold tabular-nums ${rsiColor(rsi)}`}>
-                        {rsi.toFixed(1)}
-                      </span>
-                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
-                        <div
-                          className={`h-full rounded-full ${rsiBarColor(rsi)}`}
-                          style={{ width: `${Math.min(rsi, 100)}%` }}
-                        />
+              {/* ── Mobile: structured 2-line rows ── */}
+              <div className="sm:hidden">
+                {/* Mini-header */}
+                <div className="grid grid-cols-[1fr_5rem_3.5rem] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                  <span>{t.quant.cols.symbol}</span>
+                  <span>RSI</span>
+                  <span className="text-right">{t.quant.cols.score}</span>
+                </div>
+                {quantRows.map((row, i) => {
+                  const rsi   = Number(row.rsi_14);
+                  const score = Number(row.score);
+                  const bias  = biasBadge(row.bias);
+                  const isLast = i === quantRows.length - 1;
+                  return (
+                    <div
+                      key={`${row.symbol}-${row.interval_minutes}-mobile`}
+                      className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}
+                    >
+                      {/* Line 1: symbol + TF  |  bias badge */}
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]" />
+                        <span className="truncate text-xs font-semibold text-white leading-none">{row.symbol}</span>
+                        <span className="inline-flex shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                          {timeframeLabel(row.interval_minutes)}
+                        </span>
+                        <span className="flex-1" />
+                        <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${bias.cls}`}>
+                          {bias.label}
+                        </span>
+                      </div>
+                      {/* Line 2: fixed grid — price | rsi+bar | score */}
+                      <div className="grid grid-cols-[1fr_5rem_3.5rem] items-center gap-x-3 pl-3">
+                        <span suppressHydrationWarning className="font-mono text-[11px] tabular-nums text-slate-400">
+                          {Number(row.close_price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`w-7 shrink-0 text-[11px] font-semibold tabular-nums ${rsiColor(rsi)}`}>{rsi.toFixed(1)}</span>
+                          <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                            <div className={`h-full rounded-full ${rsiBarColor(rsi)}`} style={{ width: `${Math.min(rsi, 100)}%` }} />
+                          </div>
+                        </div>
+                        <span className={`text-right text-[11px] font-semibold tabular-nums ${score > 0.4 ? "text-emerald-300" : score < -0.4 ? "text-rose-300" : "text-slate-400"}`}>
+                          {score >= 0 ? "+" : ""}{score.toFixed(2)}
+                        </span>
                       </div>
                     </div>
+                  );
+                })}
+              </div>
 
-                    {/* Score */}
-                    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold w-fit ${scoreColor(score)}`}>
-                      {score >= 0 ? "+" : ""}{score.toFixed(2)}
-                    </span>
-
-                    {/* Bias */}
-                    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold w-fit ${bias.cls}`}>
-                      {bias.label}
-                    </span>
-                  </div>
-                );
-              })}
             </div>
           )}
         </div>

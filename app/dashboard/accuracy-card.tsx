@@ -80,7 +80,7 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
       )}
 
       <div
-        className={`fixed inset-y-0 right-0 z-50 flex w-[700px] 2xl:w-[840px] 3xl:w-[980px] max-w-[90vw] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
+        className={`fixed inset-y-0 right-0 z-50 flex w-full sm:w-[700px] sm:max-w-[90vw] 2xl:w-[840px] 3xl:w-[980px] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -109,79 +109,80 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
           ) : (
             <div className="overflow-hidden rounded-2xl border border-white/[0.07] [background:linear-gradient(160deg,rgba(255,255,255,0.04)_0%,rgba(255,255,255,0.01)_50%,rgba(14,35,74,0.06)_100%)]">
 
-              {/* Column headers */}
-              <div className="grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-                <span>Agent</span>
-                <span><ColTip label={t.accuracy.cols.horizon} tip={t.accuracy.colTips.horizon} /></span>
-                <span><ColTip label={t.accuracy.cols.samples} tip={t.accuracy.colTips.samples} /></span>
-                <span><ColTip label={t.accuracy.cols.coverage} tip={t.accuracy.colTips.coverage} /></span>
-                <span><ColTip label={t.accuracy.cols.accuracy} tip={t.accuracy.colTips.accuracy} /></span>
-                <span><ColTip label={t.accuracy.cols.baseline} tip={t.accuracy.colTips.baseline} /></span>
-                <span className="text-right"><ColTip label={t.accuracy.cols.edge} tip={t.accuracy.colTips.edge} align="right" /></span>
-              </div>
-
-              {/* Rows */}
-              {shadowRows.map((row, i) => {
-                const hasEdge = row.edge_vs_best_naive_pp !== null && row.edge_vs_best_naive_pp !== undefined;
-                const edge = hasEdge ? Number(row.edge_vs_best_naive_pp) : 0;
-                const isLast = i === shadowRows.length - 1;
-                return (
-                  <div
-                    key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}`}
-                    className={`grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}
-                  >
-                    {/* Agent */}
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(row.provider)}`} />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-white">{roleLabel(row.role)}</p>
-                        <p className="mt-0.5 truncate text-[10px] text-slate-500">{row.provider} · {row.model}</p>
+              {/* ── Desktop: 7-column grid ── */}
+              <div className="hidden sm:block">
+                <div className="grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                  <span>Agent</span>
+                  <span><ColTip label={t.accuracy.cols.horizon} tip={t.accuracy.colTips.horizon} /></span>
+                  <span><ColTip label={t.accuracy.cols.samples} tip={t.accuracy.colTips.samples} /></span>
+                  <span><ColTip label={t.accuracy.cols.coverage} tip={t.accuracy.colTips.coverage} /></span>
+                  <span><ColTip label={t.accuracy.cols.accuracy} tip={t.accuracy.colTips.accuracy} /></span>
+                  <span><ColTip label={t.accuracy.cols.baseline} tip={t.accuracy.colTips.baseline} /></span>
+                  <span className="text-right"><ColTip label={t.accuracy.cols.edge} tip={t.accuracy.colTips.edge} align="right" /></span>
+                </div>
+                {shadowRows.map((row, i) => {
+                  const hasEdge = row.edge_vs_best_naive_pp !== null && row.edge_vs_best_naive_pp !== undefined;
+                  const edge = hasEdge ? Number(row.edge_vs_best_naive_pp) : 0;
+                  const isLast = i === shadowRows.length - 1;
+                  return (
+                    <div key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}-d`} className={`grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(row.provider)}`} />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-white">{roleLabel(row.role)}</p>
+                          <p className="mt-0.5 truncate text-[10px] text-slate-500">{row.provider} · {row.model}</p>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 w-fit">{horizonLabel(row.horizon_minutes)}</span>
+                      <span className="text-xs text-slate-400">{row.samples}</span>
+                      <span className="text-xs text-slate-400">{ratioPct(row.scoring_coverage)}</span>
+                      <span className="inline-flex items-center rounded-full border border-sky-400/[0.22] bg-sky-500/[0.1] px-2 py-0.5 text-[11px] font-semibold text-sky-200 w-fit">{ratioPct(row.accuracy)}</span>
+                      <div>
+                        <span className="text-xs text-slate-400">{ratioPct(row.best_naive_accuracy)}</span>
+                        {row.best_naive_strategy && <p className="mt-0.5 text-[9px] text-slate-600 leading-none">{row.best_naive_strategy.replaceAll("_", " ")}</p>}
+                      </div>
+                      <div className="flex justify-end">
+                        {hasEdge ? (
+                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold w-fit ${edge > 0 ? "border-emerald-400/[0.25] bg-emerald-500/[0.1] text-emerald-300" : edge < 0 ? "border-rose-400/[0.25] bg-rose-500/[0.1] text-rose-300" : "border-white/[0.08] bg-white/[0.04] text-slate-400"}`}>{edge > 0 ? "+" : ""}{pct(edge)}</span>
+                        ) : <span className="text-xs text-slate-600">—</span>}
                       </div>
                     </div>
+                  );
+                })}
+              </div>
 
-                    {/* Horizon */}
-                    <span className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 w-fit">
-                      {horizonLabel(row.horizon_minutes)}
-                    </span>
-
-                    {/* Samples */}
-                    <span className="text-xs text-slate-400">{row.samples}</span>
-
-                    {/* Coverage */}
-                    <span className="text-xs text-slate-400">{ratioPct(row.scoring_coverage)}</span>
-
-                    {/* Accuracy */}
-                    <span className="inline-flex items-center rounded-full border border-sky-400/[0.22] bg-sky-500/[0.1] px-2 py-0.5 text-[11px] font-semibold text-sky-200 w-fit">
-                      {ratioPct(row.accuracy)}
-                    </span>
-
-                    {/* Baseline */}
-                    <div>
-                      <span className="text-xs text-slate-400">{ratioPct(row.best_naive_accuracy)}</span>
-                      {row.best_naive_strategy && (
-                        <p className="mt-0.5 text-[9px] text-slate-600 leading-none">{row.best_naive_strategy.replaceAll("_", " ")}</p>
-                      )}
-                    </div>
-
-                    {/* Edge */}
-                    <div className="flex justify-end">
-                      {hasEdge ? (
-                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold w-fit ${
-                          edge > 0
-                            ? "border-emerald-400/[0.25] bg-emerald-500/[0.1] text-emerald-300"
-                            : edge < 0
-                            ? "border-rose-400/[0.25] bg-rose-500/[0.1] text-rose-300"
-                            : "border-white/[0.08] bg-white/[0.04] text-slate-400"
-                        }`}>
-                          {edge > 0 ? "+" : ""}{pct(edge)}
+              {/* ── Mobile: 2-line structured rows ── */}
+              <div className="sm:hidden">
+                <div className="grid grid-cols-[1fr_3.5rem_3rem] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                  <span>Agent</span>
+                  <span>Acc.</span>
+                  <span className="text-right">Edge</span>
+                </div>
+                {shadowRows.map((row, i) => {
+                  const hasEdge = row.edge_vs_best_naive_pp !== null && row.edge_vs_best_naive_pp !== undefined;
+                  const edge = hasEdge ? Number(row.edge_vs_best_naive_pp) : 0;
+                  const isLast = i === shadowRows.length - 1;
+                  return (
+                    <div key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}-m`} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}>
+                      {/* Line 1: agent + horizon | accuracy */}
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(row.provider)}`} />
+                        <span className="truncate text-[11px] font-semibold text-white leading-none">{roleLabel(row.role)}</span>
+                        <span className="inline-flex shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">{horizonLabel(row.horizon_minutes)}</span>
+                        <span className="flex-1" />
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-sky-400/[0.22] bg-sky-500/[0.1] px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">{ratioPct(row.accuracy)}</span>
+                      </div>
+                      {/* Line 2: samples · cov · baseline | edge */}
+                      <div className="grid grid-cols-[1fr_3rem] items-center gap-x-3 pl-3">
+                        <span className="text-[10px] text-slate-500 truncate">{row.samples} smp · {ratioPct(row.scoring_coverage)} cov · base {ratioPct(row.best_naive_accuracy)}</span>
+                        <span className={`text-right text-[11px] font-semibold tabular-nums ${!hasEdge ? "text-slate-600" : edge > 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                          {hasEdge ? `${edge > 0 ? "+" : ""}${edge.toFixed(1)}pp` : "—"}
                         </span>
-                      ) : (
-                        <span className="text-xs text-slate-600">—</span>
-                      )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

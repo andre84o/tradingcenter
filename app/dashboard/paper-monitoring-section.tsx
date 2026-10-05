@@ -240,7 +240,7 @@ export function PaperMonitoringSection({
         </div>
 
         {risk.available ? (
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <span className="text-slate-400">{t.paperMonitoring.dailyLoss}</span>
@@ -275,62 +275,78 @@ export function PaperMonitoringSection({
         )}
 
         <div className="border-t border-white/[0.05] pt-3 space-y-1">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t.paperMonitoring.agentsLabel}</p>
-            <div className="flex items-center gap-3">
+          <div className="mb-3">
+            <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t.paperMonitoring.agentsLabel}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]" />
                 DeepSeek
               </span>
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-2 w-2 rounded-full bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.4)]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.4)]" />
                 Claude
               </span>
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#000000,#ffffff,#000000)] shadow-[0_0_6px_2px_rgba(255,255,255,0.3)]" />
+                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#000000,#ffffff,#000000)] shadow-[0_0_6px_2px_rgba(255,255,255,0.3)]" />
                 OpenAI
               </span>
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#000000,#3b82f6,#ffffff,#3b82f6,#000000)] shadow-[0_0_6px_2px_rgba(59,130,246,0.4)]" />
+                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#000000,#3b82f6,#ffffff,#3b82f6,#000000)] shadow-[0_0_6px_2px_rgba(59,130,246,0.4)]" />
                 Kimi
               </span>
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-2 w-2 rounded-full [background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.4)]" />
+                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.4)]" />
                 Gemini
               </span>
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-2 w-2 rounded-full bg-fuchsia-400 shadow-[0_0_5px_2px_rgba(232,121,249,0.4)]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400 shadow-[0_0_5px_2px_rgba(232,121,249,0.4)]" />
                 Python
               </span>
             </div>
           </div>
-          {monitoring.ai_agents.map((agent) => (
-            <div key={agent.role} className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:bg-white/[0.03] transition-colors">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${
-                agent.model === "kill-switch-v1"
-                  ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
-                  : agent.model === "budget-guard-v1"
-                    ? "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]"
-                    : providerDotClass(agent.provider)
-              }`} />
-              <span className="w-36 shrink-0 text-xs font-medium text-white">{roleLabel(agent.role)}</span>
-              <span className="flex-1 text-[10px] text-slate-400 truncate">{agent.provider} · {agent.model}</span>
-              <span className={`text-[10px] font-medium ${
-                agent.model === "kill-switch-v1" ? "text-rose-300" : agent.model === "budget-guard-v1" ? "text-amber-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300"
-              }`}>
-                {agent.model === "kill-switch-v1" ? t.paperMonitoring.disabled : agent.model === "budget-guard-v1" ? t.paperMonitoring.budgetBlocked : agent.reused_cache ? t.paperMonitoring.cached : t.paperMonitoring.fresh}
-              </span>
-              <span className="w-16 text-right text-[11px] font-mono text-slate-300">{money(agent.estimated_cost_usd)}</span>
-            </div>
-          ))}
+          {monitoring.ai_agents.map((agent) => {
+            const dotCls = agent.model === "kill-switch-v1"
+              ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
+              : agent.model === "budget-guard-v1"
+                ? "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]"
+                : providerDotClass(agent.provider);
+            const statusCls = agent.model === "kill-switch-v1" ? "text-rose-300" : agent.model === "budget-guard-v1" ? "text-amber-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300";
+            const statusLabel = agent.model === "kill-switch-v1" ? t.paperMonitoring.disabled : agent.model === "budget-guard-v1" ? t.paperMonitoring.budgetBlocked : agent.reused_cache ? t.paperMonitoring.cached : t.paperMonitoring.fresh;
+            return (
+              <div key={agent.role} className="rounded-xl px-3 py-2 hover:bg-white/[0.03] transition-colors">
+                {/* Desktop: single line */}
+                <div className="hidden sm:flex items-center gap-3">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${dotCls}`} />
+                  <span className="w-36 shrink-0 text-xs font-medium text-white">{roleLabel(agent.role)}</span>
+                  <span className="flex-1 text-[10px] text-slate-400 truncate">{agent.provider} · {agent.model}</span>
+                  <span className={`text-[10px] font-medium ${statusCls}`}>{statusLabel}</span>
+                  <span className="w-16 text-right text-[11px] font-mono text-slate-300">{money(agent.estimated_cost_usd)}</span>
+                </div>
+                {/* Mobile: 2-line */}
+                <div className="sm:hidden flex items-start gap-2">
+                  <span className={`mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full ${dotCls}`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-white truncate">{roleLabel(agent.role)}</span>
+                      <span className={`text-[10px] font-medium shrink-0 ${statusCls}`}>{statusLabel}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <span className="text-[10px] text-slate-500 truncate">{agent.provider} · {agent.model}</span>
+                      <span className="text-[10px] font-mono text-slate-300 shrink-0">{money(agent.estimated_cost_usd)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <div className="border-t border-white/[0.05] pt-3">
-          <div className="flex items-center gap-4 text-[11px] text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
             <span>{t.paperMonitoring.globalHour} <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
             <span>{t.paperMonitoring.globalDay} <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
             {budget.blocked_reason && (
-              <span className="ml-auto text-rose-300">{budget.blocked_reason}</span>
+              <span className="text-rose-300">{budget.blocked_reason}</span>
             )}
           </div>
 
@@ -342,14 +358,25 @@ export function PaperMonitoringSection({
               {(budget.providers ?? [])
                 .filter((item) => item.enabled)
                 .map((item) => (
-                  <div
-                    key={item.provider}
-                    className="grid gap-1 rounded-xl px-3 py-2 text-[10px] sm:grid-cols-[90px_1fr_1fr_90px]"
-                  >
-                    <span className="font-medium text-white">{providerLabel(item.provider)}</span>
-                    <span className="text-slate-400">Hour {money(item.hourly_spend_usd)} · warn {money(item.hourly_soft_limit_usd)} · stop {money(item.hourly_hard_limit_usd)}</span>
-                    <span className="text-slate-400">Day {money(item.daily_spend_usd)} · warn {money(item.daily_soft_limit_usd)} · stop {money(item.daily_hard_limit_usd)}</span>
-                    <span className={"text-right font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
+                  <div key={item.provider} className="rounded-xl px-3 py-2 hover:bg-white/[0.02]">
+                    {/* Desktop */}
+                    <div className="hidden sm:grid gap-1 text-[10px] sm:grid-cols-[90px_1fr_1fr_90px]">
+                      <span className="font-medium text-white">{providerLabel(item.provider)}</span>
+                      <span className="text-slate-400">Hour {money(item.hourly_spend_usd)} · warn {money(item.hourly_soft_limit_usd)} · stop {money(item.hourly_hard_limit_usd)}</span>
+                      <span className="text-slate-400">Day {money(item.daily_spend_usd)} · warn {money(item.daily_soft_limit_usd)} · stop {money(item.daily_hard_limit_usd)}</span>
+                      <span className={"text-right font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
+                    </div>
+                    {/* Mobile */}
+                    <div className="sm:hidden">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[11px] font-medium text-white">{providerLabel(item.provider)}</span>
+                        <span className={"text-[10px] font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-3 text-[10px] text-slate-500">
+                        <span>H: <span className="text-slate-300">{money(item.hourly_spend_usd)}</span> / {money(item.hourly_hard_limit_usd)}</span>
+                        <span>D: <span className="text-slate-300">{money(item.daily_spend_usd)}</span> / {money(item.daily_hard_limit_usd)}</span>
+                      </div>
+                    </div>
                   </div>
                 ))}
             </div>

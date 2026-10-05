@@ -73,7 +73,7 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
       )}
 
       <div
-        className={`fixed inset-y-0 right-0 z-50 flex w-[700px] 2xl:w-[840px] 3xl:w-[980px] max-w-[90vw] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
+        className={`fixed inset-y-0 right-0 z-50 flex w-full sm:w-[700px] sm:max-w-[90vw] 2xl:w-[840px] 3xl:w-[980px] flex-col border-l border-[rgba(186,230,253,0.18)] shadow-2xl transition-transform duration-300 backdrop-blur-[34px] [background:linear-gradient(135deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_16%,rgba(255,255,255,0.008)_34%,rgba(14,35,74,0.08)_65%,rgba(91,33,182,0.04)_100%),rgba(4,6,12,0.97)] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -100,7 +100,9 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
             <p className="text-sm text-slate-400">No decisions available.</p>
           ) : (
             <div className="overflow-hidden rounded-2xl border border-white/[0.07] [background:linear-gradient(160deg,rgba(255,255,255,0.04)_0%,rgba(255,255,255,0.01)_50%,rgba(14,35,74,0.06)_100%)]">
-              <table className="w-full text-left text-sm">
+
+              {/* ── Desktop: table ── */}
+              <table className="hidden w-full text-left text-sm sm:table">
                 <thead>
                   <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
                     <th className="px-4 py-2.5 font-semibold">Agent · <ColTip label={t.decisions.cols.market} tip={t.decisions.colTips.market} /></th>
@@ -112,56 +114,54 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
                 </thead>
                 <tbody>
                   {decisions.map((d, i) => (
-                    <tr
-                      key={d.id}
-                      className={`transition-colors hover:bg-white/[0.03] ${i < decisions.length - 1 ? "border-b border-white/[0.04]" : ""}`}
-                    >
-                      {/* Agent */}
+                    <tr key={d.id} className={`transition-colors hover:bg-white/[0.03] ${i < decisions.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(d.provider, d.agent_name)}`} />
                           <div className="min-w-0">
                             <p className="truncate text-xs font-semibold text-white">{d.agent_name}</p>
-                            <p className="mt-0.5 truncate text-[10px] text-slate-500">
-                              {d.provider && d.model
-                                ? `${d.provider} · ${d.model}`
-                                : d.symbol}
-                            </p>
+                            <p className="mt-0.5 truncate text-[10px] text-slate-500">{d.provider && d.model ? `${d.provider} · ${d.model}` : d.symbol}</p>
                           </div>
                         </div>
                       </td>
-
-                      {/* Action */}
-                      <td className="px-4 py-3">
-                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${actionBadge(d.action)}`}>
-                          {d.action}
-                        </span>
-                      </td>
-
-                      {/* Score */}
-                      <td className="px-4 py-3">
-                        {(() => { const s = scoreBadge(d.strategy_score); return (
-                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${s.cls}`}>
-                            {s.label}
-                          </span>
-                        ); })()}
-                      </td>
-
-                      {/* Confidence */}
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center rounded-full border border-sky-400/[0.22] bg-sky-500/[0.1] px-2 py-0.5 text-[11px] font-semibold text-sky-200">
-                          {(Number(d.confidence ?? 0) * 100).toFixed(0)}%
-                        </span>
-                      </td>
-
-                      {/* When */}
-                      <td suppressHydrationWarning className="px-4 py-3 text-[11px] text-slate-600">
-                        {timeAgo(d.created_at)}
-                      </td>
+                      <td className="px-4 py-3"><span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${actionBadge(d.action)}`}>{d.action}</span></td>
+                      <td className="px-4 py-3">{(() => { const s = scoreBadge(d.strategy_score); return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${s.cls}`}>{s.label}</span>; })()}</td>
+                      <td className="px-4 py-3"><span className="inline-flex items-center rounded-full border border-sky-400/[0.22] bg-sky-500/[0.1] px-2 py-0.5 text-[11px] font-semibold text-sky-200">{(Number(d.confidence ?? 0) * 100).toFixed(0)}%</span></td>
+                      <td suppressHydrationWarning className="px-4 py-3 text-[11px] text-slate-600">{timeAgo(d.created_at)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+
+              {/* ── Mobile: 2-line cards ── */}
+              <div className="sm:hidden">
+                <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
+                  <span>Agent</span>
+                  <span>Score</span>
+                  <span className="text-right">Tid</span>
+                </div>
+                {decisions.map((d, i) => {
+                  const s = scoreBadge(d.strategy_score);
+                  const isLast = i === decisions.length - 1;
+                  return (
+                    <div key={d.id} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${!isLast ? "border-b border-white/[0.04]" : ""}`}>
+                      {/* Line 1: agent | action */}
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(d.provider, d.agent_name)}`} />
+                        <span className="truncate text-[11px] font-semibold text-white leading-none">{d.agent_name}</span>
+                        <span className="flex-1" />
+                        <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${actionBadge(d.action)}`}>{d.action}</span>
+                      </div>
+                      {/* Line 2: provider · score · conf | time */}
+                      <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 pl-3">
+                        <span className="truncate text-[10px] text-slate-500">{d.provider && d.model ? `${d.provider} · ${d.model}` : d.symbol} · {(Number(d.confidence ?? 0) * 100).toFixed(0)}%</span>
+                        <span className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${s.cls}`}>{s.label}</span>
+                        <span suppressHydrationWarning className="text-right text-[10px] text-slate-500 whitespace-nowrap">{timeAgo(d.created_at)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

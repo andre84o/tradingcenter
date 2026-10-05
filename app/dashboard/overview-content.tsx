@@ -250,62 +250,62 @@ export function OverviewContent({
       <section className="mt-4">
         <div className="glass-panel overflow-hidden">
           <div className="grid grid-cols-2 divide-x divide-emerald-400/[0.10] sm:grid-cols-4">
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.activeAgents}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{summary.active_agents}</p>
-                <span className="text-[11px] text-slate-300">{summary.reproductions} {t.overview.births}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.activeAgents}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{summary.active_agents}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{summary.reproductions} {t.overview.births}</span>
               </div>
             </div>
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.colonyNetEquity}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{money(summary.total_net_equity_usd)}</p>
-                <span className="text-[11px] text-slate-300">{t.overview.paper}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.colonyNetEquity}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{money(summary.total_net_equity_usd)}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.paper}</span>
               </div>
             </div>
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.aiCostAllocated}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{money(summary.total_ai_cost_usd)}</p>
-                <span className="text-[11px] text-slate-300">{t.overview.lifetime}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.aiCostAllocated}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{money(summary.total_ai_cost_usd)}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.lifetime}</span>
               </div>
             </div>
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.openPositions}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{summary.open_positions}</p>
-                <span className="text-[11px] text-slate-300">{summary.dead_agents} {t.overview.dead}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.openPositions}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{summary.open_positions}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{summary.dead_agents} {t.overview.dead}</span>
               </div>
             </div>
           </div>
           <div className="grid grid-cols-2 divide-x divide-emerald-400/[0.10] border-t border-emerald-400/[0.10] sm:grid-cols-4">
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.todayPnl}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{monitoring?.risk.available ? money(monitoring.risk.daily_pnl_usd) : "—"}</p>
-                <span className="text-[11px] text-slate-300">{(Number(monitoring?.risk.daily_pnl_usd ?? 0)) >= 0 ? t.overview.above : t.overview.below}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.todayPnl}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.risk.available ? money(monitoring.risk.daily_pnl_usd) : "—"}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{(Number(monitoring?.risk.daily_pnl_usd ?? 0)) >= 0 ? t.overview.above : t.overview.below}</span>
               </div>
             </div>
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.colonyExposure}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{monitoring?.risk.available ? money(monitoring.risk.total_exposure_usd) : "—"}</p>
-                <span className="text-[11px] text-slate-300">{monitoring?.risk.available ? pct(monitoring.risk.exposure_pct) : ""}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.colonyExposure}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.risk.available ? money(monitoring.risk.total_exposure_usd) : "—"}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{monitoring?.risk.available ? pct(monitoring.risk.exposure_pct) : ""}</span>
               </div>
             </div>
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.aiSpend1h}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{monitoring?.ai_budget.available ? money(monitoring.ai_budget.hourly_spend_usd) : "—"}</p>
-                <span className="text-[11px] text-slate-300">/ {money(monitoring?.ai_budget.hourly_limit_usd)}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.aiSpend1h}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.ai_budget.available ? money(monitoring.ai_budget.hourly_spend_usd) : "—"}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">/ {money(monitoring?.ai_budget.hourly_limit_usd)}</span>
               </div>
             </div>
-            <div className="px-5 py-3">
-              <p className="text-[11px] text-slate-300">{t.overview.aiSpendToday}</p>
-              <div className="mt-1 flex items-baseline gap-2">
-                <p className="text-2xl font-semibold text-white">{monitoring?.ai_budget.available ? money(monitoring.ai_budget.daily_spend_usd) : "—"}</p>
-                <span className="text-[11px] text-slate-300">/ {money(monitoring?.ai_budget.daily_limit_usd)}</span>
+            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.aiSpendToday}</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.ai_budget.available ? money(monitoring.ai_budget.daily_spend_usd) : "—"}</p>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">/ {money(monitoring?.ai_budget.daily_limit_usd)}</span>
               </div>
             </div>
           </div>
@@ -323,7 +323,7 @@ export function OverviewContent({
             <p className="text-xs text-slate-300">{t.overview.livePaperState}</p>
           </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-3 sm:overflow-x-auto sm:pb-1 sm:[scrollbar-width:thin] sm:[scrollbar-color:rgba(255,255,255,0.1)_transparent]">
             {agents.map((agent) => {
               const birth = Number(agent.birth_capital_usd);
               const net = Number(agent.net_equity_usd);
@@ -337,7 +337,7 @@ export function OverviewContent({
                   type="button"
                   key={agent.id}
                   onClick={() => setSelectedAgent(agent)}
-                  className="relative flex w-44 shrink-0 flex-col gap-3 overflow-hidden rounded-[1.35rem] border border-white/[0.09] p-3 text-left transition hover:border-white/[0.18] hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-cyan-300/40"
+                  className="relative flex w-full flex-col gap-2 overflow-hidden rounded-[1.35rem] border border-white/[0.09] p-3 text-left transition hover:border-white/[0.18] hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-cyan-300/40 sm:w-44 sm:shrink-0 sm:gap-3"
                   style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}
                 >
                   <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.35rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
