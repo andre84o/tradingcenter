@@ -612,6 +612,19 @@ class PostgresPaperActivationRepository:
                                 "disabled"
                             )
 
+                        # Serialize canonical authority globally and share the
+                        # Promotion Gate lock so the Champion registry cannot
+                        # change between the current-Champion check and the
+                        # activation event commit.
+                        await cur.execute(
+                            "select pg_advisory_xact_lock(hashtext(%s))",
+                            ("champion-paper-active-v1",),
+                        )
+                        await cur.execute(
+                            "select pg_advisory_xact_lock(hashtext(%s))",
+                            ("paper-promotion-gate-v2",),
+                        )
+
                         await cur.execute(
                             """
                             select id, strategy_version_id
