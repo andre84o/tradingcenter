@@ -818,36 +818,41 @@ class PostgresPromotionGateRepository:
                             )
                             else {}
                         )
-                        if not evidence_policy and not manual_override:
-                            strategy_version_key = str(
-                                (
-                                    candidate.get(
-                                        "challenger_config_snapshot"
+                        if not manual_override:
+                            config_snapshot = (
+                                candidate.get(
+                                    "challenger_config_snapshot"
+                                )
+                                or {}
+                            )
+                            strategy_version_candidates = list(
+                                dict.fromkeys(
+                                    str(value)
+                                    for value in (
+                                        config_snapshot.get("version"),
+                                        config_snapshot.get("lineage"),
+                                        candidate.get(
+                                            "challenger_version"
+                                        ),
+                                        candidate.get(
+                                            "challenger_lineage"
+                                        ),
                                     )
-                                    or {}
-                                ).get("version")
-                                or (
-                                    candidate.get(
-                                        "challenger_config_snapshot"
-                                    )
-                                    or {}
-                                ).get("lineage")
-                                or candidate.get("challenger_lineage")
-                                or ""
+                                    if value
+                                )
                             )
                             await cur.execute(
                                 """
                                 select *
                                 from public.learning_evidence_policy_evaluations
-                                where status = 'EVIDENCE_SUPPORTED'
-                                  and lineage = %s
-                                  and strategy_version = %s
+                                where lineage = %s
+                                  and strategy_version = any(%s)
                                 order by created_at desc, id desc
                                 limit 1
                                 """,
                                 (
                                     candidate.get("challenger_lineage"),
-                                    strategy_version_key,
+                                    strategy_version_candidates,
                                 ),
                             )
                             live_policy = await cur.fetchone()
