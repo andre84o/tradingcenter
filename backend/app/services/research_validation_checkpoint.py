@@ -5,6 +5,10 @@ import json
 from typing import Any
 
 from app.config import Settings
+from app.services.research_feature_engine import (
+    FEATURE_ENGINE_VERSION,
+    genome_uses_history_engine,
+)
 
 CHECKPOINT_VERSION = "research-validation-checkpoint-v1"
 
@@ -57,6 +61,15 @@ def validation_checkpoint_fingerprint(
             "quant_min_candles": settings.quant_min_candles,
         },
     }
+    genome = candidate.get("genome") or {}
+    if (
+        isinstance(genome, dict)
+        and genome_uses_history_engine(genome)
+    ):
+        payload["execution"][
+            "feature_engine_version"
+        ] = FEATURE_ENGINE_VERSION
+
     encoded = json.dumps(
         payload,
         sort_keys=True,

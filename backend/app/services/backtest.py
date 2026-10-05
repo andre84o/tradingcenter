@@ -14,6 +14,9 @@ from app.services.quant import (
     prepare_quant_frame,
 )
 from app.services.risk import RiskContext, evaluate_risk
+from app.services.research_feature_engine import (
+    history_requirements_for_genome,
+)
 from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     evaluate_registered_strategy,
@@ -1186,6 +1189,20 @@ def run_multitimeframe_backtest(
         else 1080
     )
 
+    history_requirements = history_requirements_for_genome(
+        genome
+    )
+    history_open_times = {
+        interval: [
+            _time(item["open_time"])
+            for item in prepared.ordered_sets.get(
+                interval,
+                [],
+            )
+        ]
+        for interval in history_requirements
+    }
+
     total_steps = len(prepared.evaluation_points)
     _emit_progress(
         progress_callback,
@@ -1212,10 +1229,41 @@ def run_multitimeframe_backtest(
             genome=genome,
         )
         price = _d(current["close"])
+        feature_history: dict[
+            int,
+            list[dict[str, Any]],
+        ] = {}
+        for interval, required_bars in (
+            history_requirements.items()
+        ):
+            candles = prepared.ordered_sets.get(
+                interval,
+                [],
+            )
+            opens = history_open_times.get(
+                interval,
+                [],
+            )
+            close_before = now - timedelta(
+                minutes=interval
+            )
+            history_end = bisect_right(
+                opens,
+                close_before,
+            )
+            history_start = max(
+                0,
+                history_end - required_bars,
+            )
+            feature_history[interval] = candles[
+                history_start:history_end
+            ]
+
         registered_signal = evaluate_registered_strategy(
             genome=genome,
             snapshots=prepared_snapshots,
             current_price=price,
+            feature_history=feature_history,
         )
         if registered_signal is None:
             score = (

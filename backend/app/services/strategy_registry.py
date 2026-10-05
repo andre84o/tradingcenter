@@ -736,6 +736,7 @@ def _evaluate_declarative_rule(
     rule: dict[str, Any],
     snapshots: dict[Any, dict[str, Any]],
     feature_adapters: dict[str, Any] | None = None,
+    feature_history: dict[int, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     try:
         interval = int(
@@ -764,6 +765,9 @@ def _evaluate_declarative_rule(
                 snapshot=snapshot,
                 feature=feature,
                 adapters=feature_adapters,
+                history=(
+                    (feature_history or {}).get(interval)
+                ),
             )
             if actual is not None:
                 feature_source = "feature_adapter"
@@ -787,6 +791,7 @@ def _research_rule_spec_signal(
     *,
     genome: dict[str, Any],
     snapshots: dict[Any, dict[str, Any]],
+    feature_history: dict[int, list[dict[str, Any]]] | None = None,
 ) -> StrategySignal:
     rule_spec = genome.get("rule_spec") or {}
     direction = str(
@@ -885,6 +890,7 @@ def _research_rule_spec_signal(
             rule=rule,
             snapshots=snapshots,
             feature_adapters=feature_adapters,
+            feature_history=feature_history,
         )
         for rule in entry_rules
     ]
@@ -893,6 +899,7 @@ def _research_rule_spec_signal(
             rule=rule,
             snapshots=snapshots,
             feature_adapters=feature_adapters,
+            feature_history=feature_history,
         )
         for rule in exit_rules
     ]
@@ -986,6 +993,7 @@ def evaluate_registered_strategy(
     genome: dict[str, Any],
     snapshots: dict[Any, dict[str, Any]],
     current_price: Decimal | None = None,
+    feature_history: dict[int, list[dict[str, Any]]] | None = None,
 ) -> StrategySignal | None:
     definition = get_strategy_definition(genome)
     if definition.strategy_type == WEIGHTED_SIGNAL_V1.strategy_type:
@@ -1023,6 +1031,7 @@ def evaluate_registered_strategy(
         return _research_rule_spec_signal(
             genome=genome,
             snapshots=snapshots,
+            feature_history=feature_history,
         )
 
     raise ValueError(

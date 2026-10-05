@@ -176,14 +176,28 @@ async def _process_feature_builder_backlog(
                 if isinstance(item, dict)
             }
         )
-        print(
-            "[research] feature_builder_pending "
-            f"candidate_id={candidate_id} "
-            "automatic_revalidation=false "
-            "statuses="
-            f"{','.join(statuses) if statuses else 'none'}",
-            flush=True,
-        )
+        if "reextract_required" in statuses:
+            await repository.requeue_feature_spec_reextraction(
+                candidate_id=candidate_id,
+                source_id=source_id,
+                builder_summary=summary,
+            )
+            print(
+                "[research] feature_builder_reextract "
+                f"candidate_id={candidate_id} "
+                "automatic_reextract=true "
+                "schema=price-action-v2",
+                flush=True,
+            )
+        else:
+            print(
+                "[research] feature_builder_pending "
+                f"candidate_id={candidate_id} "
+                "automatic_revalidation=false "
+                "statuses="
+                f"{','.join(statuses) if statuses else 'none'}",
+                flush=True,
+            )
 
     return 1
 
