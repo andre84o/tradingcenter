@@ -136,6 +136,19 @@ def test_activation_authority_is_entry_only_when_active() -> None:
     )[0] is True
 
 
+def test_strategy_snapshot_identity_must_match_registry_type() -> None:
+    genome = _research_genome()
+    genome["strategy_type"] = "weighted_signal_v1"
+
+    compatible, reasons = paper_runtime_compatibility(
+        genome=genome,
+        strategy_type="research_rule_spec_v1",
+    )
+
+    assert compatible is False
+    assert "strategy_type_snapshot_mismatch" in reasons
+
+
 def test_history_dependent_strategy_is_not_paper_runtime_compatible() -> None:
     genome = _research_genome()
     genome["rule_spec"]["entry_rules"] = [
