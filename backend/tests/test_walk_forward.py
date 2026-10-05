@@ -395,6 +395,9 @@ def test_walk_forward_summary_compounds_and_groups_regimes() -> None:
     assert summary["paired_deltas"][
         "strategy_beats_buy_and_hold_windows"
     ] == 3
+    assert summary["paired_deltas"][
+        "strategy_beats_buy_and_hold_window_rate_pct"
+    ] == "75.00000000"
     assert summary["volatility_labeling"][
         "high_volatility_threshold_pct"
     ] == "3.00000000"
@@ -413,6 +416,8 @@ def test_walk_forward_summary_reports_win_rate_and_profit_factor() -> None:
                 "trade_count": 3,
                 "wins": 2,
                 "losses": 1,
+                "exchange_fee_usd": "0.30",
+                "slippage_cost_usd": "0.20",
                 "trade_audit": [
                     {"net_pnl_usd": "2"},
                     {"net_pnl_usd": "1"},
@@ -449,6 +454,10 @@ def test_walk_forward_summary_reports_win_rate_and_profit_factor() -> None:
     assert summary["strategy"]["win_rate_pct"] == "66.66666667"
     assert summary["strategy"]["gross_profit_usd"] == "3.00000000"
     assert summary["strategy"]["gross_loss_usd"] == "1.00000000"
+    assert summary["strategy"]["net_pnl_usd"] == "2.00000000"
+    assert summary["strategy"]["total_execution_cost_usd"] == "0.50000000"
+    assert summary["strategy"]["positive_window_rate_pct"] == "100.00000000"
+    assert summary["strategy"]["worst_window_return_pct"] == "2.00000000"
     assert summary["strategy"]["profit_factor"] == "3.00000000"
 
 
