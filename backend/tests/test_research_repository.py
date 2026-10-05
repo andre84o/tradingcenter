@@ -50,7 +50,6 @@ async def _exercise_candidate_validation_claim() -> None:
     source_id = uuid4()
     owner_id = uuid4()
     candidate_id = uuid4()
-    sibling_id = uuid4()
 
     await repository.create_upload_source(
         source_id=source_id,
@@ -1326,15 +1325,6 @@ async def _exercise_insufficient_source_evidence() -> None:
         assert persisted["validation_summary"][
             "challenger_eligibility"
         ]["eligible"] is False
-
-        sibling_persisted = await repository.get_strategy_candidate(
-            candidate_id=sibling_id
-        )
-        assert sibling_persisted is not None
-        assert sibling_persisted["status"] == "rejected"
-        assert sibling_persisted["validation_summary"][
-            "source_evidence_status"
-        ] == "insufficient_source_evidence"
     finally:
         async with repository._connection() as conn:
             async with conn.cursor() as cur:
@@ -1360,6 +1350,7 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
     source_id = uuid4()
     owner_id = uuid4()
     candidate_id = uuid4()
+    sibling_id = uuid4()
 
     await repository.create_upload_source(
         source_id=source_id,
@@ -1471,6 +1462,15 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
         assert persisted["validation_summary"][
             "challenger_eligibility"
         ]["eligible"] is False
+
+        sibling_persisted = await repository.get_strategy_candidate(
+            candidate_id=sibling_id
+        )
+        assert sibling_persisted is not None
+        assert sibling_persisted["status"] == "rejected"
+        assert sibling_persisted["validation_summary"][
+            "source_evidence_status"
+        ] == "insufficient_source_evidence"
     finally:
         async with repository._connection() as conn:
             async with conn.cursor() as cur:
