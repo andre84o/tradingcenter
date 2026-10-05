@@ -105,6 +105,10 @@ echo "[research-setup] applying Entry Failure Hypothesis Ranking migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/040_research_entry_hypothesis_ranking.sql"
 
+echo "[research-setup] applying schema re-extraction tracking migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/042_research_schema_reextraction.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -142,6 +146,7 @@ set_env "RESEARCH_VISION_MIN_SPACING_SECONDS" "2"
 set_env "RESEARCH_RULE_MAX_EVIDENCE_CHARS" "60000"
 set_env "RESEARCH_RULE_MAX_CANDIDATES" "6"
 set_env "RESEARCH_RULE_REVIEW_ENABLED" "true"
+set_env "RESEARCH_MAX_REEXTRACTION_ATTEMPTS" "3"
 set_env "RESEARCH_VALIDATION_START_DATE" "2019-01-01"
 set_env "RESEARCH_VALIDATION_END_DATE" "2026-07-01"
 set_env "RESEARCH_BACKTEST_DAYS" "180"
@@ -210,7 +215,8 @@ where table_schema = 'public'
     'research_entry_feature_reconstructions',
     'research_entry_failure_family_coverage',
     'research_entry_hypothesis_rankings',
-    'research_entry_hypothesis_ranking_items'
+    'research_entry_hypothesis_ranking_items',
+    'research_source_reextractions'
   )
 order by table_name;
 "
