@@ -136,6 +136,7 @@ class Settings(BaseSettings):
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
     research_rule_review_enabled: bool = True
+    research_max_reextraction_attempts: int = 3
     research_validation_start_date: str = "2019-01-01"
     research_validation_end_date: str = "2026-07-01"
     research_backtest_days: int = 180
