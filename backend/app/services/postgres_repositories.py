@@ -1290,11 +1290,25 @@ class PostgresColonyRepository(_PostgresBase):
         try:
             return await self._fetchall(
                 """
-                select *
-                  from public.agents
-                 where status = 'active'
-                   and execution_mode = 'paper'
-                 order by born_at asc
+                select
+                    a.*,
+                    current_activation.activation_id
+                      as paper_activation_id,
+                    current_activation.execution_authority_status
+                      as paper_activation_status,
+                    current_activation.activation_reason
+                      as paper_activation_reason,
+                    current_activation.activation_evidence_fingerprint
+                      as paper_activation_evidence_fingerprint
+                  from public.agents a
+                  left join public.paper_strategy_activation_agents aa
+                    on aa.agent_id = a.id
+                  left join public.current_paper_strategy_activations
+                    current_activation
+                    on current_activation.activation_id = aa.activation_id
+                 where a.status = 'active'
+                   and a.execution_mode = 'paper'
+                 order by a.born_at asc
                 """
             )
         except Exception as exc:
