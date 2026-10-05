@@ -28,6 +28,14 @@ from app.services.walk_forward import (
 
 ZERO = Decimal("0")
 
+# The historical archive stores Kraken-native 15m candles but Research
+# extraction also supports source-stated 30m rules. Validation may synthesize
+# 30m candles in-memory from complete pairs of closed 15m candles. Synthetic
+# candles are never persisted and no incomplete bucket is emitted.
+_SYNTHETIC_TIMEFRAME_SOURCES = {
+    30: 15,
+}
+
 ValidationProgressCallback = Callable[
     [dict[str, Any]],
     Awaitable[None],
@@ -150,6 +158,152 @@ def _date_start(value: str) -> datetime:
         time.min,
         tzinfo=timezone.utc,
     )
+
+
+def _candle_open_time(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return _utc(value)
+    parsed = datetime.fromisoformat(
+        str(value).replace("Z", "+00:00")
+    )
+    return _utc(parsed)
+
+
+def _floor_to_interval(
+    value: datetime,
+    *,
+    interval_minutes: int,
+) -> datetime:
+    current = _utc(value)
+    seconds = interval_minutes * 60
+    epoch = int(current.timestamp())
+    return datetime.fromtimestamp(
+        epoch - (epoch % seconds),
+        tz=timezone.utc,
+    )
+
+
+def _ceil_to_interval(
+    value: datetime,
+    *,
+    interval_minutes: int,
+) -> datetime:
+    current = _utc(value)
+    floor = _floor_to_interval(
+        current,
+        interval_minutes=interval_minutes,
+    )
+    if current == floor:
+        return floor
+    return floor + timedelta(minutes=interval_minutes)
+
+
+def _validation_source_interval(
+    interval_minutes: int,
+) -> int:
+    return _SYNTHETIC_TIMEFRAME_SOURCES.get(
+        interval_minutes,
+        interval_minutes,
+    )
+
+
+def _aggregate_candles(
+    rows: list[dict[str, Any]],
+    *,
+    source_interval_minutes: int,
+    target_interval_minutes: int,
+) -> list[dict[str, Any]]:
+    if (
+        target_interval_minutes <= source_interval_minutes
+        or target_interval_minutes % source_interval_minutes != 0
+    ):
+        raise ValueError(
+            "Synthetic timeframe must be an integer multiple "
+            "of its source timeframe"
+        )
+
+    required = (
+        target_interval_minutes // source_interval_minutes
+    )
+    groups: dict[
+        datetime,
+        list[tuple[datetime, dict[str, Any]]],
+    ] = {}
+    for row in rows:
+        opened = _candle_open_time(row.get("open_time"))
+        bucket = _floor_to_interval(
+            opened,
+            interval_minutes=target_interval_minutes,
+        )
+        groups.setdefault(bucket, []).append(
+            (opened, row)
+        )
+
+    output: list[dict[str, Any]] = []
+    source_step = timedelta(
+        minutes=source_interval_minutes
+    )
+    for bucket in sorted(groups):
+        group = sorted(
+            groups[bucket],
+            key=lambda item: item[0],
+        )
+        expected = [
+            bucket + source_step * index
+            for index in range(required)
+        ]
+        actual = [opened for opened, _ in group]
+        if len(group) != required or actual != expected:
+            continue
+
+        candles = [row for _, row in group]
+        open_value = Decimal(str(candles[0]["open"]))
+        high_value = max(
+            Decimal(str(row["high"]))
+            for row in candles
+        )
+        low_value = min(
+            Decimal(str(row["low"]))
+            for row in candles
+        )
+        close_value = Decimal(str(candles[-1]["close"]))
+
+        volume_values = [
+            Decimal(str(row["volume_base"]))
+            for row in candles
+            if row.get("volume_base") is not None
+        ]
+        volume_base = (
+            str(sum(volume_values, ZERO))
+            if volume_values
+            else None
+        )
+        trade_count = sum(
+            int(row.get("trade_count") or 0)
+            for row in candles
+        )
+        vwap = (
+            high_value + low_value + close_value
+        ) / Decimal("3")
+
+        output.append(
+            {
+                "open_time": bucket,
+                "open": str(open_value),
+                "high": str(high_value),
+                "low": str(low_value),
+                "close": str(close_value),
+                "volume_base": volume_base,
+                "trade_count": trade_count,
+                "source": (
+                    f"synthetic_{target_interval_minutes}m_"
+                    f"from_{source_interval_minutes}m"
+                ),
+                "vwap": str(vwap),
+                "_vwap_estimated": True,
+            }
+        )
+    return output
 
 
 def _compact_backtest(result: dict[str, Any]) -> dict[str, Any]:
@@ -456,20 +610,35 @@ async def _common_history_bounds(
     ends: list[datetime] = [desired_end]
 
     for interval in sorted(timeframes):
+        source_interval = _validation_source_interval(
+            interval
+        )
         bounds = await repository.get_historical_candle_bounds(
             exchange=exchange,
             symbol=symbol,
-            interval_minutes=interval,
+            interval_minutes=source_interval,
         )
         if bounds is None:
             return None
-        starts.append(
-            _utc(bounds["first_open_time"])
+
+        first_open = _utc(bounds["first_open_time"])
+        last_end = _utc(bounds["last_open_time"]) + timedelta(
+            minutes=source_interval
         )
-        ends.append(
-            _utc(bounds["last_open_time"])
-            + timedelta(minutes=interval)
-        )
+        if source_interval != interval:
+            first_open = _ceil_to_interval(
+                first_open,
+                interval_minutes=interval,
+            )
+            last_end = _floor_to_interval(
+                last_end,
+                interval_minutes=interval,
+            )
+            if last_end <= first_open:
+                return None
+
+        starts.append(first_open)
+        ends.append(last_end)
 
     start = max(starts)
     end = min(ends)
@@ -501,17 +670,46 @@ async def _load_candle_sets(
         load_start = start - timedelta(
             minutes=interval * warmup_bars
         )
+        source_interval = _validation_source_interval(
+            interval
+        )
+        source_start = (
+            _floor_to_interval(
+                load_start,
+                interval_minutes=interval,
+            )
+            if source_interval != interval
+            else load_start
+        )
         rows = await repository.get_historical_candles_between(
             exchange=exchange,
             symbol=symbol,
-            interval_minutes=interval,
-            start=load_start,
+            interval_minutes=source_interval,
+            start=source_start,
             end=end,
         )
+        if source_interval != interval:
+            rows = _aggregate_candles(
+                rows,
+                source_interval_minutes=source_interval,
+                target_interval_minutes=interval,
+            )
+            rows = [
+                row
+                for row in rows
+                if load_start
+                <= _candle_open_time(row["open_time"])
+                < end
+            ]
         if len(rows) < settings.quant_min_candles:
+            source_note = (
+                f" synthesized from {source_interval}m"
+                if source_interval != interval
+                else ""
+            )
             raise ResearchValidationError(
-                f"{symbol} {interval}m has only {len(rows)} candles "
-                "inside the validation range"
+                f"{symbol} {interval}m has only {len(rows)} candles"
+                f"{source_note} inside the validation range"
             )
         candle_sets[interval] = rows
     return candle_sets
