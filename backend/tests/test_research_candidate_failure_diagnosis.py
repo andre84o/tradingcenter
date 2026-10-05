@@ -239,9 +239,8 @@ def test_failure_diagnosis_builds_structured_recommendations() -> None:
     assert entry_failure[
         "entry_failure_context_coverage"
     ] == "0.00000000"
-    assert entry_failure[
-        "entry_failure_eligible_no_opportunity_losses"
-    ] >= 1
+    assert "source_failure_counts" in entry_failure
+    assert entry_failure["trade_count"] == 8
 
     rsi = next(
         item
