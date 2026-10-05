@@ -269,7 +269,7 @@ export function ChallengerHistorySection({
 
   if (loading) {
     return (
-      <div className="glass-panel p-6 text-sm text-slate-300">
+      <div className="glass-panel p-6 text-xs text-slate-300 sm:text-sm">
         {t.challenger.status.loading}
       </div>
     );
@@ -277,7 +277,7 @@ export function ChallengerHistorySection({
 
   if (error) {
     return (
-      <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+      <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-100 sm:text-sm">
         {error}
       </div>
     );
@@ -395,7 +395,7 @@ export function ChallengerHistorySection({
 
         <div className="min-w-0 space-y-4">
           {detailLoading || !detail ? (
-            <div className="glass-panel p-6 text-sm text-slate-300">
+            <div className="glass-panel p-6 text-xs text-slate-300 sm:text-sm">
               {t.challenger.detail.loadingProvenance}
             </div>
           ) : (
@@ -765,7 +765,7 @@ function PromotionGatePanel({
                 ) : null}
                 {decision.next_evaluation_condition &&
                 Object.keys(decision.next_evaluation_condition).length > 0 ? (
-                  <pre className="mt-3 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-5 text-slate-300">
+                  <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-5 text-slate-300">
                     {JSON.stringify(decision.next_evaluation_condition, null, 2)}
                   </pre>
                 ) : null}
@@ -857,7 +857,7 @@ function Header({
 }
 
 function EmptyText({ text }: { text: string }) {
-  return <div className="px-5 py-6 text-sm text-slate-300">{text}</div>;
+  return <div className="px-5 py-6 text-xs text-slate-300 sm:text-sm">{text}</div>;
 }
 
 function ChampionHistoryTable({
