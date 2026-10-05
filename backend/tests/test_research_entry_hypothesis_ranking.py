@@ -161,3 +161,99 @@ def test_ranking_has_no_execution_or_mutation_authority() -> None:
     assert result["summary"]["next_stage"] == (
         "single_rule_counterfactual_design"
     )
+
+
+def test_stability_reports_symbol_difference_and_window_dispersion() -> None:
+    backfill = _backfill()
+    backfill["failure_family_coverage"][0]["tagged_trades"] = 3
+    backfill["trade_contexts"][-1]["context"]["family_flags"][
+        "POOR_RESISTANCE_ROOM"
+    ] = False
+
+    result = build_entry_failure_hypothesis_ranking(
+        backfill=backfill
+    )
+    poor = result["family_index"]["POOR_RESISTANCE_ROOM"]
+    stability = poor["replication"]["stability"]
+
+    assert poor["cross_symbol_replicated"] is True
+    assert stability["diagnostic_only"] is True
+    assert stability["thresholds_applied"] is False
+    assert stability["btc_eth_rate_difference"] == {
+        "comparison_status": "available",
+        "symbols": ["BTC/USD", "ETH/USD"],
+        "btc_covered_trades": 2,
+        "eth_covered_trades": 2,
+        "tag_rate_abs_difference": "0.50000000",
+        "primary_rate_abs_difference": "0.50000000",
+    }
+    assert stability["window_tag_rate"] == {
+        "comparison_status": "available",
+        "slice_count": 4,
+        "minimum_covered_trades": 1,
+        "maximum_covered_trades": 1,
+        "median": "1.00000000",
+        "min": "0.00000000",
+        "max": "1.00000000",
+        "spread": "1.00000000",
+    }
+
+
+def test_stability_fails_closed_when_slices_are_missing() -> None:
+    backfill = _backfill()
+    backfill["trade_contexts"] = [
+        backfill["trade_contexts"][0]
+    ]
+    backfill["failure_family_coverage"][0].update(
+        {
+            "eligible_trades": 1,
+            "covered_trades": 1,
+            "tagged_trades": 1,
+            "coverage_rate": "1.00000000",
+        }
+    )
+
+    result = build_entry_failure_hypothesis_ranking(
+        backfill=backfill
+    )
+    poor = result["family_index"]["POOR_RESISTANCE_ROOM"]
+    stability = poor["replication"]["stability"]
+
+    assert stability["btc_eth_rate_difference"][
+        "comparison_status"
+    ] == "insufficient_symbol_slices"
+    assert stability["btc_eth_rate_difference"][
+        "tag_rate_abs_difference"
+    ] is None
+    assert stability["symbol_tag_rate"][
+        "comparison_status"
+    ] == "insufficient_slices"
+    assert stability["symbol_tag_rate"]["spread"] is None
+    assert stability["window_tag_rate"][
+        "comparison_status"
+    ] == "insufficient_slices"
+    assert stability["window_tag_rate"]["spread"] is None
+
+
+def test_stability_diagnostics_do_not_change_ranking_authority() -> None:
+    result = build_entry_failure_hypothesis_ranking(
+        backfill=_backfill()
+    )
+
+    assert result["summary"]["rank_basis"] == [
+        "coverage_gate_required",
+        "hypothesis_eligible_required",
+        "tag_rate_desc",
+        "primary_rate_desc",
+        "cross_symbol_replicated_desc",
+        "symbol_replication_rate_desc",
+        "window_replication_rate_desc",
+        "coverage_rate_desc",
+        "tagged_trades_desc",
+    ]
+    assert result["authority"][
+        "candidate_creation_allowed"
+    ] is False
+    assert result["authority"]["paper_mutation_allowed"] is False
+    assert result["authority"]["promotion_allowed"] is False
+    assert result["authority"]["live_execution_allowed"] is False

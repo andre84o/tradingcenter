@@ -7,8 +7,8 @@ import json
 from typing import Any
 
 
-RANKING_VERSION = "entry-failure-hypothesis-ranking-v1"
-POLICY_VERSION = "coverage-gated-replication-ranking-v1"
+RANKING_VERSION = "entry-failure-hypothesis-ranking-v1.1"
+POLICY_VERSION = "coverage-gated-replication-stability-ranking-v1.1"
 
 ZERO = Decimal("0")
 
@@ -28,7 +28,10 @@ def _d(value: Any) -> Decimal:
 
 
 def _metric(value: Decimal) -> str:
-    return str(value.quantize(Decimal("0.00000001")))
+    return format(
+        value.quantize(Decimal("0.00000001")),
+        "f",
+    )
 
 
 def _rate(numerator: int, denominator: int) -> Decimal:
@@ -45,6 +48,154 @@ def _fingerprint(value: Any) -> str:
         default=str,
     ).encode("utf-8")
     return sha256(encoded).hexdigest()
+
+
+def _median(values: list[Decimal]) -> Decimal | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    midpoint = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[midpoint]
+    return (
+        ordered[midpoint - 1] + ordered[midpoint]
+    ) / Decimal("2")
+
+
+def _rate_distribution(
+    rows: list[dict[str, Any]],
+    *,
+    rate_key: str,
+) -> dict[str, Any]:
+    values = [
+        _d(row.get(rate_key))
+        for row in rows
+        if int(row.get("covered") or 0) > 0
+    ]
+    covered = [
+        int(row.get("covered") or 0)
+        for row in rows
+        if int(row.get("covered") or 0) > 0
+    ]
+    if not values:
+        return {
+            "comparison_status": "insufficient_slices",
+            "slice_count": 0,
+            "minimum_covered_trades": 0,
+            "maximum_covered_trades": 0,
+            "median": None,
+            "min": None,
+            "max": None,
+            "spread": None,
+        }
+
+    minimum = min(values)
+    maximum = max(values)
+    median = _median(values)
+    return {
+        "comparison_status": (
+            "available"
+            if len(values) >= 2
+            else "insufficient_slices"
+        ),
+        "slice_count": len(values),
+        "minimum_covered_trades": min(covered),
+        "maximum_covered_trades": max(covered),
+        "median": (
+            _metric(median)
+            if median is not None
+            else None
+        ),
+        "min": _metric(minimum),
+        "max": _metric(maximum),
+        "spread": (
+            _metric(maximum - minimum)
+            if len(values) >= 2
+            else None
+        ),
+    }
+
+
+def _btc_eth_rate_difference(
+    symbol_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    by_symbol = {
+        str(row.get("symbol")): row
+        for row in symbol_rows
+        if int(row.get("covered") or 0) > 0
+    }
+    btc = by_symbol.get("BTC/USD")
+    eth = by_symbol.get("ETH/USD")
+    if btc is None or eth is None:
+        return {
+            "comparison_status": "insufficient_symbol_slices",
+            "symbols": ["BTC/USD", "ETH/USD"],
+            "btc_covered_trades": (
+                int(btc.get("covered") or 0)
+                if btc is not None
+                else 0
+            ),
+            "eth_covered_trades": (
+                int(eth.get("covered") or 0)
+                if eth is not None
+                else 0
+            ),
+            "tag_rate_abs_difference": None,
+            "primary_rate_abs_difference": None,
+        }
+
+    return {
+        "comparison_status": "available",
+        "symbols": ["BTC/USD", "ETH/USD"],
+        "btc_covered_trades": int(
+            btc.get("covered") or 0
+        ),
+        "eth_covered_trades": int(
+            eth.get("covered") or 0
+        ),
+        "tag_rate_abs_difference": _metric(
+            abs(
+                _d(btc.get("tag_rate"))
+                - _d(eth.get("tag_rate"))
+            )
+        ),
+        "primary_rate_abs_difference": _metric(
+            abs(
+                _d(btc.get("primary_rate"))
+                - _d(eth.get("primary_rate"))
+            )
+        ),
+    }
+
+
+def _stability_diagnostics(
+    *,
+    symbol_rows: list[dict[str, Any]],
+    window_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "diagnostic_only": True,
+        "thresholds_applied": False,
+        "btc_eth_rate_difference": (
+            _btc_eth_rate_difference(symbol_rows)
+        ),
+        "symbol_tag_rate": _rate_distribution(
+            symbol_rows,
+            rate_key="tag_rate",
+        ),
+        "symbol_primary_rate": _rate_distribution(
+            symbol_rows,
+            rate_key="primary_rate",
+        ),
+        "window_tag_rate": _rate_distribution(
+            window_rows,
+            rate_key="tag_rate",
+        ),
+        "window_primary_rate": _rate_distribution(
+            window_rows,
+            rate_key="primary_rate",
+        ),
+    }
 
 
 def _hypothesis(
@@ -218,6 +369,10 @@ def _replication(
     return {
         "symbols": symbol_rows,
         "windows": window_rows,
+        "stability": _stability_diagnostics(
+            symbol_rows=symbol_rows,
+            window_rows=window_rows,
+        ),
         "covered_symbols": covered_symbols,
         "tagged_symbols": tagged_symbols,
         "symbol_replication_rate": _metric(
@@ -404,14 +559,7 @@ def build_entry_failure_hypothesis_ranking(
             "source_input_fingerprint": (
                 source_input_fingerprint
             ),
-            "rankings": [
-                {
-                    key: value
-                    for key, value in row.items()
-                    if key != "replication"
-                }
-                for row in ordered
-            ],
+            "rankings": ordered,
         }
     )
 
@@ -472,6 +620,11 @@ def build_entry_failure_hypothesis_ranking(
                 "Cross-symbol/window replication means the failure family "
                 "appears across those slices; it does not prove that "
                 "blocking the entry improves strategy performance."
+            ),
+            (
+                "Stability metrics are descriptive only. They do not add "
+                "pass/fail thresholds, causal evidence or research "
+                "authority."
             ),
             (
                 "The next counterfactual must include winners and other "
