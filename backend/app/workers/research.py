@@ -253,6 +253,7 @@ async def _process_feature_builder_backlog(
     candidate = (
         await repository.get_next_needs_feature_candidate(
             registry_fingerprint=registry_fingerprint,
+            builder_version=FEATURE_BUILDER_VERSION,
         )
     )
     if candidate is None:

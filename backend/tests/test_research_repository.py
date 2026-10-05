@@ -642,6 +642,7 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
         queued = (
             await repository.get_next_needs_feature_candidate(
                 registry_fingerprint=registry_fingerprint,
+                builder_version=resolver_version,
             )
         )
         assert queued is not None
@@ -725,6 +726,7 @@ async def _exercise_feature_builder_persistence_and_requeue() -> None:
         no_longer_pending = (
             await repository.get_next_needs_feature_candidate(
                 registry_fingerprint=registry_fingerprint,
+                builder_version=resolver_version,
             )
         )
         assert no_longer_pending is None
@@ -1479,5 +1481,75 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
                     delete from public.research_sources
                     where id = %s
                     """,
+                    (source_id,),
+                )
+
+
+
+def test_feature_builder_version_change_requeues_stale_candidate() -> None:
+    asyncio.run(_exercise_feature_builder_version_change_requeues_stale_candidate())
+
+
+async def _exercise_feature_builder_version_change_requeues_stale_candidate() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(database_url=DATABASE_URL)
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="builder-version-requeue.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="builder version requeue test",
+    )
+    try:
+        candidate = _candidate(candidate_id, "Builder version requeue")
+        candidate["evidence"]["feature_builder"] = {
+            "builder_version": "research-feature-builder-v1",
+            "registry_fingerprint": "same-registry",
+        }
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={"final_status": "needs_feature"},
+        )
+
+        queued = await repository.get_next_needs_feature_candidate(
+            registry_fingerprint="same-registry",
+            builder_version="research-feature-builder-v1.1",
+        )
+        assert queued is not None
+        assert queued["id"] == candidate_id
+
+        await repository.save_feature_builder_resolution(
+            candidate_id=candidate_id,
+            genome=candidate["genome"],
+            evidence={
+                **candidate["evidence"],
+                "feature_builder": {
+                    "builder_version": "research-feature-builder-v1.1",
+                    "registry_fingerprint": "same-registry",
+                },
+            },
+        )
+
+        no_longer_queued = await repository.get_next_needs_feature_candidate(
+            registry_fingerprint="same-registry",
+            builder_version="research-feature-builder-v1.1",
+        )
+        assert no_longer_queued is None
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "delete from public.research_sources where id = %s",
                     (source_id,),
                 )
