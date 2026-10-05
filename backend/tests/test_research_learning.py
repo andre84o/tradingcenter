@@ -997,3 +997,8 @@ def test_extraction_prompt_renders_history_spec_without_runtime_placeholders() -
     assert "history_spec" in prompt
     assert "parameter_provenance" in prompt
     assert "source_evidence" in prompt
+    assert "MUST be a JSON object AST node" in prompt
+    assert '"rolling": {' in prompt
+    assert '"capture": "boundary"' in prompt
+    assert "internal history helpers" in prompt
+    assert "never a string" in prompt
