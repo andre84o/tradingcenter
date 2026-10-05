@@ -64,3 +64,13 @@ def has_terminal_insufficient_source_evidence(
         ):
             return False
     return True
+
+
+def should_force_provider_reextraction(
+    queued_reextraction: dict[str, Any] | None,
+) -> bool:
+    if not isinstance(queued_reextraction, dict):
+        return False
+    return str(
+        queued_reextraction.get("reason") or ""
+    ).strip() == REEXTRACTION_REASON_FEATURE_BUILDER
