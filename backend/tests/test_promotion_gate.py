@@ -154,6 +154,45 @@ def test_promotion_policy_rejects_negative_net_economics() -> None:
     assert "negative_economic_evidence" in result["reason_codes"]
 
 
+def test_promotion_policy_defers_thin_history_before_rejecting() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = {
+        "available": True,
+        "challenger_eligibility": {
+            "eligible": False,
+            "checks": {
+                "minimum_windows": {"passed": False},
+                "minimum_trades": {"passed": True},
+                "positive_mean_return": {"passed": False},
+                "beats_buy_and_hold_mean": {"passed": False},
+                "beats_sma_trend_mean": {"passed": False},
+                "drawdown_limit": {"passed": True},
+            },
+        },
+        "economic_evidence": {
+            "net_pnl_available": True,
+            "net_pnl_usd": "-2.00",
+        },
+        "window_consistency": {
+            "median_window_return_pct": "-0.25",
+        },
+        "regime_evidence": {
+            "regime_group_count": 1,
+        },
+    }
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+    assert result["decision"] == "DEFERRED"
+    assert result["primary_reason_code"] == "insufficient_window_evidence"
+    assert "negative_economic_evidence" not in result["reason_codes"]
+    assert "benchmark_underperformance" not in result["reason_codes"]
+
+
 def test_promotion_gate_is_idempotent_and_preserves_previous_champion() -> None:
     asyncio.run(_exercise_promotion_gate())
 
