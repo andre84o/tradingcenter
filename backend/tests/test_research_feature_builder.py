@@ -379,3 +379,213 @@ def test_registry_fingerprint_changes_when_verified_features_change() -> None:
 
     assert empty != with_feature
     assert with_feature != changed_feature
+
+def _trap_history_spec(
+    *,
+    feature_key: str,
+    side: str,
+) -> dict:
+    if side == "bear":
+        break_condition = {
+            "op": "lt",
+            "args": [
+                {"field": "candle_low"},
+                {
+                    "rolling": {
+                        "op": "min",
+                        "field": "candle_low",
+                        "lookback": 3,
+                        "offset": 1,
+                    }
+                },
+            ],
+        }
+        boundary_capture = {
+            "rolling": {
+                "op": "min",
+                "field": "candle_low",
+                "lookback": 3,
+                "offset": 1,
+            }
+        }
+        confirmation = {
+            "op": "and",
+            "args": [
+                {
+                    "op": "gt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {"capture": "boundary"},
+                    ],
+                },
+                {
+                    "op": "gt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {"field": "candle_open"},
+                    ],
+                },
+            ],
+        }
+        primitives = [
+            "candle_open",
+            "candle_low",
+            "candle_close",
+        ]
+    else:
+        break_condition = {
+            "op": "gt",
+            "args": [
+                {"field": "candle_high"},
+                {
+                    "rolling": {
+                        "op": "max",
+                        "field": "candle_high",
+                        "lookback": 3,
+                        "offset": 1,
+                    }
+                },
+            ],
+        }
+        boundary_capture = {
+            "rolling": {
+                "op": "max",
+                "field": "candle_high",
+                "lookback": 3,
+                "offset": 1,
+            }
+        }
+        confirmation = {
+            "op": "and",
+            "args": [
+                {
+                    "op": "lt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {"capture": "boundary"},
+                    ],
+                },
+                {
+                    "op": "lt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {"field": "candle_open"},
+                    ],
+                },
+            ],
+        }
+        primitives = [
+            "candle_open",
+            "candle_high",
+            "candle_close",
+        ]
+
+    return {
+        "feature_key": feature_key,
+        "mode": "stateful_sequence",
+        "value_type": "boolean",
+        "primitive_features": primitives,
+        "history_spec": {
+            "lookback_bars": 6,
+            "parameter_provenance": {
+                "source": "source_evidence",
+                "segment_indexes": [0],
+            },
+            "sequence": [
+                {
+                    "condition": break_condition,
+                    "captures": {
+                        "boundary": boundary_capture,
+                    },
+                },
+                {
+                    "condition": confirmation,
+                    "captures": {},
+                },
+            ],
+        },
+    }
+
+
+def test_builder_bear_bull_traps_fail_closed_without_source_history() -> None:
+    for feature in (
+        "bear_trap_reversal",
+        "bull_trap_reversal",
+    ):
+        candidate = _candidate(
+            required_features=[feature],
+            unresolved_rules={
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": feature,
+                        "operator": "eq",
+                        "value": True,
+                        "rationale": "Source names a trap but gives no history parameters.",
+                    }
+                ],
+                "exit_rules": [],
+            },
+        )
+
+        result = build_candidate_feature_resolution(
+            candidate
+        )
+        resolution = result["summary"]["resolutions"][0]
+
+        assert result["ready_for_revalidation"] is False
+        assert resolution["status"] == "reextract_required"
+        assert resolution["reason"] == (
+            "feature_engine_v2_requires_source_grounded_history_spec"
+        )
+        assert feature not in (
+            result["candidate"]["genome"]["rule_spec"][
+                "feature_adapters"
+            ]
+        )
+
+
+def test_builder_compiles_source_grounded_bear_bull_traps() -> None:
+    for feature, side in (
+        ("bear_trap_reversal", "bear"),
+        ("bull_trap_reversal", "bull"),
+    ):
+        candidate = _candidate(
+            required_features=[feature],
+            unresolved_rules={
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": feature,
+                        "operator": "eq",
+                        "value": True,
+                        "rationale": (
+                            "Source explicitly defines a three-bar boundary "
+                            "and a six-bar trap/reclaim window."
+                        ),
+                    }
+                ],
+                "exit_rules": [],
+            },
+            feature_specs=[
+                _trap_history_spec(
+                    feature_key=feature,
+                    side=side,
+                )
+            ],
+        )
+
+        result = build_candidate_feature_resolution(
+            candidate
+        )
+        rule_spec = result["candidate"]["genome"]["rule_spec"]
+        resolution = result["summary"]["resolutions"][0]
+
+        assert result["ready_for_revalidation"] is True
+        assert resolution["status"] == "resolved_derived"
+        assert resolution["reason"] == (
+            "verified_generated_feature_spec"
+        )
+        assert feature in rule_spec["feature_adapters"]
+        assert feature not in rule_spec["required_features"]
+

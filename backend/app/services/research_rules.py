@@ -530,6 +530,18 @@ history_spec.sequence. If the source does not define enough deterministic
 history semantics, omit history_spec and list the missing context instead of
 inventing it.
 
+Bear/bull trap rules are stateful and MUST fail closed when their historical
+boundary is ambiguous. A bear_trap_reversal may be encoded only when the source
+defines a deterministic prior-low boundary and reclaim/confirmation semantics.
+A bull_trap_reversal may be encoded only when the source defines the symmetric
+prior-high boundary and failure/confirmation semantics. When the source states
+"previous N closed bars", encode that boundary with rolling min/max,
+lookback=N and offset=1, capture the boundary on the break candle, and require
+the later/current confirmation against that captured boundary. Do not translate
+a vague phrase such as "previous swing low/high" into an invented N-bar
+lookback or pivot rule. If the source does not specify deterministic swing/pivot
+parameters, omit history_spec and preserve the feature as unresolved.
+
 SOURCE EVIDENCE:
 {evidence_bundle}
 """.strip()
