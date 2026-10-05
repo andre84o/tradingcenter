@@ -195,30 +195,43 @@ class PostgresStrategyProposalService:
                         else {"status": "skipped"}
                     )
 
-                    strategy_version_key = str(
-                        genome.get("version")
-                        or genome.get("lineage")
-                        or lineage
+                    strategy_version_candidates = list(
+                        dict.fromkeys(
+                            str(value)
+                            for value in (
+                                genome.get("version"),
+                                genome.get("lineage"),
+                                validation_summary.get(
+                                    "strategy_version"
+                                ),
+                                lineage,
+                            )
+                            if value
+                        )
                     )
                     await cur.execute(
                         """
                         select *
                           from public.learning_evidence_policy_evaluations
-                         where status = 'EVIDENCE_SUPPORTED'
-                           and lineage = %s
-                           and strategy_version = %s
+                         where lineage = %s
+                           and strategy_version = any(%s)
                          order by created_at desc, id desc
                          limit 1
                         """,
-                        (lineage, strategy_version_key),
+                        (lineage, strategy_version_candidates),
                     )
                     evidence_policy = await cur.fetchone()
                     if evidence_policy is None:
                         # Automatic proposals fail closed until the immutable
-                        # replication policy explicitly supports this exact
+                        # replication policy explicitly evaluates this exact
                         # lineage/version.
                         return None
                     evidence_policy = dict(evidence_policy)
+                    if evidence_policy.get("status") != "EVIDENCE_SUPPORTED":
+                        # Latest compatible evidence wins. Never resurrect an
+                        # older supported evaluation after newer evidence
+                        # becomes insufficient or data-quality blocked.
+                        return None
                     evidence_policy_snapshot = {
                         "id": str(evidence_policy["id"]),
                         "created_at": (
