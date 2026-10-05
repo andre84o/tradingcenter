@@ -43,7 +43,7 @@ else
 
   echo "[paper-shadow-setup] applying migration 038"
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-    -f "$BACKEND_DIR/postgres/migrations/038_promotion_gate_v2.sql"
+    -f "$BACKEND_DIR/postgres/migrations/039_promotion_gate_v2.sql"
 fi
 
 echo "[paper-shadow-setup] configuring worker"
