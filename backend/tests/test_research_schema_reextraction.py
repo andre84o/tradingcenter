@@ -1,8 +1,10 @@
 from pathlib import Path
 
 from app.services.research_schema_reextraction import (
+    REEXTRACTION_REASON_FEATURE_BUILDER,
     has_legacy_extraction_schema,
     has_terminal_insufficient_source_evidence,
+    should_force_provider_reextraction,
 )
 
 
@@ -84,3 +86,26 @@ def test_legacy_or_engine_support_gap_is_not_terminal_source_evidence() -> None:
             }
         ],
     )
+
+
+def test_feature_builder_reextract_migration_adds_bounded_reason_scope() -> None:
+    migration = Path(
+        "postgres/migrations/043_feature_builder_reextract_guard.sql"
+    ).read_text(encoding="utf-8").lower()
+
+    assert "feature_builder_reextract" in migration
+    assert "reason," in migration
+    assert (
+        "research_reextract_source_target_reason_attempt_uniq"
+        in migration
+    )
+
+
+def test_only_feature_builder_reextract_forces_current_provider_call() -> None:
+    assert should_force_provider_reextraction(
+        {"reason": REEXTRACTION_REASON_FEATURE_BUILDER}
+    )
+    assert not should_force_provider_reextraction(
+        {"reason": "legacy_schema_detected"}
+    )
+    assert not should_force_provider_reextraction(None)
