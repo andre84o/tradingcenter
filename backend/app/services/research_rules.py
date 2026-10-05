@@ -1518,6 +1518,7 @@ def candidate_record(
 
     return {
         "id": candidate_id,
+        "extraction_schema_version": RULE_FEATURE_SCHEMA_VERSION,
         "title": candidate["title"],
         "strategy_type": (
             "research_rule_spec_v1"
