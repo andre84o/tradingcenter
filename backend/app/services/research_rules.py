@@ -512,9 +512,9 @@ CRITICAL HISTORY AST FORMAT: every history_spec.expression, sequence condition,
 and sequence capture value MUST be a JSON object AST node, never a string.
 Do not emit text expressions such as "candle_low < min(...)" or
 "min(candle_low[-1], candle_low[-2])". Use object nodes such as
-{"field":"candle_low"}, {"capture":"boundary"},
-{"rolling":{"op":"min","field":"candle_low","lookback":3,"offset":1}},
-and {"op":"lt","args":[...]} instead. The number 3 in this formatting example
+{{"field":"candle_low"}}, {{"capture":"boundary"}},
+{{"rolling":{{"op":"min","field":"candle_low","lookback":3,"offset":1}}}},
+and {{"op":"lt","args":[...]}} instead. The number 3 in this formatting example
 is illustrative only; use it only when the source itself states 3. For a
 source-stated previous N closed bars, use lookback=N and offset=1.
 
