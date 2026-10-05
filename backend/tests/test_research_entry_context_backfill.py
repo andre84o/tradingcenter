@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -137,8 +138,11 @@ def _checkpoint() -> dict:
     }
 
 
-@pytest.mark.asyncio
-async def test_backfill_is_point_in_time_and_late_entry_fails_closed() -> None:
+def test_backfill_is_point_in_time_and_late_entry_fails_closed() -> None:
+    asyncio.run(_exercise_backfill_point_in_time())
+
+
+async def _exercise_backfill_point_in_time() -> None:
     result = await build_research_entry_context_backfill(
         candidate=_candidate(),
         checkpoint_rows=[_checkpoint()],
@@ -173,8 +177,11 @@ async def test_backfill_is_point_in_time_and_late_entry_fails_closed() -> None:
     assert late["coverage_gate_passed"] is False
 
 
-@pytest.mark.asyncio
-async def test_backfill_fingerprint_is_stable_and_changes_with_input() -> None:
+def test_backfill_fingerprint_is_stable_and_changes_with_input() -> None:
+    asyncio.run(_exercise_backfill_fingerprint())
+
+
+async def _exercise_backfill_fingerprint() -> None:
     repository = FakeBacktestRepository()
     kwargs = {
         "candidate": _candidate(),
@@ -206,8 +213,11 @@ async def test_backfill_fingerprint_is_stable_and_changes_with_input() -> None:
     ]
 
 
-@pytest.mark.asyncio
-async def test_coverage_gate_has_no_execution_authority() -> None:
+def test_coverage_gate_has_no_execution_authority() -> None:
+    asyncio.run(_exercise_coverage_gate())
+
+
+async def _exercise_coverage_gate() -> None:
     result = await build_research_entry_context_backfill(
         candidate=_candidate(),
         checkpoint_rows=[_checkpoint()],
