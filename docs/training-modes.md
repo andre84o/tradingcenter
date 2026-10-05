@@ -139,6 +139,24 @@ The non-executing promotion lifecycle is implemented:
 
 Evidence Policy evaluation does **not** itself start PAPER Shadow, mutate genomes, place orders, promote a Challenger or perform rollback. Strategy Proposal may only consume an immutable supported evaluation; Promotion Gate v2 consumes that frozen Evidence Policy snapshot together with historical and forward Shadow evidence. A PROMOTED decision changes only Champion registry provenance and still grants no PAPER/LIVE execution authority.
 
+### Champion PAPER Activation v1
+
+A PROMOTED Champion can be registered into the PAPER simulation activation subsystem, but registration creates only `PENDING` authority. The activation inherits the exact Promotion Gate evidence fingerprint, and its current state is derived from append-only events under `activation-state-machine-v1`.
+
+The canonical Champion simulation agent is provisioned only during a valid `PENDING -> ACTIVE` transition. That transition fails closed unless the activation still references the current Champion, `PAPER_CHAMPION_EXECUTION_ENABLED=true`, the no-lookahead check is explicitly approved, the operator explicitly approves the transition, and the frozen strategy has a supported runtime evaluator.
+
+The exact activated strategy version may evaluate a research-only strategy inside PAPER simulation; ordinary research-only genomes remain blocked. The Activation Authority Gate runs before the unchanged Risk Guard. `DRAINING` and `SUSPENDED` prohibit new simulated entries while preserving exit/protective behavior. Canonical Champion agents never participate in genome reproduction or mutation.
+
+v1 supports only `PROMOTION_GATE_PROMOTED` and `ROLLBACK` activation reasons. Operator approval confirms an existing promotion and cannot create one. Regime-controlled activation remains a separate future policy.
+
+~~~text
+build + test activation infrastructure
+→ keep PENDING / simulation execution disabled
+→ complete no-lookahead verification
+→ explicit operator approval
+→ controlled ACTIVE PAPER rollout
+~~~
+
 ### Current historical limitations
 
 The research store now contains BTC/USD and ETH/USD from 2019-01-01 through 2026-06-30 on 1m/5m/15m/60m/4h/1d. The 1m archive preserves Kraken's sparse OHLCVT semantics rather than filling no-trade wall-clock minutes synthetically. A consistency check confirmed that every stored 5m candle has at least one corresponding 1m candle inside its five-minute interval.
