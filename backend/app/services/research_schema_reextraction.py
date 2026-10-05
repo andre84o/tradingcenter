@@ -4,6 +4,7 @@ from typing import Any
 
 
 REEXTRACTION_REASON_LEGACY_SCHEMA = "legacy_schema_detected"
+REEXTRACTION_REASON_FEATURE_SPEC = "feature_spec_reextract"
 INSUFFICIENT_SOURCE_EVIDENCE_REASON = "insufficient_source_evidence"
 
 _RESOLVED_STATUSES = {

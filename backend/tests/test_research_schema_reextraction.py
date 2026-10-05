@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from app.services.research_schema_reextraction import (
+    REEXTRACTION_REASON_FEATURE_SPEC,
     has_legacy_extraction_schema,
     has_terminal_insufficient_source_evidence,
 )
@@ -84,3 +85,14 @@ def test_legacy_or_engine_support_gap_is_not_terminal_source_evidence() -> None:
             }
         ],
     )
+
+
+
+def test_feature_spec_reextraction_reason_is_migrated_and_explicit() -> None:
+    migration = Path(
+        "postgres/migrations/043_bounded_feature_reextraction.sql"
+    ).read_text(encoding="utf-8").lower()
+
+    assert REEXTRACTION_REASON_FEATURE_SPEC == "feature_spec_reextract"
+    assert "feature_spec_reextract" in migration
+    assert "research_source_reextractions_reason_check" in migration

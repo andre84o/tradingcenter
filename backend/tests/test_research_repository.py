@@ -1335,3 +1335,98 @@ async def _exercise_insufficient_source_evidence() -> None:
                     """,
                     (source_id,),
                 )
+
+
+
+def test_current_schema_feature_reextraction_is_bounded() -> None:
+    asyncio.run(_exercise_current_schema_feature_reextraction_is_bounded())
+
+
+async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="bounded-feature-reextract.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="bounded same-schema feature re-extraction test",
+    )
+    try:
+        candidate = _candidate(
+            candidate_id,
+            "Bounded feature re-extraction candidate",
+        )
+        candidate["extraction_schema_version"] = "price-action-v2"
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+
+        for expected_attempt in (1, 2):
+            await repository.update_strategy_candidate_validation(
+                candidate_id=candidate_id,
+                status="needs_feature",
+                validation_summary={"final_status": "needs_feature"},
+            )
+            queued = await repository.queue_schema_reextraction(
+                candidate_id=candidate_id,
+                target_schema_version="price-action-v2",
+                reason="feature_spec_reextract",
+                max_attempts=2,
+                allow_same_schema=True,
+            )
+            assert queued["queued"] is True
+            assert queued["attempt_number"] == expected_attempt
+            assert queued["original_schema_version"] == "price-action-v2"
+            completed = await repository.complete_schema_reextraction(
+                source_id=source_id,
+                target_schema_version="price-action-v2",
+            )
+            assert completed == 1
+
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={"final_status": "needs_feature"},
+        )
+        exhausted = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version="price-action-v2",
+            reason="feature_spec_reextract",
+            max_attempts=2,
+            allow_same_schema=True,
+        )
+        assert exhausted["queued"] is False
+        assert exhausted["reason"] == "attempts_exhausted"
+        assert exhausted["attempt_number"] == 2
+
+        persisted = await repository.get_strategy_candidate(
+            candidate_id=candidate_id
+        )
+        assert persisted is not None
+        assert persisted["status"] == "rejected"
+        assert persisted["validation_summary"]["rejection_reason"] == (
+            "insufficient_source_evidence"
+        )
+        assert persisted["validation_summary"][
+            "challenger_eligibility"
+        ]["eligible"] is False
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )

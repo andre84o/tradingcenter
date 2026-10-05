@@ -2220,6 +2220,7 @@ class PostgresResearchRepository:
         target_schema_version: str,
         reason: str,
         max_attempts: int,
+        allow_same_schema: bool = False,
     ) -> dict[str, Any]:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -2258,7 +2259,7 @@ class PostgresResearchRepository:
                     original_schema = str(
                         candidate["extraction_schema_version"] or ""
                     ).strip() or None
-                    if original_schema == target:
+                    if original_schema == target and not allow_same_schema:
                         return {
                             "queued": False,
                             "reason": "schema_already_current",
@@ -2319,8 +2320,12 @@ class PostgresResearchRepository:
                                     {
                                         "final_status": "rejected",
                                         "rejection_reason": (
-                                            "schema_reextraction_"
-                                            "attempts_exhausted"
+                                            "insufficient_source_evidence"
+                                            if reason == "feature_spec_reextract"
+                                            else (
+                                                "schema_reextraction_"
+                                                "attempts_exhausted"
+                                            )
                                         ),
                                         "source_evidence_status": (
                                             "insufficient_source_evidence"
