@@ -7,7 +7,7 @@ TradingCenter is an autonomous crypto-trading research platform with two separat
 
 ## Project status
 
-Current phase: **the controlled self-learning chain is implemented through non-executing Champion promotion: validated Research Learning candidates can become immutable Strategy Versions and eligible Challengers, enter automatic Champion-vs-Challenger PAPER Shadow, and be evaluated by Promotion Gate v1. A passing gate may append a new non-executing Champion registry transition, but the promoted Champion still receives no PAPER/LIVE order authority. Automatic Champion activation into PAPER, automatic rollback execution and LIVE remain locked.**
+Current phase: **the controlled self-learning chain is implemented through non-executing Champion promotion: validated Research Learning candidates must have immutable Evidence Policy support before the automatic Strategy Proposal bridge can create a Challenger. Challengers enter Champion-vs-Challenger PAPER Shadow and Promotion Gate v2 evaluates a frozen multi-evidence snapshot containing historical economics/consistency, Evidence Policy provenance, retrospective regime evidence, the exact Shadow run and a frozen Champion baseline. Promotion decisions are lifecycle-aware (PROMOTED / REJECTED / DEFERRED / INVALIDATED), append-only and may be re-evaluated only when evidence changes. A promoted Champion still receives no PAPER/LIVE order authority. Automatic Champion activation into PAPER, automatic rollback execution and LIVE remain locked.**
 
 ### Done
 
@@ -55,7 +55,7 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Provider-free chronological walk-forward framework with train/test partitions, purge/embargo gaps, fee/slippage-aware buy-and-hold, a lookahead-free SMA trend baseline, regime breakdowns, win rate and profit-factor reporting.
 - Shared walk-forward execution core for both the manual CLI and post-trade research experiments. Post-trade variants run with frozen genomes plus fingerprinted execution settings, strict PostgreSQL persistence, and a session-level execution lease; the manual CLI keeps best-effort persistence and checkpoint/resume behavior. The post-trade runner is manual/research-only and stops after Research Experiment completion: it does not invoke Historical Validation, Evidence Policy, Strategy Version, Challenger, PAPER Shadow or trading authority.
 - Research Results persistence and dashboard for PostgreSQL-backed experiment history: walk-forward runs and individual windows are stored independently from temporary JSON/checkpoint files, exposed through protected read-only API endpoints, and viewable as Overview / Windows / Regimes / Benchmarks. Challenger History is observation-only.
-- Challenger Registry + PAPER Shadow: immutable versioned strategy/Challenger definitions, append-only Challenger events with structured rejection reasons, exact Research Experiment links, PAPER Shadow runs/observations/results with database-enforced `execution_authority=false`, append-only Champion transition history for rollback provenance, protected read-only API endpoints and a read-only Challenger History dashboard. The Research worker automatically bridges an already validated, challenger-eligible Research Learning candidate into exactly one immutable Strategy Version + eligible Challenger, freezing its genome/evidence/validation snapshot behind a SHA-256 fingerprint. PAPER Shadow v1 automatically seeds/follows a frozen incumbent Champion, compares each eligible Challenger against that Champion on the same already-paid Intelligence snapshots, adds zero provider calls, places zero orders, stores at most one observation per Intelligence-run/symbol and evaluates a frozen 240-minute forward horizon after 192 observations by default. Results remain non-executing signal-quality evidence. Promotion Gate v1 consumes only completed Shadow evidence through frozen deterministic rules, persists an append-only PROMOTED/REJECTED decision with policy/evidence fingerprints, and on PROMOTED appends a Champion transition with the previous Champion preserved for rollback provenance. Promotion still grants no PAPER/LIVE execution authority, mutates no PAPER agents and does not change Risk Guard; automatic rollback remains disabled.
+- Challenger Registry + PAPER Shadow: immutable versioned strategy/Challenger definitions, append-only lifecycle events, multiple immutable Shadow runs per Challenger and append-only Champion transition history. Automatic Strategy Proposals now fail closed unless the matching immutable Evidence Policy evaluation is `EVIDENCE_SUPPORTED`. PAPER Shadow v1 still reuses already-paid Intelligence snapshots, makes zero provider calls and places zero orders. Promotion Gate v2 consumes an immutable `PromotionEvidenceSnapshot v1` containing the exact `shadow_run_id`, frozen Champion baseline, historical economic/window/regime evidence and Evidence Policy snapshot. Decisions are `PROMOTED`, `REJECTED`, `DEFERRED` or `INVALIDATED`, linked with `evaluation_sequence_number` + `previous_evaluation_id`. Thin Shadow evidence is retried with a larger observation target; stale-Champion comparisons are INVALIDATED and restarted against the current Champion. Promotion changes only the Champion registry and grants no PAPER/LIVE execution authority.
 - Adapter Preflight v1 read-only quality gate: `NOT_READY`, `READY_WITH_WARNINGS` and `READY` separate structural blockers from non-blocking feature-coverage warnings before Historical Validation. No arbitrary coverage threshold is used in v1, and the preflight cannot mutate strategy, PAPER, Risk Guard, proposals, challengers or promotion state.
 - Learning Analysis Results v1 read-only observability: protected `GET /v1/learning/analyses`, `GET /v1/learning/analyses/{run_id}` and `GET /v1/learning/analyses/{run_id}/findings` expose immutable analyzer runs with evidence/source/symbol/lineage filtering, provenance, winner/loser/window counts, feature comparisons, decision-time regime summaries, failure modes and analyzer/policy/feature-registry versions. The dashboard displays these results without Proposal, Challenger, mutation, promotion, Risk Guard or PAPER authority.
 - Evidence Policy v1 immutable replication gate: `NOT_ENOUGH_EVIDENCE`, `EVIDENCE_SUPPORTED` and `DATA_QUALITY_BLOCKED` are evaluated from version-compatible Historical Validation analyses. v1 requires a same-symbol replication from a **non-overlapping Research Experiment evaluation period**, cross-symbol confirmation and matching feature direction before support; a second experiment over the same BTC history does not count as independent evidence. Numeric sample/window/effect/consistency/coverage thresholds are intentionally unset and recorded rather than invented from the first BTC sample. Evaluations are fingerprinted by their complete Learning Analysis evidence set, append-only, exposed read-only at `GET /v1/learning/analyses/{run_id}/evidence-policy`, and have no Proposal, Challenger, PAPER, Risk Guard, Champion, promotion or LIVE authority.
@@ -87,15 +87,15 @@ execution_authority=false
     ↓
 shadow_completed
     ↓
-Promotion Gate v1
+Promotion Gate v2
     ↓
-PROMOTED / REJECTED
+PROMOTED / REJECTED / DEFERRED / INVALIDATED
     ↓
 Champion registry transition
 execution_authority=false
 ~~~
 
-The Strategy Proposal bridge, PAPER Shadow worker and Promotion Gate v1 are automatic and idempotent. Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls and places zero orders. Promotion Gate consumes only completed frozen Shadow evidence, persists a deterministic PROMOTED/REJECTED decision and records Champion transitions without granting order authority. The remaining control gaps are automatic rollback and any explicit activation of a promoted Champion into PAPER/LIVE execution; both remain disabled.
+The Strategy Proposal bridge, PAPER Shadow worker and Promotion Gate v2 are idempotent. Strategy Proposal now requires a matching `EVIDENCE_SUPPORTED` evaluation; Evidence Policy evaluation itself is still produced by the Historical Validation/Learning Analysis evidence workflow rather than invented inside the proposal bridge. Shadow reuses completed Intelligence runs, makes zero extra AI-provider calls and places zero orders. Promotion Gate v2 freezes the exact evidence set before deciding, can defer thin evidence or invalidate a stale Champion comparison, and only appends a Champion registry transition on PROMOTED. The remaining execution-control gaps are Champion-to-PAPER activation and automatic rollback; both remain disabled.
 
 The frozen PAPER diagnostic sample for `momentum-day` remains:
 
@@ -176,7 +176,7 @@ strategy_versions
 
 `challenger_events` is append-only. A rejection requires a structured `reason_code` plus optional JSON details, so future learning can distinguish insufficient evidence, historical/benchmark underperformance, drawdown, regime failures, inconsistent windows, shadow underperformance, data-quality failures and manual rejection.
 
-PAPER Shadow rows are observational only and the database enforces `execution_authority=false`. The current worker automatically seeds/follows Champion-vs-Challenger shadow runs from eligible Challengers and Promotion Gate v1 can append a Champion transition after completed shadow evidence. There is still no order path for a Challenger or Champion transition, no automatic rollback and no automatic mutation of active PAPER agents.
+PAPER Shadow rows are observational only and the database enforces `execution_authority=false`. A Challenger may now have multiple immutable Shadow runs as its evidence lifecycle evolves. Promotion Gate v2 can append DEFERRED/INVALIDATED evaluations without killing the Challenger, automatically retry thin Shadow evidence, and append a Champion transition only after a PROMOTED multi-evidence evaluation. There is still no order path for a Challenger or Champion transition, no automatic rollback and no automatic mutation of active PAPER agents.
 
 Protected read-only observability endpoints:
 
@@ -209,14 +209,14 @@ This design separates **learning**, **testing** and **deployment**. Agents are a
 
 ### Promotion hardening roadmap
 
-The non-executing promotion chain is now implemented: deterministic historical validation/walk-forward can create an immutable Strategy Version + eligible Challenger, PAPER Shadow compares it with the incumbent Champion on the same Intelligence snapshots, and Promotion Gate v1 can persist a PROMOTED/REJECTED decision plus a Champion registry transition. None of those steps grants order authority.
+The non-executing promotion chain is now hardened through Promotion Gate v2: historical validation/walk-forward provides cost-aware economics and consistency evidence, Strategy Proposal requires `EVIDENCE_SUPPORTED`, PAPER Shadow compares the Challenger with a frozen Champion baseline, and Promotion Gate persists an immutable evidence snapshot plus a lifecycle decision. None of those steps grants order authority.
 
 Before a promoted Champion may control PAPER, harden the boundary in this order:
 
 1. **Finish evidence calibration:** collect genuinely independent same-symbol and cross-symbol evidence, then set defensible numeric sample/window/effect/coverage thresholds instead of tuning them to one historical run.
 2. **Add regime/window consistency gates:** require acceptable behavior across important regimes and a defined share of out-of-sample windows so aggregate performance cannot hide one dangerous regime.
 3. **Add risk-adjusted and full-cost promotion metrics:** include drawdown, realized/net performance, exchange friction and AI/API cost where applicable. Current PAPER Shadow promotion is signal-quality evidence, not realized trading PnL evidence.
-4. **Harden Promotion Gate beyond v1 signal quality:** combine the frozen historical evidence package with forward Shadow evidence before any execution activation is possible.
+4. **Calibrate Promotion Gate v2 thresholds:** keep the evidence contracts fixed, then set defensible numeric consistency/regime thresholds from accumulated real evidence rather than one sample.
 5. **Build a versioned Champion-to-PAPER activation layer:** activation must be explicit, auditable and reversible. A Champion registry transition must never silently mutate active agents.
 6. **Build automatic rollback:** define deterministic rollback triggers, persist the evidence/reason, and restore the previous version without bypassing Risk Guard.
 7. **Canary the activated Champion in PAPER:** start with constrained allocation/exposure and compare realized behavior against the frozen promotion evidence before broader PAPER use.
@@ -230,7 +230,7 @@ research source
     -> deterministic validation / purged walk-forward
     -> immutable Strategy Version + Challenger
     -> PAPER Shadow
-    -> Promotion Gate v1
+    -> Promotion Gate v2
     -> non-executing Champion registry transition
     -> hardened activation gate
     -> constrained PAPER canary
