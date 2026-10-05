@@ -20,3 +20,22 @@ def test_promotion_gate_v2_schema_supports_lifecycle_re_evaluation() -> None:
     assert "promotion_gate_decisions_policy_evidence_idx" in migration
     assert "challenger_promotion_lifecycle" in migration
     assert "promotion_evidence_snapshots_append_only" in migration
+
+
+def test_paper_shadow_setup_does_not_reapply_v1_uniqueness_after_v2() -> None:
+    setup = Path("../deploy/setup-paper-shadow.sh").read_text(
+        encoding="utf-8"
+    ).lower()
+
+    v2_guard = (
+        "to_regclass('public.promotion_evidence_snapshots') "
+        "is not null"
+    )
+    assert v2_guard in setup
+    guard_index = setup.index(v2_guard)
+    migration_031_index = setup.index("031_paper_shadow_worker.sql")
+    assert guard_index < migration_031_index
+    assert (
+        "promotion gate v2 migrations already applied"
+        in setup
+    )
