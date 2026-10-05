@@ -230,6 +230,18 @@ def test_failure_diagnosis_builds_structured_recommendations() -> None:
     )
     assert summary["safety"]["automatic_strategy_mutation"] is False
     assert summary["safety"]["one_rule_change_per_test"] is True
+    entry_failure = summary["entry_analysis"][
+        "entry_failure_analyzer"
+    ]
+    assert entry_failure[
+        "entry_failure_analyzer_version"
+    ] == "entry-failure-analyzer-v1.1"
+    assert entry_failure[
+        "entry_failure_context_coverage"
+    ] == "0.00000000"
+    assert entry_failure[
+        "entry_failure_eligible_no_opportunity_losses"
+    ] >= 1
 
     rsi = next(
         item
