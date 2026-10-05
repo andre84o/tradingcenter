@@ -239,7 +239,11 @@ async def run_forever() -> None:
                     "execution_authority=false",
                     flush=True,
                 )
-        except (PaperShadowError, PromotionGateError) as exc:
+        except (
+            PaperShadowError,
+            PromotionGateError,
+            PaperActivationError,
+        ) as exc:
             print(
                 f"[paper-shadow] processing_error={exc}",
                 flush=True,
