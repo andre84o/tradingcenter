@@ -6,6 +6,10 @@ from typing import Any
 
 from app.config import get_settings
 from app.services.market_regime import classify_point_in_time_regime
+from app.services.paper_activation import (
+    PaperActivationError,
+    PostgresPaperActivationRepository,
+)
 from app.services.paper_shadow import (
     PaperShadowError,
     PostgresPaperShadowRepository,
@@ -27,6 +31,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "observations": 0,
             "runs_completed": 0,
             "promotion_decisions": 0,
+            "pending_activations_created": 0,
         }
     if settings.database_backend != "postgres":
         raise PaperShadowError(
@@ -44,6 +49,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "observations": 0,
             "runs_completed": 0,
             "promotion_decisions": 0,
+            "pending_activations_created": 0,
         }
 
     intelligence_repository = create_intelligence_repository(settings)
@@ -165,6 +171,19 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
                 break
             promotion_decisions += 1
 
+    pending_activations_created = 0
+    if settings.paper_champion_activation_enabled:
+        activation_repository = PostgresPaperActivationRepository(
+            database_url=settings.database_url
+        )
+        activation = (
+            await activation_repository.ensure_pending_for_current_champion()
+        )
+        pending_activations_created = int(
+            activation is not None
+            and activation.get("created") is True
+        )
+
     champion = await repository.ensure_incumbent_champion()
     started = None
     if champion is not None:
@@ -183,6 +202,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
         "observations": observations,
         "runs_completed": completed,
         "promotion_decisions": promotion_decisions,
+        "pending_activations_created": pending_activations_created,
     }
 
 
@@ -195,6 +215,10 @@ async def run_forever() -> None:
         f"horizon_minutes={settings.paper_shadow_forward_horizon_minutes} "
         f"min_observations={settings.paper_shadow_min_observations} "
         f"promotion_gate={settings.paper_promotion_gate_enabled} "
+        f"activation_registry="
+        f"{settings.paper_champion_activation_enabled} "
+        f"champion_execution="
+        f"{settings.paper_champion_execution_enabled} "
         "execution_authority=false",
         flush=True,
     )
@@ -210,6 +234,8 @@ async def run_forever() -> None:
                     f"completed={result['runs_completed']} "
                     f"promotion_decisions="
                     f"{result['promotion_decisions']} "
+                    f"pending_activations_created="
+                    f"{result['pending_activations_created']} "
                     "execution_authority=false",
                     flush=True,
                 )
@@ -246,6 +272,8 @@ def main() -> None:
             f"observations={result['observations']} "
             f"completed={result['runs_completed']} "
             f"promotion_decisions={result['promotion_decisions']} "
+            f"pending_activations_created="
+            f"{result['pending_activations_created']} "
             "execution_authority=false",
             flush=True,
         )
