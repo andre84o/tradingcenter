@@ -31,6 +31,7 @@ Current phase: **the controlled self-learning chain is implemented through non-e
 - Replay Take-Profit Historical Adapter v1 converts the clean `take_profit:t1.50` replay hypothesis from entry-fill semantics into the existing market-price `take_profit_rr` semantics using frozen replay slippage and records full formula/provenance. The adapter is ready; its large baseline/derived walk-forward is an optional parked research branch rather than a blocker for the now-complete non-executing self-learning architecture. It has no automatic downstream evidence, strategy version, promotion or PAPER mutation authority.
 - Research Learning multimodal pipeline for direct video uploads, public YouTube sources, image uploads with optional strategy notes and text-only research sources. Source-aware routing skips Whisper/FFmpeg for images and skips media/vision work for text-only input; images reuse the Gemini vision pass for visible text rather than a separate OCR service. DeepSeek rule extraction feeds the deterministic validation/walk-forward chain. Unknown source concepts are preserved as `needs_feature` research candidates instead of being rejected: the candidate records the missing deterministic features, matching source concept evidence, the required adapter action and a re-extraction resume policy. Only hard-invalid candidates such as contradictory rules or unsupported trading direction are rejected. Kimi review remains advisory only.
 - Research Feature Builder v1 + Feature Engine v2: unknown source concepts flow into a persisted feature-gap backlog instead of a dead-end developer note. The resolver first reuses native features/aliases, then verifies safe snapshot-derived expressions or source-grounded historical specs. Feature Engine v2 can deterministically evaluate bounded stateful sequences, rolling/lag history expressions and slope-based pattern geometry from prior closed candles only. Stateful/pattern specs are executable only when their numeric history parameters carry source-evidence provenance; otherwise they fail closed and are re-extracted once under `price-action-v2` rather than silently guessing semantics. Verified support automatically requeues the candidate into historical validation. Feature Builder/Engine have no PAPER/LIVE execution authority.
+- Research Candidate Failure Diagnosis v1: rejected Research Learning candidates can be diagnosed directly from their saved walk-forward checkpoints without rerunning historical validation. The backend aggregates per-trade MFE/MAE, entry-rule values and threshold margins, exit reasons/holding/post-exit movement, symbol/regime behavior, association-only winner/loser separation, deterministic diagnosis confidence and prioritized single-rule counterfactual recommendations. Recommendations persist structured `baseline_rule` / `proposed_test` objects, start with `causal_evidence_strength=not_tested`, cannot mutate the candidate, and have no PAPER/LIVE execution authority.
 
 - Shared AI Intelligence pipeline with provider retries, JSON validation, token/cost accounting and one-hour news cache.
 - Role-scoped PAPER AI kill switches for DeepSeek Quant, Claude Macro, Claude Critic and OpenAI advisory synthesis, plus provider-specific soft/hard spend guards for DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi. Soft limits warn only. Hard provider limits fail soft through auditable local `python/budget-guard-v1` outputs without changing deterministic Risk Guard or exit authority.
@@ -419,7 +420,7 @@ RESEARCH_CHALLENGER_MIN_TRADES=10
 RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT=20
 ~~~
 
-The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder migrations through `036_research_feature_builder.sql`, prepares media directories, installs/restarts the research services and restarts the API.
+The current setup script applies the Research base/multimodal, feature-gap, live-progress, validation-checkpoint and Feature Builder/diagnosis migrations through `037_research_candidate_failure_diagnosis.sql`, prepares media directories, installs/restarts the research services and restarts the API.
 
 Relevant PostgreSQL schema layers:
 
@@ -430,6 +431,7 @@ Relevant PostgreSQL schema layers:
 - `034_research_validation_progress.sql`: persists live validation progress detail.
 - `035_research_validation_checkpoints.sql`: persists restart-safe preflight and walk-forward checkpoints.
 - `036_research_feature_builder.sql`: persists the versioned feature registry and per-candidate feature-gap backlog used by Feature Builder v1.
+- `037_research_candidate_failure_diagnosis.sql`: persists rejected-candidate diagnoses plus prioritized, structured single-rule counterfactual recommendations without granting execution authority.
 
 Authenticated Research API:
 
