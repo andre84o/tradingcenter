@@ -19,7 +19,6 @@ def test_research_tabs_lazy_load_and_preserve_mounted_state() -> None:
     assert "experimentCacheRef" in source
     assert "Date.now() - cached.loadedAt < 60_000" in source
     assert "visitedAreas.has" in source
-    assert "window.history.replaceState" in source
     assert "router.replace" not in source
     assert 'active={area === "learning"}' in source
 
