@@ -93,6 +93,10 @@ echo "[research-setup] applying Feature Builder migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/036_research_feature_builder.sql"
 
+echo "[research-setup] applying candidate failure diagnosis migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
+
 echo "[research-setup] creating temporary media directories"
 sudo mkdir -p \
   "$DATA_DIR/uploads" \
@@ -189,7 +193,9 @@ where table_schema = 'public'
     'strategy_candidates',
     'research_validation_checkpoints',
     'research_feature_registry',
-    'research_feature_gaps'
+    'research_feature_gaps',
+    'research_candidate_diagnoses',
+    'research_counterfactual_recommendations'
   )
 order by table_name;
 "
