@@ -4,6 +4,9 @@ import pytest
 
 from app.config import Settings
 from app.services.research_validation import (
+    _aggregate_candles,
+    _common_history_bounds,
+    _load_candle_sets,
     _run_preflight_with_progress,
     challenger_eligibility,
     validate_strategy_candidate,
@@ -36,6 +39,165 @@ def _wf_summary(
             "strategy_minus_sma_trend_mean_pct": sma_delta,
         },
     }
+
+
+def test_research_validation_aggregates_30m_from_complete_15m_pairs() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    rows = [
+        {
+            "open_time": start,
+            "open": "100",
+            "high": "104",
+            "low": "99",
+            "close": "103",
+            "volume_base": "2",
+            "trade_count": 5,
+            "source": "kraken",
+        },
+        {
+            "open_time": start + timedelta(minutes=15),
+            "open": "103",
+            "high": "106",
+            "low": "102",
+            "close": "105",
+            "volume_base": "3",
+            "trade_count": 7,
+            "source": "kraken",
+        },
+    ]
+
+    result = _aggregate_candles(
+        rows,
+        source_interval_minutes=15,
+        target_interval_minutes=30,
+    )
+
+    assert len(result) == 1
+    candle = result[0]
+    assert candle["open_time"] == start
+    assert candle["open"] == "100"
+    assert candle["high"] == "106"
+    assert candle["low"] == "99"
+    assert candle["close"] == "105"
+    assert candle["volume_base"] == "5"
+    assert candle["trade_count"] == 12
+    assert candle["source"] == "synthetic_30m_from_15m"
+
+
+def test_research_validation_skips_incomplete_30m_bucket() -> None:
+    from datetime import datetime, timezone
+
+    result = _aggregate_candles(
+        [
+            {
+                "open_time": datetime(
+                    2025, 1, 1, tzinfo=timezone.utc
+                ),
+                "open": "100",
+                "high": "101",
+                "low": "99",
+                "close": "100",
+                "volume_base": "1",
+                "trade_count": 1,
+            }
+        ],
+        source_interval_minutes=15,
+        target_interval_minutes=30,
+    )
+
+    assert result == []
+
+
+def test_research_validation_30m_bounds_use_15m_archive() -> None:
+    from datetime import datetime, timezone
+
+    start = datetime(2019, 1, 1, tzinfo=timezone.utc)
+    last = datetime(2026, 6, 30, 23, 45, tzinfo=timezone.utc)
+
+    class Repository:
+        async def get_historical_candle_bounds(
+            self,
+            *,
+            interval_minutes,
+            **kwargs,
+        ):
+            assert interval_minutes == 15
+            return {
+                "first_open_time": start,
+                "last_open_time": last,
+            }
+
+    bounds = asyncio.run(
+        _common_history_bounds(
+            repository=Repository(),
+            exchange="kraken",
+            symbol="BTC/USD",
+            timeframes={30},
+            settings=Settings(),
+        )
+    )
+
+    assert bounds == (
+        start,
+        datetime(2026, 7, 1, tzinfo=timezone.utc),
+    )
+
+
+def test_research_validation_loads_30m_from_15m_archive() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    first = datetime(2024, 12, 31, tzinfo=timezone.utc)
+    source_rows = []
+    for index in range(200):
+        opened = first + timedelta(minutes=15 * index)
+        price = 100 + index
+        source_rows.append(
+            {
+                "open_time": opened,
+                "open": str(price),
+                "high": str(price + 2),
+                "low": str(price - 1),
+                "close": str(price + 1),
+                "volume_base": "1",
+                "trade_count": 1,
+                "source": "kraken",
+            }
+        )
+
+    class Repository:
+        async def get_historical_candles_between(
+            self,
+            *,
+            interval_minutes,
+            **kwargs,
+        ):
+            assert interval_minutes == 15
+            return source_rows
+
+    candle_sets = asyncio.run(
+        _load_candle_sets(
+            repository=Repository(),
+            exchange="kraken",
+            symbol="BTC/USD",
+            timeframes={30},
+            start=datetime(
+                2025, 1, 1, tzinfo=timezone.utc
+            ),
+            end=datetime(
+                2025, 1, 3, tzinfo=timezone.utc
+            ),
+            settings=Settings(),
+        )
+    )
+
+    assert 30 in candle_sets
+    assert len(candle_sets[30]) >= 40
+    assert all(
+        row["source"] == "synthetic_30m_from_15m"
+        for row in candle_sets[30]
+    )
 
 
 def test_challenger_gate_requires_positive_oos_and_benchmarks() -> None:
