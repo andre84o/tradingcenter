@@ -2176,6 +2176,7 @@ class PostgresResearchRepository:
                               where r.research_source_id =
                                     c.research_source_id
                                 and r.target_extraction_schema_version = %s
+                                and r.reason = 'legacy_schema_detected'
                             ),
                             0
                           ) as schema_reextraction_attempts
