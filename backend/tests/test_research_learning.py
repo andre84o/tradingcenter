@@ -29,6 +29,7 @@ from app.services.research_rules import (
     candidate_record,
     concepts_by_segment,
     entry_rule_contradictions,
+    extraction_prompt,
     normalize_extraction,
     normalize_review,
     parse_json_payload,
@@ -980,3 +981,19 @@ def test_kimi_review_must_cover_every_candidate() -> None:
         complete,
         candidate_count=2,
     ) is True
+
+
+
+def test_extraction_prompt_renders_history_spec_without_runtime_placeholders() -> None:
+    prompt = extraction_prompt(
+        evidence_bundle=(
+            "SEGMENT 0 [0.0-1.0s]\n"
+            "TRANSCRIPT_OR_NOTES: sweep then reclaim\n"
+            "VISUAL_EVIDENCE: (none)\n"
+        ),
+        max_candidates=1,
+    )
+
+    assert "history_spec" in prompt
+    assert "parameter_provenance" in prompt
+    assert "source_evidence" in prompt

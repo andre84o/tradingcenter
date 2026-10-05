@@ -361,7 +361,6 @@ Return this JSON shape:
               "source": "source_evidence",
               "segment_indexes": [0]
             },
-            "expression": null,
             "sequence": []
           }
         }
@@ -691,7 +690,13 @@ def normalize_extraction(
                         if str(value).strip()
                     ][:30],
                     "expression": expression,
-                    "history_spec": history_spec,
+                    **(
+                        {
+                            "history_spec": history_spec
+                        }
+                        if history_spec is not None
+                        else {}
+                    ),
                     "required_context": [
                         str(value).strip()[:300]
                         for value in (
