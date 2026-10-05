@@ -389,16 +389,71 @@ def extraction_prompt(
                                 "source": "source_evidence",
                                 "segment_indexes": [0],
                             },
-                            "expression": (
-                                "<pattern/context expression or omit>"
-                            ),
+                            "expression": {
+                                "op": "gt",
+                                "args": [
+                                    {
+                                        "field": "candle_close"
+                                    },
+                                    {
+                                        "rolling": {
+                                            "op": "max",
+                                            "field": "candle_high",
+                                            "lookback": (
+                                                "<source-stated integer>"
+                                            ),
+                                            "offset": 1,
+                                        }
+                                    },
+                                ],
+                            },
                             "sequence": [
                                 {
-                                    "condition": (
-                                        "<state condition expression>"
-                                    ),
+                                    "condition": {
+                                        "op": "lt",
+                                        "args": [
+                                            {
+                                                "field": "candle_low"
+                                            },
+                                            {
+                                                "rolling": {
+                                                    "op": "min",
+                                                    "field": "candle_low",
+                                                    "lookback": (
+                                                        "<source-stated integer>"
+                                                    ),
+                                                    "offset": 1,
+                                                }
+                                            },
+                                        ],
+                                    },
+                                    "captures": {
+                                        "boundary": {
+                                            "rolling": {
+                                                "op": "min",
+                                                "field": "candle_low",
+                                                "lookback": (
+                                                    "<source-stated integer>"
+                                                ),
+                                                "offset": 1,
+                                            }
+                                        }
+                                    },
+                                },
+                                {
+                                    "condition": {
+                                        "op": "gt",
+                                        "args": [
+                                            {
+                                                "field": "candle_close"
+                                            },
+                                            {
+                                                "capture": "boundary"
+                                            },
+                                        ],
+                                    },
                                     "captures": {},
-                                }
+                                },
                             ],
                         },
                     }
@@ -452,6 +507,22 @@ supporting segment_indexes from the supplied evidence. history_spec may use
 candle_open/high/low/close, lag, rolling min/max/mean, slope, safe
 arithmetic/comparisons and sequence capture references. Numeric expression
 constants other than zero are not executable.
+
+CRITICAL HISTORY AST FORMAT: every history_spec.expression, sequence condition,
+and sequence capture value MUST be a JSON object AST node, never a string.
+Do not emit text expressions such as "candle_low < min(...)" or
+"min(candle_low[-1], candle_low[-2])". Use object nodes such as
+{{"field":"candle_low"}}, {{"capture":"boundary"}},
+{{"rolling":{{"op":"min","field":"candle_low","lookback":3,"offset":1}}}},
+and {{"op":"lt","args":[...]}} instead. The number 3 in this formatting example
+is illustrative only; use it only when the source itself states 3. For a
+source-stated previous N closed bars, use lookback=N and offset=1.
+
+Do not make internal history helpers into separate required_features. Values
+used only as rolling calculations, aliases, boundaries, or sequence captures
+belong inside the executable history_spec. required_features must represent
+unsupported features that are directly referenced by an unresolved entry or
+exit rule.
 
 For stateful_sequence use sequence and omit history_spec.expression. For
 pattern_geometry/contextual_boundary use history_spec.expression and omit
