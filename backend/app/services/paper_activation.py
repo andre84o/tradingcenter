@@ -32,12 +32,10 @@ _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
 
 _ENTRY_ACTIONS = {
     TradeAction.BUY,
-    TradeAction.INCREASE,
 }
 _EXIT_ACTIONS = {
     TradeAction.SELL,
     TradeAction.CLOSE,
-    TradeAction.REDUCE,
 }
 
 
