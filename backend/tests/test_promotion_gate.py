@@ -80,6 +80,80 @@ def test_promotion_policy_defers_thin_actionable_sample() -> None:
     assert result["next_evaluation_condition"]["conditions"]
 
 
+def test_promotion_policy_rejects_poor_window_consistency() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = {
+        "available": True,
+        "challenger_eligibility": {
+            "eligible": True,
+            "checks": {
+                "minimum_windows": {"passed": True},
+                "minimum_trades": {"passed": True},
+                "positive_mean_return": {"passed": True},
+                "beats_buy_and_hold_mean": {"passed": True},
+                "beats_sma_trend_mean": {"passed": True},
+                "drawdown_limit": {"passed": True},
+            },
+        },
+        "economic_evidence": {
+            "net_pnl_available": True,
+            "net_pnl_usd": "12.50",
+        },
+        "window_consistency": {
+            "median_window_return_pct": "-0.10",
+        },
+        "regime_evidence": {
+            "regime_group_count": 3,
+        },
+    }
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+    assert result["decision"] == "REJECTED"
+    assert "poor_window_consistency" in result["reason_codes"]
+
+
+def test_promotion_policy_rejects_negative_net_economics() -> None:
+    champion, challenger, comparison = _passing_metrics()
+    historical = {
+        "available": True,
+        "challenger_eligibility": {
+            "eligible": True,
+            "checks": {
+                "minimum_windows": {"passed": True},
+                "minimum_trades": {"passed": True},
+                "positive_mean_return": {"passed": True},
+                "beats_buy_and_hold_mean": {"passed": True},
+                "beats_sma_trend_mean": {"passed": True},
+                "drawdown_limit": {"passed": True},
+            },
+        },
+        "economic_evidence": {
+            "net_pnl_available": True,
+            "net_pnl_usd": "-1.00",
+        },
+        "window_consistency": {
+            "median_window_return_pct": "0.25",
+        },
+        "regime_evidence": {
+            "regime_group_count": 2,
+        },
+    }
+    result = evaluate_promotion_policy(
+        champion_metrics=champion,
+        challenger_metrics=challenger,
+        comparison_metrics=comparison,
+        historical_evidence=historical,
+        evidence_policy={"status": "EVIDENCE_SUPPORTED"},
+    )
+    assert result["decision"] == "REJECTED"
+    assert "negative_economic_evidence" in result["reason_codes"]
+
+
 def test_promotion_gate_is_idempotent_and_preserves_previous_champion() -> None:
     asyncio.run(_exercise_promotion_gate())
 
