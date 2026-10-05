@@ -20,6 +20,8 @@ type ChallengerSummary = {
     | "eligible"
     | "shadow"
     | "shadow_completed"
+    | "deferred"
+    | "invalidated"
     | "rejected"
     | "promoted"
     | "archived";
@@ -72,8 +74,15 @@ type ShadowRun = {
 type PromotionGateDecision = {
   id: number;
   policy_version: string;
-  decision: "PROMOTED" | "REJECTED";
+  decision: "PROMOTED" | "REJECTED" | "DEFERRED" | "INVALIDATED";
   reason_code: string;
+  primary_reason_code?: string | null;
+  reason_codes?: string[];
+  reason_details?: Record<string, unknown>;
+  next_evaluation_condition?: Record<string, unknown>;
+  evaluation_sequence_number?: number;
+  previous_evaluation_id?: number | null;
+  promotion_evidence_snapshot_id?: number | null;
   execution_authority: boolean;
   policy_snapshot: Record<string, unknown>;
   metrics_snapshot: Record<string, unknown>;
@@ -128,7 +137,12 @@ function statusClass(status: string) {
   if (status === "rejected" || status === "archived") {
     return "border-rose-300/20 bg-rose-300/[0.08] text-rose-100";
   }
-  if (status.includes("shadow") || status === "validating") {
+  if (
+    status.includes("shadow") ||
+    status === "validating" ||
+    status === "deferred" ||
+    status === "invalidated"
+  ) {
     return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
   }
   return "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-100";
