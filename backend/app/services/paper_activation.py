@@ -11,9 +11,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.domain.models import TradeAction
-from app.services.research_feature_engine import (
-    history_requirements_for_genome,
-)
+from app.services.research_feature_engine import HISTORY_FEATURE_MODES
 from app.services.strategy_registry import (
     RESEARCH_RULE_SPEC_V1,
     get_strategy_definition,
@@ -149,9 +147,30 @@ def paper_runtime_compatibility(
 
         # Historical validation/backtests can pass feature_history. The live
         # PAPER agent path currently receives point-in-time Quant snapshots
-        # only, so history-dependent adapters must fail closed until that
-        # runtime input is implemented.
-        if history_requirements_for_genome(genome):
+        # only, so any referenced history-mode adapter must fail closed until
+        # that runtime input is implemented. Inspect the declared adapter mode
+        # directly so an invalid history spec cannot accidentally look safe.
+        adapters = (
+            rule_spec.get("feature_adapters")
+            if isinstance(rule_spec.get("feature_adapters"), dict)
+            else {}
+        )
+        uses_history_mode = False
+        for side in ("entry_rules", "exit_rules"):
+            for rule in rule_spec.get(side) or []:
+                if not isinstance(rule, dict):
+                    continue
+                feature = str(rule.get("feature") or "").strip()
+                raw_spec = adapters.get(feature)
+                if not isinstance(raw_spec, dict):
+                    continue
+                mode = str(raw_spec.get("mode") or "").strip().lower()
+                if mode in HISTORY_FEATURE_MODES:
+                    uses_history_mode = True
+                    break
+            if uses_history_mode:
+                break
+        if uses_history_mode:
             reasons.append("paper_feature_history_unavailable")
 
     return not reasons, reasons
