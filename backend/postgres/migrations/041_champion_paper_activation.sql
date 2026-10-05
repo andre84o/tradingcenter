@@ -122,9 +122,9 @@ create index if not exists agents_execution_role_idx
   on public.agents(execution_role, status)
   where execution_mode = 'paper';
 
-create unique index if not exists
-  agents_champion_strategy_version_unique_idx
-  on public.agents(strategy_version_id)
+create index if not exists
+  agents_champion_strategy_version_idx
+  on public.agents(strategy_version_id, born_at desc)
   where execution_role = 'champion'
     and strategy_version_id is not null;
 
