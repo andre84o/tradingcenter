@@ -323,6 +323,14 @@ class Settings(BaseSettings):
                 "PAPER_CHAMPION_EXECUTION_ENABLED requires "
                 "PAPER_CHAMPION_ACTIVATION_ENABLED=true"
             )
+        if (
+            self.paper_champion_execution_enabled
+            and self.execution_mode != ExecutionMode.PAPER
+        ):
+            raise ValueError(
+                "PAPER_CHAMPION_EXECUTION_ENABLED requires "
+                "EXECUTION_MODE=paper"
+            )
 
         if min(
             self.ai_hourly_spend_limit_usd,
