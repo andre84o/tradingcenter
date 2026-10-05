@@ -216,7 +216,7 @@ function Metric({
       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">
         {label}
       </p>
-      <p className="mt-2 text-xl font-semibold text-white">{value}</p>
+      <p className="mt-2 text-base font-semibold text-white sm:text-xl">{value}</p>
       {hint ? <p className="mt-1 text-xs text-slate-300">{hint}</p> : null}
     </div>
   );
@@ -226,8 +226,8 @@ function EmptyState({ title, body }: { title: string; body: string }) {
   return (
     <div className="glass-panel flex min-h-56 items-center justify-center p-8 text-center">
       <div className="max-w-xl">
-        <p className="text-sm font-semibold text-white">{title}</p>
-        <p className="mt-2 text-sm leading-6 text-slate-300">{body}</p>
+        <p className="text-xs font-semibold text-white sm:text-sm">{title}</p>
+        <p className="mt-2 text-xs leading-5 text-slate-300 sm:text-sm sm:leading-6">{body}</p>
       </div>
     </div>
   );
@@ -551,8 +551,8 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="eyebrow">{la.eyebrow}</p>
-            <h2 className="mt-1 text-xl font-semibold text-white">{la.title}</h2>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
+            <h2 className="mt-1 text-base font-semibold text-white sm:text-xl">{la.title}</h2>
+            <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-300 sm:text-sm sm:leading-6">
               {la.description}
             </p>
           </div>
@@ -598,7 +598,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       </div>
 
       {error ? (
-        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-100 sm:text-sm">
           {error}
         </div>
       ) : null}
@@ -646,7 +646,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   >
                     <div className="flex items-center gap-2">
                       <span className={`h-2 w-2 shrink-0 rounded-full ${eColor}`} />
-                      <p className="truncate text-sm font-semibold text-white">
+                      <p className="truncate text-xs font-semibold text-white sm:text-sm">
                         {analysis.lineage ?? la.noStrategy}
                       </p>
                     </div>
@@ -681,8 +681,8 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         <span className="text-xs font-medium capitalize text-cyan-200">{dataSourceSwedish(detail.data_source)}</span>
                         <span className={`text-xs font-semibold ${evidenceTextClass(detail.evidence_quality)}`}>{evidenceSwedish(detail.evidence_quality)}</span>
                       </div>
-                      <h3 className="mt-2 text-xl font-semibold text-white">{detail.lineage ?? la.title}</h3>
-                      <p className="mt-1 text-sm text-slate-300">
+                      <h3 className="mt-2 text-base font-semibold text-white sm:text-xl">{detail.lineage ?? la.title}</h3>
+                      <p className="mt-1 text-xs text-slate-300 sm:text-sm">
                         {detail.symbol ?? la.allSymbols} · {dateTime(detail.observation_start)} → {dateTime(detail.observation_end)}
                       </p>
                     </div>
@@ -703,7 +703,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   ].map((m) => (
                     <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
-                      <p className="mt-2 text-xl font-semibold text-white">{m.value}</p>
+                      <p className="mt-2 text-base font-semibold text-white sm:text-xl">{m.value}</p>
                       {m.hint ? <p className="mt-1 text-xs text-slate-300">{m.hint}</p> : null}
                     </div>
                   ))}
@@ -712,7 +712,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 {/* Var kom datan ifrån? */}
                 <div className="glass-panel p-5">
                   <p className="eyebrow">{la.origin.eyebrow}</p>
-                  <h3 className="mt-1 text-lg font-semibold text-white">{la.origin.title}</h3>
+                  <h3 className="mt-1 text-sm font-semibold text-white sm:text-lg">{la.origin.title}</h3>
                   <div className="mt-4 grid gap-2 md:grid-cols-4">
                     {[
                       {
@@ -741,7 +741,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                           {String(index + 1).padStart(2, "0")}
                         </p>
                         <p className="mt-2 text-xs text-slate-300">{step.label}</p>
-                        <p className="mt-1 break-words text-sm font-medium text-white">{step.value}</p>
+                        <p className="mt-1 break-words text-xs font-medium text-white sm:text-sm">{step.value}</p>
                         <p className="mt-1 text-[11px] text-slate-300">{step.hint}</p>
                       </div>
                     ))}
@@ -757,7 +757,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 <div className="glass-panel overflow-hidden">
                   <div className="border-b border-white/[0.07] px-5 py-4">
                     <p className="eyebrow">{la.featureComparisons.eyebrow}</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">{la.featureComparisons.title}</h3>
+                    <h3 className="mt-1 text-sm font-semibold text-white sm:text-lg">{la.featureComparisons.title}</h3>
                     <p className="mt-1 text-xs text-slate-300">
                       {la.featureComparisons.description}
                     </p>
@@ -825,13 +825,13 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 <div className="glass-panel overflow-hidden">
                   <div className="border-b border-white/[0.07] px-5 py-4">
                     <p className="eyebrow">{la.warningZones.eyebrow}</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">{la.warningZones.title}</h3>
+                    <h3 className="mt-1 text-sm font-semibold text-white sm:text-lg">{la.warningZones.title}</h3>
                     <p className="mt-1 text-xs text-slate-300">
                       {la.warningZones.description}
                     </p>
                   </div>
                   {failureModes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-300">
+                    <div className="px-5 py-6 text-xs text-slate-300 sm:text-sm">
                       {la.warningZones.emptyState}
                     </div>
                   ) : (
@@ -889,13 +889,13 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                 <div className="glass-panel overflow-hidden">
                   <div className="border-b border-white/[0.07] px-5 py-4">
                     <p className="eyebrow">{la.regimeOverview.eyebrow}</p>
-                    <h3 className="mt-1 text-lg font-semibold text-white">{la.regimeOverview.title}</h3>
+                    <h3 className="mt-1 text-sm font-semibold text-white sm:text-lg">{la.regimeOverview.title}</h3>
                     <p className="mt-1 text-xs text-slate-300">
                       {la.regimeOverview.description}
                     </p>
                   </div>
                   {regimes.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-slate-300">{la.regimeOverview.emptyState}</div>
+                    <div className="px-5 py-6 text-xs text-slate-300 sm:text-sm">{la.regimeOverview.emptyState}</div>
                   ) : (
                     <>
                     <div className="hidden overflow-x-auto sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
@@ -960,7 +960,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <p className="eyebrow">{la.evidenceGate.eyebrow}</p>
-                      <h3 className="mt-1 text-lg font-semibold text-white">{la.evidenceGate.title}</h3>
+                      <h3 className="mt-1 text-sm font-semibold text-white sm:text-lg">{la.evidenceGate.title}</h3>
                       <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-300">
                         {la.evidenceGate.description}
                       </p>
@@ -980,7 +980,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] px-4 py-4">
                       <div className="flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-slate-600" />
-                        <p className="text-sm font-medium text-slate-300">{la.evidenceGate.notYetEvaluatedTitle}</p>
+                        <p className="text-xs font-medium text-slate-300 sm:text-sm">{la.evidenceGate.notYetEvaluatedTitle}</p>
                       </div>
                       <p className="mt-2 text-xs leading-5 text-slate-300">
                         {la.evidenceGate.notYetEvaluatedBody}
@@ -996,7 +996,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                         ].map((m) => (
                           <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
-                            <p className="mt-2 text-xl font-semibold text-white">{m.value}</p>
+                            <p className="mt-2 text-base font-semibold text-white sm:text-xl">{m.value}</p>
                           </div>
                         ))}
                       </div>
@@ -1028,7 +1028,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
                     ].map((m) => (
                       <div key={m.label} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300">{m.label}</p>
-                        <p className="mt-2 text-sm font-semibold text-white break-all">{m.value}</p>
+                        <p className="mt-2 text-xs font-semibold text-white break-all sm:text-sm">{m.value}</p>
                       </div>
                     ))}
                   </div>
