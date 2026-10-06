@@ -41,7 +41,10 @@ def _d(value: Any) -> Decimal | None:
 def _metric(value: Decimal | None) -> str | None:
     if value is None:
         return None
-    return str(value.quantize(Decimal("0.00000001")))
+    return format(
+        value.quantize(Decimal("0.00000001")),
+        "f",
+    )
 
 
 def _mean(values: Iterable[Decimal]) -> Decimal | None:
