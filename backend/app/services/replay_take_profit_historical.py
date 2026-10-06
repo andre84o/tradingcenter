@@ -13,9 +13,6 @@ from app.services.fixed_entry_replay import (
     validate_frozen_friction,
 )
 from app.services.historical_validation_protocol import (
-    BENCHMARK_INTERVAL_MINUTES,
-    BENCHMARK_SMA_LOOKBACK,
-    STRUCTURE_CACHE_MODE,
     build_historical_validation_protocol,
 )
 from app.services.post_trade_experiment_policy import (
