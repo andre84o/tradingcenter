@@ -211,8 +211,8 @@ async def run_learning_cycle() -> dict[str, int]:
         knowledge_repository = PostgresKnowledgeRepository(
             database_url=settings.database_url
         )
-        pending_snapshots = (
-            await forward_knowledge_repository
+        pending_snapshots = await (
+            forward_knowledge_repository
             .get_pending_paper_trade_projection_keys(
                 limit=100,
             )
