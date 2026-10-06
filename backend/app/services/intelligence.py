@@ -1043,6 +1043,10 @@ async def _get_macro_context(
         )
 
     macro_spec = get_model_spec("macro")
+    macro_as_of_date = (
+        as_of_date
+        or datetime.now(timezone.utc).date().isoformat()
+    )
     cached = await repository.get_fresh_role_output(
         role="macro",
         ttl_seconds=settings.macro_analysis_cache_seconds,
@@ -1066,7 +1070,11 @@ async def _get_macro_context(
         and isinstance(cached_output, dict)
         and (
             not settings.fred_macro_enabled
-            or isinstance(cached_fred, dict)
+            or (
+                isinstance(cached_fred, dict)
+                and cached_fred.get("requested_as_of_date")
+                == macro_as_of_date
+            )
         )
     )
     if cache_matches_macro_agent:
@@ -1093,10 +1101,6 @@ async def _get_macro_context(
             flush=True,
         )
 
-    macro_as_of_date = (
-        as_of_date
-        or datetime.now(timezone.utc).date().isoformat()
-    )
     fred_context = await _get_fred_macro_context(
         settings=settings,
         as_of_date=macro_as_of_date,
