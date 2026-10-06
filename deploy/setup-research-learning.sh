@@ -124,7 +124,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
 
 echo "[research-setup] applying Closed Learning Evolution migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f "$BACKEND_DIR/postgres/migrations/058_closed_learning_evolution_runs.sql"
+  -f "$BACKEND_DIR/postgres/migrations/059_closed_learning_evolution_runs.sql"
 
 echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
