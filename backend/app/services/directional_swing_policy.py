@@ -365,9 +365,12 @@ def _opposing_room(
         strength = _d(
             snapshot.get(f"{nearest_prefix}_strength")
         )
-        distance = _d(
-            snapshot.get(f"{nearest_prefix}_distance_pct"),
-            "999",
+        distance = (
+            abs(price - current_price)
+            / current_price
+            * Decimal("100")
+            if price > 0
+            else Decimal("999")
         )
         if (
             price > 0
@@ -412,23 +415,7 @@ def _structure_event_tokens(
     timeframes: list[int],
     direction: str,
 ) -> list[str]:
-    if direction == "long":
-        fields = (
-            ("liquidity_sweep_reclaim", "liquidity_sweep_low"),
-            (
-                "market_structure_shift_bullish",
-                "market_structure_shift_higher_low",
-            ),
-        )
-    elif direction == "short":
-        fields = (
-            ("liquidity_sweep_rejection", "liquidity_sweep_high"),
-            (
-                "market_structure_shift_bearish",
-                "market_structure_shift_lower_high",
-            ),
-        )
-    else:
+    if direction not in {"long", "short"}:
         raise ValueError("direction must be long or short")
 
     tokens: list[str] = []
@@ -439,13 +426,42 @@ def _structure_event_tokens(
             or snapshot.get("calculated_at")
             or "unknown"
         )
-        for flag_field, reference_field in fields:
-            if snapshot.get(flag_field) is not True:
-                continue
-            reference = snapshot.get(reference_field)
-            tokens.append(
-                f"{flag_field}:{interval}:{source_time}:{reference}"
-            )
+
+        if direction == "long":
+            if snapshot.get("liquidity_sweep_reclaim") is True:
+                tokens.append(
+                    "sweep:"
+                    f"{interval}:{source_time}:"
+                    f"{snapshot.get('liquidity_sweep_low')}"
+                )
+            if (
+                snapshot.get("market_structure_shift_bullish")
+                is True
+            ):
+                tokens.append(
+                    "mss:"
+                    f"{interval}:"
+                    f"{snapshot.get('market_structure_shift_higher_low')}:"
+                    f"{snapshot.get('market_structure_shift_break_level')}"
+                )
+        else:
+            if snapshot.get("liquidity_sweep_rejection") is True:
+                tokens.append(
+                    "sweep:"
+                    f"{interval}:{source_time}:"
+                    f"{snapshot.get('liquidity_sweep_high')}"
+                )
+            if (
+                snapshot.get("market_structure_shift_bearish")
+                is True
+            ):
+                tokens.append(
+                    "mss:"
+                    f"{interval}:"
+                    f"{snapshot.get('market_structure_shift_lower_high')}:"
+                    f"{snapshot.get('market_structure_shift_bearish_break_level')}"
+                )
+
     return sorted(set(tokens))
 
 
