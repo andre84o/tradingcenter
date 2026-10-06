@@ -24,9 +24,11 @@ When isolation is enabled, the normal research worker MUST NOT claim candidate-v
 ## Walk-forward execution
 
 - `RESEARCH_WALK_FORWARD_WORKERS` is hard-capped at 3.
-- Native-timeframe walk-forward windows may run in parallel through the shared process-pool runner.
+- Native and approved synthesized-timeframe walk-forward windows may run in parallel through the shared process-pool runner.
 - The cap is global for one candidate validation because symbols are processed sequentially.
-- Strategies requiring synthesized timeframes such as 30m-from-15m fall back to one validation worker until equivalent synthesis semantics exist in the shared process runner.
+- Research timeframe synthesis is explicit and allow-listed in `app.services.research_timeframe_synthesis`; v1 supports 30m-from-15m and 180m-from-60m using complete UTC-aligned closed-candle buckets only.
+- Normal candidate validation and the shared process-pool runner MUST use the same synthesis loader/aggregation semantics. Do not reintroduce a separate synthetic-candle implementation.
+- Synthetic research candles are in-memory only and do not grant or imply PAPER/LIVE runtime support.
 - BTC/USD and ETH/USD validation is sequential at the symbol level. Do not assume 3 workers per symbol simultaneously.
 
 ## Checkpoints and resume

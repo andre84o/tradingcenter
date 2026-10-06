@@ -937,6 +937,8 @@ Skapa versionerade research-only implementationer för tydligt definierade conce
 ### B4. Timeframe synthesis
 Stöd för säkra, deterministiska syntetiska timeframes.
 
+**Implementationsstatus: v1 implementerad för Research.** Den tidigare speciallösningen 30m-from-15m är flyttad till en gemensam versionerad synthesis-policy som delas av candidate preflight och den isolerade/shared walk-forward process-runnern. V1 allow-list:ar uttryckligen 30m←15m och roadmapens 3h/180m←60m. Endast kompletta UTC-linjerade closed-candle buckets accepteras; luckor/ofullständiga buckets droppas, syntetiska candles skapas endast i minnet och skrivs aldrig till historical archive. Capability Registry beskriver source timeframe, ratio, synthesis-version och faktisk historical availability. Research rule-schema accepterar 180m, och syntetiska kandidater kan nu använda samma max-3 process-pool workers eftersom båda execution paths använder exakt samma loader/aggregation. Validation-checkpoint fingerprint inkluderar synthesis-version endast när kandidaten faktiskt använder en syntetisk timeframe, så native checkpoints påverkas inte. B4 v1 ger ingen PAPER/LIVE runtime-authority; sådan aktivering måste fortsatt gå via befintliga activation/runtime-kontrakt.
+
 ---
 
 ## Fas C — Kumulativ intelligens

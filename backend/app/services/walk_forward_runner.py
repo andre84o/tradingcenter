@@ -36,6 +36,11 @@ from app.services.strategy_registry import (
     get_strategy_definition,
     required_timeframes_for_genome,
 )
+from app.services.research_timeframe_synthesis import (
+    TIMEFRAME_SYNTHESIS_VERSION,
+    load_research_timeframe_candles,
+    source_interval_for,
+)
 from app.services.walk_forward import (
     build_walk_forward_windows,
     evaluate_walk_forward_window,
@@ -77,6 +82,9 @@ def build_walk_forward_execution_protocol(
 ) -> dict[str, Any]:
     return {
         "execution_version": WALK_FORWARD_EXECUTION_VERSION,
+        "timeframe_synthesis_version": (
+            TIMEFRAME_SYNTHESIS_VERSION
+        ),
         "market_data_provider": (
             settings.market_data_provider.strip().lower()
         ),
@@ -361,21 +369,33 @@ async def _evaluate_window_job(
             )
         )
         load_starts[interval] = load_start
-        rows = await repository.get_historical_candles_between(
+        loaded = await load_research_timeframe_candles(
+            repository=repository,
             exchange=market_data_provider,
             symbol=symbol,
-            interval_minutes=interval,
+            target_interval_minutes=interval,
             start=load_start,
             end=window.test_end,
         )
+        rows = list(loaded["rows"])
+        source_interval = int(
+            loaded["source_interval_minutes"]
+        )
         if not rows:
+            source_note = (
+                f" synthesized from {source_interval}m"
+                if source_interval != interval
+                else ""
+            )
             raise RuntimeError(
-                f"No {interval}m historical candles for "
-                f"window {window.index}"
+                f"No {interval}m historical candles"
+                f"{source_note} for window {window.index}"
             )
         candle_sets[interval] = rows
         print(
-            f"{prefix} loaded {interval}m={len(rows)}",
+            f"{prefix} loaded {interval}m={len(rows)} "
+            f"source_interval={source_interval}m "
+            f"synthetic={str(source_interval != interval).lower()}",
             flush=True,
         )
 
@@ -384,8 +404,12 @@ async def _evaluate_window_job(
     ] = {}
     if structure_cache_mode != "off":
         cache_intervals = sorted(
-            strategy_timeframes
-            & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+            interval
+            for interval in (
+                strategy_timeframes
+                & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
+            )
+            if source_interval_for(interval) == interval
         )
         for interval in cache_intervals:
             rows = (
@@ -640,6 +664,13 @@ async def execute_walk_forward(
     ):
         raise ValueError(
             "Unsupported walk-forward execution protocol version"
+        )
+    if (
+        protocol.get("timeframe_synthesis_version")
+        != TIMEFRAME_SYNTHESIS_VERSION
+    ):
+        raise ValueError(
+            "Unsupported timeframe synthesis protocol version"
         )
 
     start = parse_utc_datetime(evaluation_start)
