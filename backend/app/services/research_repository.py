@@ -2434,6 +2434,52 @@ class PostgresResearchRepository:
                 f"Capability gap observation read failed: {exc}"
             ) from exc
 
+    async def list_feature_gaps_for_capability_observation(
+        self,
+        *,
+        registry_fingerprint: str,
+    ) -> list[dict[str, Any]]:
+        if not registry_fingerprint:
+            raise ValueError(
+                "Capability gap observation requires registry fingerprint"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          candidate_id,
+                          research_source_id,
+                          feature_key,
+                          normalized_feature_key,
+                          status,
+                          resolution,
+                          source_evidence,
+                          capability_registry_fingerprint,
+                          first_seen_at,
+                          last_seen_at
+                        from public.research_feature_gaps
+                        where coalesce(
+                                capability_registry_fingerprint,
+                                ''
+                              ) <> %s
+                        order by first_seen_at,
+                                 candidate_id,
+                                 normalized_feature_key
+                        """,
+                        (registry_fingerprint,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability gap backfill read failed: "
+                f"{exc}"
+            ) from exc
+
     async def save_feature_builder_resolution(
         self,
         *,
