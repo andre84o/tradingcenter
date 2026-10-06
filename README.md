@@ -44,7 +44,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Realtime PAPER protection | Kraken Spot WebSocket v2 quote path for stop loss, take profit and max-hold exits |
 | Quant | Deterministic 1m / 5m / 15m / 60m Quant plus 4h / 1d market-structure context |
 | Market structure | Confirmed pivots, clustered support/resistance zones and point-in-time regime metadata |
-| Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
+| Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro with optional point-in-time FRED grounding, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
 | PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
 | Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes and AI-shadow outcomes |
@@ -334,7 +334,7 @@ DATABASE_URL=
 Current architecture:
 
 - **DeepSeek** — quantitative interpretation over deterministic market metrics.
-- **Claude Macro** — macro/cross-asset interpretation.
+- **Claude Macro** — macro/cross-asset interpretation, optionally grounded by deterministic point-in-time FRED observations.
 - **Claude Critic** — independent risk review; may reduce risk or block entry, never create a trade.
 - **Gemini** — optional news/event classification and Research vision processing where configured.
 - **Kimi** — Research Learning evidence review / historical comparison only, not the PAPER Macro role.
@@ -342,6 +342,8 @@ Current architecture:
 - **Python** — final deterministic Chief Trader and execution-policy authority.
 
 Provider use is budget-controlled and shared across the colony rather than repeated independently for every agent.
+
+FRED macro grounding is opt-in with `FRED_MACRO_ENABLED=true` and `FRED_API_KEY`. The default series cover U.S. policy rates, Treasury yields/curve, inflation, GDP, labor, M2, VIX and the trade-weighted dollar. Every FRED request pins both `realtime_start` and `realtime_end` to the analysis date (clamped to FRED's current U.S. Central date for live runs), so historical analysis uses the vintage that was available at that time rather than today's revised series. The resulting snapshot is persisted inside the Macro output as deterministic provenance.
 
 ## Dashboard and desktop
 
