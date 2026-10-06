@@ -332,6 +332,66 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
     ] == "28.10000000"
     assert Decimal(outcome["mfe_pct"]) > Decimal("19")
     assert Decimal(outcome["mae_pct"]) > Decimal("9")
+    assert outcome["raw_return_pct"] == "14.28571429"
+    assert outcome["benchmark_return_pct"] == "4.34782609"
+    assert outcome["excess_return_pct"] == "9.02792039"
+    assert outcome["benchmark_start_price_usd"] == "115.00000000"
+    assert outcome["benchmark_end_price_usd"] == "120.00000000"
+    assert outcome["return_attribution_available"] is True
+    assert outcome["return_attribution_version"] == (
+        "trade-outcome-attribution-v1"
+    )
+
+
+def test_trade_learning_marks_benchmark_unavailable_without_two_points() -> None:
+    start = datetime(
+        2026,
+        9,
+        28,
+        10,
+        0,
+        tzinfo=timezone.utc,
+    )
+    episode = {
+        "agent_id": str(uuid4()),
+        "symbol": "BTC/USD",
+        "closing_trade_id": str(uuid4()),
+        "entry_trade_ids": [str(uuid4())],
+        "exit_trade_ids": [str(uuid4())],
+        "entry_decision_ids": [],
+        "exit_decision_ids": [],
+        "opened_at": start.isoformat(),
+        "closed_at": (start + timedelta(minutes=2)).isoformat(),
+        "holding_minutes": 2,
+        "quantity_bought": "1",
+        "quantity_sold": "1",
+        "average_entry_price_usd": "100",
+        "average_exit_price_usd": "101",
+        "entry_cash_out_usd": "100",
+        "exit_cash_in_usd": "101",
+        "net_trade_pnl_usd": "1",
+        "exchange_fee_usd": "0",
+        "slippage_cost_usd": "0",
+    }
+
+    outcome = build_trade_learning_outcome(
+        episode=episode,
+        decisions=[],
+        path_candles=[
+            _candle(
+                start + timedelta(minutes=1),
+                close="101",
+            )
+        ],
+    )
+
+    assert outcome["raw_return_pct"] == "1.00000000"
+    assert outcome["benchmark_return_pct"] is None
+    assert outcome["excess_return_pct"] is None
+    assert outcome["return_attribution_available"] is False
+    assert outcome["return_attribution_version"] == (
+        "trade-outcome-attribution-v1"
+    )
 
 
 def test_trade_learning_rejects_mixed_entry_strategy_identity() -> None:
