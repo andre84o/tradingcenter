@@ -963,6 +963,8 @@ Regler för vilka knowledge items som får kombineras.
 ### D2. Complexity budget
 Begränsa antalet samtidiga regeländringar.
 
+**Implementationsstatus: v1 policy implementerad ovanpå D1.** Budgeten återanvänder den befintliga säkerhetsprincipen `one_rule_change_per_test=true` och tillåter därför högst en unik rule-signal-förändring per syntetiserad research-hypotes. Flera oberoende knowledge items får stödja samma rule subject utan att öka change-count, medan strategy/historical/regime-items behandlas som context evidence och inte som egna regeländringar. Kombinationer med flera rule subjects skickas inte vidare som ett regelmonster utan returnerar deterministiskt `SPLIT_REQUIRED` med en single-rule split per subject. D2 rankar inte evidens och skapar inte testplaner; godkänd budget går endast vidare till D3 `hypothesis_ranking`. Candidate creation, automatisk teststart, PAPER, promotion och LIVE förblir förbjudna.
+
 ### D3. Hypothesis ranking
 Prioritera hypoteser efter evidence quality, novelty, expected information gain och testkostnad.
 
