@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
-import type { PaperMonitoring } from "./paper-monitoring-section";
+import type { GenomeCapabilityStatus, PaperMonitoring } from "./paper-monitoring-section";
 
 type OverviewSummary = {
   active_agents: number;
@@ -206,6 +206,99 @@ export function HeaderLeft() {
   );
 }
 
+function capabilityStatusLabel(
+  status: GenomeCapabilityStatus["status"],
+) {
+  if (status === "READY") return "READY";
+  if (status === "CURRENTLY_UNREACHABLE") {
+    return "CURRENTLY UNREACHABLE";
+  }
+  return "INCOMPATIBLE WITH RUNTIME";
+}
+
+function capabilityDotClass(
+  status: GenomeCapabilityStatus["status"],
+) {
+  if (status === "READY") {
+    return "bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]";
+  }
+  if (status === "CURRENTLY_UNREACHABLE") {
+    return "bg-amber-400 shadow-[0_0_6px_3px_rgba(251,191,36,0.45)]";
+  }
+  return "bg-rose-500 shadow-[0_0_6px_3px_rgba(244,63,94,0.5)]";
+}
+
+function scoreText(value: number | null | undefined) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toFixed(3)
+    : "—";
+}
+
+function CapabilityStatusLight({
+  capability,
+}: {
+  capability: GenomeCapabilityStatus | undefined;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+
+  if (!capability) {
+    return (
+      <span
+        className="h-2 w-2 rounded-full bg-slate-500"
+        title="Runtime capability status unavailable"
+      />
+    );
+  }
+
+  const label = capabilityStatusLabel(capability.status);
+
+  function handleEnter() {
+    if (!ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    setPos({
+      x: rect.left + rect.width / 2,
+      y: rect.bottom + 8,
+    });
+  }
+
+  return (
+    <span
+      ref={ref}
+      className="relative inline-flex cursor-default"
+      onMouseEnter={handleEnter}
+      onMouseLeave={() => setPos(null)}
+      title={label}
+      aria-label={label + ". " + capability.reason}
+    >
+      <span
+        className={
+          "h-2 w-2 rounded-full " +
+          capabilityDotClass(capability.status)
+        }
+        aria-hidden="true"
+      />
+      {pos && (
+        <span
+          className="pointer-events-none fixed z-[9999] w-64 -translate-x-1/2 rounded-xl border border-white/10 bg-slate-950/95 px-3 py-2.5 text-left shadow-2xl backdrop-blur-xl"
+          style={{ left: pos.x, top: pos.y }}
+        >
+          <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white">
+            {label}
+          </span>
+          <span className="mt-1 block text-[11px] leading-relaxed text-slate-300">
+            {capability.reason}
+          </span>
+          <span className="mt-2 block border-t border-white/[0.08] pt-2 text-[10px] text-slate-400">
+            Current max {scoreText(capability.current_state_max_score)} · Threshold{" "}
+            {scoreText(capability.entry_threshold)}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function OverviewContent({
   summary,
   agents,
@@ -231,6 +324,11 @@ export function OverviewContent({
   }, [router]);
   const agentNumberById = new Map(
     agents.map((agent) => [agent.id, agent.agent_number]),
+  );
+  const capabilityByLineage = new Map(
+    (monitoring?.genome_capability_statuses ?? []).map(
+      (item) => [item.lineage, item],
+    ),
   );
 
   useEffect(() => {
@@ -418,7 +516,9 @@ export function OverviewContent({
                   <div className="relative flex items-center justify-between gap-2">
                     {state === "ACTIVE" ? (
                       <span className="flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+                        <CapabilityStatusLight
+                          capability={capabilityByLineage.get(agent.lineage)}
+                        />
                         <span className="text-[9px] font-semibold text-emerald-300">{stateLabel}</span>
                       </span>
                     ) : (
