@@ -55,7 +55,7 @@ Automatic rollback execution, regime-controlled Champion routing and LIVE exchan
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
 | Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision |
 | Champion PAPER Activation v1 | Immutable PENDING activation, append-only authority state and exact promotion provenance |
-| Research diagnostics | Exit/entry failure analysis, counterfactual research, staged-entry/scale-in research and profit-protection research |
+| Research diagnostics | Research Candidate Failure Diagnosis v1, Exit/Entry Failure Analyzers, rule behavior/threshold attribution, feature-loss associations, regime/symbol analysis, diagnosis confidence, counterfactual recommendations/review, staged-entry/scale-in and profit-protection research |
 | AI contamination diagnostics | Masked historical probe infrastructure with no promotion authority |
 
 ## Runtime architecture
@@ -178,6 +178,35 @@ Unknown concepts are not silently guessed. They flow into a feature-resolution/r
 - `backend/app/services/promotion_gate.py` — Promotion Gate v2.
 - `backend/app/services/paper_activation.py` — Champion-to-PAPER activation boundary.
 
+### Research Candidate Failure Diagnosis
+
+`research-candidate-failure-diagnosis-v1` is implemented for rejected strategy candidates and persisted through `research_candidate_diagnoses` plus `research_counterfactual_recommendations`.
+
+Implemented backend output:
+
+- overall trade/window/symbol diagnosis;
+- entry rule behavior with winner/loser comparison and threshold margins;
+- MFE/MAE and Entry Failure Analyzer v1.1 integration;
+- feature-loss association with effect size, correlation, coverage, window stability and cross-symbol consistency;
+- regime and symbol analysis;
+- exit analysis by reason, holding time, path metrics and post-exit 60m/240m movement;
+- diagnosis confidence;
+- ranked single-rule counterfactual recommendations with no PAPER/LIVE authority.
+
+The historical `trade_audit` now persists a point-in-time `exit_strategy_snapshot`. Signal/max-hold/end-of-backtest exits reuse the exact strategy evaluation at exit; intrabar protective exits reconstruct strategy state from candles closed by the actual exit timestamp so later evaluation candles cannot leak into the audit.
+
+Failure Diagnosis does not yet consume this new exit snapshot to produce exact exit-rule attribution or an evidence-backed `avoidable_loss` classification.
+
+The dedicated rejected-candidate diagnostic API/dashboard is **not implemented yet**.
+
+Remaining order for this diagnostic track:
+
+1. Extend and test Failure Diagnosis against the frozen `exit_strategy_snapshot`, including exact exit-rule attribution and conservative `avoidable_loss` semantics.
+2. When counterfactual evidence is eligible, perform explicit manual research-candidate design; automatic candidate creation remains forbidden.
+3. Run the resulting candidate through BTC + ETH historical validation / walk-forward.
+4. Expose persisted diagnosis data through a protected read-only API.
+5. Build the diagnostic dashboard last.
+
 ## Feature-history / no-lookahead boundary
 
 The runtime contract is documented in `docs/paper-feature-history-runtime-contract-v1.md`.
@@ -297,6 +326,8 @@ The authenticated dashboard exposes:
 - Challenger/Champion history;
 - live/replay trading chart.
 
+A dedicated rejected-candidate diagnostic dashboard for Failure Diagnosis, feature associations, regime/exit analysis, confidence and counterfactual recommendations is not implemented yet.
+
 The Tauri 2 Windows shell wraps the same Next.js application. It has no direct trading authority. The current packaged runtime still expects a local `node.exe`.
 
 ## Development
@@ -337,9 +368,9 @@ Use the root README for system orientation and current boundaries. Detailed cont
 - `docs/ai-contamination-probe.md` — contamination probe design and interpretation.
 - `AGENTS.md` — operational rules for automated coding/research work.
 
-## Preserved plans and research order
+## Current plans and research order
 
-The following plan sections are intentionally preserved from the previous README **without changing their plan content**. Current implementation status above should be used to see which infrastructure already exists.
+These sections describe the current remaining work. Completed infrastructure should not remain listed as future work.
 
 #### Remaining work and deferred backlog
 

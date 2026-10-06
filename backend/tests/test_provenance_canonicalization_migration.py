@@ -44,8 +44,8 @@ def test_legacy_backfill_does_not_invent_vwap() -> None:
         "legacy feature-history candles did not persist vwap"
         in migration
     )
-    assert "legacy.close,\n        null," in migration
-    assert "legacy.close,\n          null," in migration
+    assert "legacy_row.close,\n        null," in migration
+    assert "legacy_row.close,\n          null," in migration
 
 
 def test_migration_fails_closed_when_legacy_audit_cannot_be_mapped() -> None:
@@ -118,3 +118,5 @@ def test_plpgsql_record_name_does_not_collide_with_sql_alias() -> None:
     assert "for legacy_row in" in migration
     assert "from public.finalized_feature_history_candles legacy_candle" in migration
     assert "legacy_candle.candle_fingerprint" in migration
+    assert "source_label text;" not in migration
+    assert "legacy_source_label_value text;" in migration

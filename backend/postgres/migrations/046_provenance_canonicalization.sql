@@ -74,7 +74,7 @@ declare
   version_id bigint;
   expected_fingerprint text;
   actual_fingerprint text;
-  source_label text;
+  legacy_source_label_value text;
   missing_legacy_mappings bigint;
   invalid_legacy_audit_shapes bigint;
   empty_legacy_audits bigint;
@@ -118,13 +118,13 @@ begin
         legacy_row.candle_fingerprint;
     end if;
 
-    source_label :=
+    legacy_source_label_value :=
       'legacy-feature-history:' || btrim(legacy_row.source_version);
 
     expected_fingerprint :=
       public.finalized_candle_content_fingerprint(
         legacy_row.source_kind,
-        source_label,
+        legacy_source_label_value,
         legacy_row.exchange,
         legacy_row.symbol,
         legacy_row.interval_minutes,
@@ -142,7 +142,7 @@ begin
       into version_id
       from public.finalized_candle_versions canonical
      where canonical.source_table = btrim(legacy_row.source_kind)
-       and canonical.source_label = source_label
+       and canonical.source_label = legacy_source_label_value
        and canonical.exchange = lower(btrim(legacy_row.exchange))
        and canonical.symbol = upper(btrim(legacy_row.symbol))
        and canonical.interval_minutes = legacy_row.interval_minutes
@@ -156,7 +156,7 @@ begin
       version_id :=
         public.record_finalized_candle_version(
           legacy_row.source_kind,
-          source_label,
+          legacy_source_label_value,
           legacy_row.exchange,
           legacy_row.symbol,
           legacy_row.interval_minutes,
@@ -201,10 +201,10 @@ begin
 
   select count(*)
     into missing_legacy_mappings
-    from public.finalized_feature_history_candles legacy
+    from public.finalized_feature_history_candles legacy_candle
     left join public.legacy_feature_history_candle_mappings mapping
       on mapping.legacy_candle_fingerprint =
-        legacy_row.candle_fingerprint
+        legacy_candle.candle_fingerprint
    where mapping.legacy_candle_fingerprint is null;
 
   if missing_legacy_mappings <> 0 then

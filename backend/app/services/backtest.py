@@ -456,6 +456,7 @@ def _build_trade_audit_record(
     exit_quant_score: Decimal,
     exit_timeframe_scores: dict[str, float],
     exit_reason: str,
+    exit_strategy_snapshot: dict[str, Any] | None = None,
     exit_intrabar: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Decimal]:
     entry_time = entry.get("entry_time", exit_time)
@@ -549,6 +550,7 @@ def _build_trade_audit_record(
         "exit_timeframe_scores": dict(
             exit_timeframe_scores
         ),
+        "exit_strategy_snapshot": exit_strategy_snapshot,
         "exit_reason": exit_reason,
         "exit_intrabar": exit_intrabar,
         "holding_minutes": holding_minutes,
@@ -638,6 +640,198 @@ def quant_only_strategy_score(
 
     score = quant_score * quant_weight / denominator
     return max(-ONE, min(ONE, score))
+
+
+def _strategy_audit_snapshot(
+    *,
+    strategy_type: str,
+    signal: Any | None,
+    as_of: datetime,
+    current_price: Decimal,
+    quant_score: Decimal,
+    timeframe_scores: dict[str, float],
+    snapshots: dict[int, dict[str, Any]],
+    source: str,
+) -> dict[str, Any]:
+    snapshot = (
+        dict(signal.snapshot)
+        if signal is not None
+        and isinstance(signal.snapshot, dict)
+        else {"strategy_type": strategy_type}
+    )
+    source_open_times = {
+        str(interval): item.get("source_candle_open_time")
+        for interval, item in snapshots.items()
+        if isinstance(item, dict)
+    }
+    source_close_times: dict[str, str] = {}
+    for interval, value in source_open_times.items():
+        if value is None:
+            continue
+        source_close_times[interval] = (
+            _time(value)
+            + timedelta(minutes=int(interval))
+        ).isoformat()
+
+    snapshot["audit"] = {
+        "point_in_time": True,
+        "as_of": as_of.isoformat(),
+        "current_price_usd": _money(current_price),
+        "source": source,
+        "signal_action": (
+            signal.action.value
+            if signal is not None
+            else None
+        ),
+        "signal_score": (
+            str(signal.score)
+            if signal is not None
+            else None
+        ),
+        "signal_confidence": (
+            str(signal.confidence)
+            if signal is not None
+            else None
+        ),
+        "quant_score": str(quant_score),
+        "timeframe_scores": dict(timeframe_scores),
+        "source_candle_open_times": source_open_times,
+        "source_candle_close_times": source_close_times,
+    }
+    return snapshot
+
+
+def _replay_strategy_state_at_time(
+    *,
+    prepared: PreparedMultitimeframeBacktest,
+    genome: dict[str, Any],
+    context_timeframes: list[int],
+    weighted_timeframes: list[int],
+    as_of: datetime,
+    current_price: Decimal,
+    mode: BacktestMode,
+) -> dict[str, Any]:
+    snapshots: dict[int, dict[str, Any]] = {}
+    for interval in context_timeframes:
+        candles = prepared.ordered_sets[interval]
+        open_times = [
+            _time(item["open_time"])
+            for item in candles
+        ]
+        close_before = as_of - timedelta(minutes=interval)
+        end = bisect_right(open_times, close_before)
+        if end < prepared.min_candles:
+            raise ValueError(
+                "Exit-time replay lost required closed-candle "
+                f"history for {interval}m"
+            )
+        start = max(
+            0,
+            end - prepared.history_candles,
+        )
+        snapshots[interval] = compute_quant_snapshot(
+            candles=candles[start:end],
+            order_book_imbalance=0.0,
+            exchange="backtest",
+            symbol=prepared.symbol,
+            interval_minutes=interval,
+            min_candles=prepared.min_candles,
+            as_of=as_of,
+        )
+
+    weighted_snapshots = {
+        interval: snapshots[interval]
+        for interval in weighted_timeframes
+    }
+    quant_score = weighted_timeframe_score(
+        snapshots=weighted_snapshots,
+        genome=genome,
+    )
+    timeframe_scores = {
+        str(interval): float(snapshot["score"])
+        for interval, snapshot
+        in weighted_snapshots.items()
+    }
+
+    feature_history: dict[
+        int,
+        list[dict[str, Any]],
+    ] = {}
+    history_requirements = history_requirements_for_genome(
+        genome
+    )
+    if history_requirements:
+        manifest = history_requirement_manifest(genome)
+        fingerprint = (
+            history_requirement_manifest_fingerprint(
+                manifest
+            )
+        )
+        cutoffs = {
+            interval: snapshots.get(
+                interval,
+                {},
+            ).get("source_candle_open_time")
+            for interval in history_requirements
+        }
+        candle_open_times = {
+            interval: [
+                _time(item["open_time"])
+                for item in prepared.ordered_sets.get(
+                    interval,
+                    [],
+                )
+            ]
+            for interval in history_requirements
+        }
+        history_build = build_feature_history(
+            requirement_manifest=manifest,
+            requirement_fingerprint=fingerprint,
+            candle_sets=prepared.ordered_sets,
+            cutoff_open_times=cutoffs,
+            candle_open_times=candle_open_times,
+        )
+        if history_build["ok"]:
+            feature_history = history_build[
+                "feature_history"
+            ]
+
+    signal = evaluate_registered_strategy(
+        genome=genome,
+        snapshots=snapshots,
+        current_price=current_price,
+        feature_history=feature_history,
+    )
+    score = (
+        signal.score
+        if signal is not None
+        else (
+            quant_score
+            if mode == BacktestMode.RESEARCH
+            else quant_only_strategy_score(
+                quant_score=quant_score,
+                genome=genome,
+            )
+        )
+    )
+    strategy_type = get_strategy_definition(
+        genome
+    ).strategy_type
+    return {
+        "strategy_snapshot": _strategy_audit_snapshot(
+            strategy_type=strategy_type,
+            signal=signal,
+            as_of=as_of,
+            current_price=current_price,
+            quant_score=quant_score,
+            timeframe_scores=timeframe_scores,
+            snapshots=snapshots,
+            source="exit_time_closed_candle_replay",
+        ),
+        "strategy_score": score,
+        "quant_score": quant_score,
+        "timeframe_scores": timeframe_scores,
+    }
 
 
 def _emit_progress(
@@ -1185,6 +1379,8 @@ def run_multitimeframe_backtest(
     last_score = ZERO
     last_quant_score = ZERO
     last_timeframe_scores: dict[str, float] = {}
+    last_registered_signal: Any | None = None
+    last_prepared_snapshots: dict[int, dict[str, Any]] = {}
 
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     exit_threshold = _d(genome.get("exit_threshold"), "0.30")
@@ -1327,6 +1523,10 @@ def run_multitimeframe_backtest(
         last_quant_score = quant_score
         last_timeframe_scores = dict(
             latest_timeframe_scores
+        )
+        last_registered_signal = registered_signal
+        last_prepared_snapshots = dict(
+            prepared_snapshots
         )
         evaluated_steps += 1
         if (
@@ -1711,17 +1911,65 @@ def run_multitimeframe_backtest(
                 }
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
+            exit_score = score
+            exit_quant_score = quant_score
+            exit_timeframe_scores = dict(
+                latest_timeframe_scores
+            )
+            if forced_exit_time is not None:
+                replayed_exit_state = (
+                    _replay_strategy_state_at_time(
+                        prepared=prepared,
+                        genome=genome,
+                        context_timeframes=context_timeframes,
+                        weighted_timeframes=weighted_timeframes,
+                        as_of=execution_time,
+                        current_price=execution_price,
+                        mode=mode,
+                    )
+                )
+                exit_strategy_snapshot = replayed_exit_state[
+                    "strategy_snapshot"
+                ]
+                exit_score = replayed_exit_state[
+                    "strategy_score"
+                ]
+                exit_quant_score = replayed_exit_state[
+                    "quant_score"
+                ]
+                exit_timeframe_scores = replayed_exit_state[
+                    "timeframe_scores"
+                ]
+            else:
+                exit_strategy_snapshot = (
+                    _strategy_audit_snapshot(
+                        strategy_type=definition.strategy_type,
+                        signal=registered_signal,
+                        as_of=execution_time,
+                        current_price=execution_price,
+                        quant_score=quant_score,
+                        timeframe_scores=(
+                            latest_timeframe_scores
+                        ),
+                        snapshots=prepared_snapshots,
+                        source="strategy_evaluation",
+                    )
+                )
+
             record, net_pnl = _build_trade_audit_record(
                 entry=open_trade or {},
                 fill=fill,
                 exit_time=execution_time,
                 exit_market_price=execution_price,
-                exit_score=score,
-                exit_quant_score=quant_score,
+                exit_score=exit_score,
+                exit_quant_score=exit_quant_score,
                 exit_timeframe_scores=(
-                    latest_timeframe_scores
+                    exit_timeframe_scores
                 ),
                 exit_reason=reason,
+                exit_strategy_snapshot=(
+                    exit_strategy_snapshot
+                ),
                 exit_intrabar=forced_intrabar,
             )
             trade_audit.append(record)
@@ -1779,6 +2027,16 @@ def run_multitimeframe_backtest(
         total_slippage += fill.slippage_cost_usd
         fills += 1
 
+        exit_strategy_snapshot = _strategy_audit_snapshot(
+            strategy_type=definition.strategy_type,
+            signal=last_registered_signal,
+            as_of=now,
+            current_price=price,
+            quant_score=last_quant_score,
+            timeframe_scores=last_timeframe_scores,
+            snapshots=last_prepared_snapshots,
+            source="strategy_evaluation",
+        )
         record, net_pnl = _build_trade_audit_record(
             entry=open_trade or {},
             fill=fill,
@@ -1788,6 +2046,9 @@ def run_multitimeframe_backtest(
             exit_quant_score=last_quant_score,
             exit_timeframe_scores=last_timeframe_scores,
             exit_reason="end_of_backtest",
+            exit_strategy_snapshot=(
+                exit_strategy_snapshot
+            ),
         )
         trade_audit.append(record)
         exit_reason_counts["end_of_backtest"] = (
