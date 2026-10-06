@@ -89,6 +89,22 @@ def _validate_decision(
         raise ManualResearchCandidateDesignError(
             "Manual design is frozen to the reviewed 0.10% threshold"
         )
+    if str(decision.get("scope") or "") != "GLOBAL_BTC_ETH_RULE":
+        raise ManualResearchCandidateDesignError(
+            "Manual design requires the frozen global BTC+ETH scope"
+        )
+    if (
+        str(
+            decision.get(
+                "candidate_status_after_decision"
+            )
+            or ""
+        )
+        != "rejected"
+    ):
+        raise ManualResearchCandidateDesignError(
+            "Counterfactual decision must preserve rejected source status"
+        )
     if (
         str(decision.get("final_rule_evidence_status") or "")
         != RULE_TESTED_BENEFICIAL
@@ -166,6 +182,13 @@ def _validated_base_genome(
 
     base = deepcopy(genome)
     base_type = strategy_type_for_genome(base)
+    declared_type = str(
+        source_candidate.get("strategy_type") or ""
+    ).strip()
+    if declared_type and declared_type != base_type:
+        raise ManualResearchCandidateDesignError(
+            "Source candidate strategy type does not match frozen genome"
+        )
     if base_type in {
         WEIGHTED_SIGNAL_V1.strategy_type,
         RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type,
