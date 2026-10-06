@@ -61,3 +61,13 @@ def test_birth_strategy_provenance_is_nullable_for_legacy_agents() -> None:
         in sql
     )
     assert "strategy_version_id_at_birth uuid not null" not in sql
+
+
+def test_birth_strategy_provenance_cannot_be_rewritten() -> None:
+    sql = _sql()
+    assert "enforce_agent_birth_strategy_immutable" in sql
+    assert "agents_birth_strategy_immutable" in sql
+    assert (
+        "before update of strategy_version_id_at_birth on public.agents"
+        in sql
+    )
