@@ -56,6 +56,12 @@ class Settings(BaseSettings):
 
     bea_api_key: str = ""
     bls_api_key: str = ""
+    fred_api_key: str = ""
+    fred_macro_enabled: bool = False
+    fred_macro_series: str = (
+        "FEDFUNDS,DGS2,DGS10,T10Y2Y,CPIAUCSL,PCEPILFE,"
+        "T10YIE,GDPC1,UNRATE,PAYEMS,M2SL,VIXCLS,DTWEXBGS"
+    )
     alpha_vantage_api_key: str = ""
     alpha_vantage_news_enabled: bool = False
     gdelt_news_enabled: bool = False
@@ -210,6 +216,17 @@ class Settings(BaseSettings):
         if normalized == "synthesis":
             return self.openai_synthesis_enabled
         return True
+
+    @property
+    def fred_macro_series_list(self) -> list[str]:
+        values: list[str] = []
+        seen: set[str] = set()
+        for raw in self.fred_macro_series.split(","):
+            series_id = raw.strip().upper()
+            if series_id and series_id not in seen:
+                values.append(series_id)
+                seen.add(series_id)
+        return values
 
     @property
     def market_data_symbol_list(self) -> list[str]:
