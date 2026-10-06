@@ -26,6 +26,7 @@ from app.services.research_vision import (
 from app.services.research_rules import (
     attach_reviews,
     build_evidence_bundle,
+    build_reextraction_focus,
     candidate_record,
     concepts_by_segment,
     entry_rule_contradictions,
@@ -1007,3 +1008,97 @@ def test_extraction_prompt_renders_history_spec_without_runtime_placeholders() -
     assert "bull_trap_reversal" in prompt
     assert "Do not translate" in prompt
     assert "previous swing low/high" in prompt
+
+
+def test_reextraction_focus_preserves_blocking_feature_and_rule_context() -> None:
+    focus = build_reextraction_focus(
+        {
+            "id": "candidate-1",
+            "title": "Triangle continuation",
+            "hypothesis": "A narrowing triangle may break upward.",
+            "genome": {
+                "trading_style": "swing",
+                "rule_spec": {
+                    "direction": "long",
+                    "required_features": [
+                        "symmetrical_triangle_midline",
+                    ],
+                    "unresolved_rules": {
+                        "entry_rules": [
+                            {
+                                "timeframe_minutes": 60,
+                                "feature": "symmetrical_triangle_midline",
+                                "operator": "gt",
+                                "value": 0,
+                                "rationale": "Source-defined triangle rule.",
+                            }
+                        ],
+                        "exit_rules": [],
+                    },
+                },
+            },
+            "evidence": {
+                "feature_builder": {
+                    "resolutions": [
+                        {
+                            "feature_key": "symmetrical_triangle_midline",
+                            "canonical_feature": (
+                                "symmetrical_triangle_midline"
+                            ),
+                            "status": "reextract_required",
+                            "reason": (
+                                "feature_engine_v2_requires_"
+                                "source_grounded_history_spec"
+                            ),
+                            "source_evidence": [
+                                {"segment_indexes": [3, 5]}
+                            ],
+                            "spec": {
+                                "mode": "pattern_geometry",
+                                "required_context": [
+                                    "symmetrical_triangle_upper_boundary",
+                                    "symmetrical_triangle_lower_boundary",
+                                ],
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+    )
+
+    assert focus["candidate_id"] == "candidate-1"
+    assert len(focus["features"]) == 1
+    feature = focus["features"][0]
+    assert feature["feature_key"] == "symmetrical_triangle_midline"
+    assert feature["prior_mode"] == "pattern_geometry"
+    assert feature["source_evidence_segment_indexes"] == [3, 5]
+    assert feature["unresolved_rules"][0]["side"] == "entry_rules"
+    assert feature["unresolved_rules"][0]["timeframe_minutes"] == 60
+
+
+def test_reextraction_prompt_targets_triangle_without_inventing_geometry() -> None:
+    prompt = extraction_prompt(
+        evidence_bundle=(
+            "SEGMENT 3 [20.0-30.0s]\n"
+            "TRANSCRIPT_OR_NOTES: triangle narrows\n"
+            "VISUAL_EVIDENCE: converging lines\n"
+        ),
+        max_candidates=1,
+        reextraction_focus={
+            "candidate_id": "candidate-1",
+            "features": [
+                {
+                    "feature_key": "symmetrical_triangle_midline",
+                    "prior_status": "reextract_required",
+                    "unresolved_rules": [],
+                }
+            ],
+        },
+    )
+
+    assert "BOUNDED FEATURE-SPEC RE-EXTRACTION" in prompt
+    assert "symmetrical_triangle_midline" in prompt
+    assert "Preserve the same feature_key" in prompt
+    assert "MUST NOT invent a pivot span" in prompt
+    assert "source-grounded boundary expressions" in prompt

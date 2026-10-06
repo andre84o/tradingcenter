@@ -49,6 +49,7 @@ from app.services.research_rules import (
     ResearchRuleError,
     attach_reviews,
     build_evidence_bundle,
+    build_reextraction_focus,
     candidate_record,
     concepts_by_segment,
     extract_rules_with_deepseek,
@@ -1093,6 +1094,24 @@ async def _process_rule_extraction(
                 queued_reextraction
             )
         )
+        reextraction_focus: dict = {}
+        if (
+            force_provider_extraction
+            and isinstance(queued_reextraction, dict)
+            and queued_reextraction.get("trigger_candidate_id")
+        ):
+            trigger_candidate = await repository.get_strategy_candidate(
+                candidate_id=UUID(
+                    str(
+                        queued_reextraction[
+                            "trigger_candidate_id"
+                        ]
+                    )
+                )
+            )
+            reextraction_focus = build_reextraction_focus(
+                trigger_candidate
+            )
 
         extracted = metadata.get(
             "rule_extraction_deepseek"
@@ -1115,6 +1134,7 @@ async def _process_rule_extraction(
                     max_candidates=(
                         settings.research_rule_max_candidates
                     ),
+                    reextraction_focus=reextraction_focus,
                 )
             )
             await repository.save_rule_provider_output(
@@ -1143,7 +1163,9 @@ async def _process_rule_extraction(
                 f"candidates={len(extracted.get('candidates') or [])} "
                 f"cost_usd={result.estimated_cost_usd} "
                 "forced_reextract="
-                f"{str(force_provider_extraction).lower()}",
+                f"{str(force_provider_extraction).lower()} "
+                "focused_features="
+                f"{len(reextraction_focus.get('features') or [])}",
                 flush=True,
             )
 
