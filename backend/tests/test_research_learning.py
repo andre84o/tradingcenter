@@ -1099,6 +1099,6 @@ def test_reextraction_prompt_targets_triangle_without_inventing_geometry() -> No
 
     assert "BOUNDED FEATURE-SPEC RE-EXTRACTION" in prompt
     assert "symmetrical_triangle_midline" in prompt
-    assert "preserve the same feature_key" in prompt
+    assert "Preserve the same feature_key" in prompt
     assert "MUST NOT invent a pivot span" in prompt
     assert "source-grounded boundary expressions" in prompt
