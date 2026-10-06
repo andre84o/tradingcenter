@@ -48,7 +48,7 @@ def _clean_number(value: float, name: str) -> float:
     return float(value)
 
 
-def _rsi_14(close: pd.Series) -> float:
+def _rsi_14_series(close: pd.Series) -> pd.Series:
     delta = close.diff()
     gains = delta.clip(lower=0)
     losses = -delta.clip(upper=0)
@@ -64,14 +64,19 @@ def _rsi_14(close: pd.Series) -> float:
         min_periods=14,
     ).mean()
 
-    gain = float(avg_gain.iloc[-1])
-    loss = float(avg_loss.iloc[-1])
+    denominator = avg_loss.replace(0, np.nan)
+    rs = avg_gain / denominator
+    series = 100.0 - (100.0 / (1.0 + rs))
+    series = series.where(
+        avg_loss != 0,
+        np.where(avg_gain > 0, 100.0, 50.0),
+    )
+    return series.astype(float)
 
-    if loss == 0:
-        return 100.0 if gain > 0 else 50.0
 
-    rs = gain / loss
-    return 100.0 - (100.0 / (1.0 + rs))
+def _rsi_14(close: pd.Series) -> float:
+    series = _rsi_14_series(close)
+    return float(series.iloc[-1])
 
 
 def prepare_quant_frame(
@@ -154,6 +159,22 @@ def _compute_quant_snapshot_from_frame(
     volume = frame["volume_base"].astype(float)
     candle_vwap = frame["vwap"].astype(float)
 
+    ema_200_series = close.ewm(span=200, adjust=False).mean()
+    bollinger_middle_series = close.rolling(
+        window=20,
+        min_periods=20,
+    ).mean()
+    bollinger_std_series = close.rolling(
+        window=20,
+        min_periods=20,
+    ).std(ddof=0)
+    bollinger_upper_series = (
+        bollinger_middle_series + bollinger_std_series * 2.0
+    )
+    bollinger_lower_series = (
+        bollinger_middle_series - bollinger_std_series * 2.0
+    )
+
     ema_12 = close.ewm(span=12, adjust=False).mean()
     ema_26 = close.ewm(span=26, adjust=False).mean()
     macd_series = ema_12 - ema_26
@@ -206,7 +227,37 @@ def _compute_quant_snapshot_from_frame(
     support_20 = float(low.tail(20).min())
     resistance_20 = float(high.tail(20).max())
     close_price = float(close.iloc[-1])
-    rsi_14 = _rsi_14(close)
+    ema_200 = float(ema_200_series.iloc[-1])
+    ema_200_distance_pct = (
+        ((close_price - ema_200) / ema_200) * 100.0
+        if ema_200 > 0
+        else 0.0
+    )
+    bollinger_middle_20 = float(
+        bollinger_middle_series.iloc[-1]
+    )
+    bollinger_upper_20 = float(
+        bollinger_upper_series.iloc[-1]
+    )
+    bollinger_lower_20 = float(
+        bollinger_lower_series.iloc[-1]
+    )
+    bollinger_bandwidth_pct = (
+        ((bollinger_upper_20 - bollinger_lower_20) / bollinger_middle_20)
+        * 100.0
+        if bollinger_middle_20 > 0
+        else 0.0
+    )
+    previous_volume_mean_20 = float(
+        volume.iloc[-21:-1].mean()
+    )
+    volume_ratio_20 = (
+        float(volume.iloc[-1]) / previous_volume_mean_20
+        if previous_volume_mean_20 > 0
+        else 0.0
+    )
+    rsi_series = _rsi_14_series(close)
+    rsi_14 = float(rsi_series.iloc[-1])
     macd = float(macd_series.iloc[-1])
     macd_signal = float(macd_signal_series.iloc[-1])
     macd_histogram = float(
@@ -240,6 +291,7 @@ def _compute_quant_snapshot_from_frame(
             frame=frame,
             atr_14=atr_14,
             atr_series=atr_series,
+            rsi_series=rsi_series,
             confirmed_pivots=confirmed_pivots,
             pivot_tolerance=pivot_tolerance,
         )
@@ -328,6 +380,13 @@ def _compute_quant_snapshot_from_frame(
 
     values = {
         "rsi_14": rsi_14,
+        "ema_200": ema_200,
+        "ema_200_distance_pct": ema_200_distance_pct,
+        "bollinger_middle_20": bollinger_middle_20,
+        "bollinger_upper_20": bollinger_upper_20,
+        "bollinger_lower_20": bollinger_lower_20,
+        "bollinger_bandwidth_pct": bollinger_bandwidth_pct,
+        "volume_ratio_20": volume_ratio_20,
         "macd": macd,
         "macd_signal": macd_signal,
         "macd_histogram": macd_histogram,
@@ -362,6 +421,9 @@ def _compute_quant_snapshot_from_frame(
         "input_candle_count": int(len(frame)),
         "close_price": close_price,
         **values,
+        "ema_200_warmup_complete": len(frame) >= 200,
+        "bollinger_breakout_up": close_price > bollinger_upper_20,
+        "bollinger_breakout_down": close_price < bollinger_lower_20,
         **market_structure,
         **price_action,
         "bias": bias,

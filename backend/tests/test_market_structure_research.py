@@ -6,8 +6,14 @@ from app.services.backtest import (
     PreparedMultitimeframeBacktest,
 )
 from app.services.backtest_analysis import (
+    build_atr_entry_risk_plan,
+    build_breakout_retest_risk_plan,
+    build_higher_low_risk_plan,
+    build_liquidity_sweep_risk_plan,
     build_market_structure_entry_gate,
+    build_market_structure_shift_risk_plan,
     build_structure_risk_plan,
+    build_support_invalidation_risk_plan,
     build_support_entry_confirmation_gate,
     collect_entry_reward_risk_candidates,
     reward_risk_bucket,
@@ -391,6 +397,176 @@ def test_structure_risk_plan_requires_atr_when_atr_buffer_enabled() -> None:
         "approved": False,
         "reason": "missing_atr_for_structure_stop",
     }
+
+
+def test_atr_entry_risk_plan_uses_entry_atr_distance() -> None:
+    context = _risk_context()
+    context["snapshots"][15]["atr_14"] = "2"
+
+    plan = build_atr_entry_risk_plan(
+        timeframe_minutes=15,
+        atr_multiple=Decimal("2"),
+        take_profit_rr=Decimal("2"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["stop_loss_price_usd"] == Decimal("96")
+    assert result["take_profit_price_usd"] == Decimal("108")
+    assert result["stop_loss_pct"] == Decimal("0.04")
+    assert result["atr_multiple"] == Decimal("2")
+
+
+def test_atr_entry_risk_plan_fails_closed_without_atr() -> None:
+    plan = build_atr_entry_risk_plan(
+        timeframe_minutes=15,
+        atr_multiple=Decimal("2"),
+        take_profit_rr=Decimal("2"),
+    )
+
+    assert plan(_risk_context()) == {
+        "approved": False,
+        "reason": "missing_atr_for_dynamic_stop",
+    }
+
+
+def test_support_invalidation_risk_plan_uses_nearest_strong_support() -> None:
+    context = _risk_context()
+    context["snapshots"][15]["atr_14"] = "2"
+
+    plan = build_support_invalidation_risk_plan(
+        timeframes=(15, 60),
+        min_support_strength=Decimal("70"),
+        buffer_atr_multiple=Decimal("0.5"),
+        take_profit_rr=Decimal("2.1"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["support_price_usd"] == Decimal("98")
+    assert result["stop_loss_price_usd"] == Decimal("97")
+    assert result["take_profit_rr"] == Decimal("2.1")
+
+
+def test_higher_low_risk_plan_uses_confirmed_higher_low() -> None:
+    context = _risk_context()
+    context["snapshots"][60] = {
+        "higher_low": True,
+        "swing_low": "94",
+        "atr_14": "4",
+    }
+    context["snapshots"][240] = {
+        "higher_low": True,
+        "swing_low": "96",
+        "atr_14": "3",
+    }
+
+    plan = build_higher_low_risk_plan(
+        timeframes=(60, 240, 1440),
+        buffer_atr_multiple=Decimal("0.5"),
+        take_profit_rr=Decimal("2.2"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["higher_low_timeframe_minutes"] == 240
+    assert result["higher_low_price_usd"] == Decimal("96")
+    assert result["stop_loss_price_usd"] == Decimal("94.5")
+    assert result["take_profit_rr"] == Decimal("2.2")
+
+
+def test_higher_low_risk_plan_fails_closed_without_confirmed_structure() -> None:
+    plan = build_higher_low_risk_plan(
+        timeframes=(60, 240, 1440),
+    )
+
+    assert plan(_risk_context()) == {
+        "approved": False,
+        "reason": "no_confirmed_higher_low_reference",
+    }
+
+
+def test_breakout_retest_risk_plan_uses_breakout_level() -> None:
+    context = _risk_context()
+    context["snapshots"][15].update(
+        {
+            "breakout_retest_confirmation": True,
+            "breakout_retest_level": "98",
+            "atr_14": "2",
+        }
+    )
+
+    plan = build_breakout_retest_risk_plan(
+        timeframe_minutes=15,
+        buffer_atr_multiple=Decimal("0.5"),
+        take_profit_rr=Decimal("2"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["stop_loss_price_usd"] == Decimal("97")
+    assert result["breakout_retest_level"] == Decimal("98")
+
+
+def test_liquidity_sweep_risk_plan_uses_sweep_low() -> None:
+    context = _risk_context()
+    context["snapshots"][15].update(
+        {
+            "liquidity_sweep_reclaim": True,
+            "liquidity_sweep_low": "97.5",
+            "atr_14": "2",
+        }
+    )
+
+    plan = build_liquidity_sweep_risk_plan(
+        timeframe_minutes=15,
+        buffer_atr_multiple=Decimal("0.25"),
+        take_profit_rr=Decimal("2"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["stop_loss_price_usd"] == Decimal("97.00")
+    assert result["liquidity_sweep_low"] == Decimal("97.5")
+
+
+def test_market_structure_shift_risk_plan_uses_shift_higher_low() -> None:
+    context = _risk_context()
+    context["snapshots"][240] = {
+        "market_structure_shift_bullish": True,
+        "market_structure_shift_higher_low": "94",
+        "market_structure_shift_break_level": "97",
+        "atr_14": "4",
+    }
+
+    plan = build_market_structure_shift_risk_plan(
+        timeframe_minutes=240,
+        buffer_atr_multiple=Decimal("0.5"),
+        take_profit_rr=Decimal("2.2"),
+    )
+    result = plan(context)
+
+    assert result["approved"] is True
+    assert result["stop_loss_price_usd"] == Decimal("92.0")
+    assert (
+        result["market_structure_shift_higher_low"]
+        == Decimal("94")
+    )
+    assert result["take_profit_rr"] == Decimal("2.2")
+
+
+def test_structure_specific_risk_plans_fail_closed_without_signal() -> None:
+    assert build_breakout_retest_risk_plan(
+        timeframe_minutes=15,
+    )(_risk_context())["approved"] is False
+
+    assert build_liquidity_sweep_risk_plan(
+        timeframe_minutes=15,
+    )(_risk_context())["approved"] is False
+
+    assert build_market_structure_shift_risk_plan(
+        timeframe_minutes=240,
+    )(_risk_context())["approved"] is False
 
 
 def test_reward_risk_bucket_boundaries() -> None:

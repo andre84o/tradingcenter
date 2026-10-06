@@ -12,6 +12,12 @@ from app.config import get_settings
 from app.services.repository_factory import create_backtest_repository
 from app.domain.models import BacktestMode
 from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.agent_strategy_research import (
+    get_agent_strategy_research_profile,
+)
+from app.services.agent_strategy_research_gates import (
+    build_agent_strategy_research_entry_gate,
+)
 from app.services.backtest import (
     prepare_multitimeframe_backtest,
     run_multitimeframe_backtest,
@@ -24,10 +30,15 @@ from app.services.backtest_cache import (
     save_prepared_backtest_cache,
 )
 from app.services.backtest_analysis import (
+    build_atr_entry_risk_plan,
+    build_breakout_retest_risk_plan,
+    build_liquidity_sweep_risk_plan,
     build_market_structure_entry_gate,
+    build_market_structure_shift_risk_plan,
     build_price_runup_gate,
     build_structure_risk_plan,
     build_support_entry_confirmation_gate,
+    build_support_invalidation_risk_plan,
     collect_entry_reward_risk_candidates,
     summarize_entry_reward_risk_candidates,
     summarize_market_structure_experiments,
@@ -104,6 +115,156 @@ def _warmup_complete(
     return all(count >= required for count in counts.values()), counts
 
 
+def _agent_dynamic_stop_variants(
+    *,
+    lineage: str,
+    genome: dict[str, Any],
+    support_min: Decimal,
+) -> list[tuple[str, Any, dict[str, Any]]]:
+    profile = get_agent_strategy_research_profile(lineage)
+    stop = profile.get("stop_loss_research") or {}
+    status = str(stop.get("runtime_status") or "")
+    if status != "research_testable":
+        required = ", ".join(
+            str(value)
+            for value in profile.get("required_new_features") or []
+        )
+        raise SystemExit(
+            "Dynamic stop research is fail-closed for "
+            f"{lineage}: status={status or 'unknown'}"
+            + (f" required_features={required}" if required else "")
+        )
+
+    take_profit_rr = Decimal(
+        str(genome.get("take_profit_rr", "2"))
+    )
+    primary = str(stop.get("primary_model") or "")
+    variants: list[tuple[str, Any, dict[str, Any]]] = []
+
+    if primary in {
+        "atr_or_breakout_structure",
+        "atr_event_structure",
+    }:
+        interval = int(stop["atr_timeframe_minutes"])
+        for raw_multiple in stop.get("atr_multiples") or []:
+            multiple = Decimal(str(raw_multiple))
+            label = str(multiple).replace(".", "_")
+            variants.append(
+                (
+                    f"DYNAMIC_ATR_{label}x",
+                    build_atr_entry_risk_plan(
+                        timeframe_minutes=interval,
+                        atr_multiple=multiple,
+                        take_profit_rr=take_profit_rr,
+                    ),
+                    genome,
+                )
+            )
+
+        if primary == "atr_or_breakout_structure":
+            for structure_tf in (
+                stop.get("structure_timeframes") or []
+            ):
+                for raw_buffer in (
+                    stop.get("structure_buffer_atr_multiples") or []
+                ):
+                    buffer = Decimal(str(raw_buffer))
+                    label = str(buffer).replace(".", "_")
+                    variants.append(
+                        (
+                            (
+                                f"DYNAMIC_BREAKOUT_{int(structure_tf)}m_"
+                                f"ATR_{label}x"
+                            ),
+                            build_breakout_retest_risk_plan(
+                                timeframe_minutes=int(structure_tf),
+                                buffer_atr_multiple=buffer,
+                                take_profit_rr=take_profit_rr,
+                            ),
+                            genome,
+                        )
+                    )
+        return variants
+
+    if primary == "support_invalidation":
+        timeframes = tuple(
+            int(value)
+            for value in stop.get("structure_timeframes") or []
+        )
+        for raw_multiple in (
+            stop.get("buffer_atr_multiples") or []
+        ):
+            multiple = Decimal(str(raw_multiple))
+            label = str(multiple).replace(".", "_")
+            variants.append(
+                (
+                    f"DYNAMIC_SUPPORT_ATR_{label}x",
+                    build_support_invalidation_risk_plan(
+                        timeframes=timeframes,
+                        min_support_strength=support_min,
+                        buffer_atr_multiple=multiple,
+                        take_profit_rr=take_profit_rr,
+                    ),
+                    genome,
+                )
+            )
+        return variants
+
+    if primary == "below_liquidity_sweep_low":
+        for structure_tf in (
+            stop.get("structure_timeframes") or []
+        ):
+            for raw_multiple in (
+                stop.get("buffer_atr_multiples") or []
+            ):
+                multiple = Decimal(str(raw_multiple))
+                label = str(multiple).replace(".", "_")
+                variants.append(
+                    (
+                        (
+                            f"DYNAMIC_SWEEP_{int(structure_tf)}m_"
+                            f"ATR_{label}x"
+                        ),
+                        build_liquidity_sweep_risk_plan(
+                            timeframe_minutes=int(structure_tf),
+                            buffer_atr_multiple=multiple,
+                            take_profit_rr=take_profit_rr,
+                        ),
+                        genome,
+                    )
+                )
+        return variants
+
+    if primary == "market_structure_shift_higher_low":
+        for structure_tf in (
+            stop.get("structure_timeframes") or []
+        ):
+            for raw_multiple in (
+                stop.get("buffer_atr_multiples") or []
+            ):
+                multiple = Decimal(str(raw_multiple))
+                label = str(multiple).replace(".", "_")
+                variants.append(
+                    (
+                        (
+                            f"DYNAMIC_MSS_{int(structure_tf)}m_"
+                            f"ATR_{label}x"
+                        ),
+                        build_market_structure_shift_risk_plan(
+                            timeframe_minutes=int(structure_tf),
+                            buffer_atr_multiple=multiple,
+                            take_profit_rr=take_profit_rr,
+                        ),
+                        genome,
+                    )
+                )
+        return variants
+
+    raise SystemExit(
+        f"Unsupported dynamic stop research model for {lineage}: {primary}"
+    )
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(
         description="Research structure-based stop/target placement and frozen 2:1 R/R."
@@ -111,6 +272,22 @@ async def main() -> None:
     parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
     parser.add_argument("--months", default=",".join(DEFAULT_MONTHS))
     parser.add_argument("--lineage", default="momentum-day")
+    parser.add_argument(
+        "--agent-dynamic-stops",
+        action="store_true",
+        help=(
+            "Test the frozen research-only dynamic stop profile for the "
+            "selected seed lineage using baseline strategy entries."
+        ),
+    )
+    parser.add_argument(
+        "--agent-strategy-profile",
+        action="store_true",
+        help=(
+            "Run the differentiated research entry gate together with the "
+            "lineage dynamic stop variants. Uses research-only EMA200 warm-up."
+        ),
+    )
     parser.add_argument("--lookback", type=int, default=120)
     parser.add_argument("--max-runup", type=Decimal, default=Decimal("0.25"))
     parser.add_argument("--entry-structure-timeframes", default="15,60")
@@ -198,6 +375,26 @@ async def main() -> None:
     if genome is None:
         raise SystemExit(f"Unknown lineage: {args.lineage}")
 
+    research_profile = get_agent_strategy_research_profile(
+        args.lineage
+    )
+    if args.agent_strategy_profile:
+        entry_status = str(
+            research_profile.get("entry_runtime_status") or ""
+        )
+        if entry_status != "research_testable":
+            raise SystemExit(
+                "Full agent strategy research is fail-closed for "
+                f"{args.lineage}: entry_status="
+                f"{entry_status or 'unknown'}"
+            )
+
+    research_history_candles = (
+        max(settings.quant_history_candles, 240)
+        if args.agent_strategy_profile
+        else settings.quant_history_candles
+    )
+
     repository = create_backtest_repository(settings)
     exchange = settings.market_data_provider.lower()
     timeframes = settings.analysis_timeframe_list
@@ -249,15 +446,20 @@ async def main() -> None:
             symbol=symbol,
             timeframes=timeframes,
             history_candles=(
-                settings.quant_history_candles
+                research_history_candles
             ),
             evaluation_start=period_start,
             evaluation_end=period_end,
         )
+        required_warmup_candles = (
+            max(settings.quant_min_candles, 200)
+            if args.agent_strategy_profile
+            else settings.quant_min_candles
+        )
         ready, warmup_counts = _warmup_complete(
             candle_sets=candle_sets,
             evaluation_start=period_start,
-            required=settings.quant_min_candles,
+            required=required_warmup_candles,
         )
         if not ready:
             for month in months:
@@ -285,7 +487,7 @@ async def main() -> None:
                 evaluation_interval
             ),
             history_candles=(
-                settings.quant_history_candles
+                research_history_candles
             ),
             min_candles=settings.quant_min_candles,
             evaluation_start=period_start,
@@ -349,7 +551,7 @@ async def main() -> None:
                         evaluation_interval
                     ),
                     history_candles=(
-                        settings.quant_history_candles
+                        research_history_candles
                     ),
                     min_candles=(
                         settings.quant_min_candles
@@ -388,147 +590,182 @@ async def main() -> None:
             }
         )
 
-        runup_gate = build_price_runup_gate(
-            base_candles=candle_sets[
-                base_interval
-            ],
-            base_interval_minutes=base_interval,
-            lookback_minutes=args.lookback,
-            max_runup_pct=args.max_runup,
-        )
-        support_gate = build_market_structure_entry_gate(
-            mode="strong_support_near",
-            base_gate=runup_gate,
-            timeframes=entry_tfs,
-            min_strength=args.support_min,
-            max_support_distance_pct=(
-                args.support_max_distance
-            ),
-        )
-        entry_gate = build_support_entry_confirmation_gate(
-            mode="15m_macd_hist_positive",
-            base_gate=support_gate,
-        )
-        structure_plan = build_structure_risk_plan(
-            timeframes=risk_tfs,
-            min_support_strength=args.support_min,
-            min_resistance_strength=(
-                args.resistance_min
-            ),
-            stop_buffer_pct=args.stop_buffer,
-            target_buffer_pct=args.target_buffer,
-            min_reward_risk=Decimal("0"),
-        )
-        rr_plan = build_structure_risk_plan(
-            timeframes=risk_tfs,
-            min_support_strength=args.support_min,
-            min_resistance_strength=(
-                args.resistance_min
-            ),
-            stop_buffer_pct=args.stop_buffer,
-            target_buffer_pct=args.target_buffer,
-            min_reward_risk=args.min_rr,
-        )
-        fixed_target_variants = []
-        for fixed_rr in fixed_target_rrs:
-            label = str(fixed_rr).replace(
-                ".",
-                "_",
+        if args.agent_strategy_profile:
+            entry_gate = build_agent_strategy_research_entry_gate(
+                args.lineage
             )
-            fixed_target_variants.append(
+            dynamic_variants = _agent_dynamic_stop_variants(
+                lineage=args.lineage,
+                genome=genome,
+                support_min=args.support_min,
+            )
+            variants = (
                 (
-                    f"FIXED_{label}R_genome_stop",
+                    "A_PROFILE_ENTRY_FIXED_GENOME_RISK",
                     None,
-                    {
-                        **genome,
-                        "take_profit_rr": str(
-                            fixed_rr
+                    genome,
+                ),
+                *dynamic_variants,
+            )
+            structure_plan = dynamic_variants[0][1]
+        elif args.agent_dynamic_stops:
+            entry_gate = lambda context: True
+            dynamic_variants = _agent_dynamic_stop_variants(
+                lineage=args.lineage,
+                genome=genome,
+                support_min=args.support_min,
+            )
+            variants = (
+                (
+                    "A_fixed_genome_risk",
+                    None,
+                    genome,
+                ),
+                *dynamic_variants,
+            )
+            structure_plan = dynamic_variants[0][1]
+        else:
+            runup_gate = build_price_runup_gate(
+                base_candles=candle_sets[
+                    base_interval
+                ],
+                base_interval_minutes=base_interval,
+                lookback_minutes=args.lookback,
+                max_runup_pct=args.max_runup,
+            )
+            support_gate = build_market_structure_entry_gate(
+                mode="strong_support_near",
+                base_gate=runup_gate,
+                timeframes=entry_tfs,
+                min_strength=args.support_min,
+                max_support_distance_pct=(
+                    args.support_max_distance
+                ),
+            )
+            entry_gate = build_support_entry_confirmation_gate(
+                mode="15m_macd_hist_positive",
+                base_gate=support_gate,
+            )
+            structure_plan = build_structure_risk_plan(
+                timeframes=risk_tfs,
+                min_support_strength=args.support_min,
+                min_resistance_strength=(
+                    args.resistance_min
+                ),
+                stop_buffer_pct=args.stop_buffer,
+                target_buffer_pct=args.target_buffer,
+                min_reward_risk=Decimal("0"),
+            )
+            rr_plan = build_structure_risk_plan(
+                timeframes=risk_tfs,
+                min_support_strength=args.support_min,
+                min_resistance_strength=(
+                    args.resistance_min
+                ),
+                stop_buffer_pct=args.stop_buffer,
+                target_buffer_pct=args.target_buffer,
+                min_reward_risk=args.min_rr,
+            )
+            fixed_target_variants = []
+            for fixed_rr in fixed_target_rrs:
+                label = str(fixed_rr).replace(
+                    ".",
+                    "_",
+                )
+                fixed_target_variants.append(
+                    (
+                        f"FIXED_{label}R_genome_stop",
+                        None,
+                        {
+                            **genome,
+                            "take_profit_rr": str(
+                                fixed_rr
+                            ),
+                        },
+                    )
+                )
+
+            atr_no_rr_variants = []
+            atr_rr2_variants = []
+            for multiple in atr_multiples:
+                label = str(multiple).replace(
+                    ".",
+                    "_",
+                )
+                atr_no_rr_plan = (
+                    build_structure_risk_plan(
+                        timeframes=risk_tfs,
+                        min_support_strength=(
+                            args.support_min
                         ),
-                    },
+                        min_resistance_strength=(
+                            args.resistance_min
+                        ),
+                        stop_buffer_atr_multiple=(
+                            multiple
+                        ),
+                        target_buffer_pct=(
+                            args.target_buffer
+                        ),
+                        min_reward_risk=Decimal(
+                            "0"
+                        ),
+                    )
                 )
-            )
+                atr_rr2_plan = (
+                    build_structure_risk_plan(
+                        timeframes=risk_tfs,
+                        min_support_strength=(
+                            args.support_min
+                        ),
+                        min_resistance_strength=(
+                            args.resistance_min
+                        ),
+                        stop_buffer_atr_multiple=(
+                            multiple
+                        ),
+                        target_buffer_pct=(
+                            args.target_buffer
+                        ),
+                        min_reward_risk=args.min_rr,
+                    )
+                )
+                atr_no_rr_variants.append(
+                    (
+                        f"ATR_{label}x_no_rr",
+                        atr_no_rr_plan,
+                        genome,
+                    )
+                )
+                atr_rr2_variants.append(
+                    (
+                        f"ATR_{label}x_rr"
+                        f"{args.min_rr}",
+                        atr_rr2_plan,
+                        genome,
+                    )
+                )
 
-        atr_no_rr_variants = []
-        atr_rr2_variants = []
-        for multiple in atr_multiples:
-            label = str(multiple).replace(
-                ".",
-                "_",
-            )
-            atr_no_rr_plan = (
-                build_structure_risk_plan(
-                    timeframes=risk_tfs,
-                    min_support_strength=(
-                        args.support_min
-                    ),
-                    min_resistance_strength=(
-                        args.resistance_min
-                    ),
-                    stop_buffer_atr_multiple=(
-                        multiple
-                    ),
-                    target_buffer_pct=(
-                        args.target_buffer
-                    ),
-                    min_reward_risk=Decimal(
-                        "0"
-                    ),
-                )
-            )
-            atr_rr2_plan = (
-                build_structure_risk_plan(
-                    timeframes=risk_tfs,
-                    min_support_strength=(
-                        args.support_min
-                    ),
-                    min_resistance_strength=(
-                        args.resistance_min
-                    ),
-                    stop_buffer_atr_multiple=(
-                        multiple
-                    ),
-                    target_buffer_pct=(
-                        args.target_buffer
-                    ),
-                    min_reward_risk=args.min_rr,
-                )
-            )
-            atr_no_rr_variants.append(
+            variants = (
                 (
-                    f"ATR_{label}x_no_rr",
-                    atr_no_rr_plan,
+                    "A_fixed_genome_risk",
+                    None,
                     genome,
-                )
-            )
-            atr_rr2_variants.append(
+                ),
+                *fixed_target_variants,
                 (
-                    f"ATR_{label}x_rr"
-                    f"{args.min_rr}",
-                    atr_rr2_plan,
+                    "B_structure_stop_target",
+                    structure_plan,
                     genome,
-                )
+                ),
+                (
+                    "C_structure_stop_target_rr2",
+                    rr_plan,
+                    genome,
+                ),
+                *atr_no_rr_variants,
+                *atr_rr2_variants,
             )
-
-        variants = (
-            (
-                "A_fixed_genome_risk",
-                None,
-                genome,
-            ),
-            *fixed_target_variants,
-            (
-                "B_structure_stop_target",
-                structure_plan,
-                genome,
-            ),
-            (
-                "C_structure_stop_target_rr2",
-                rr_plan,
-                genome,
-            ),
-            *atr_no_rr_variants,
-            *atr_rr2_variants,
-        )
 
         for month in months:
             start, end = month_windows[month]
@@ -609,7 +846,7 @@ async def main() -> None:
                     ),
                     mode=BacktestMode.FAITHFUL,
                     history_candles=(
-                        settings.quant_history_candles
+                        research_history_candles
                     ),
                     min_candles=(
                         settings.quant_min_candles
@@ -879,6 +1116,21 @@ async def main() -> None:
     payload = {
         "lineage": args.lineage,
         "mode": "faithful",
+        "agent_dynamic_stops_enabled": bool(
+            args.agent_dynamic_stops
+        ),
+        "agent_strategy_profile_enabled": bool(
+            args.agent_strategy_profile
+        ),
+        "research_history_candles": research_history_candles,
+        "research_profile": (
+            research_profile
+            if (
+                args.agent_dynamic_stops
+                or args.agent_strategy_profile
+            )
+            else None
+        ),
         "production_strategy_changed": False,
         "ai_provider_calls": 0,
         "entry_hypothesis": {

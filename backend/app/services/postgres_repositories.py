@@ -327,7 +327,13 @@ class PostgresQuantRepository(_PostgresBase):
         columns = [
             "exchange", "symbol", "interval_minutes", "calculated_at",
             "source_candle_open_time", "input_candle_count", "close_price",
-            "rsi_14", "macd", "macd_signal", "macd_histogram", "atr_14",
+            "rsi_14", "ema_200", "ema_200_distance_pct",
+            "ema_200_warmup_complete",
+            "bollinger_middle_20", "bollinger_upper_20",
+            "bollinger_lower_20", "bollinger_bandwidth_pct",
+            "bollinger_breakout_up", "bollinger_breakout_down",
+            "volume_ratio_20",
+            "macd", "macd_signal", "macd_histogram", "atr_14",
             "vwap_20", "momentum_10_pct", "volatility_20_pct",
             "support_20", "resistance_20", "order_book_imbalance",
             "score", "bias", "market_structure_version", "support_levels",
@@ -337,6 +343,19 @@ class PostgresQuantRepository(_PostgresBase):
             "nearest_resistance_distance_pct",
         ]
         values = dict(snapshot)
+        for optional_research_field in (
+            "ema_200",
+            "ema_200_distance_pct",
+            "ema_200_warmup_complete",
+            "bollinger_middle_20",
+            "bollinger_upper_20",
+            "bollinger_lower_20",
+            "bollinger_bandwidth_pct",
+            "bollinger_breakout_up",
+            "bollinger_breakout_down",
+            "volume_ratio_20",
+        ):
+            values.setdefault(optional_research_field, None)
         values.setdefault("calculated_at", datetime.now(timezone.utc))
         values.setdefault("market_structure_version", "pivot-cluster-v1")
         values.setdefault("support_levels", [])

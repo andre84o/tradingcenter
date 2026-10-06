@@ -37,6 +37,16 @@ SUPPORTED_OPERATORS = {
 SUPPORTED_FEATURES = {
     "close_price",
     "rsi_14",
+    "ema_200",
+    "ema_200_distance_pct",
+    "ema_200_warmup_complete",
+    "bollinger_middle_20",
+    "bollinger_upper_20",
+    "bollinger_lower_20",
+    "bollinger_bandwidth_pct",
+    "bollinger_breakout_up",
+    "bollinger_breakout_down",
+    "volume_ratio_20",
     "macd",
     "macd_signal",
     "macd_histogram",
@@ -89,6 +99,15 @@ SUPPORTED_FEATURES = {
     "atr_contraction",
     "atr_expansion",
     "atr_contraction_ratio",
+    "rsi_divergence",
+    "fair_value_gap",
+    "liquidity_sweep_reclaim",
+    "liquidity_sweep_low",
+    "breakout_retest_confirmation",
+    "breakout_retest_level",
+    "market_structure_shift_bullish",
+    "market_structure_shift_higher_low",
+    "market_structure_shift_break_level",
 }
 
 FEATURE_VALUE_GUIDANCE = {
@@ -107,6 +126,14 @@ FEATURE_VALUE_GUIDANCE = {
     "equal_lows": "boolean",
     "atr_contraction": "boolean",
     "atr_expansion": "boolean",
+    "ema_200_warmup_complete": "boolean",
+    "bollinger_breakout_up": "boolean",
+    "bollinger_breakout_down": "boolean",
+    "rsi_divergence": "bullish|bearish|none|unknown",
+    "fair_value_gap": "bullish|bearish|none",
+    "liquidity_sweep_reclaim": "boolean",
+    "breakout_retest_confirmation": "boolean",
+    "market_structure_shift_bullish": "boolean",
 }
 SUPPORTED_DIRECTIONS = {
     "long",

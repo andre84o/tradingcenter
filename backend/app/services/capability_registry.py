@@ -27,6 +27,16 @@ CAPABILITY_SCHEMA_VERSION = "capability-spec-v1"
 INDICATOR_FEATURES = {
     "close_price",
     "rsi_14",
+    "ema_200",
+    "ema_200_distance_pct",
+    "ema_200_warmup_complete",
+    "bollinger_middle_20",
+    "bollinger_upper_20",
+    "bollinger_lower_20",
+    "bollinger_bandwidth_pct",
+    "bollinger_breakout_up",
+    "bollinger_breakout_down",
+    "volume_ratio_20",
     "macd",
     "macd_signal",
     "macd_histogram",
@@ -97,6 +107,15 @@ PRICE_ACTION_FEATURES = {
     "atr_contraction",
     "atr_expansion",
     "atr_contraction_ratio",
+    "rsi_divergence",
+    "fair_value_gap",
+    "liquidity_sweep_reclaim",
+    "liquidity_sweep_low",
+    "breakout_retest_confirmation",
+    "breakout_retest_level",
+    "market_structure_shift_bullish",
+    "market_structure_shift_higher_low",
+    "market_structure_shift_break_level",
 }
 
 HISTORICAL_CANDLE_FIELDS = {
