@@ -557,22 +557,6 @@ class PostgresBacktestRepository(_PostgresBase):
         lineage: str,
         result: dict[str, Any],
     ) -> UUID:
-        identity = (
-            strategy_snapshot.get("strategy_identity")
-            if isinstance(strategy_snapshot, dict)
-            else {}
-        )
-        identity = identity if isinstance(identity, dict) else {}
-        raw_strategy_version_id = identity.get("strategy_version_id")
-        strategy_version_id = (
-            UUID(str(raw_strategy_version_id))
-            if raw_strategy_version_id
-            else None
-        )
-        genome_fingerprint = str(
-            identity.get("genome_fingerprint") or ""
-        ).strip() or None
-
         try:
             row = await self._fetchone(
                 """
@@ -2119,6 +2103,22 @@ class PostgresColonyRepository(_PostgresBase):
         intelligence_run_id: UUID | str | None,
         market_snapshot: dict[str, Any],
     ) -> UUID:
+        identity = (
+            strategy_snapshot.get("strategy_identity")
+            if isinstance(strategy_snapshot, dict)
+            else {}
+        )
+        identity = identity if isinstance(identity, dict) else {}
+        raw_strategy_version_id = identity.get("strategy_version_id")
+        strategy_version_id = (
+            UUID(str(raw_strategy_version_id))
+            if raw_strategy_version_id
+            else None
+        )
+        genome_fingerprint = str(
+            identity.get("genome_fingerprint") or ""
+        ).strip() or None
+
         try:
             row = await self._fetchone(
                 """
