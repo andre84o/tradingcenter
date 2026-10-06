@@ -102,10 +102,7 @@ def _source_diversity(
     if not components:
         return Decimal("0")
     sources = {
-        (
-            str(component.get("source_kind") or "").strip(),
-            str(component.get("source_id") or "").strip(),
-        )
+        str(component.get("source_id") or "").strip()
         for component in components
         if str(component.get("source_id") or "").strip()
     }
@@ -457,10 +454,7 @@ def _candidate_row(
         "test_cost": cost,
         "independent_source_count": len(
             {
-                (
-                    str(row.get("source_kind") or "").strip(),
-                    str(row.get("source_id") or "").strip(),
-                )
+                str(row.get("source_id") or "").strip()
                 for row in components
                 if str(row.get("source_id") or "").strip()
             }
