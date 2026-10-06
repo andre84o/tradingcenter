@@ -5,6 +5,10 @@ from hashlib import sha256
 import json
 from typing import Any
 
+from app.services.capability_operationalization import (
+    CAPABILITY_OPERATIONALIZATION_POLICY_VERSION,
+)
+
 
 CAPABILITY_APPROVAL_GATE_VERSION = "capability-approval-gate-v1"
 CAPABILITY_APPROVAL_REQUEST_VERSION = (
@@ -55,7 +59,20 @@ def _as_dict(value: Any) -> dict[str, Any]:
 def _decision_contract_is_safe(
     decision: dict[str, Any],
 ) -> bool:
+    if str(decision.get("policy_version") or "") != (
+        CAPABILITY_OPERATIONALIZATION_POLICY_VERSION
+    ):
+        return False
     authority = _as_dict(decision.get("authority"))
+    if not authority:
+        return False
+    if authority.get("policy_decision_generation") is not True:
+        return False
+    if any(
+        key not in authority
+        for key in _FORBIDDEN_DOWNSTREAM_AUTHORITY_KEYS
+    ):
+        return False
     return not any(
         bool(authority.get(key))
         for key in _FORBIDDEN_DOWNSTREAM_AUTHORITY_KEYS
@@ -107,6 +124,10 @@ def build_capability_approval_request(
     auto_build_eligible = bool(
         decision.get("auto_build_eligible")
     )
+    policy_supported = (
+        str(decision.get("policy_version") or "")
+        == CAPABILITY_OPERATIONALIZATION_POLICY_VERSION
+    )
     contract_safe = _decision_contract_is_safe(decision)
 
     status: str
@@ -115,10 +136,14 @@ def build_capability_approval_request(
     next_stage_authorized = False
     generator_eligible = False
 
-    if not contract_safe:
+    if not policy_supported:
         status = _STATUS_BLOCKED
         approval_mode = _MODE_BLOCKED
-        gate_reason = "unsafe_downstream_authority_in_b1_decision"
+        gate_reason = "unsupported_b1_policy_version"
+    elif not contract_safe:
+        status = _STATUS_BLOCKED
+        approval_mode = _MODE_BLOCKED
+        gate_reason = "unsafe_or_incomplete_b1_authority"
     elif disposition == "AUTO_BUILDABLE":
         if (
             auto_build_eligible

@@ -212,7 +212,7 @@ def test_unsafe_b1_authority_fails_closed() -> None:
     assert request["status"] == "BLOCKED"
     assert request["generator_eligible"] is False
     assert request["gate_reason"] == (
-        "unsafe_downstream_authority_in_b1_decision"
+        "unsafe_or_incomplete_b1_authority"
     )
 
 
@@ -247,13 +247,47 @@ def test_persisted_b1_database_shape_is_supported() -> None:
     )
     assert request["feature_key"] == "test_feature"
 
-    persisted_shape = {
-        **request,
-        "normalized_feature_key": request.pop("feature_key"),
-    }
+    persisted_shape = dict(request)
+    persisted_shape["normalized_feature_key"] = (
+        persisted_shape.pop("feature_key")
+    )
     approved = approve_capability_approval_request(
         request=persisted_shape,
         approved_request_fingerprint=request["request_fingerprint"],
         operator="andre",
     )
     assert approved["review_event"]["feature_key"] == "test_feature"
+
+
+def test_missing_b1_authority_fails_closed() -> None:
+    decision = _decision(
+        disposition="AUTO_BUILDABLE",
+        approval_class="AUTO_ELIGIBLE",
+        next_action="GENERATE_RESEARCH_FEATURE",
+        auto_build_eligible=True,
+    )
+    decision.pop("authority")
+
+    request = build_capability_approval_request(decision)
+
+    assert request["status"] == "BLOCKED"
+    assert request["generator_eligible"] is False
+    assert request["gate_reason"] == (
+        "unsafe_or_incomplete_b1_authority"
+    )
+
+
+def test_unknown_b1_policy_version_fails_closed() -> None:
+    decision = _decision(
+        disposition="AUTO_BUILDABLE",
+        approval_class="AUTO_ELIGIBLE",
+        next_action="GENERATE_RESEARCH_FEATURE",
+        auto_build_eligible=True,
+    )
+    decision["policy_version"] = "future-unknown-policy"
+
+    request = build_capability_approval_request(decision)
+
+    assert request["status"] == "BLOCKED"
+    assert request["generator_eligible"] is False
+    assert request["gate_reason"] == "unsupported_b1_policy_version"
