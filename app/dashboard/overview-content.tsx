@@ -268,7 +268,6 @@ function CapabilityStatusLight({
       className="relative inline-flex cursor-default"
       onMouseEnter={handleEnter}
       onMouseLeave={() => setPos(null)}
-      title={label}
       aria-label={label + ". " + capability.reason}
     >
       <span
