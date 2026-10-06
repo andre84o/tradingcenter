@@ -180,7 +180,7 @@ Unknown concepts are not silently guessed. They flow into a feature-resolution/r
 
 ### Research Candidate Failure Diagnosis
 
-`research-candidate-failure-diagnosis-v1` is implemented for rejected strategy candidates and persisted through `research_candidate_diagnoses` plus `research_counterfactual_recommendations`.
+`research-candidate-failure-diagnosis-v1.1` is implemented for rejected strategy candidates and persisted through `research_candidate_diagnoses` plus `research_counterfactual_recommendations`.
 
 Implemented backend output:
 
@@ -190,22 +190,25 @@ Implemented backend output:
 - feature-loss association with effect size, correlation, coverage, window stability and cross-symbol consistency;
 - regime and symbol analysis;
 - exit analysis by reason, holding time, path metrics and post-exit 60m/240m movement;
+- exact point-in-time exit-rule attribution from `exit_strategy_snapshot`, with timestamp-alignment checks;
+- conservative `avoidable_loss` classification: observational/path evidence can require a counterfactual test, but never proves avoidability by itself;
 - diagnosis confidence;
 - ranked single-rule counterfactual recommendations with no PAPER/LIVE authority.
 
 The historical `trade_audit` now persists a point-in-time `exit_strategy_snapshot`. Signal/max-hold/end-of-backtest exits reuse the exact strategy evaluation at exit; intrabar protective exits reconstruct strategy state from candles closed by the actual exit timestamp so later evaluation candles cannot leak into the audit.
 
-Failure Diagnosis does not yet consume this new exit snapshot to produce exact exit-rule attribution or an evidence-backed `avoidable_loss` classification.
+Failure Diagnosis v1.1 consumes the frozen `exit_strategy_snapshot`. Exact exit-rule values are accepted only when the snapshot is explicitly point-in-time and its audit timestamp matches the realized exit timestamp. Missing or misaligned snapshots fail closed.
+
+`avoidable_loss` remains deliberately conservative: a losing trade that had favorable excursion beyond total costs is marked `counterfactual_required`, never `proven`, until a frozen alternative-exit replay demonstrates improvement.
 
 The dedicated rejected-candidate diagnostic API/dashboard is **not implemented yet**.
 
 Remaining order for this diagnostic track:
 
-1. Extend and test Failure Diagnosis against the frozen `exit_strategy_snapshot`, including exact exit-rule attribution and conservative `avoidable_loss` semantics.
-2. When counterfactual evidence is eligible, perform explicit manual research-candidate design; automatic candidate creation remains forbidden.
-3. Run the resulting candidate through BTC + ETH historical validation / walk-forward.
-4. Expose persisted diagnosis data through a protected read-only API.
-5. Build the diagnostic dashboard last.
+1. When counterfactual evidence is eligible, perform explicit manual research-candidate design; automatic candidate creation remains forbidden.
+2. Run the resulting candidate through BTC + ETH historical validation / walk-forward.
+3. Expose persisted diagnosis data through a protected read-only API.
+4. Build the diagnostic dashboard last.
 
 ## Feature-history / no-lookahead boundary
 
