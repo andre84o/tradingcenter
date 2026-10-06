@@ -74,6 +74,9 @@ from app.services.strategy_proposal import (
     PostgresStrategyProposalService,
     StrategyProposalError,
 )
+from app.workers.research_retry import (
+    research_retry_delay_seconds,
+)
 
 
 _feature_registry_synced = False
@@ -446,13 +449,6 @@ async def _process_feature_builder_backlog(
     return 1
 
 
-def _retry_delay(attempt: int) -> int:
-    return min(
-        60 * (2 ** max(0, attempt - 1)),
-        15 * 60,
-    )
-
-
 def _frame_payload(frame) -> dict:
     return {
         "frame_kind": frame.frame_kind,
@@ -516,7 +512,7 @@ async def _process_ingest(
             job_id=job_id,
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="queued",
         )
         if status == "failed":
@@ -564,7 +560,7 @@ async def _process_transcription(
             job_id=job_id,
             source_id=source_id,
             error="Research source has no stored video",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         return 0
@@ -627,7 +623,7 @@ async def _process_transcription(
             job_id=job_id,
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         print(
@@ -675,7 +671,7 @@ async def _process_frames(
             job_id=job_id,
             source_id=source_id,
             error="Research source has no stored video",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         return 0
@@ -779,7 +775,7 @@ async def _process_frames(
             job_id=job_id,
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         print(
@@ -1001,7 +997,7 @@ async def _process_vision(
             job_id=job_id,
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         print(
@@ -1252,7 +1248,7 @@ async def _process_rule_extraction(
             job_id=job_id,
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         if status == "failed":
@@ -1521,7 +1517,7 @@ async def _process_candidate_validation(
             job_id=job_id,
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(attempt),
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
             retry_status="ready_for_analysis",
         )
         print(
