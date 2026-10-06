@@ -848,7 +848,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   );
 
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-4">
       {listError && (
         <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
           {listError}
@@ -886,9 +886,26 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
           <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
             {la.sidebarHeading}
           </p>
-          <span className="text-[9px] text-slate-600">
-            {visibleAnalyses.length}{analyses.length !== visibleAnalyses.length ? `/${analyses.length}` : ""}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[9px] text-slate-600">
+              {visibleAnalyses.length}{analyses.length !== visibleAnalyses.length ? `/${analyses.length}` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => fetchList(false)}
+              disabled={listLoading}
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-600 transition-all hover:text-slate-300 disabled:opacity-40"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                className={`h-3 w-3 transition-transform duration-500 ${listLoading ? "animate-spin" : ""}`}
+                fill="none"
+              >
+                <path d="M13.5 8A5.5 5.5 0 1 1 10 3.07" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <path d="M10 1v2.5H12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {/* Column labels — desktop */}
@@ -909,7 +926,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
         </div>
 
         {/* Scrollable list */}
-        <div className="max-h-[396px] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
+        <div className="h-[calc(100svh-260px)] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
           {listLoading && visibleAnalyses.length === 0 && (
             <div className="flex items-center justify-center py-10">
               <span className="text-[10px] text-slate-600">{la.loadingTitle}</span>
