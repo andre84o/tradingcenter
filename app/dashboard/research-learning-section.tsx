@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 
 type SourceMode = "upload" | "url";
@@ -149,22 +150,12 @@ export function ResearchLearningSection({
     [mode, selectedFile, sourceNotes, sourceUrl],
   );
 
-  async function accessToken() {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session?.access_token) {
-      throw new Error("Authentication session is missing");
-    }
-    return session.access_token;
-  }
-
   async function loadJobs() {
     if (!apiUrl) {
       setEnabled(false);
       return;
     }
-    const token = await accessToken();
+    const token = await requireAccessToken(supabase);
     const response = await fetch(
       `${apiUrl}/v1/research/jobs?limit=8`,
       {
@@ -192,7 +183,7 @@ export function ResearchLearningSection({
   }
 
   async function refreshJob(jobId: string) {
-    const token = await accessToken();
+    const token = await requireAccessToken(supabase);
     const response = await fetch(
       `${apiUrl}/v1/research/jobs/${jobId}`,
       {
@@ -263,7 +254,7 @@ export function ResearchLearningSection({
     setBusy(true);
     setError("");
     try {
-      const token = await accessToken();
+      const token = await requireAccessToken(supabase);
       let response: Response;
 
       if (mode === "upload") {
