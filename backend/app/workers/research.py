@@ -12,6 +12,10 @@ from app.config import get_settings
 from app.services.capability_registry import (
     build_capability_registry,
 )
+from app.services.capability_remediation import (
+    build_capability_remediation_event,
+    evaluate_capability_remediation,
+)
 from app.services.capability_requirements import (
     build_capability_gap_observations,
 )
@@ -415,6 +419,96 @@ async def _persist_rejected_candidate_diagnosis(
         )
 
     return True
+
+
+async def _process_capability_remediation(
+    *,
+    repository: PostgresResearchRepository,
+    settings,
+) -> int:
+    row = (
+        await repository.get_next_operator_approved_capability_remediation()
+    )
+    if row is None:
+        return 0
+
+    decision = evaluate_capability_remediation(row)
+    feature_key = str(
+        row.get("normalized_feature_key") or ""
+    )
+
+    if decision["decision"] != "REOPEN_AND_REEXTRACT":
+        result = {
+            "status": "BLOCKED",
+            "reason_code": decision["reason_code"],
+            "reason": decision["reason_code"],
+            "feature_key": feature_key,
+            "queued": False,
+        }
+        event = build_capability_remediation_event(
+            decision=decision,
+            event_type="remediation_blocked",
+            result=result,
+        )
+        await repository.append_capability_remediation_event(event=event)
+        print(
+            "[research] capability_remediation_blocked "
+            f"candidate_id={decision.get('candidate_id')} "
+            f"reason={decision['reason_code']} "
+            "execution_authority=false",
+            flush=True,
+        )
+        return 1
+
+    queue_result = await repository.queue_schema_reextraction(
+        candidate_id=UUID(str(decision["candidate_id"])),
+        target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+        reason=REEXTRACTION_REASON_FEATURE_SPEC,
+        max_attempts=settings.research_max_reextraction_attempts,
+        allow_same_schema=True,
+        capability_approval_request_fingerprint=str(
+            decision["request_fingerprint"]
+        ),
+    )
+    queue_reason = str(queue_result.get("reason") or "unknown")
+
+    if queue_result.get("queued") is True:
+        event_type = "remediation_queued"
+        status = "QUEUED"
+    elif queue_reason in {
+        "approval_already_consumed",
+        "already_queued",
+    }:
+        event_type = "remediation_noop"
+        status = "NO_ACTION"
+    else:
+        event_type = "remediation_blocked"
+        status = "BLOCKED"
+
+    event = build_capability_remediation_event(
+        decision=decision,
+        event_type=event_type,
+        result={
+            **queue_result,
+            "status": status,
+            "reason": queue_reason,
+            "feature_key": feature_key,
+        },
+    )
+    await repository.append_capability_remediation_event(event=event)
+
+    print(
+        "[research] capability_remediation "
+        f"candidate_id={decision.get('candidate_id')} "
+        f"request={decision.get('request_fingerprint')} "
+        f"status={status} "
+        f"reason={queue_reason} "
+        f"lifecycle_reopened="
+        f"{bool(queue_result.get('lifecycle_reopened'))} "
+        "execution_authority=false",
+        flush=True,
+    )
+    return 1
 
 
 async def _process_feature_builder_backlog(
@@ -1789,6 +1883,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "framed": 0,
             "visualized": 0,
             "rules_extracted": 0,
+            "capability_remediations": 0,
             "features_built": 0,
             "candidates_validated": 0,
             "challengers_created": 0,
@@ -1874,6 +1969,22 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             )
         )
 
+    capability_remediations = 0
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+        and not rules_extracted
+        and not candidates_validated
+    ):
+        capability_remediations = (
+            await _process_capability_remediation(
+                repository=repository,
+                settings=settings,
+            )
+        )
+
     features_built = 0
     if (
         not ingested
@@ -1882,6 +1993,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         and not visualized
         and not rules_extracted
         and not candidates_validated
+        and not capability_remediations
     ):
         features_built = (
             await _process_feature_builder_backlog(
@@ -1898,6 +2010,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         and not visualized
         and not rules_extracted
         and not candidates_validated
+        and not capability_remediations
     ):
         proposal_service = PostgresStrategyProposalService(
             database_url=settings.database_url
@@ -1965,6 +2078,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "framed": framed,
         "visualized": visualized,
         "rules_extracted": rules_extracted,
+        "capability_remediations": capability_remediations,
         "features_built": features_built,
         "candidates_validated": candidates_validated,
         "challengers_created": challengers_created,
@@ -2006,6 +2120,7 @@ async def run_forever() -> None:
                     f"framed={result['framed']} "
                     f"visualized={result['visualized']} "
                     f"rules={result['rules_extracted']} "
+                    f"remediations={result['capability_remediations']} "
                     f"features={result['features_built']} "
                     f"validation={result['candidates_validated']} "
                     f"challengers={result['challengers_created']} "
@@ -2056,6 +2171,7 @@ def main() -> None:
             f"framed={result['framed']} "
             f"visualized={result['visualized']} "
             f"rules={result['rules_extracted']} "
+            f"remediations={result['capability_remediations']} "
             f"features={result['features_built']} "
             f"validation={result['candidates_validated']} "
             f"challengers={result['challengers_created']} "
