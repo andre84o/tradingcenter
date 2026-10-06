@@ -11,10 +11,18 @@ def _stub_capability_registry_sync(monkeypatch):
     async def no_capability_registry(*args, **kwargs):
         return None
 
+    async def no_capability_gap_observation(*args, **kwargs):
+        return None
+
     monkeypatch.setattr(
         worker,
         "_ensure_capability_registry",
         no_capability_registry,
+    )
+    monkeypatch.setattr(
+        worker,
+        "_observe_capability_gaps",
+        no_capability_gap_observation,
     )
 
 
