@@ -1,0 +1,493 @@
+from __future__ import annotations
+
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from app.services.knowledge_bank import (
+    OBSERVED,
+    canonical_fingerprint,
+)
+
+
+PROJECTOR_NAME = "paper-trade-forward"
+PROJECTOR_VERSION = "v1"
+SOURCE_KIND = "paper_trade_snapshot"
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
+
+
+def _metric(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    return str(value.quantize(Decimal("0.00000001")))
+
+
+def _mean(values: list[Decimal]) -> Decimal | None:
+    if not values:
+        return None
+    return sum(values, Decimal("0")) / Decimal(len(values))
+
+
+def _regime_labels(
+    row: dict[str, Any],
+) -> tuple[str, str, list[str]]:
+    regime = row.get("entry_market_regime")
+    regime = regime if isinstance(regime, dict) else {}
+    trend = str(
+        regime.get("trend_regime")
+        or regime.get("primary_regime")
+        or "unknown"
+    ).strip().lower() or "unknown"
+    volatility = str(
+        regime.get("volatility_regime")
+        or "unknown"
+    ).strip().lower() or "unknown"
+    scope: list[str] = []
+    if trend != "unknown":
+        scope.append(f"trend:{trend}")
+    if volatility != "unknown":
+        scope.append(f"volatility:{volatility}")
+    return trend, volatility, scope
+
+
+def _timeframes(rows: list[dict[str, Any]]) -> list[str]:
+    minutes: set[int] = set()
+    try:
+        from app.services.strategy_registry import (
+            required_timeframes_for_genome,
+        )
+    except Exception:
+        return []
+
+    for row in rows:
+        genome = row.get("entry_genome")
+        if not isinstance(genome, dict) or not genome:
+            continue
+        try:
+            minutes.update(
+                int(value)
+                for value in required_timeframes_for_genome(
+                    genome
+                )
+                if int(value) > 0
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    return [f"{value}m" for value in sorted(minutes)]
+
+
+def _stable_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: row.get(key)
+        for key in (
+            "id",
+            "closing_trade_id",
+            "agent_id",
+            "lineage",
+            "symbol",
+            "opened_at",
+            "closed_at",
+            "holding_minutes",
+            "net_trade_pnl_usd",
+            "net_return_pct",
+            "exchange_fee_usd",
+            "slippage_cost_usd",
+            "mfe_pct",
+            "mae_pct",
+            "outcome",
+            "entry_market_regime",
+            "entry_genome",
+            "exit_reason",
+            "entry_ai_cost_usd",
+            "ai_cost_scope",
+            "economic_pnl_after_entry_ai_cost_usd",
+            "lifecycle_r",
+            "lifecycle_metric_version",
+            "lifecycle_evidence_reliable",
+            "lifecycle_evidence_block_reason",
+        )
+    }
+
+
+def paper_trade_source_fingerprint(
+    rows: list[dict[str, Any]],
+) -> str:
+    return canonical_fingerprint(
+        [
+            _stable_row(dict(row))
+            for row in rows
+        ]
+    )
+
+
+def projection_run_key(
+    *,
+    source_id: str,
+    source_fingerprint: str,
+) -> str:
+    return canonical_fingerprint(
+        {
+            "projector_name": PROJECTOR_NAME,
+            "projector_version": PROJECTOR_VERSION,
+            "source_kind": SOURCE_KIND,
+            "source_id": source_id,
+            "source_fingerprint": source_fingerprint,
+        }
+    )
+
+
+def _performance_metrics(
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    outcomes = [
+        str(row.get("outcome") or "").strip().lower()
+        for row in rows
+    ]
+    wins = sum(1 for value in outcomes if value == "win")
+    losses = sum(1 for value in outcomes if value == "loss")
+    flats = sum(1 for value in outcomes if value == "flat")
+    completed = wins + losses + flats
+
+    net_returns = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("net_return_pct"))
+        )
+        is not None
+    ]
+    net_pnls = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("net_trade_pnl_usd"))
+        )
+        is not None
+    ]
+    economic_pnls = [
+        value
+        for row in rows
+        if (
+            value := _decimal(
+                row.get(
+                    "economic_pnl_after_entry_ai_cost_usd"
+                )
+            )
+        )
+        is not None
+    ]
+    fees = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("exchange_fee_usd"))
+        )
+        is not None
+    ]
+    slippage = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("slippage_cost_usd"))
+        )
+        is not None
+    ]
+    ai_costs = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("entry_ai_cost_usd"))
+        )
+        is not None
+    ]
+    mfes = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("mfe_pct"))
+        )
+        is not None
+    ]
+    maes = [
+        value
+        for row in rows
+        if (
+            value := _decimal(row.get("mae_pct"))
+        )
+        is not None
+    ]
+    reliable_r = [
+        value
+        for row in rows
+        if bool(row.get("lifecycle_evidence_reliable"))
+        and (
+            value := _decimal(row.get("lifecycle_r"))
+        )
+        is not None
+    ]
+
+    return {
+        "trade_count": len(rows),
+        "wins": wins,
+        "losses": losses,
+        "flats": flats,
+        "win_rate_pct": (
+            _metric(
+                Decimal(wins)
+                / Decimal(completed)
+                * Decimal("100")
+            )
+            if completed > 0
+            else None
+        ),
+        "total_net_trade_pnl_usd": _metric(
+            sum(net_pnls, Decimal("0"))
+        ),
+        "total_economic_pnl_after_entry_ai_cost_usd": (
+            _metric(sum(economic_pnls, Decimal("0")))
+        ),
+        "mean_net_return_pct": _metric(_mean(net_returns)),
+        "mean_mfe_pct": _metric(_mean(mfes)),
+        "mean_mae_pct": _metric(_mean(maes)),
+        "total_exchange_fee_usd": _metric(
+            sum(fees, Decimal("0"))
+        ),
+        "total_slippage_cost_usd": _metric(
+            sum(slippage, Decimal("0"))
+        ),
+        "total_entry_ai_cost_usd": _metric(
+            sum(ai_costs, Decimal("0"))
+        ),
+        "reliable_lifecycle_r_count": len(reliable_r),
+        "mean_lifecycle_r": _metric(_mean(reliable_r)),
+    }
+
+
+def _effect_direction(
+    rows: list[dict[str, Any]],
+) -> str:
+    values = [
+        value
+        for row in rows
+        if (
+            value := _decimal(
+                row.get(
+                    "economic_pnl_after_entry_ai_cost_usd"
+                )
+            )
+        )
+        is not None
+    ]
+    if not values:
+        return "unknown"
+    total = sum(values, Decimal("0"))
+    if total > 0:
+        return "positive"
+    if total < 0:
+        return "negative"
+    return "neutral"
+
+
+def _base_item(
+    *,
+    lineage: str,
+    symbol: str,
+    source_id: str,
+    source_fingerprint: str,
+    rows: list[dict[str, Any]],
+    subject_key: str,
+    knowledge_type: str,
+    claim: dict[str, Any],
+    regime_scope: list[str],
+) -> dict[str, Any]:
+    metrics = _performance_metrics(rows)
+    timeframes = _timeframes(rows)
+    subject = {
+        "kind": "paper_strategy_lineage",
+        "lineage": lineage,
+        "symbol": symbol,
+    }
+    scope = {
+        "symbols": [symbol],
+        "timeframes": timeframes,
+        "regimes": regime_scope,
+        "lineage": lineage,
+        "strategy_version": None,
+    }
+    claim_fingerprint = canonical_fingerprint(
+        {
+            "subject": subject,
+            "claim": claim,
+            "scope": scope,
+        }
+    )
+    starts = [
+        row.get("opened_at")
+        for row in rows
+        if row.get("opened_at") is not None
+    ]
+    ends = [
+        row.get("closed_at")
+        for row in rows
+        if row.get("closed_at") is not None
+    ]
+
+    return {
+        "knowledge_type": knowledge_type,
+        "subject_key": subject_key,
+        "subject": subject,
+        "claim": claim,
+        "scope": scope,
+        "symbol_scope": [symbol],
+        "timeframe_scope": timeframes,
+        "regime_scope": regime_scope,
+        "lineage": lineage,
+        "strategy_version": None,
+        "strategy_version_id": None,
+        "evidence_state": OBSERVED,
+        "evidence_type": "paper_forward",
+        "effect_direction": _effect_direction(rows),
+        "evidence_quality": "unknown",
+        "sample_size": metrics["trade_count"],
+        "metrics": metrics,
+        "evidence_period_start": (
+            min(starts, key=str) if starts else None
+        ),
+        "evidence_period_end": (
+            max(ends, key=str) if ends else None
+        ),
+        "source_kind": SOURCE_KIND,
+        "source_id": source_id,
+        "source_fingerprint": source_fingerprint,
+        "claim_fingerprint": claim_fingerprint,
+        "projector_name": PROJECTOR_NAME,
+        "projector_version": PROJECTOR_VERSION,
+        "provenance": {
+            "source_table": "trade_learning_outcomes",
+            "raw_trade_rows_duplicated": False,
+            "outcome_ids": [
+                str(row.get("id") or "")
+                for row in rows
+            ],
+            "closing_trade_ids": [
+                str(row.get("closing_trade_id") or "")
+                for row in rows
+            ],
+            "descriptive_only": True,
+            "execution_authority": False,
+        },
+    }
+
+
+def build_paper_trade_items(
+    *,
+    lineage: str,
+    symbol: str,
+    rows: list[dict[str, Any]],
+) -> tuple[str, str, str, list[dict[str, Any]]]:
+    lineage = str(lineage or "").strip()
+    symbol = str(symbol or "").strip()
+    if not lineage or not symbol:
+        raise ValueError("PAPER trade lineage and symbol are required")
+    if not rows:
+        raise ValueError(
+            "PAPER trade knowledge requires at least one outcome"
+        )
+
+    ordered = sorted(
+        [dict(row) for row in rows],
+        key=lambda row: (
+            str(row.get("closed_at") or ""),
+            str(row.get("id") or ""),
+        ),
+    )
+    for row in ordered:
+        if str(row.get("lineage") or "").strip() != lineage:
+            raise ValueError("PAPER trade lineage mismatch")
+        if str(row.get("symbol") or "").strip() != symbol:
+            raise ValueError("PAPER trade symbol mismatch")
+
+    source_id = f"paper-trades:{lineage}:{symbol}"
+    source_fingerprint = paper_trade_source_fingerprint(
+        ordered
+    )
+    run_key = projection_run_key(
+        source_id=source_id,
+        source_fingerprint=source_fingerprint,
+    )
+    aggregate_subject_key = (
+        f"paper_trade_summary:{lineage}:{symbol}"
+    )
+    items = [
+        _base_item(
+            lineage=lineage,
+            symbol=symbol,
+            source_id=source_id,
+            source_fingerprint=source_fingerprint,
+            rows=ordered,
+            subject_key=aggregate_subject_key,
+            knowledge_type="PAPER_TRADE_FORWARD_SUMMARY",
+            claim={
+                "predicate": "paper_trade_forward_performance",
+                "scope_kind": "aggregate",
+                "descriptive_only": True,
+            },
+            regime_scope=[],
+        )
+    ]
+
+    groups: dict[
+        tuple[str, str],
+        tuple[list[str], list[dict[str, Any]]],
+    ] = {}
+    for row in ordered:
+        trend, volatility, regime_scope = _regime_labels(row)
+        if not regime_scope:
+            continue
+        key = (trend, volatility)
+        if key not in groups:
+            groups[key] = (regime_scope, [])
+        groups[key][1].append(row)
+
+    for (trend, volatility), (
+        regime_scope,
+        regime_rows,
+    ) in sorted(groups.items()):
+        regime_key = "|".join(regime_scope)
+        items.append(
+            _base_item(
+                lineage=lineage,
+                symbol=symbol,
+                source_id=source_id,
+                source_fingerprint=source_fingerprint,
+                rows=regime_rows,
+                subject_key=(
+                    f"paper_trade_regime:{lineage}:{symbol}:"
+                    f"{regime_key}"
+                ),
+                knowledge_type=(
+                    "PAPER_TRADE_REGIME_FORWARD_SUMMARY"
+                ),
+                claim={
+                    "predicate": (
+                        "paper_trade_regime_forward_performance"
+                    ),
+                    "scope_kind": "regime",
+                    "trend_regime": trend,
+                    "volatility_regime": volatility,
+                    "descriptive_only": True,
+                },
+                regime_scope=regime_scope,
+            )
+        )
+
+    return source_id, source_fingerprint, run_key, items
