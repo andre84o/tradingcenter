@@ -25,7 +25,10 @@ from app.services.walk_forward import (
     evaluate_walk_forward_window,
     summarize_walk_forward,
 )
-from app.services.walk_forward_runner import execute_walk_forward
+from app.services.walk_forward_runner import (
+    build_walk_forward_execution_protocol,
+    execute_walk_forward,
+)
 
 ZERO = Decimal("0")
 
@@ -1307,6 +1310,13 @@ async def validate_strategy_candidate(
                     window_status="completed",
                 )
 
+            execution_protocol = build_walk_forward_execution_protocol(
+                settings
+            )
+            execution_protocol["base_interval_minutes"] = (
+                base_interval
+            )
+
             report = await execute_walk_forward(
                 settings=settings,
                 symbol=symbol,
@@ -1334,6 +1344,7 @@ async def validate_strategy_candidate(
                 ),
                 benchmark_sma_lookback=20,
                 structure_cache_mode="off",
+                execution_protocol=execution_protocol,
                 backtest_mode=BacktestMode.RESEARCH,
                 workers=effective_workers,
                 initial_results=window_results,
