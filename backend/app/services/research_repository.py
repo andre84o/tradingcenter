@@ -3062,6 +3062,121 @@ class PostgresResearchRepository:
                 f"{exc}"
             ) from exc
 
+    async def get_next_operator_approved_capability_remediation(
+        self,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          ar.*,
+                          c.research_source_id as candidate_source_id,
+                          c.status as candidate_status,
+                          c.validation_summary as candidate_validation_summary,
+                          c.extraction_schema_version as
+                            candidate_extraction_schema_version
+                        from public.research_capability_approval_requests ar
+                        join public.strategy_candidates c
+                          on c.id = ar.candidate_id
+                        where ar.status = 'OPERATOR_APPROVED'
+                          and ar.approval_mode = 'OPERATOR'
+                          and ar.next_stage_authorized = true
+                          and ar.generator_eligible = false
+                          and ar.requested_action = 'REVIEW_FEATURE_SPEC'
+                          and ar.research_source_id is not null
+                          and not exists (
+                            select 1
+                            from public.research_capability_approval_events e
+                            where e.request_fingerprint =
+                                  ar.request_fingerprint
+                              and e.event_type in (
+                                'remediation_queued',
+                                'remediation_blocked',
+                                'remediation_noop'
+                              )
+                          )
+                        order by
+                          ar.reviewed_at nulls last,
+                          ar.updated_at,
+                          ar.id
+                        limit 1
+                        """
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability remediation queue read failed: "
+                f"{exc}"
+            ) from exc
+
+    async def append_capability_remediation_event(
+        self,
+        *,
+        event: dict[str, Any],
+    ) -> bool:
+        required = (
+            "event_fingerprint",
+            "request_fingerprint",
+            "decision_fingerprint",
+            "candidate_id",
+            "feature_key",
+            "event_type",
+            "status",
+            "actor",
+        )
+        if any(not str(event.get(key) or "").strip() for key in required):
+            raise ValueError(
+                "Capability remediation event is incomplete"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_capability_approval_events (
+                          event_fingerprint,
+                          request_fingerprint,
+                          decision_fingerprint,
+                          candidate_id,
+                          normalized_feature_key,
+                          event_type,
+                          status,
+                          actor,
+                          reason,
+                          payload
+                        )
+                        values (
+                          %(event_fingerprint)s,
+                          %(request_fingerprint)s,
+                          %(decision_fingerprint)s,
+                          %(candidate_id)s,
+                          %(feature_key)s,
+                          %(event_type)s,
+                          %(status)s,
+                          %(actor)s,
+                          %(reason)s,
+                          %(payload)s
+                        )
+                        on conflict (event_fingerprint)
+                        do nothing
+                        """,
+                        {
+                            **event,
+                            "payload": Jsonb(
+                                _json_safe(event.get("payload") or {})
+                            ),
+                        },
+                    )
+                    return bool(cur.rowcount)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability remediation event save failed: "
+                f"{exc}"
+            ) from exc
+
     async def apply_capability_approval_review(
         self,
         *,
@@ -3478,6 +3593,7 @@ class PostgresResearchRepository:
         reason: str,
         max_attempts: int,
         allow_same_schema: bool = False,
+        capability_approval_request_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -3500,17 +3616,161 @@ class PostgresResearchRepository:
                     candidate = await cur.fetchone()
                     if candidate is None:
                         return {"queued": False, "reason": "candidate_missing"}
-                    if candidate["status"] != "needs_feature":
-                        return {
-                            "queued": False,
-                            "reason": "candidate_not_needs_feature",
-                        }
 
                     source_id = candidate["research_source_id"]
                     if source_id is None:
                         return {
                             "queued": False,
                             "reason": "candidate_missing_source",
+                        }
+
+                    approval_fingerprint = str(
+                        capability_approval_request_fingerprint or ""
+                    ).strip()
+                    approval: dict[str, Any] | None = None
+                    lifecycle_reopened = False
+                    previous_validation_summary = (
+                        candidate["validation_summary"]
+                        if isinstance(
+                            candidate["validation_summary"],
+                            dict,
+                        )
+                        else {}
+                    )
+
+                    if approval_fingerprint:
+                        await cur.execute(
+                            """
+                            select *
+                            from public.research_capability_approval_requests
+                            where request_fingerprint = %s
+                            for update
+                            """,
+                            (approval_fingerprint,),
+                        )
+                        approval_row = await cur.fetchone()
+                        if approval_row is None:
+                            return {
+                                "queued": False,
+                                "reason": "capability_approval_missing",
+                            }
+                        approval = dict(approval_row)
+                        authority = (
+                            approval.get("authority")
+                            if isinstance(
+                                approval.get("authority"),
+                                dict,
+                            )
+                            else {}
+                        )
+                        approval_safe = (
+                            str(approval.get("status") or "")
+                            == "OPERATOR_APPROVED"
+                            and str(
+                                approval.get("approval_mode") or ""
+                            )
+                            == "OPERATOR"
+                            and bool(
+                                approval.get("next_stage_authorized")
+                            )
+                            and not bool(
+                                approval.get("generator_eligible")
+                            )
+                            and str(
+                                approval.get("requested_action") or ""
+                            )
+                            == "REVIEW_FEATURE_SPEC"
+                            and not any(
+                                bool(authority.get(key))
+                                for key in (
+                                    "capability_building",
+                                    "strategy_mutation",
+                                    "risk_guard_mutation",
+                                    "paper",
+                                    "live",
+                                )
+                            )
+                            and bool(
+                                str(
+                                    approval.get("reviewed_by") or ""
+                                ).strip()
+                            )
+                        )
+                        if not approval_safe:
+                            return {
+                                "queued": False,
+                                "reason": (
+                                    "capability_approval_not_remediation_safe"
+                                ),
+                            }
+                        if str(approval.get("candidate_id")) != str(
+                            candidate_id
+                        ):
+                            return {
+                                "queued": False,
+                                "reason": (
+                                    "capability_approval_candidate_mismatch"
+                                ),
+                            }
+                        if str(
+                            approval.get("research_source_id") or ""
+                        ) != str(source_id):
+                            return {
+                                "queued": False,
+                                "reason": (
+                                    "capability_approval_source_mismatch"
+                                ),
+                            }
+
+                        await cur.execute(
+                            """
+                            select id, status
+                            from public.research_source_reextractions
+                            where provenance #>>
+                                  '{capability_approval_request_fingerprint}'
+                                  = %s
+                            order by id desc
+                            limit 1
+                            """,
+                            (approval_fingerprint,),
+                        )
+                        consumed = await cur.fetchone()
+                        if consumed is not None:
+                            return {
+                                "queued": False,
+                                "reason": "approval_already_consumed",
+                                "reextraction_id": int(consumed["id"]),
+                                "reextraction_status": consumed["status"],
+                            }
+
+                        candidate_status = str(
+                            candidate["status"] or ""
+                        )
+                        if candidate_status == "rejected":
+                            if str(
+                                previous_validation_summary.get(
+                                    "rejection_reason"
+                                )
+                                or ""
+                            ) != "insufficient_source_evidence":
+                                return {
+                                    "queued": False,
+                                    "reason": (
+                                        "rejected_candidate_not_remediable"
+                                    ),
+                                }
+                            lifecycle_reopened = True
+                        elif candidate_status != "needs_feature":
+                            return {
+                                "queued": False,
+                                "reason": (
+                                    "candidate_lifecycle_not_remediable"
+                                ),
+                            }
+                    elif candidate["status"] != "needs_feature":
+                        return {
+                            "queued": False,
+                            "reason": "candidate_not_needs_feature",
                         }
 
                     original_schema = str(
@@ -3537,12 +3797,70 @@ class PostgresResearchRepository:
                     )
                     queued = await cur.fetchone()
                     if queued is not None:
+                        if lifecycle_reopened:
+                            await cur.execute(
+                                """
+                                update public.strategy_candidates
+                                   set status = 'needs_feature',
+                                       validation_summary =
+                                         coalesce(
+                                           validation_summary,
+                                           '{}'::jsonb
+                                         )
+                                         || %s,
+                                       updated_at = now()
+                                 where id = %s
+                                   and status = 'rejected'
+                                """,
+                                (
+                                    Jsonb(
+                                        {
+                                            "final_status": "needs_feature",
+                                            "rejection_reason": None,
+                                            "stage": (
+                                                "capability_remediation_reopened"
+                                            ),
+                                            "capability_remediation": {
+                                                "policy_version": (
+                                                    "capability-remediation-v1"
+                                                ),
+                                                "request_fingerprint": (
+                                                    approval_fingerprint
+                                                ),
+                                                "reviewed_by": (
+                                                    approval.get("reviewed_by")
+                                                    if approval
+                                                    else None
+                                                ),
+                                                "previous_status": "rejected",
+                                                "previous_rejection_reason": (
+                                                    previous_validation_summary.get(
+                                                        "rejection_reason"
+                                                    )
+                                                ),
+                                                "reused_existing_reextraction": True,
+                                                "execution_authority": False,
+                                                "paper": False,
+                                                "live": False,
+                                            },
+                                            "paper_promotion_allowed": False,
+                                        }
+                                    ),
+                                    candidate_id,
+                                ),
+                            )
+                            if not cur.rowcount:
+                                raise ResearchRepositoryError(
+                                    "Capability remediation lost rejected "
+                                    "candidate lifecycle state"
+                                )
                         return {
                             "queued": False,
                             "reason": "already_queued",
                             "attempt_number": int(
                                 queued["attempt_number"]
                             ),
+                            "lifecycle_reopened": lifecycle_reopened,
                         }
 
                     await cur.execute(
@@ -3619,6 +3937,60 @@ class PostgresResearchRepository:
                         }
 
                     attempt_number = attempts + 1
+
+                    if lifecycle_reopened:
+                        await cur.execute(
+                            """
+                            update public.strategy_candidates
+                               set status = 'needs_feature',
+                                   validation_summary = %s,
+                                   updated_at = now()
+                             where id = %s
+                               and status = 'rejected'
+                            """,
+                            (
+                                Jsonb(
+                                    {
+                                        **previous_validation_summary,
+                                        "final_status": "needs_feature",
+                                        "rejection_reason": None,
+                                        "stage": (
+                                            "capability_remediation_reopened"
+                                        ),
+                                        "capability_remediation": {
+                                            "policy_version": (
+                                                "capability-remediation-v1"
+                                            ),
+                                            "request_fingerprint": (
+                                                approval_fingerprint
+                                            ),
+                                            "reviewed_by": (
+                                                approval.get("reviewed_by")
+                                                if approval
+                                                else None
+                                            ),
+                                            "previous_status": "rejected",
+                                            "previous_rejection_reason": (
+                                                previous_validation_summary.get(
+                                                    "rejection_reason"
+                                                )
+                                            ),
+                                            "execution_authority": False,
+                                            "paper": False,
+                                            "live": False,
+                                        },
+                                        "paper_promotion_allowed": False,
+                                    }
+                                ),
+                                candidate_id,
+                            ),
+                        )
+                        if not cur.rowcount:
+                            raise ResearchRepositoryError(
+                                "Capability remediation lost rejected "
+                                "candidate lifecycle state"
+                            )
+
                     await cur.execute(
                         """
                         insert into public.research_source_reextractions (
@@ -3646,6 +4018,18 @@ class PostgresResearchRepository:
                                     "execution_authority": False,
                                     "paper_promotion_allowed": False,
                                     "allow_same_schema": allow_same_schema,
+                                    "capability_approval_request_fingerprint": (
+                                        approval_fingerprint or None
+                                    ),
+                                    "operator_approved_remediation": bool(
+                                        approval_fingerprint
+                                    ),
+                                    "reviewed_by": (
+                                        approval.get("reviewed_by")
+                                        if approval
+                                        else None
+                                    ),
+                                    "lifecycle_reopened": lifecycle_reopened,
                                 }
                             ),
                         ),
@@ -3683,6 +4067,39 @@ class PostgresResearchRepository:
                                         "max_attempts": max_attempts,
                                         "reason": reason,
                                     },
+                                    "capability_remediation": (
+                                        {
+                                            "policy_version": (
+                                                "capability-remediation-v1"
+                                            ),
+                                            "request_fingerprint": (
+                                                approval_fingerprint
+                                            ),
+                                            "reviewed_by": (
+                                                approval.get("reviewed_by")
+                                                if approval
+                                                else None
+                                            ),
+                                            "lifecycle_reopened": (
+                                                lifecycle_reopened
+                                            ),
+                                            "previous_status": (
+                                                "rejected"
+                                                if lifecycle_reopened
+                                                else "needs_feature"
+                                            ),
+                                            "previous_rejection_reason": (
+                                                previous_validation_summary.get(
+                                                    "rejection_reason"
+                                                )
+                                            ),
+                                            "execution_authority": False,
+                                            "paper": False,
+                                            "live": False,
+                                        }
+                                        if approval_fingerprint
+                                        else None
+                                    ),
                                     "paper_promotion_allowed": False,
                                 }
                             ),
@@ -3750,6 +4167,10 @@ class PostgresResearchRepository:
                         "original_schema_version": original_schema,
                         "target_schema_version": target,
                         "force_provider_extraction": allow_same_schema,
+                        "capability_approval_request_fingerprint": (
+                            approval_fingerprint or None
+                        ),
+                        "lifecycle_reopened": lifecycle_reopened,
                     }
         except ResearchRepositoryError:
             raise
