@@ -4,6 +4,7 @@ import pytest
 
 from app.config import Settings
 from app.services.research_validation import (
+    _effective_walk_forward_workers,
     _aggregate_candles,
     _common_history_bounds,
     _load_candle_sets,
@@ -708,3 +709,199 @@ def test_candidate_validation_resumes_completed_checkpoints(
     assert summary["checkpointing"]["reused_windows"] == 1
     assert summary["checkpointing"]["saved_preflights"] == 0
     assert summary["checkpointing"]["saved_windows"] == 0
+
+
+
+def test_parallel_validation_uses_three_workers_for_native_timeframes() -> None:
+    settings = Settings(research_walk_forward_workers=3)
+
+    assert _effective_walk_forward_workers(
+        settings=settings,
+        validation_timeframes={15, 60, 240},
+        pending_window_count=24,
+    ) == 3
+
+
+def test_parallel_validation_falls_back_for_synthetic_30m() -> None:
+    settings = Settings(research_walk_forward_workers=3)
+
+    assert _effective_walk_forward_workers(
+        settings=settings,
+        validation_timeframes={30, 240},
+        pending_window_count=24,
+    ) == 1
+
+
+
+def test_candidate_validation_runs_three_native_windows_in_parallel(
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    import app.services.research_validation as module
+
+    candidate = {
+        "id": "88888888-8888-8888-8888-888888888888",
+        "lineage": "research-parallel-validation",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "day",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "long",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": [],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "gt",
+                        "value": 0,
+                    }
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+    settings = Settings(
+        market_data_symbols="BTC/USD",
+        research_walk_forward_workers=3,
+        research_walk_forward_train_days=30,
+        research_walk_forward_test_days=30,
+        research_walk_forward_purge_minutes=0,
+        research_walk_forward_embargo_days=0,
+        research_challenger_min_windows=1,
+        research_challenger_min_trades=1,
+    )
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    windows = []
+    cursor = start
+    for index in range(1, 4):
+        train_end = cursor + timedelta(days=30)
+        test_end = train_end + timedelta(days=30)
+        windows.append(
+            WalkForwardWindow(
+                index=index,
+                train_start=cursor,
+                train_end=train_end,
+                purge_end=train_end,
+                test_start=train_end,
+                test_end=test_end,
+                embargo_end=test_end,
+            )
+        )
+        cursor = test_end
+    history_end = windows[-1].test_end
+
+    def window_result(window):
+        return {
+            "window": window.as_dict(),
+            "strategy": {
+                "return_pct": "1.00000000",
+                "max_drawdown_pct": "1.00000000",
+                "trade_count": 1,
+                "wins": 1,
+                "losses": 0,
+            },
+            "benchmarks": {
+                "buy_and_hold": {
+                    "return_pct": "0.10000000",
+                    "max_drawdown_pct": "1.00000000",
+                    "trade_count": 1,
+                    "wins": 1,
+                    "losses": 0,
+                },
+                "sma_trend": {
+                    "return_pct": "0.20000000",
+                    "max_drawdown_pct": "1.00000000",
+                    "trade_count": 1,
+                    "wins": 1,
+                    "losses": 0,
+                },
+            },
+            "regime": {
+                "trend_regime": "bull",
+                "realized_bar_volatility_pct": "1.00000000",
+            },
+            "historical_structure_cache": None,
+            "lookahead_controls": {},
+        }
+
+    results = [window_result(window) for window in windows]
+    saved: list[int] = []
+    captured: dict[str, int] = {}
+
+    class Checkpoints:
+        async def prune_validation_checkpoints(self, **kwargs):
+            return 0
+
+        async def get_validation_checkpoints(self, **kwargs):
+            return []
+
+        async def save_validation_checkpoint(self, **kwargs):
+            if kwargs["checkpoint_kind"] == "walk_forward":
+                saved.append(kwargs["window_index"])
+
+    class Backtests:
+        async def save_run(self, **kwargs):
+            return "preflight-backtest"
+
+    async def fake_bounds(**kwargs):
+        return start, history_end
+
+    async def fake_load(**kwargs):
+        return {15: [], 240: []}
+
+    async def fake_preflight(**kwargs):
+        return {
+            "symbol": "BTC/USD",
+            "return_pct": "1.00000000",
+            "max_drawdown_pct": "1.00000000",
+            "trade_count": 1,
+            "wins": 1,
+            "losses": 0,
+        }
+
+    async def fake_execute(**kwargs):
+        captured["workers"] = kwargs["workers"]
+        completed = list(kwargs["initial_results"])
+        for result in results:
+            completed.append(result)
+            await kwargs["on_result"](result, completed)
+        return {
+            "summary": {
+                "windows": results,
+            }
+        }
+
+    monkeypatch.setattr(module, "_common_history_bounds", fake_bounds)
+    monkeypatch.setattr(module, "_load_candle_sets", fake_load)
+    monkeypatch.setattr(module, "_run_preflight_with_progress", fake_preflight)
+    monkeypatch.setattr(
+        module,
+        "build_walk_forward_windows",
+        lambda **kwargs: windows,
+    )
+    monkeypatch.setattr(module, "execute_walk_forward", fake_execute)
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=settings,
+            backtest_repository=Backtests(),
+            checkpoint_repository=Checkpoints(),
+        )
+    )
+
+    assert captured["workers"] == 3
+    assert saved == [1, 2, 3]
+    assert summary["per_symbol"]["BTC/USD"][
+        "walk_forward_workers"
+    ] == 3
+    assert summary["checkpointing"][
+        "walk_forward_workers_requested"
+    ] == 3
+    assert status == "validated"

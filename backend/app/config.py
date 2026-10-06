@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     research_max_image_upload_bytes: int = 20971520
     research_max_source_text_chars: int = 12000
     research_worker_poll_seconds: int = 10
+    research_isolated_runner_enabled: bool = False
+    research_runner_poll_seconds: int = 10
+    research_walk_forward_workers: int = 1
     research_worker_lease_minutes: int = 360
     research_failed_retention_hours: int = 24
     research_transcription_model: str = "whisper-1"
@@ -584,6 +587,14 @@ class Settings(BaseSettings):
         if self.research_worker_poll_seconds < 3:
             raise ValueError(
                 "RESEARCH_WORKER_POLL_SECONDS must be at least 3"
+            )
+        if self.research_runner_poll_seconds < 3:
+            raise ValueError(
+                "RESEARCH_RUNNER_POLL_SECONDS must be at least 3"
+            )
+        if not 1 <= self.research_walk_forward_workers <= 3:
+            raise ValueError(
+                "RESEARCH_WALK_FORWARD_WORKERS must be between 1 and 3"
             )
         if self.research_worker_lease_minutes < 10:
             raise ValueError(
