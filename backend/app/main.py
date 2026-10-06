@@ -1022,11 +1022,11 @@ async def research_capability_notices(
             "notices": [],
             "summary": {
                 "total": 0,
-                "needs_attention": 0,
+                "needs_decision": 0,
                 "needs_definition": 0,
                 "system_working": 0,
+                "internal_error": 0,
                 "done": 0,
-                "blocked": 0,
             },
         }
 
