@@ -2974,6 +2974,15 @@ class PostgresDashboardRepository(_PostgresBase):
                  limit 20
                 """
             )
+            latest_trades = await self._fetchall(
+                """
+                select distinct on (agent_id)
+                       agent_id, side, created_at
+                  from public.trades
+                 where side in ('buy', 'sell')
+                 order by agent_id, created_at desc, id desc
+                """
+            )
             intelligence = await self._fetchall(
                 """
                 select id, status, total_ai_cost_usd,
@@ -3025,6 +3034,10 @@ class PostgresDashboardRepository(_PostgresBase):
             account_map = {
                 str(row["agent_id"]): row
                 for row in accounts
+            }
+            latest_trade_map = {
+                str(row["agent_id"]): row
+                for row in latest_trades
             }
             agent_name = {
                 str(row["id"]): (
@@ -3085,6 +3098,7 @@ class PostgresDashboardRepository(_PostgresBase):
             for agent in agents:
                 agent_id = str(agent["id"])
                 account = account_map.get(agent_id) or {}
+                latest_trade = latest_trade_map.get(agent_id)
                 outcomes = outcome_map.get(agent_id, [])
                 decisions_for_agent = lifecycle_decision_map.get(
                     agent_id, []
@@ -3201,20 +3215,6 @@ class PostgresDashboardRepository(_PostgresBase):
                         >= timedelta(days=30)
                     )
 
-                account_updated_at = account.get("updated_at")
-                agent_updated_at = agent.get("updated_at")
-                last_updated_at = (
-                    max(
-                        account_updated_at,
-                        agent_updated_at,
-                        key=lambda v: v or datetime.min.replace(
-                            tzinfo=timezone.utc
-                        ),
-                    )
-                    if account_updated_at or agent_updated_at
-                    else None
-                )
-
                 enriched_agents.append({
                     **agent,
                     "cash_balance_usd": account.get(
@@ -3226,11 +3226,21 @@ class PostgresDashboardRepository(_PostgresBase):
                     "cumulative_ai_cost_usd": account.get(
                         "cumulative_ai_cost_usd", "0"
                     ),
-                    "last_updated_at": (
-                        last_updated_at.isoformat()
-                        if isinstance(last_updated_at, datetime)
-                        else str(last_updated_at)
-                        if last_updated_at is not None
+                    "last_trade_at": (
+                        latest_trade["created_at"].isoformat()
+                        if latest_trade is not None
+                        and isinstance(
+                            latest_trade.get("created_at"), datetime
+                        )
+                        else str(latest_trade["created_at"])
+                        if latest_trade is not None
+                        and latest_trade.get("created_at") is not None
+                        else None
+                    ),
+                    "last_trade_side": (
+                        str(latest_trade["side"]).upper()
+                        if latest_trade is not None
+                        and latest_trade.get("side") is not None
                         else None
                     ),
                     "current_drawdown_pct": str(

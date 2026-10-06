@@ -477,6 +477,8 @@ async def _exercise_repositories() -> None:
     assert "expectancy_r_20" in dashboard_agent
     assert "expectancy_r_40" in dashboard_agent
     assert "stalled" in dashboard_agent
+    assert "last_trade_at" in dashboard_agent
+    assert "last_trade_side" in dashboard_agent
     assert isinstance(
         dashboard_agent["lifecycle_history"],
         list,
