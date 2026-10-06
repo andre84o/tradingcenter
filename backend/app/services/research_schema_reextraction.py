@@ -48,10 +48,17 @@ def _is_terminal_unimplemented_concept(
     spec = row.get("spec")
     if not isinstance(spec, dict):
         return False
+    verification = (
+        spec.get("verification")
+        if isinstance(spec.get("verification"), dict)
+        else {}
+    )
     return (
         str(spec.get("mode") or "") == "unimplemented_concept"
         and str(row.get("reason") or "")
         == "deterministic_semantics_not_yet_verified"
+        and not bool(verification.get("auto_implementable"))
+        and spec.get("history_spec") in (None, {}, [])
     )
 
 
@@ -106,7 +113,6 @@ def has_terminal_post_reextract_source_evidence_gap(
     if not unresolved:
         return False
 
-    saw_reextract_required = False
     for row in unresolved:
         status = str(row.get("status") or "")
         if status == "spec_ready":
@@ -116,7 +122,6 @@ def has_terminal_post_reextract_source_evidence_gap(
         if status != "reextract_required":
             return False
 
-        saw_reextract_required = True
         if str(row.get("reason") or "") != (
             _SOURCE_GROUNDED_HISTORY_REASON
         ):
@@ -129,7 +134,7 @@ def has_terminal_post_reextract_source_evidence_gap(
         if spec.get("history_spec") not in (None, {}, []):
             return False
 
-    return saw_reextract_required
+    return True
 
 
 def should_force_provider_reextraction(

@@ -325,6 +325,237 @@ def test_feature_builder_terminalizes_after_groundless_forced_retry(
 
 
 
+def test_feature_builder_b7_spec_ready_allows_first_provider_retry(
+    monkeypatch,
+    capsys,
+) -> None:
+    candidate_id = "3a860021-fe9c-5edd-a339-8b8ae8842f71"
+    source_id = "b7b030e8-755d-400f-bbb3-9b112aa5cd65"
+
+    class FakeRepository:
+        def __init__(self):
+            self.queue_args = None
+
+        async def get_next_legacy_spec_ready_candidate(self, **kwargs):
+            return None
+
+        async def list_verified_feature_registry(self):
+            return []
+
+        async def get_next_needs_feature_candidate(self, **kwargs):
+            return {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            }
+
+        async def count_completed_schema_reextractions(self, **kwargs):
+            assert kwargs["reason"] == "feature_spec_reextract"
+            return 0
+
+        async def queue_schema_reextraction(self, **kwargs):
+            self.queue_args = kwargs
+            return {
+                "queued": True,
+                "reason": "feature_spec_reextract",
+                "attempt_number": 1,
+            }
+
+        async def mark_candidate_insufficient_source_evidence(
+            self,
+            **kwargs,
+        ):
+            raise AssertionError(
+                "completed attempts=0 must allow provider attempt 1"
+            )
+
+    async def fake_apply_feature_builder(**kwargs):
+        return (
+            {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            },
+            {
+                "ready_for_revalidation": False,
+                "summary": {
+                    "status": "needs_feature_support",
+                    "builder_version": "research-feature-builder-v1.4",
+                },
+                "resolutions": [
+                    {
+                        "feature_key": "cup_and_handle_pattern",
+                        "status": "spec_ready",
+                        "reason": (
+                            "deterministic_semantics_not_yet_verified"
+                        ),
+                        "spec": {
+                            "mode": "unimplemented_concept",
+                            "history_spec": None,
+                            "verification": {
+                                "auto_implementable": False,
+                            },
+                        },
+                        "source_evidence": [{"segment_index": 1}],
+                    }
+                ],
+            },
+        )
+
+    repository = FakeRepository()
+    monkeypatch.setattr(
+        worker,
+        "_apply_feature_builder",
+        fake_apply_feature_builder,
+    )
+
+    result = asyncio.run(
+        worker._process_feature_builder_backlog(
+            repository=repository,
+            settings=Settings(
+                database_url=(
+                    "postgresql://unused:unused@localhost/unused"
+                ),
+                research_max_reextraction_attempts=3,
+            ),
+        )
+    )
+
+    assert result == 1
+    assert repository.queue_args is not None
+    assert repository.queue_args["reason"] == "feature_spec_reextract"
+    assert repository.queue_args["allow_same_schema"] is True
+    output = capsys.readouterr().out
+    assert "feature_builder_reextract" in output
+    assert "attempt=1" in output
+
+
+def test_feature_builder_terminalizes_b7_spec_ready_after_completed_retry(
+    monkeypatch,
+    capsys,
+) -> None:
+    candidate_id = "26253c58-7752-574a-aa17-702d8f4883a8"
+    source_id = "b7b030e8-755d-400f-bbb3-9b112aa5cd65"
+
+    class FakeRepository:
+        def __init__(self):
+            self.terminal_args = None
+
+        async def get_next_legacy_spec_ready_candidate(self, **kwargs):
+            return None
+
+        async def list_verified_feature_registry(self):
+            return []
+
+        async def get_next_needs_feature_candidate(self, **kwargs):
+            return {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            }
+
+        async def count_completed_schema_reextractions(self, **kwargs):
+            assert kwargs["reason"] == "feature_spec_reextract"
+            return 1
+
+        async def queue_schema_reextraction(self, **kwargs):
+            raise AssertionError(
+                "B7 completed retry must not queue attempt 2"
+            )
+
+        async def mark_candidate_insufficient_source_evidence(
+            self,
+            **kwargs,
+        ):
+            self.terminal_args = kwargs
+            return True
+
+    async def fake_apply_feature_builder(**kwargs):
+        return (
+            {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            },
+            {
+                "ready_for_revalidation": False,
+                "summary": {
+                    "status": "needs_feature_support",
+                    "builder_version": "research-feature-builder-v1.4",
+                },
+                "resolutions": [
+                    {
+                        "feature_key": "resistance_retest_as_support",
+                        "status": "spec_ready",
+                        "reason": (
+                            "deterministic_semantics_not_yet_verified"
+                        ),
+                        "spec": {
+                            "mode": "unimplemented_concept",
+                            "history_spec": None,
+                            "verification": {
+                                "auto_implementable": False,
+                            },
+                        },
+                        "source_evidence": [{"segment_index": 1}],
+                    },
+                    {
+                        "feature_key": "cup_and_handle_pattern",
+                        "status": "spec_ready",
+                        "reason": (
+                            "deterministic_semantics_not_yet_verified"
+                        ),
+                        "spec": {
+                            "mode": "unimplemented_concept",
+                            "history_spec": None,
+                            "verification": {
+                                "auto_implementable": False,
+                            },
+                        },
+                        "source_evidence": [{"segment_index": 1}],
+                    },
+                ],
+            },
+        )
+
+    repository = FakeRepository()
+    monkeypatch.setattr(
+        worker,
+        "_apply_feature_builder",
+        fake_apply_feature_builder,
+    )
+
+    result = asyncio.run(
+        worker._process_feature_builder_backlog(
+            repository=repository,
+            settings=Settings(
+                database_url=(
+                    "postgresql://unused:unused@localhost/unused"
+                ),
+                research_max_reextraction_attempts=3,
+            ),
+        )
+    )
+
+    assert result == 1
+    assert repository.terminal_args is not None
+    terminal = repository.terminal_args["builder_summary"][
+        "post_reextract_terminal"
+    ]
+    assert terminal["completed_feature_reextract_attempts"] == 1
+    assert terminal["reason"] == (
+        "no_deterministic_feature_spec_after_forced_reextract"
+    )
+    output = capsys.readouterr().out
+    assert "reason=insufficient_source_evidence" in output
+    assert "terminal_policy=post_reextract_no_deterministic_spec" in output
+    assert "post_reextract_attempts=1" in output
+
+
 def test_main_worker_skips_validation_when_isolated_runner_enabled(
     monkeypatch,
 ) -> None:
