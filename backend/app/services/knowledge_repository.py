@@ -7,7 +7,10 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.services.knowledge_bank import to_json_compatible
+from app.services.knowledge_bank import (
+    canonical_fingerprint,
+    to_json_compatible,
+)
 
 
 class KnowledgeRepositoryError(RuntimeError):
@@ -149,6 +152,7 @@ class PostgresKnowledgeRepository:
                                 claim_fingerprint
                             )
                             do nothing
+                            returning id
                             """,
                             (
                                 projection_run_id,
@@ -180,6 +184,93 @@ class PostgresKnowledgeRepository:
                                 Jsonb(to_json_compatible(item["provenance"])),
                             ),
                         )
+                        inserted = await cur.fetchone()
+                        if inserted is None:
+                            continue
+
+                        new_knowledge_id = inserted["id"]
+                        await cur.execute(
+                            """
+                            select
+                                ki.id,
+                                ki.projector_version
+                              from public.knowledge_items ki
+                             where ki.projector_name = %s
+                               and ki.projector_version <> %s
+                               and ki.source_kind = %s
+                               and ki.source_id = %s
+                               and ki.source_fingerprint = %s
+                               and ki.knowledge_type = %s
+                               and ki.subject_key = %s
+                               and not exists (
+                                   select 1
+                                     from public.knowledge_relations relation
+                                    where relation.target_knowledge_id = ki.id
+                                      and relation.relation_type = 'SUPERSEDES'
+                               )
+                             order by ki.created_at desc, ki.id desc
+                            """,
+                            (
+                                projector_name,
+                                projector_version,
+                                source_kind,
+                                source_id,
+                                source_fingerprint,
+                                item["knowledge_type"],
+                                item["subject_key"],
+                            ),
+                        )
+                        previous_items = await cur.fetchall()
+                        for previous in previous_items:
+                            relation_fingerprint = canonical_fingerprint(
+                                {
+                                    "relation_type": "SUPERSEDES",
+                                    "source_knowledge_id": str(
+                                        new_knowledge_id
+                                    ),
+                                    "target_knowledge_id": str(
+                                        previous["id"]
+                                    ),
+                                }
+                            )
+                            await cur.execute(
+                                """
+                                insert into public.knowledge_relations (
+                                    source_knowledge_id,
+                                    target_knowledge_id,
+                                    relation_type,
+                                    relation_fingerprint,
+                                    basis
+                                )
+                                values (%s, %s, 'SUPERSEDES', %s, %s)
+                                on conflict (relation_fingerprint)
+                                do nothing
+                                """,
+                                (
+                                    new_knowledge_id,
+                                    previous["id"],
+                                    relation_fingerprint,
+                                    Jsonb(
+                                        {
+                                            "reason": (
+                                                "projector_revision"
+                                            ),
+                                            "projector_name": (
+                                                projector_name
+                                            ),
+                                            "from_version": previous[
+                                                "projector_version"
+                                            ],
+                                            "to_version": (
+                                                projector_version
+                                            ),
+                                            "source_fingerprint": (
+                                                source_fingerprint
+                                            ),
+                                        }
+                                    ),
+                                ),
+                            )
 
                     await cur.execute(
                         """
@@ -228,21 +319,33 @@ class PostgresKnowledgeRepository:
         timeframe: str | None = None,
         regime: str | None = None,
         limit: int = 100,
+        include_superseded: bool = False,
     ) -> list[dict[str, Any]]:
         clauses = ["1 = 1"]
         params: list[Any] = []
 
+        if not include_superseded:
+            clauses.append(
+                """
+                not exists (
+                    select 1
+                      from public.knowledge_relations relation
+                     where relation.target_knowledge_id = ki.id
+                       and relation.relation_type = 'SUPERSEDES'
+                )
+                """
+            )
         if subject_key:
-            clauses.append("subject_key = %s")
+            clauses.append("ki.subject_key = %s")
             params.append(subject_key)
         if symbol:
-            clauses.append("%s = any(symbol_scope)")
+            clauses.append("%s = any(ki.symbol_scope)")
             params.append(symbol)
         if timeframe:
-            clauses.append("%s = any(timeframe_scope)")
+            clauses.append("%s = any(ki.timeframe_scope)")
             params.append(timeframe)
         if regime:
-            clauses.append("%s = any(regime_scope)")
+            clauses.append("%s = any(ki.regime_scope)")
             params.append(regime)
 
         params.append(limit)
@@ -252,10 +355,10 @@ class PostgresKnowledgeRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         f"""
-                        select *
-                          from public.knowledge_items
+                        select ki.*
+                          from public.knowledge_items ki
                          where {" and ".join(clauses)}
-                         order by created_at desc, id desc
+                         order by ki.created_at desc, ki.id desc
                          limit %s
                         """,
                         tuple(params),
