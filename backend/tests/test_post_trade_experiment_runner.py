@@ -32,6 +32,7 @@ class _FailingRepository:
 def test_walk_forward_worker_uses_frozen_genome() -> None:
     source = inspect.getsource(_evaluate_window_job)
 
+    assert "load_research_timeframe_candles(" in source
     assert 'payload.get("genome")' in source
     assert "_resolve_genome" not in source
     assert 'execution_protocol["fee_bps"]' in source
@@ -173,7 +174,6 @@ def test_experiment_identity_verification_rejects_tampering() -> None:
             experiment=experiment,
             plan=plan,
         )
-
 
 
 def test_shared_runner_accepts_explicit_backtest_mode() -> None:

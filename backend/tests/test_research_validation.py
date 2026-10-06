@@ -753,14 +753,14 @@ def test_parallel_validation_uses_three_workers_for_native_timeframes() -> None:
     ) == 3
 
 
-def test_parallel_validation_falls_back_for_synthetic_30m() -> None:
+def test_parallel_validation_uses_three_workers_for_synthetic_timeframes() -> None:
     settings = Settings(research_walk_forward_workers=3)
 
     assert _effective_walk_forward_workers(
         settings=settings,
-        validation_timeframes={30, 240},
+        validation_timeframes={30, 180, 240},
         pending_window_count=24,
-    ) == 1
+    ) == 3
 
 
 

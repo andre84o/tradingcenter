@@ -22,6 +22,7 @@ SUPPORTED_TIMEFRAMES = {
     15,
     30,
     60,
+    180,
     240,
     1440,
 }

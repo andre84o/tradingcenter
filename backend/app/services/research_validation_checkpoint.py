@@ -10,6 +10,13 @@ from app.services.research_feature_engine import (
     FEATURE_ENGINE_VERSION,
     genome_uses_history_engine,
 )
+from app.services.research_timeframe_synthesis import (
+    TIMEFRAME_SYNTHESIS_VERSION,
+    is_synthetic_timeframe,
+)
+from app.services.strategy_registry import (
+    required_timeframes_for_genome,
+)
 
 CHECKPOINT_VERSION = "research-validation-checkpoint-v1"
 
@@ -88,6 +95,17 @@ def validation_checkpoint_fingerprint(
         },
     }
     genome = candidate.get("genome") or {}
+    if isinstance(genome, dict):
+        required_timeframes = required_timeframes_for_genome(
+            genome
+        )
+        if any(
+            is_synthetic_timeframe(interval)
+            for interval in required_timeframes
+        ):
+            payload["execution"][
+                "timeframe_synthesis_version"
+            ] = TIMEFRAME_SYNTHESIS_VERSION
     if (
         isinstance(genome, dict)
         and genome_uses_history_engine(genome)

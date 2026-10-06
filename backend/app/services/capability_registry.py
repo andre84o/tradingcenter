@@ -15,8 +15,9 @@ from app.services.research_rules import (
     SUPPORTED_FEATURES,
     SUPPORTED_TIMEFRAMES,
 )
-from app.services.research_validation import (
-    _SYNTHETIC_TIMEFRAME_SOURCES,
+from app.services.research_timeframe_synthesis import (
+    SYNTHETIC_TIMEFRAME_SOURCES,
+    TIMEFRAME_SYNTHESIS_VERSION,
 )
 
 
@@ -509,7 +510,7 @@ def _timeframe_capabilities(
     macro = set(settings.macro_structure_timeframe_list)
     synthetic = {
         int(target): int(source)
-        for target, source in _SYNTHETIC_TIMEFRAME_SOURCES.items()
+        for target, source in SYNTHETIC_TIMEFRAME_SOURCES.items()
     }
     intervals = sorted(
         set(SUPPORTED_TIMEFRAMES)
@@ -555,6 +556,22 @@ def _timeframe_capabilities(
                         interval in SUPPORTED_TIMEFRAMES
                     ),
                     "synthetic_source_interval_minutes": source_interval,
+                    "synthesis": (
+                        {
+                            "version": TIMEFRAME_SYNTHESIS_VERSION,
+                            "source_interval_minutes": source_interval,
+                            "target_interval_minutes": interval,
+                            "required_source_candles": (
+                                interval // source_interval
+                            ),
+                            "bucket_alignment": "utc_epoch",
+                            "closed_candles_only": True,
+                            "incomplete_bucket_policy": "drop",
+                            "persistence": "in_memory_only",
+                        }
+                        if source_interval is not None
+                        else None
+                    ),
                 },
                 availability={
                     "runtime_contexts": runtime_contexts,
@@ -576,8 +593,8 @@ def _timeframe_capabilities(
                         ),
                     },
                     "synthetic_mapping": (
-                        "app.services.research_validation."
-                        "_SYNTHETIC_TIMEFRAME_SOURCES"
+                        "app.services.research_timeframe_synthesis."
+                        "SYNTHETIC_TIMEFRAME_SOURCES"
                     ),
                 },
                 verification={
@@ -586,6 +603,10 @@ def _timeframe_capabilities(
                     "synthetic_no_incomplete_bucket": (
                         source_interval is not None
                     ),
+                    "synthetic_shared_runner_semantics": (
+                        source_interval is not None
+                    ),
+                    "synthetic_persisted": False,
                     "execution_authority": False,
                 },
             )

@@ -89,6 +89,38 @@ def test_timeframes_distinguish_runtime_native_and_synthetic() -> None:
         ]
     ) == 2
 
+    coverage_with_60m = [
+        *_coverage(),
+        {
+            "exchange": "kraken",
+            "symbol": "BTC/USD",
+            "interval_minutes": 60,
+            "start_at": "2020-01-01T00:00:00+00:00",
+            "end_at": "2026-07-01T00:00:00+00:00",
+            "candle_count": 500,
+            "sources": ["kraken_ohlcvt_csv"],
+        },
+    ]
+    with_three_hour = build_capability_registry(
+        settings=Settings(),
+        historical_coverage=coverage_with_60m,
+    )
+    three_hour = _by_key(with_three_hour)["timeframe.180m"]
+    assert three_hour["definition"][
+        "synthetic_source_interval_minutes"
+    ] == 60
+    assert three_hour["definition"]["synthesis"][
+        "required_source_candles"
+    ] == 3
+    assert three_hour["availability"]["historical"]["mode"] == (
+        "synthetic"
+    )
+    assert three_hour["availability"]["runtime_contexts"] == []
+    assert three_hour["verification"][
+        "synthetic_shared_runner_semantics"
+    ] is True
+    assert three_hour["verification"]["execution_authority"] is False
+
     four_hour = capabilities["timeframe.240m"]
     assert four_hour["availability"]["runtime_contexts"] == [
         "market_structure"
