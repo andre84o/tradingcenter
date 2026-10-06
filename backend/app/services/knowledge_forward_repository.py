@@ -106,6 +106,77 @@ class PostgresKnowledgeForwardRepository:
                 f"PAPER trade knowledge read failed: {exc}"
             ) from exc
 
+    async def get_pending_paper_trade_projection_keys(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        with source_groups as (
+                          select
+                            coalesce(
+                              nullif(
+                                tlo.entry_genome->>'lineage',
+                                ''
+                              ),
+                              a.lineage
+                            ) as lineage,
+                            tlo.symbol,
+                            max(tlo.updated_at) as source_updated_at
+                          from public.trade_learning_outcomes tlo
+                          join public.agents a
+                            on a.id = tlo.agent_id
+                          group by 1, 2
+                        )
+                        select
+                          source_groups.lineage,
+                          source_groups.symbol,
+                          source_groups.source_updated_at,
+                          latest.completed_at
+                            as latest_projection_completed_at
+                        from source_groups
+                        left join lateral (
+                          select completed_at
+                          from public.knowledge_projection_runs
+                          where source_kind = 'paper_trade_snapshot'
+                            and source_id = (
+                              'paper-trades:'
+                              || source_groups.lineage
+                              || ':'
+                              || source_groups.symbol
+                            )
+                            and status = 'completed'
+                          order by completed_at desc, id desc
+                          limit 1
+                        ) latest on true
+                        where latest.completed_at is null
+                           or source_groups.source_updated_at
+                              > latest.completed_at
+                        order by
+                          source_groups.source_updated_at asc,
+                          source_groups.lineage asc,
+                          source_groups.symbol asc
+                        limit %s
+                        """,
+                        (limit,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise KnowledgeForwardRepositoryError(
+                "Pending PAPER trade knowledge lookup failed: "
+                f"{exc}"
+            ) from exc
+
     async def get_shadow_result(
         self,
         *,

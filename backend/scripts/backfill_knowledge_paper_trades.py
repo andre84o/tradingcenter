@@ -8,11 +8,8 @@ from app.config import get_settings
 from app.services.knowledge_forward_repository import (
     PostgresKnowledgeForwardRepository,
 )
-from app.services.knowledge_paper_trades import (
-    PROJECTOR_NAME,
-    PROJECTOR_VERSION,
-    SOURCE_KIND,
-    build_paper_trade_items,
+from app.services.knowledge_paper_trade_projection import (
+    project_paper_trade_snapshot_knowledge,
 )
 from app.services.knowledge_repository import (
     PostgresKnowledgeRepository,
@@ -28,52 +25,16 @@ async def run(args: argparse.Namespace) -> dict:
         database_url=settings.database_url
     )
 
-    rows = await forward.get_paper_trade_outcomes(
-        lineage=args.lineage,
-        symbol=args.symbol,
-    )
-    if not rows:
-        raise SystemExit(
-            "No PAPER trade learning outcomes found for "
-            f"lineage={args.lineage!r} symbol={args.symbol!r}"
+    try:
+        return await project_paper_trade_snapshot_knowledge(
+            forward_repository=forward,
+            knowledge_repository=knowledge,
+            lineage=args.lineage,
+            symbol=args.symbol,
+            queue_evolution=False,
         )
-
-    (
-        source_id,
-        source_fingerprint,
-        run_key,
-        items,
-    ) = build_paper_trade_items(
-        lineage=args.lineage,
-        symbol=args.symbol,
-        rows=rows,
-    )
-    persisted = await knowledge.project_snapshot_items(
-        run_key=run_key,
-        projector_name=PROJECTOR_NAME,
-        projector_version=PROJECTOR_VERSION,
-        source_kind=SOURCE_KIND,
-        source_id=source_id,
-        source_fingerprint=source_fingerprint,
-        items=items,
-    )
-
-    return {
-        "projector": f"{PROJECTOR_NAME}:{PROJECTOR_VERSION}",
-        "source_kind": SOURCE_KIND,
-        "source_id": source_id,
-        "lineage": args.lineage,
-        "symbol": args.symbol,
-        "trade_count": len(rows),
-        "knowledge_item_count": len(items),
-        **persisted,
-        "authority": {
-            "paper_mutation_allowed": False,
-            "risk_guard_mutation_allowed": False,
-            "promotion_allowed": False,
-            "live_execution_allowed": False,
-        },
-    }
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def parse_args() -> argparse.Namespace:
