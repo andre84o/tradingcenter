@@ -209,12 +209,29 @@ The candidate uses research-only `research_entry_gate_overlay_v1`, which preserv
 
 Candidate creation is deliberately two-step. Running `backend/scripts/run_manual_research_candidate_design.py --candidate-id <id>` only persists a proposal. A new `origin_type=manual`, `status=draft` candidate can be created only by rerunning with the exact displayed `--approve-design-fingerprint <fingerprint>`. Creation is idempotent, the one-shot creation authority is consumed after the write, and no validation, PAPER mutation, promotion or LIVE action starts automatically.
 
+VPS verification for this boundary is green: the focused strategy/design/decision suite passed 37 tests, and the strategy-candidate repository suite passed 2 tests.
+
+Current persisted counterfactual state:
+
+- source candidate `5fcc47bf-e505-5b6b-be39-49e151f67853` (`15m MACD/RSI Long with 60m Uptrend Filter`) remains `rejected`;
+- the frozen global 0.10% `resistance_room_gate` result is `RULE_TESTED_NOT_BENEFICIAL`;
+- disposition is `REJECT_GLOBAL_RULE`;
+- next stage is `close_global_hypothesis`;
+- cross-symbol evidence is `CROSS_SYMBOL_NOT_REPLICATED`;
+- window evidence is `WINDOW_RESULTS_MIXED`;
+- therefore **no Manual Research Candidate is created from this hypothesis**.
+
+The global 0.10% resistance-room hypothesis is closed. It must not be reopened automatically, weakened post-hoc, converted into an ETH-only candidate, or passed to walk-forward merely because some subsets looked better.
+
 Remaining order for this diagnostic track:
 
-1. For an actually eligible counterfactual decision, explicitly approve the frozen design fingerprint and create the draft candidate. Rejected/deferred hypotheses remain closed and create nothing.
-2. Run an approved draft candidate through BTC + ETH historical validation / walk-forward.
-3. Expose persisted diagnosis/design data through a protected read-only API.
-4. Build the diagnostic dashboard last.
+1. Inspect the persisted Failure Diagnosis / Entry Failure Hypothesis Ranking for the rejected source candidate and select the next strongest still-open failure family. Do not invent a new rule or reuse the closed resistance-room hypothesis.
+2. Freeze exactly one new hypothesis and its evaluation policy. If the selected family needs additional point-in-time reconstruction (for example signal timing), build that evidence boundary first.
+3. Run one deterministic counterfactual test, then cross-symbol and window robustness review. Rejected/deferred evidence stops here.
+4. Only when the decision is `ELIGIBLE_FOR_RESEARCH_CANDIDATE`, explicitly approve the exact Manual Candidate Design fingerprint and create one `draft` candidate.
+5. Run that approved draft candidate through BTC + ETH historical validation / walk-forward.
+6. Expose persisted diagnosis/design data through a protected read-only API.
+7. Build the diagnostic dashboard last.
 
 ## Feature-history / no-lookahead boundary
 
