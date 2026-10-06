@@ -14,6 +14,23 @@ class ResearchRepositoryError(RuntimeError):
     pass
 
 
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+        }
+    return value
+
+
 class PostgresResearchRepository:
     def __init__(self, *, database_url: str) -> None:
         if not database_url:
@@ -2631,10 +2648,15 @@ class PostgresResearchRepository:
                             {
                                 **request,
                                 "decision_snapshot": Jsonb(
-                                    request.get("decision_snapshot") or {}
+                                    _json_safe(
+                                        request.get("decision_snapshot")
+                                        or {}
+                                    )
                                 ),
                                 "authority": Jsonb(
-                                    request.get("authority") or {}
+                                    _json_safe(
+                                        request.get("authority") or {}
+                                    )
                                 ),
                             }
                             for request in requests
@@ -2673,11 +2695,13 @@ class PostgresResearchRepository:
                             {
                                 **dict(request.get("initial_event") or {}),
                                 "payload": Jsonb(
-                                    (
-                                        request.get("initial_event")
+                                    _json_safe(
+                                        (
+                                            request.get("initial_event")
+                                            or {}
+                                        ).get("payload")
                                         or {}
-                                    ).get("payload")
-                                    or {}
+                                    )
                                 ),
                             }
                             for request in requests
@@ -2827,7 +2851,9 @@ class PostgresResearchRepository:
                                 reviewed.get("generator_eligible")
                             ),
                             Jsonb(
-                                reviewed.get("authority") or {}
+                                _json_safe(
+                                    reviewed.get("authority") or {}
+                                )
                             ),
                             operator,
                             reason,
@@ -2866,7 +2892,9 @@ class PostgresResearchRepository:
                         {
                             **event,
                             "payload": Jsonb(
-                                event.get("payload") or {}
+                                _json_safe(
+                                    event.get("payload") or {}
+                                )
                             ),
                         },
                     )
