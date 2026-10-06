@@ -130,6 +130,10 @@ echo "[research-setup] applying Knowledge Maintenance migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/058_knowledge_maintenance_runs.sql"
 
+echo "[research-setup] applying Closed Learning Evolution migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/059_closed_learning_evolution_runs.sql"
+
 echo "[research-setup] applying Capability Remediation audit migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/061_capability_remediation_events.sql"
@@ -298,7 +302,8 @@ where table_schema = 'public'
     'research_entry_hypothesis_rankings',
     'research_entry_hypothesis_ranking_items',
     'research_source_reextractions',
-    'knowledge_maintenance_runs'
+    'knowledge_maintenance_runs',
+    'closed_learning_evolution_runs'
   )
 order by table_name;
 "
