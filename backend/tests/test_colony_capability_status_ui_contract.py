@@ -16,6 +16,7 @@ def test_colony_agent_cards_render_runtime_capability_status_light() -> None:
     assert "CURRENTLY UNREACHABLE" in overview
     assert "INCOMPATIBLE WITH RUNTIME" in overview
     assert "Current max" in overview
+    assert "title={label}" not in overview
 
 
 def test_archetype_cards_no_longer_render_capability_status_light() -> None:
