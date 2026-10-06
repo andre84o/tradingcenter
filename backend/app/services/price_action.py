@@ -99,6 +99,7 @@ def compute_price_action_features(
     frame: pd.DataFrame,
     atr_14: float,
     atr_series: pd.Series,
+    rsi_series: pd.Series | None = None,
     pivot_radius: int = 2,
     confirmed_pivots: list[dict[str, Any]] | None = None,
     pivot_tolerance: float | None = None,
@@ -201,6 +202,204 @@ def compute_price_action_features(
     equal_highs = high_state["equal"]
     equal_lows = low_state["equal"]
 
+    latest_close = closes[-1]
+    latest_low = float(work["low"].iloc[-1])
+    latest_high = float(work["high"].iloc[-1])
+    prior_close = (
+        float(work["close"].iloc[-2])
+        if len(work) >= 2
+        else None
+    )
+
+    low_pivots = [
+        item
+        for item in pivots
+        if item.get("kind") == "low"
+        and int(item.get("index", -1)) < len(work) - 1
+    ]
+    high_pivots = [
+        item
+        for item in pivots
+        if item.get("kind") == "high"
+        and int(item.get("index", -1)) < len(work) - 1
+    ]
+
+    liquidity_sweep_reclaim = False
+    liquidity_sweep_low = None
+    if low_pivots:
+        sweep_reference = float(low_pivots[-1]["price"])
+        liquidity_sweep_reclaim = bool(
+            latest_low < sweep_reference
+            and latest_close > sweep_reference
+        )
+        if liquidity_sweep_reclaim:
+            liquidity_sweep_low = latest_low
+
+    breakout_retest_confirmation = False
+    breakout_retest_level = None
+    if len(work) >= 2 and high_pivots:
+        breakout_reference = float(
+            high_pivots[-1]["price"]
+        )
+        breakout_retest_confirmation = bool(
+            prior_close is not None
+            and prior_close > breakout_reference
+            and latest_low <= (
+                breakout_reference + tolerance
+            )
+            and latest_close > breakout_reference
+        )
+        if breakout_retest_confirmation:
+            breakout_retest_level = breakout_reference
+
+    fair_value_gap = "none"
+    if len(work) >= 3:
+        two_back_high = float(
+            work["high"].iloc[-3]
+        )
+        two_back_low = float(
+            work["low"].iloc[-3]
+        )
+        if latest_low > two_back_high:
+            fair_value_gap = "bullish"
+        elif latest_high < two_back_low:
+            fair_value_gap = "bearish"
+
+    market_structure_shift_bullish = False
+    market_structure_shift_higher_low = None
+    market_structure_shift_break_level = None
+    if len(high_pivots) >= 2 and len(low_pivots) >= 2:
+        prior_high = high_pivots[-2]
+        lower_high_candidate = high_pivots[-1]
+        prior_high_price = float(prior_high["price"])
+        lower_high_price = float(
+            lower_high_candidate["price"]
+        )
+        lower_high_index = int(
+            lower_high_candidate["index"]
+        )
+        if (
+            lower_high_price
+            < prior_high_price - tolerance
+        ):
+            break_index = None
+            for index in range(
+                lower_high_index + 1,
+                len(work),
+            ):
+                if float(
+                    work["close"].iloc[index]
+                ) > lower_high_price:
+                    break_index = index
+                    break
+            if break_index is not None:
+                lows_before_break = [
+                    item
+                    for item in low_pivots
+                    if int(item["index"]) < break_index
+                ]
+                lows_after_break = [
+                    item
+                    for item in low_pivots
+                    if int(item["index"]) > break_index
+                ]
+                if (
+                    lows_before_break
+                    and lows_after_break
+                ):
+                    reference_low = float(
+                        lows_before_break[-1]["price"]
+                    )
+                    post_break_low = float(
+                        lows_after_break[-1]["price"]
+                    )
+                    if (
+                        post_break_low
+                        > reference_low + tolerance
+                        and latest_close
+                        > lower_high_price
+                    ):
+                        market_structure_shift_bullish = True
+                        market_structure_shift_higher_low = (
+                            post_break_low
+                        )
+                        market_structure_shift_break_level = (
+                            lower_high_price
+                        )
+
+    rsi_divergence = "unknown"
+    if rsi_series is not None:
+        aligned_rsi = pd.to_numeric(
+            rsi_series,
+            errors="coerce",
+        ).reset_index(drop=True)
+        bullish = False
+        bearish = False
+        if len(low_pivots) >= 2:
+            previous_low = low_pivots[-2]
+            current_low = low_pivots[-1]
+            previous_index = int(
+                previous_low["index"]
+            )
+            current_index = int(
+                current_low["index"]
+            )
+            if (
+                previous_index < len(aligned_rsi)
+                and current_index < len(aligned_rsi)
+            ):
+                previous_rsi = aligned_rsi.iloc[
+                    previous_index
+                ]
+                current_rsi = aligned_rsi.iloc[
+                    current_index
+                ]
+                if (
+                    pd.notna(previous_rsi)
+                    and pd.notna(current_rsi)
+                ):
+                    bullish = bool(
+                        float(current_low["price"])
+                        < float(previous_low["price"])
+                        and float(current_rsi)
+                        > float(previous_rsi)
+                    )
+        if len(high_pivots) >= 2:
+            previous_high = high_pivots[-2]
+            current_high = high_pivots[-1]
+            previous_index = int(
+                previous_high["index"]
+            )
+            current_index = int(
+                current_high["index"]
+            )
+            if (
+                previous_index < len(aligned_rsi)
+                and current_index < len(aligned_rsi)
+            ):
+                previous_rsi = aligned_rsi.iloc[
+                    previous_index
+                ]
+                current_rsi = aligned_rsi.iloc[
+                    current_index
+                ]
+                if (
+                    pd.notna(previous_rsi)
+                    and pd.notna(current_rsi)
+                ):
+                    bearish = bool(
+                        float(current_high["price"])
+                        > float(previous_high["price"])
+                        and float(current_rsi)
+                        < float(previous_rsi)
+                    )
+        if bullish:
+            rsi_divergence = "bullish"
+        elif bearish:
+            rsi_divergence = "bearish"
+        else:
+            rsi_divergence = "none"
+
     if higher_high is True and higher_low is True:
         structure_direction = "uptrend"
     elif lower_high is True and lower_low is True:
@@ -280,4 +479,23 @@ def compute_price_action_features(
         "atr_contraction": atr_contraction,
         "atr_expansion": atr_expansion,
         "atr_contraction_ratio": atr_ratio,
+        "rsi_divergence": rsi_divergence,
+        "fair_value_gap": fair_value_gap,
+        "liquidity_sweep_reclaim": (
+            liquidity_sweep_reclaim
+        ),
+        "liquidity_sweep_low": liquidity_sweep_low,
+        "breakout_retest_confirmation": (
+            breakout_retest_confirmation
+        ),
+        "breakout_retest_level": breakout_retest_level,
+        "market_structure_shift_bullish": (
+            market_structure_shift_bullish
+        ),
+        "market_structure_shift_higher_low": (
+            market_structure_shift_higher_low
+        ),
+        "market_structure_shift_break_level": (
+            market_structure_shift_break_level
+        ),
     }

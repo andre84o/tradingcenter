@@ -82,6 +82,29 @@ def test_quant_snapshot_contains_all_core_indicators() -> None:
     assert snapshot["bias"] in {"bullish", "neutral", "bearish"}
 
 
+def test_quant_snapshot_exposes_research_indicators() -> None:
+    candles = make_candles(count=240)
+
+    snapshot = compute_quant_snapshot(
+        candles=candles,
+        order_book_imbalance=0,
+        exchange="kraken",
+        symbol="BTC/USD",
+        interval_minutes=1,
+        as_of=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert snapshot["ema_200"] > 0
+    assert snapshot["ema_200_distance_pct"] > 0
+    assert snapshot["ema_200_warmup_complete"] is True
+    assert snapshot["bollinger_upper_20"] > snapshot["bollinger_middle_20"]
+    assert snapshot["bollinger_middle_20"] > snapshot["bollinger_lower_20"]
+    assert snapshot["bollinger_bandwidth_pct"] >= 0
+    assert isinstance(snapshot["bollinger_breakout_up"], bool)
+    assert isinstance(snapshot["bollinger_breakout_down"], bool)
+    assert snapshot["volume_ratio_20"] > 0
+
+
 def test_prepared_frame_snapshot_matches_standard_path() -> None:
     candles = make_candles(count=60)
     as_of = datetime(

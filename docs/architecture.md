@@ -129,6 +129,9 @@ The Quant Engine calculates:
 
 - RSI 14;
 - MACD 12/26/9;
+- EMA 200 plus distance-to-EMA and explicit warm-up state;
+- Bollinger Bands 20/2, bandwidth and closed-candle breakout flags;
+- 20-candle relative volume ratio;
 - ATR 14;
 - rolling VWAP;
 - momentum;
@@ -136,6 +139,13 @@ The Quant Engine calculates:
 - support/resistance;
 - order-book imbalance;
 - a normalized score from -1 to 1.
+
+EMA200, Bollinger and relative-volume fields are deterministic research/context
+features in v1. They are persisted and available to Research Learning, but they
+are deliberately not added to the existing normalized Quant score or seed-agent
+PAPER decision weights without historical validation. EMA200 also exposes an
+explicit warm-up flag; research that depends on EMA200 must use at least 200
+closed candles and fail closed when that flag is false.
 
 Each genome applies its own trading weights to 1m/5m/15m/60m. The 4h/1d snapshots are kept outside those direct weights and provide broader support/resistance and breakout/breakdown context to shared Intelligence.
 
