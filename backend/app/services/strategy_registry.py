@@ -263,6 +263,30 @@ def _snapshot(
     return value if isinstance(value, dict) else {}
 
 
+def _structure_context_recorded(
+    snapshot: dict[str, Any],
+) -> bool:
+    if snapshot.get("market_structure_version"):
+        return True
+    if any(
+        snapshot.get(key) is not None
+        for key in (
+            "nearest_support",
+            "nearest_support_strength",
+            "nearest_support_distance_pct",
+            "nearest_resistance",
+            "nearest_resistance_strength",
+            "nearest_resistance_distance_pct",
+        )
+    ):
+        return True
+    for key in ("support_levels", "resistance_levels"):
+        value = snapshot.get(key)
+        if isinstance(value, list) and bool(value):
+            return True
+    return False
+
+
 def _level_candidates(
     *,
     snapshot: dict[str, Any],
@@ -1168,10 +1192,12 @@ def _research_entry_gate_overlay_signal(
 
     absolute_level_data_available = False
     candidates: list[dict[str, Any]] = []
+    structured_snapshots: dict[int, dict[str, Any]] = {}
     for interval in timeframes:
         snapshot = _snapshot(snapshots, interval)
-        if not snapshot:
+        if not _structure_context_recorded(snapshot):
             continue
+        structured_snapshots[interval] = snapshot
         if (
             snapshot.get("nearest_support") is not None
             or snapshot.get("nearest_resistance") is not None
@@ -1239,10 +1265,41 @@ def _research_entry_gate_overlay_signal(
                 }
             )
 
+    if not structured_snapshots:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=base_signal.confidence,
+            score=ZERO,
+            rationale=(
+                "research entry-gate overlay missing recorded "
+                "market-structure context"
+            ),
+            snapshot={
+                **base_snapshot,
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": (
+                    "missing_resistance_structure_context"
+                ),
+                "base_strategy_type": base_type,
+                "entry_gate_overlay": {
+                    "evaluated": False,
+                    "version": "resistance-room-gate-v1",
+                    "rule_family": "resistance_room_gate",
+                    "timeframes": timeframes,
+                    "structured_timeframes": [],
+                    "min_distance_pct": float(min_distance),
+                    "missing_resistance_policy": "allow",
+                    "passed": False,
+                },
+            },
+        )
+
     provenance = "absolute_zone_rebased_to_decision_price"
     if not candidates and not absolute_level_data_available:
-        for interval in timeframes:
-            snapshot = _snapshot(snapshots, interval)
+        for interval, snapshot in structured_snapshots.items():
             room = _d(
                 snapshot.get(
                     "nearest_resistance_distance_pct"
@@ -1301,6 +1358,9 @@ def _research_entry_gate_overlay_signal(
         "version": "resistance-room-gate-v1",
         "rule_family": "resistance_room_gate",
         "timeframes": timeframes,
+        "structured_timeframes": sorted(
+            structured_snapshots
+        ),
         "min_distance_pct": float(min_distance),
         "missing_resistance_policy": "allow",
         "resistance_present": resistance_present,
