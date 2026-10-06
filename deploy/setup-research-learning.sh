@@ -9,6 +9,10 @@ API_SERVICE="tradingcenter-api.service"
 RESEARCH_SERVICE="tradingcenter-research.service"
 RESEARCH_RUNNER_SERVICE="tradingcenter-research-runner.service"
 RESEARCH_REVIEW_SERVICE="tradingcenter-research-review.service"
+KNOWLEDGE_DAILY_SERVICE="tradingcenter-knowledge-daily.service"
+KNOWLEDGE_DAILY_TIMER="tradingcenter-knowledge-daily.timer"
+KNOWLEDGE_WEEKLY_SERVICE="tradingcenter-knowledge-weekly.service"
+KNOWLEDGE_WEEKLY_TIMER="tradingcenter-knowledge-weekly.timer"
 FRONTEND_ORIGINS="https://one.tradingcenter.intenzze.com,https://tradingcenter-seven.vercel.app,http://localhost:3000"
 
 if [[ ! -d "$BACKEND_DIR" ]]; then
@@ -122,6 +126,10 @@ echo "[research-setup] applying Knowledge Re-evaluation Triggers migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/055_knowledge_reevaluation_triggers.sql"
 
+echo "[research-setup] applying Knowledge Maintenance migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/058_knowledge_maintenance_runs.sql"
+
 echo "[research-setup] applying Closed Learning Evolution migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/059_closed_learning_evolution_runs.sql"
@@ -214,10 +222,24 @@ sudo install -m 0644 \
 sudo install -m 0644 \
   "$APP_ROOT/deploy/systemd/tradingcenter-research-review.service" \
   "/etc/systemd/system/$RESEARCH_REVIEW_SERVICE"
+sudo install -m 0644 \
+  "$APP_ROOT/deploy/systemd/$KNOWLEDGE_DAILY_SERVICE" \
+  "/etc/systemd/system/$KNOWLEDGE_DAILY_SERVICE"
+sudo install -m 0644 \
+  "$APP_ROOT/deploy/systemd/$KNOWLEDGE_DAILY_TIMER" \
+  "/etc/systemd/system/$KNOWLEDGE_DAILY_TIMER"
+sudo install -m 0644 \
+  "$APP_ROOT/deploy/systemd/$KNOWLEDGE_WEEKLY_SERVICE" \
+  "/etc/systemd/system/$KNOWLEDGE_WEEKLY_SERVICE"
+sudo install -m 0644 \
+  "$APP_ROOT/deploy/systemd/$KNOWLEDGE_WEEKLY_TIMER" \
+  "/etc/systemd/system/$KNOWLEDGE_WEEKLY_TIMER"
 sudo systemctl daemon-reload
 sudo systemctl enable "$RESEARCH_SERVICE"
 sudo systemctl enable "$RESEARCH_RUNNER_SERVICE"
 sudo systemctl enable "$RESEARCH_REVIEW_SERVICE"
+sudo systemctl enable --now "$KNOWLEDGE_DAILY_TIMER"
+sudo systemctl enable --now "$KNOWLEDGE_WEEKLY_TIMER"
 sudo systemctl restart "$RESEARCH_SERVICE"
 sudo systemctl restart "$RESEARCH_RUNNER_SERVICE"
 sudo systemctl restart "$RESEARCH_REVIEW_SERVICE"
@@ -230,6 +252,8 @@ systemctl is-active "$API_SERVICE"
 systemctl is-active "$RESEARCH_SERVICE"
 systemctl is-active "$RESEARCH_RUNNER_SERVICE"
 systemctl is-active "$RESEARCH_REVIEW_SERVICE"
+systemctl is-active "$KNOWLEDGE_DAILY_TIMER"
+systemctl is-active "$KNOWLEDGE_WEEKLY_TIMER"
 
 HEALTH_OK=false
 for _ in {1..15}; do
@@ -274,6 +298,7 @@ where table_schema = 'public'
     'research_entry_hypothesis_rankings',
     'research_entry_hypothesis_ranking_items',
     'research_source_reextractions',
+    'knowledge_maintenance_runs',
     'closed_learning_evolution_runs'
   )
 order by table_name;
