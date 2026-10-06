@@ -16,6 +16,19 @@ from app.workers.colony import _lifecycle_processing_allowed
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
 
+def test_active_champion_at_3x_remains_reproduction_eligible() -> None:
+    agent = {
+        "lifecycle_policy_version": "lifecycle-policy-v1",
+        "lifecycle_state": "ACTIVE",
+        "execution_halted": False,
+        "execution_role": "champion",
+        "birth_capital_usd": Decimal("100"),
+        "net_equity_usd": Decimal("300"),
+    }
+
+    assert reproduction_eligible_v1(agent=agent) is True
+
+
 def test_only_active_champion_enters_lifecycle_processing() -> None:
     assert _lifecycle_processing_allowed(
         {
