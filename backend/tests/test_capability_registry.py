@@ -97,7 +97,10 @@ def test_timeframes_distinguish_runtime_native_and_synthetic() -> None:
 
 def test_disabled_external_source_is_described_not_enabled() -> None:
     snapshot = build_capability_registry(
-        settings=Settings(),
+        settings=Settings(
+            market_event_feeds_enabled=False,
+            alpha_vantage_api_key="",
+        ),
         historical_coverage=[],
     )
     alpha = _by_key(snapshot)["data_source.alpha_vantage"]
