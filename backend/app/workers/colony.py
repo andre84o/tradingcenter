@@ -42,6 +42,18 @@ def _d(value: Any, default: str = "0") -> Decimal:
         return Decimal(default)
 
 
+def _lifecycle_processing_allowed(agent: dict[str, Any]) -> bool:
+    execution_role = str(
+        agent.get("execution_role") or "evolution"
+    )
+    if execution_role != "champion":
+        return True
+    activation_status = str(
+        agent.get("paper_activation_status") or ""
+    ).upper()
+    return activation_status == "ACTIVE"
+
+
 def _apply_champion_activation_gate(
     *,
     agent: dict[str, Any],
@@ -981,13 +993,10 @@ async def run_once() -> None:
                 agent=agent,
                 exchange=exchange,
             )
-            if (
-                str(agent.get("execution_role") or "evolution")
-                == "champion"
-            ):
-                # A canonical Champion represents one immutable
-                # strategy_version. It must never reproduce or mutate.
-                lifecycle_result = "champion_managed"
+            if not _lifecycle_processing_allowed(agent):
+                # DRAINING/SUSPENDED Champions keep exit authority but must
+                # not reproduce while new-entry authority is unavailable.
+                lifecycle_result = "champion_activation_managed"
             else:
                 lifecycle_result = await _process_lifecycle(
                     repository=colony,
