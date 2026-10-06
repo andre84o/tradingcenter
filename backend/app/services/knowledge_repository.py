@@ -446,6 +446,133 @@ class PostgresKnowledgeRepository:
             "superseded_item_count": superseded_item_count,
         }
 
+    async def get_item(
+        self,
+        *,
+        item_id: str,
+        include_superseded: bool = False,
+    ) -> dict[str, Any] | None:
+        clauses = ["ki.id = %s"]
+        params: list[Any] = [item_id]
+
+        if not include_superseded:
+            clauses.append(
+                """
+                not exists (
+                    select 1
+                      from public.knowledge_relations relation
+                     where relation.target_knowledge_id = ki.id
+                       and relation.relation_type = 'SUPERSEDES'
+                )
+                """
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"""
+                        select ki.*
+                          from public.knowledge_items ki
+                         where {" and ".join(clauses)}
+                         limit 1
+                        """,
+                        tuple(params),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge item lookup failed: {exc}"
+            ) from exc
+
+    async def find_retrieval_candidates(
+        self,
+        *,
+        subject_key: str | None = None,
+        symbols: list[str] | None = None,
+        timeframes: list[str] | None = None,
+        regimes: list[str] | None = None,
+        lineage: str | None = None,
+        limit: int = 500,
+        include_superseded: bool = False,
+        exclude_item_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+
+        relevance_clauses: list[str] = []
+        relevance_params: list[Any] = []
+
+        if subject_key:
+            relevance_clauses.append("ki.subject_key = %s")
+            relevance_params.append(subject_key)
+        if symbols:
+            relevance_clauses.append(
+                "ki.symbol_scope && %s::text[]"
+            )
+            relevance_params.append(symbols)
+        if timeframes:
+            relevance_clauses.append(
+                "ki.timeframe_scope && %s::text[]"
+            )
+            relevance_params.append(timeframes)
+        if regimes:
+            relevance_clauses.append(
+                "ki.regime_scope && %s::text[]"
+            )
+            relevance_params.append(regimes)
+        if lineage:
+            relevance_clauses.append("ki.lineage = %s")
+            relevance_params.append(lineage)
+
+        if not relevance_clauses:
+            return []
+
+        clauses = [
+            "(" + " or ".join(relevance_clauses) + ")"
+        ]
+        params = list(relevance_params)
+
+        if not include_superseded:
+            clauses.append(
+                """
+                not exists (
+                    select 1
+                      from public.knowledge_relations relation
+                     where relation.target_knowledge_id = ki.id
+                       and relation.relation_type = 'SUPERSEDES'
+                )
+                """
+            )
+        if exclude_item_id:
+            clauses.append("ki.id <> %s")
+            params.append(exclude_item_id)
+
+        params.append(limit)
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"""
+                        select ki.*
+                          from public.knowledge_items ki
+                         where {" and ".join(clauses)}
+                         order by ki.created_at desc, ki.id desc
+                         limit %s
+                        """,
+                        tuple(params),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge retrieval candidate lookup failed: {exc}"
+            ) from exc
+
     async def list_items(
         self,
         *,

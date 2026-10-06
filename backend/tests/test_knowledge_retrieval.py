@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from uuid import uuid4
+
+import pytest
+
+from app.services.knowledge_bank import canonical_fingerprint
+from app.services.knowledge_repository import (
+    PostgresKnowledgeRepository,
+)
+from app.services.knowledge_retrieval import (
+    RETRIEVAL_VERSION,
+    build_retrieval_query,
+    rank_relevant_knowledge,
+    retrieve_relevant_knowledge,
+)
+
+
+DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+
+def _item(
+    *,
+    item_id: str,
+    knowledge_type: str = "FEATURE_OUTCOME_ASSOCIATION",
+    subject_key: str = "feature:support_15m_distance_pct",
+    subject: dict | None = None,
+    claim: dict | None = None,
+    symbols: list[str] | None = None,
+    timeframes: list[str] | None = None,
+    regimes: list[str] | None = None,
+    lineage: str | None = "momentum-day",
+    strategy_version: str | None = "v1",
+    evidence_type: str = "association",
+    evidence_state: str = "ASSOCIATION_ONLY",
+    effect_direction: str = "positive",
+    evidence_quality: str = "medium",
+    sample_size: int = 20,
+) -> dict:
+    symbols = symbols if symbols is not None else ["BTC/USD"]
+    timeframes = (
+        timeframes if timeframes is not None else ["15m"]
+    )
+    regimes = regimes if regimes is not None else []
+    subject = subject or {
+        "kind": "feature",
+        "feature_key": "support_15m_distance_pct",
+        "dimension": "entry",
+    }
+    claim = claim or {
+        "predicate": "outcome_association",
+        "direction": "higher_in_wins",
+    }
+    scope = {
+        "symbols": symbols,
+        "timeframes": timeframes,
+        "regimes": regimes,
+        "lineage": lineage,
+        "strategy_version": strategy_version,
+    }
+    return {
+        "id": item_id,
+        "knowledge_type": knowledge_type,
+        "subject_key": subject_key,
+        "subject": subject,
+        "claim": claim,
+        "scope": scope,
+        "symbol_scope": symbols,
+        "timeframe_scope": timeframes,
+        "regime_scope": regimes,
+        "lineage": lineage,
+        "strategy_version": strategy_version,
+        "strategy_version_id": None,
+        "evidence_state": evidence_state,
+        "evidence_type": evidence_type,
+        "effect_direction": effect_direction,
+        "evidence_quality": evidence_quality,
+        "sample_size": sample_size,
+        "metrics": {},
+        "source_kind": "pytest",
+        "source_id": f"source-{item_id}",
+        "source_fingerprint": canonical_fingerprint(
+            {"source": item_id}
+        ),
+        "claim_fingerprint": canonical_fingerprint(
+            {
+                "subject": subject,
+                "claim": claim,
+                "scope": scope,
+            }
+        ),
+        "projector_name": "pytest",
+        "projector_version": "v1",
+        "provenance": {},
+    }
+
+
+def _strategy_item(
+    *,
+    item_id: str,
+    symbols: list[str] | None = None,
+    timeframes: list[str] | None = None,
+    lineage: str = "momentum-day",
+) -> dict:
+    return _item(
+        item_id=item_id,
+        knowledge_type="STRATEGY_HISTORICAL_VALIDATION",
+        subject_key=(
+            "strategy:momentum-day:weighted_signal_v1"
+        ),
+        subject={
+            "kind": "strategy",
+            "lineage": lineage,
+            "strategy_type": "weighted_signal_v1",
+        },
+        claim={
+            "predicate": "historical_validation_performance",
+            "scope_kind": "aggregate",
+        },
+        symbols=symbols,
+        timeframes=timeframes,
+        lineage=lineage,
+        evidence_type="historical_validation",
+        evidence_state="OBSERVED",
+        evidence_quality="strong",
+        sample_size=100,
+    )
+
+
+def test_direct_evidence_ranks_before_strategy_context() -> None:
+    anchor = _item(item_id="anchor")
+    direct = _item(
+        item_id="direct",
+        symbols=["ETH/USD"],
+        effect_direction="negative",
+    )
+    context = _strategy_item(
+        item_id="context",
+        symbols=["BTC/USD"],
+    )
+
+    query = build_retrieval_query(anchor)
+    result = rank_relevant_knowledge(
+        query=query,
+        candidates=[context, direct],
+        limit=10,
+    )
+
+    assert result["blocked_count"] == 0
+    assert result["matched_count"] == 2
+    assert result["items"][0]["retrieval_role"] == (
+        "direct_evidence"
+    )
+    assert result["items"][0]["normalized"][
+        "knowledge_item_id"
+    ] == "direct"
+    assert result["items"][1]["retrieval_role"] == (
+        "strategy_context"
+    )
+
+
+def test_cross_symbol_direct_evidence_is_not_hidden() -> None:
+    anchor = _item(item_id="anchor")
+    eth = _item(
+        item_id="eth",
+        symbols=["ETH/USD"],
+        effect_direction="negative",
+    )
+
+    result = rank_relevant_knowledge(
+        query=build_retrieval_query(anchor),
+        candidates=[eth],
+        limit=10,
+    )
+
+    assert result["matched_count"] == 1
+    assert result["items"][0]["retrieval_role"] == (
+        "direct_evidence"
+    )
+    assert "SYMBOL_SCOPE_OVERLAP" not in (
+        result["items"][0]["reason_codes"]
+    )
+
+
+def test_effect_direction_does_not_change_relevance_score() -> None:
+    anchor = _item(item_id="anchor")
+    positive = _item(
+        item_id="positive",
+        effect_direction="positive",
+        sample_size=20,
+    )
+    negative = _item(
+        item_id="negative",
+        effect_direction="negative",
+        sample_size=20,
+    )
+
+    result = rank_relevant_knowledge(
+        query=build_retrieval_query(anchor),
+        candidates=[positive, negative],
+        limit=10,
+    )
+
+    assert len(result["items"]) == 2
+    assert (
+        result["items"][0]["relevance_score"]
+        == result["items"][1]["relevance_score"]
+    )
+
+
+def test_unrelated_feature_is_not_retrieved_from_scope_alone() -> None:
+    anchor = _item(item_id="anchor")
+    unrelated = _item(
+        item_id="unrelated",
+        subject_key="feature:resistance_room_15m_pct",
+        subject={
+            "kind": "feature",
+            "feature_key": "resistance_room_15m_pct",
+            "dimension": "entry",
+        },
+    )
+
+    result = rank_relevant_knowledge(
+        query=build_retrieval_query(anchor),
+        candidates=[unrelated],
+        limit=10,
+    )
+
+    assert result["matched_count"] == 0
+    assert result["items"] == []
+
+
+def test_strategy_context_must_be_scope_compatible() -> None:
+    anchor = _item(item_id="anchor")
+    incompatible = _strategy_item(
+        item_id="context",
+        symbols=["ETH/USD"],
+    )
+
+    result = rank_relevant_knowledge(
+        query=build_retrieval_query(anchor),
+        candidates=[incompatible],
+        limit=10,
+    )
+
+    assert result["matched_count"] == 0
+
+
+def test_query_fingerprint_is_independent_of_anchor_id() -> None:
+    first = build_retrieval_query(
+        _item(item_id="first")
+    )
+    second = build_retrieval_query(
+        _item(item_id="second")
+    )
+
+    assert first["retrieval_version"] == RETRIEVAL_VERSION
+    assert (
+        first["query_fingerprint"]
+        == second["query_fingerprint"]
+    )
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+def test_postgres_retrieval_uses_current_structural_candidates() -> None:
+    asyncio.run(_exercise_postgres_retrieval())
+
+
+async def _exercise_postgres_retrieval() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresKnowledgeRepository(
+        database_url=DATABASE_URL
+    )
+    token = uuid4().hex[:12]
+    lineage = f"retrieval-{token}"
+    symbol = f"C2TEST-{token.upper()}/USD"
+    timeframe = "137m"
+    feature = f"support_137m_distance_pct_{token}"
+    subject_key = f"feature:{feature}"
+
+    anchor = _item(
+        item_id=str(uuid4()),
+        subject_key=subject_key,
+        subject={
+            "kind": "feature",
+            "feature_key": feature,
+            "dimension": "entry",
+        },
+        symbols=[symbol],
+        timeframes=[timeframe],
+        lineage=lineage,
+    )
+    direct = _item(
+        item_id=str(uuid4()),
+        subject_key=subject_key,
+        subject={
+            "kind": "feature",
+            "feature_key": feature,
+            "dimension": "entry",
+        },
+        claim={
+            "predicate": "outcome_association",
+            "direction": "higher_in_losses",
+        },
+        symbols=[symbol],
+        timeframes=[timeframe],
+        lineage=lineage,
+        effect_direction="negative",
+    )
+    context = _strategy_item(
+        item_id=str(uuid4()),
+        symbols=[symbol],
+        timeframes=[timeframe],
+        lineage=lineage,
+    )
+
+    source_id = f"retrieval-source-{token}"
+    source_fingerprint = canonical_fingerprint(
+        {"source_id": source_id}
+    )
+    run_key = canonical_fingerprint(
+        {
+            "projector": "retrieval-ci",
+            "source_id": source_id,
+        }
+    )
+    for item in (anchor, direct, context):
+        item["source_kind"] = "retrieval-ci"
+        item["source_id"] = source_id
+        item["source_fingerprint"] = source_fingerprint
+        item["projector_name"] = "retrieval-ci"
+        item["projector_version"] = "v1"
+
+    projected = await repository.project_items(
+        run_key=run_key,
+        projector_name="retrieval-ci",
+        projector_version="v1",
+        source_kind="retrieval-ci",
+        source_id=source_id,
+        source_fingerprint=source_fingerprint,
+        items=[anchor, direct, context],
+    )
+    assert projected["item_count"] == 3
+
+    rows = await repository.find_retrieval_candidates(
+        subject_key=subject_key,
+        symbols=[symbol],
+        timeframes=[timeframe],
+        regimes=[],
+        lineage=lineage,
+        limit=500,
+    )
+    persisted_anchor = next(
+        row
+        for row in rows
+        if row["claim_fingerprint"]
+        == anchor["claim_fingerprint"]
+    )
+
+    result = await retrieve_relevant_knowledge(
+        repository=repository,
+        anchor_item=persisted_anchor,
+        limit=10,
+        candidate_limit=500,
+    )
+
+    assert result["retrieval_complete"] is True
+    assert result["eligible_for_downstream_reasoning"] is True
+    assert result["blocked_count"] == 0
+    roles = {
+        row["retrieval_role"]
+        for row in result["items"]
+    }
+    assert "direct_evidence" in roles
+    assert "strategy_context" in roles
+    assert result["authority"] == {
+        "candidate_creation": False,
+        "paper": False,
+        "promotion": False,
+        "live": False,
+    }
