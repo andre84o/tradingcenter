@@ -287,7 +287,7 @@ def test_feature_builder_terminalizes_after_groundless_forced_retry(
                             "mode": "pattern_geometry",
                             "history_spec": None,
                         },
-                        "source_evidence": [],
+                        "source_evidence": [{"segment_index": 2}],
                     }
                 ],
             },
