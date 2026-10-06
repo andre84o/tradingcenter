@@ -975,6 +975,8 @@ Prioritera hypoteser efter evidence quality, novelty, expected information gain 
 ### D4. Test plan generation
 Varje hypotes måste ha explicit historiskt test och success criteria.
 
+**Implementationsstatus: v1 testplan implementerad ovanpå D1–D3.** D4 accepterar endast den eligible rank-1-hypotes som D3 valt och verifierar hela provenance-kedjan tillbaka till D1 Combination Policy och D2 Complexity Budget. Planen fryser explicit symbol/timeframe/regime-scope, per-symbol historical validation protocol, purged walk-forward/embargo, execution/cost assumptions och samma Challenger-gates som `research_validation.py` använder. Testkontraktet är paired mot en framtida immutable parent-baseline och tillåter exakt en rule-change; D4 väljer inte parameter/threshold och ändrar inte exit- eller Risk Guard-logik. Success/failure/inconclusive-regler är explicit strukturerade. Planen får ett deterministiskt fingerprint och är inte exekverbar förrän E1/E2 binder immutable parent + exakt single-rule mutation. Ingen candidate, automatisk teststart, PAPER, promotion eller LIVE-authority ges.
+
 ---
 
 ## Fas E — Agent Evolution
