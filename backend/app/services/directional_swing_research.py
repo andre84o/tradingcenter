@@ -1066,45 +1066,45 @@ def run_directional_swing_research(
                     setup_rejection_details[
                         f"{setup['direction']}:zone_reentry_locked"
                     ] += 1
-                    continue
-                release_reason = reentry.get(
-                    "release_reason"
-                )
-                if release_reason is not None:
-                    released = zone_locks.pop(
-                        str(setup["direction"]),
-                        None,
+                else:
+                    release_reason = reentry.get(
+                        "release_reason"
                     )
-                    zone_lock_events.append(
-                        {
-                            "event": "released",
-                            "direction": setup[
-                                "direction"
-                            ],
-                            "reason": release_reason,
-                            "released_lock": released,
-                            "at": now.isoformat(),
-                        }
+                    if release_reason is not None:
+                        released = zone_locks.pop(
+                            str(setup["direction"]),
+                            None,
+                        )
+                        zone_lock_events.append(
+                            {
+                                "event": "released",
+                                "direction": setup[
+                                    "direction"
+                                ],
+                                "reason": release_reason,
+                                "released_lock": released,
+                                "at": now.isoformat(),
+                            }
+                        )
+                    capital, position = _open_position(
+                        setup=setup,
+                        lineage=lineage,
+                        now=now,
+                        market_price=price,
+                        capital=capital,
+                        fee_bps=fee_bps,
+                        slippage_bps=slippage_bps,
                     )
-                capital, position = _open_position(
-                    setup=setup,
-                    lineage=lineage,
-                    now=now,
-                    market_price=price,
-                    capital=capital,
-                    fee_bps=fee_bps,
-                    slippage_bps=slippage_bps,
-                )
-                total_entry_fees += _d(
-                    position["entry_fee_usd"]
-                )
-                total_slippage += _d(
-                    position["entry_slippage_cost_usd"]
-                )
-                direction_entries[
-                    str(position["direction"])
-                ] += 1
-                last_scan_at = now
+                    total_entry_fees += _d(
+                        position["entry_fee_usd"]
+                    )
+                    total_slippage += _d(
+                        position["entry_slippage_cost_usd"]
+                    )
+                    direction_entries[
+                        str(position["direction"])
+                    ] += 1
+                    last_scan_at = now
             else:
                 setup_rejections[
                     str(setup.get("reason") or "unknown")
