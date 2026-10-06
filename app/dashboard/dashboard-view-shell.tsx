@@ -452,7 +452,7 @@ function ShellInner({
         </div>
         {sidebar}
       </div>
-      {panels}
+      {isTauri && panels}
     </div>
   );
 }
