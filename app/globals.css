@@ -786,30 +786,16 @@ body.tauri-desktop .tauri-header-right {
   padding-right: 1.5rem;
 }
 
-/* Tauri desktop: header flush with top, full viewport width */
+/* Tauri desktop: transparent header — logo + Paper mode float without panel */
 body.tauri-desktop .tauri-header {
   margin-top: 0;
   margin-bottom: 0;
   margin-left: 0;
   margin-right: 0;
   border-radius: 0 !important;
-  border-top: none;
-  background:
-    linear-gradient(
-      160deg,
-      rgba(255, 255, 255, 0.14) 0%,
-      rgba(255, 255, 255, 0.06) 20%,
-      rgba(5, 20, 40, 0.90) 60%,
-      rgba(2, 12, 28, 0.97) 100%
-    );
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.58),
-    0 12px 32px rgba(0, 0, 0, 0.44),
-    0 36px 88px rgba(0, 0, 0, 0.32),
-    0 0 28px rgba(34, 211, 238, 0.08),
-    inset -1px -1px 0 rgba(0, 0, 0, 0.2),
-    inset 5px 0 12px rgba(255, 255, 255, 0.09),
-    inset -4px 0 10px rgba(0, 0, 0, 0.12);
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 body.tauri-desktop .tauri-header::before,
 body.tauri-desktop .tauri-header::after {

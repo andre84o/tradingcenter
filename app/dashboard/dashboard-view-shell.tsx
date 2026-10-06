@@ -68,6 +68,12 @@ function ShellInner({
         .then((fn) => unlisteners.push(fn))
         .catch((e) => console.warn("Tauri menu-panel:", e));
 
+      listen<string>("menu-view", (e) => {
+        navigate(e.payload as DashboardView);
+      })
+        .then((fn) => unlisteners.push(fn))
+        .catch((e) => console.warn("Tauri menu-view:", e));
+
       listen<string>("menu-language", (e) => {
         setLang(e.payload as "sv" | "en");
       })
@@ -93,7 +99,7 @@ function ShellInner({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="tauri-header glass-panel mb-0 overflow-hidden">
+      <header className={`tauri-header mb-0 overflow-hidden${isTauri ? "" : " glass-panel"}`}>
         {/* Top row: brand + nav + right */}
         <div className="relative flex items-center px-4 py-3 sm:gap-3 sm:px-5">
           {/* Mobile sidebar toggle — left side */}
@@ -116,6 +122,9 @@ function ShellInner({
           <div className="pointer-events-none absolute inset-x-0 flex justify-center sm:hidden">
             <div className="pointer-events-auto flex items-center gap-2.5">{headerLeft}</div>
           </div>
+
+          {/* Tauri: system panel indicator portal slot — centered between logo and Paper mode */}
+          <div id="tauri-header-indicators" className="pointer-events-none absolute inset-0 flex items-center justify-center" />
           {/* Desktop: logo left */}
           <div className="hidden min-w-0 flex-1 items-center gap-2.5 sm:flex">
             {headerLeft}
@@ -125,62 +134,68 @@ function ShellInner({
             className="hidden sm:flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-black/25 p-1"
             aria-label="Dashboard sections"
           >
-            <button
-              type="button"
-              onClick={() => navigate("overview")}
-              aria-pressed={activeView === "overview"}
-              className={
-                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
-                (activeView === "overview"
-                  ? "bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]"
-                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-              }
-            >
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                <rect x="1" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
-                <rect x="7.5" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
-                <rect x="1" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
-                <rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
-              </svg>
-              {t.nav.overview}
-            </button>
+            {!isTauri && (
+              <button
+                type="button"
+                onClick={() => navigate("overview")}
+                aria-pressed={activeView === "overview"}
+                className={
+                  "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
+                  (activeView === "overview"
+                    ? "bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]"
+                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                }
+              >
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+                  <rect x="1" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+                  <rect x="7.5" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+                  <rect x="1" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+                  <rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+                </svg>
+                {t.nav.overview}
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => navigate("agents")}
-              aria-pressed={activeView === "agents"}
-              className={
-                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
-                (activeView === "agents"
-                  ? "bg-violet-400/[0.12] text-violet-100 shadow-[inset_0_1px_0_rgba(167,139,250,0.10)]"
-                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-              }
-            >
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                <rect x="4" y="3" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
-                <path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                <circle cx="6.5" cy="6.5" r="1" fill="currentColor" />
-              </svg>
-              {t.nav.agents}
-            </button>
+            {!isTauri && (
+              <button
+                type="button"
+                onClick={() => navigate("agents")}
+                aria-pressed={activeView === "agents"}
+                className={
+                  "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
+                  (activeView === "agents"
+                    ? "bg-violet-400/[0.12] text-violet-100 shadow-[inset_0_1px_0_rgba(167,139,250,0.10)]"
+                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                }
+              >
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+                  <rect x="4" y="3" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                  <circle cx="6.5" cy="6.5" r="1" fill="currentColor" />
+                </svg>
+                {t.nav.agents}
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => navigate("chart")}
-              aria-pressed={activeView === "chart"}
-              className={
-                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
-                (activeView === "chart"
-                  ? "bg-emerald-400/[0.12] text-emerald-100 shadow-[inset_0_1px_0_rgba(52,211,153,0.10)]"
-                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-              }
-            >
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                <path d="M1 9.5l2.3-2.2 2 1.2 2.2-4 1.8 1.2L12 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M1 11.5h11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" opacity=".55" />
-              </svg>
-              {t.nav.chart}
-            </button>
+            {!isTauri && (
+              <button
+                type="button"
+                onClick={() => navigate("chart")}
+                aria-pressed={activeView === "chart"}
+                className={
+                  "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
+                  (activeView === "chart"
+                    ? "bg-emerald-400/[0.12] text-emerald-100 shadow-[inset_0_1px_0_rgba(52,211,153,0.10)]"
+                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                }
+              >
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+                  <path d="M1 9.5l2.3-2.2 2 1.2 2.2-4 1.8 1.2L12 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M1 11.5h11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" opacity=".55" />
+                </svg>
+                {t.nav.chart}
+              </button>
+            )}
           </nav>
 
           <div className="tauri-header-right ml-auto flex items-center gap-2 sm:ml-0 sm:flex-1 sm:justify-end">

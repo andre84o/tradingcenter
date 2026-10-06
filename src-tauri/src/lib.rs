@@ -47,6 +47,18 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
     &decisions,
   ])?;
 
+  // Overview — direct menu bar item (no submenu)
+  let overview = MenuItem::with_id(app, "view:overview", "Dashboard", true, None::<&str>)?;
+
+  // Build "Monitoring" menu
+  let mon_agents = MenuItem::with_id(app, "monitoring:agents", "Agents",        true, None::<&str>)?;
+  let mon_chart  = MenuItem::with_id(app, "monitoring:chart",  "Trading Chart", true, None::<&str>)?;
+
+  let monitoring = Submenu::with_items(app, "Monitoring", true, &[
+    &mon_agents,
+    &mon_chart,
+  ])?;
+
   // Build "Language" menu
   let lang_sv = MenuItem::with_id(app, "lang:sv", "Svenska", true, None::<&str>)?;
   let lang_en = MenuItem::with_id(app, "lang:en", "English", true, None::<&str>)?;
@@ -56,7 +68,7 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
     &lang_en,
   ])?;
 
-  let menu = Menu::with_items(app, &[&fil, &research, &analys, &language])?;
+  let menu = Menu::with_items(app, &[&fil, &overview, &research, &analys, &monitoring, &language])?;
 
   let window = tauri::WebviewWindowBuilder::new(
     app,
@@ -84,6 +96,9 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
       "panel:accuracy"        => { let _ = win.emit("menu-panel", "accuracy"); }
       "panel:quant"           => { let _ = win.emit("menu-panel", "quant"); }
       "panel:decisions"       => { let _ = win.emit("menu-panel", "decisions"); }
+      "view:overview"     => { let _ = win.emit("menu-view", "overview"); }
+      "monitoring:agents" => { let _ = win.emit("menu-view", "agents"); }
+      "monitoring:chart"  => { let _ = win.emit("menu-view", "chart"); }
       "lang:sv"               => { let _ = win.emit("menu-language", "sv"); }
       "lang:en"               => { let _ = win.emit("menu-language", "en"); }
       _ => {}

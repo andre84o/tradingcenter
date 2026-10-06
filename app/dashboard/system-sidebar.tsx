@@ -237,12 +237,14 @@ export function SystemSidebar({
   const [open, setOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [portalTarget, setPortalTarget] = useState<Element | null>(null);
+  const [tauriHeaderTarget, setTauriHeaderTarget] = useState<Element | null>(null);
   const [isTauri, setIsTauri] = useState(false);
   const { open: openPanel, active: activePanel } = usePanels();
   const t = useT();
 
   useEffect(() => {
     setPortalTarget(document.getElementById("mobile-system-bar"));
+    setTauriHeaderTarget(document.getElementById("tauri-header-indicators"));
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       setIsTauri(true);
     }
@@ -457,18 +459,35 @@ export function SystemSidebar({
     </div>
   );
 
+  const tauriHeaderStrip = (
+    <button
+      onClick={() => setMobileOpen((v) => !v)}
+      title={t.sidebar.systemPanel}
+      className="pointer-events-auto flex items-center gap-10 rounded-xl border border-white/[0.07] bg-black/20 px-16 py-3.5 transition-all hover:bg-black/30 hover:border-white/[0.12]"
+    >
+      {indicators.filter((ind) => ind.dot !== "slate").map((ind) => (
+        <span
+          key={ind.key}
+          title={`${ind.label} — ${ind.detail}`}
+          className={`h-2 w-2 shrink-0 rounded-full ${ind.dot === "rose" ? "bg-rose-400 shadow-[0_0_6px_2px_rgba(251,113,133,0.45)]" : dotColor[ind.dot]}`}
+        />
+      ))}
+    </button>
+  );
+
   return (
     <>
       {portalTarget && createPortal(mobileStrip, portalTarget)}
+      {isTauri && tauriHeaderTarget && createPortal(tauriHeaderStrip, tauriHeaderTarget)}
 
-      {/* MOBILE drawer */}
+      {/* MOBILE + Tauri drawer */}
       <div
-        className={`sm:hidden fixed inset-0 z-50 transition-all duration-300 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"}`}
+        className={`fixed inset-0 z-50 transition-all duration-300 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"} ${isTauri ? "" : "sm:hidden"}`}
         onClick={() => setMobileOpen(false)}
       >
         <div className={`absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity duration-300 ${mobileOpen ? "opacity-100" : "opacity-0"}`} />
         <div
-          className={`absolute right-0 top-0 h-full w-full border-l border-white/[0.08] bg-[rgba(4,12,28,0.97)] backdrop-blur-xl transition-transform duration-300 ease-out overflow-y-auto ${mobileOpen ? "translate-x-0" : "translate-x-full"}`}
+          className={`absolute right-0 top-0 h-full border-l border-white/[0.08] bg-[rgba(4,12,28,0.97)] backdrop-blur-xl transition-transform duration-300 ease-out overflow-y-auto ${isTauri ? "w-72" : "w-full"} ${mobileOpen ? "translate-x-0" : "translate-x-full"}`}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
@@ -486,9 +505,9 @@ export function SystemSidebar({
         </div>
       </div>
 
-      {/* DESKTOP aside */}
+      {/* DESKTOP aside — hidden in Tauri (indicator pill in header takes over) */}
       <aside
-        className={`hidden sm:sticky sm:top-0 sm:flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-52 2xl:w-60" : "w-10"}`}
+        className={`shrink-0 border-l border-white/[0.06] transition-all duration-200 ${isTauri ? "hidden" : `hidden sm:sticky sm:top-0 sm:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}`}
         style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
       >
         {/* icon strip */}
