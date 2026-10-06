@@ -6,6 +6,10 @@ from typing import Any
 
 from app.services.market_regime import MARKET_REGIME_VERSION
 from app.services.market_structure import MARKET_STRUCTURE_VERSION
+from app.services.research_feature_engine import (
+    FEATURE_ENGINE_VERSION,
+    HISTORY_FEATURE_MODES,
+)
 from app.services.research_rules import (
     RULE_FEATURE_SCHEMA_VERSION,
     SUPPORTED_FEATURES,
@@ -134,6 +138,177 @@ EXECUTION_CAPABILITIES = {
 
 class CapabilityRegistryConflictError(RuntimeError):
     pass
+
+
+class CapabilityRegistryView:
+    """Read-only API over one immutable registry snapshot."""
+
+    def __init__(self, snapshot: dict[str, Any]) -> None:
+        self.snapshot = snapshot
+        self.registry_fingerprint = str(
+            snapshot.get("registry_fingerprint") or ""
+        )
+        capabilities = snapshot.get("capabilities")
+        if not isinstance(capabilities, list):
+            raise ValueError(
+                "Capability registry snapshot must contain capabilities"
+            )
+        self._by_key = {
+            str(item.get("capability_key") or ""): item
+            for item in capabilities
+            if isinstance(item, dict)
+            and str(item.get("capability_key") or "")
+        }
+        if len(self._by_key) != len(capabilities):
+            raise CapabilityRegistryConflictError(
+                "Capability registry snapshot contains duplicate or empty keys"
+            )
+
+    def get(self, capability_key: str) -> dict[str, Any] | None:
+        item = self._by_key.get(str(capability_key or "").strip())
+        return dict(item) if item is not None else None
+
+    def is_available(
+        self,
+        capability_key: str,
+        *,
+        context: str = "research",
+    ) -> bool:
+        item = self._by_key.get(str(capability_key or "").strip())
+        if item is None:
+            return False
+        lifecycle = str(item.get("lifecycle") or "").lower()
+        if lifecycle not in {"verified", "implemented"}:
+            return False
+
+        availability = (
+            item.get("availability")
+            if isinstance(item.get("availability"), dict)
+            else {}
+        )
+        capability_type = str(
+            item.get("capability_type") or ""
+        ).lower()
+
+        if context == "research":
+            if capability_type == "feature":
+                return bool(
+                    availability.get("research_available", True)
+                )
+            if capability_type == "timeframe":
+                historical = (
+                    availability.get("historical")
+                    if isinstance(
+                        availability.get("historical"),
+                        dict,
+                    )
+                    else {}
+                )
+                return (
+                    bool(
+                        (
+                            item.get("definition")
+                            if isinstance(
+                                item.get("definition"),
+                                dict,
+                            )
+                            else {}
+                        ).get(
+                            "research_rule_schema_supported",
+                            True,
+                        )
+                    )
+                    and str(historical.get("mode") or "")
+                    != "unavailable"
+                )
+            if capability_type == "data_field":
+                return bool(
+                    availability.get("historical_archive", False)
+                    or availability.get(
+                        "runtime_market_candles",
+                        False,
+                    )
+                )
+            if capability_type == "data_source":
+                return bool(
+                    availability.get("configured", False)
+                    or availability.get("runtime_enabled", False)
+                )
+            if capability_type == "analysis":
+                return bool(
+                    availability.get("research_available", True)
+                )
+            if capability_type == "execution":
+                return bool(availability.get("implemented", False))
+
+        return lifecycle == "verified"
+
+    def resolve_requirement(
+        self,
+        requirement_key: str,
+        *,
+        context: str = "research",
+    ) -> dict[str, Any]:
+        key = str(requirement_key or "").strip()
+        item = self._by_key.get(key)
+        if item is None:
+            return {
+                "requirement_key": key,
+                "available": False,
+                "reason": "capability_not_registered",
+                "capability": None,
+            }
+        available = self.is_available(
+            key,
+            context=context,
+        )
+        return {
+            "requirement_key": key,
+            "available": available,
+            "reason": (
+                "available"
+                if available
+                else "capability_not_available_in_context"
+            ),
+            "capability": dict(item),
+        }
+
+    def can_compile(
+        self,
+        requirement_keys: list[str],
+        *,
+        context: str = "research",
+    ) -> bool:
+        return all(
+            self.is_available(key, context=context)
+            for key in requirement_keys
+        )
+
+    def explain_gap(
+        self,
+        requirement_keys: list[str],
+        *,
+        context: str = "research",
+    ) -> dict[str, Any]:
+        resolved = [
+            self.resolve_requirement(
+                key,
+                context=context,
+            )
+            for key in requirement_keys
+        ]
+        missing = [
+            item
+            for item in resolved
+            if not item["available"]
+        ]
+        return {
+            "registry_fingerprint": self.registry_fingerprint,
+            "context": context,
+            "required": resolved,
+            "missing": missing,
+            "complete": not missing,
+        }
 
 
 def _fingerprint(value: Any) -> str:
@@ -620,7 +795,7 @@ def _execution_capabilities() -> list[dict[str, Any]]:
 
 
 def _analysis_capabilities() -> list[dict[str, Any]]:
-    return [
+    capabilities = [
         _capability(
             capability_key="analysis.market_regime",
             capability_version=MARKET_REGIME_VERSION,
@@ -637,6 +812,7 @@ def _analysis_capabilities() -> list[dict[str, Any]]:
             },
             availability={
                 "runtime_contexts": ["learning", "research_metadata"],
+                "research_available": True,
             },
             provenance={
                 "provider": "analysis_capability_provider",
@@ -652,8 +828,67 @@ def _analysis_capabilities() -> list[dict[str, Any]]:
                 "point_in_time_only": True,
                 "execution_authority": False,
             },
-        )
+        ),
+        _capability(
+            capability_key="analysis.feature_dsl.derived_expression",
+            capability_version=CAPABILITY_REGISTRY_VERSION,
+            capability_type="analysis",
+            lifecycle="verified",
+            definition={
+                "mode": "derived_expression",
+                "typed_feature_spec": True,
+            },
+            availability={
+                "research_available": True,
+            },
+            provenance={
+                "provider": "analysis_capability_provider",
+                "implementation": {
+                    "module": "app.services.research_feature_builder",
+                    "symbol": "verify_feature_spec",
+                    "version": "feature-dsl-v1",
+                },
+            },
+            verification={
+                "status": "verified",
+                "deterministic": True,
+                "arbitrary_code_allowed": False,
+                "execution_authority": False,
+            },
+        ),
     ]
+    for mode in sorted(HISTORY_FEATURE_MODES):
+        capabilities.append(
+            _capability(
+                capability_key=f"analysis.feature_engine.{mode}",
+                capability_version=FEATURE_ENGINE_VERSION,
+                capability_type="analysis",
+                lifecycle="verified",
+                definition={
+                    "mode": mode,
+                    "typed_history_spec": True,
+                },
+                availability={
+                    "research_available": True,
+                },
+                provenance={
+                    "provider": "analysis_capability_provider",
+                    "implementation": {
+                        "module": "app.services.research_feature_engine",
+                        "symbol": "verify_history_feature_spec",
+                        "version": FEATURE_ENGINE_VERSION,
+                    },
+                },
+                verification={
+                    "status": "verified",
+                    "deterministic": True,
+                    "source_grounded_parameters_required": True,
+                    "arbitrary_code_allowed": False,
+                    "execution_authority": False,
+                },
+            )
+        )
+    return capabilities
 
 
 def _feature_registry_capability(
