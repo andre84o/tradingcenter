@@ -85,6 +85,10 @@ def test_directional_policy_has_no_minimum_hold_and_eight_day_cap() -> None:
     assert MAX_HOLD_MINUTES == 8 * 24 * 60
     assert profile["recovery_start_minutes"] == RECOVERY_START_MINUTES
     assert profile["directions"] == ["long", "short"]
+    assert profile["risk_per_trade_pct"] == "0.005"
+    assert profile["maximum_allocation_pct"] == "0.25"
+    assert profile["minimum_net_profit_pct"] == "2.00"
+    assert profile["minimum_gross_room_pct"] == "3.00"
     assert profile["execution_authority"] is False
 
 
