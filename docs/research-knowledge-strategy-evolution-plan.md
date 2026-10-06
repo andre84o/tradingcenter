@@ -922,6 +922,8 @@ Automatisk jämförelse mellan ny hypotes och systemets faktiska verktyg.
 ### B1. Auto-build policy
 Definiera exakt vad Research får skapa automatiskt.
 
+**Implementationsstatus: v1 implementerad som ett deterministiskt operationalization-policy-lager ovanpå A3.** Varje current capability-gap får ett versionerat, append-only policybeslut med `build_disposition`, `next_action`, dependency class, approval class och full provenance tillbaka till A3-observationen/Registry-fingerprint. `AUTO_BUILDABLE` kräver en strukturellt verifierad, auto-implementerbar research-feature spec, inga arbitrary-code vägar och inga saknade beroenden utöver target-feature. Saknade source-parametrar får aldrig uppfinnas utan routas till re-extraction; saknade deterministiska definitioner blockeras; nya primitives och external data kräver operator-spår; interna defekter routas tillbaka till fix-spåret. B1 skapar endast policybeslut: `proposal_generation=false`, `capability_building=false`, ingen strategy/Risk Guard-mutation och ingen PAPER/LIVE-authority. B2 Approval Gate och B3 generator återstår.
+
 ### B2. Approval Gate
 Separera auto-build från operator-required förändringar.
 
