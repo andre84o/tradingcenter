@@ -965,6 +965,8 @@ Identifiera när två knowledge items motsäger varandra.
 ### C4. Re-evaluation triggers
 Ny evidens ska kunna väcka gamla idéer till liv som nya hypoteser.
 
+**Implementationsstatus: v1 implementerad.** C4 bygger på C1 Normalization, C2 Retrieval och C3 Contradiction Detection och skapar append-only, idempotenta re-evaluation triggers när en nyare, oberoende knowledge-item gör ett äldre concept värt att pröva igen. V1 triggar konservativt på fyra fall: exakt ny `CONTRADICTS`-evidens; positiv användbar evidens efter tidigare `INSUFFICIENT`; mogen positiv evidens efter en äldre positiv `ASSOCIATION_ONLY`; samt mogen positiv evidens i ny scope/context efter tidigare negativ evidens inom samma explicit lineage. Samma source-evidens, äldre/equal anchor, icke-actionable ny evidens och concept-mismatch blir no-op. Varje trigger fryser anchor/prior IDs, concept fingerprint, reason, priority och ett research-only hypothesis-seed med krav på ny D1 Combination Policy-evaluering. C4 kan audit-köras utan writes eller explicit persistera triggern; exakt contradiction persistence återanvänder C3:s relation identity. Triggern skapar inte Strategy Candidate, startar inget test och ger ingen Risk Guard/PAPER/promotion/LIVE-authority. Automatisk new-evidence → synthesis wiring hör fortsatt till F4.
+
 ---
 
 ## Fas D — Hypothesis Synthesis
