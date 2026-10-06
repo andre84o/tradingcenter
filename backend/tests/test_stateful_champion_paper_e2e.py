@@ -379,17 +379,35 @@ async def _exercise_stateful_champion_e2e() -> None:
         database_url=DATABASE_URL
     )
 
+    incumbent_lineage = f"ci-stateful-incumbent-{suffix}"
+    incumbent_genome = {
+        "lineage": incumbent_lineage,
+        "trading_style": "day",
+        "entry_threshold": 0.5,
+        "exit_threshold": 0.5,
+    }
+    seed_agents = await colony.ensure_seed_agents(
+        seed_genomes=[incumbent_genome],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    seed_agent = next(
+        row
+        for row in seed_agents
+        if row["lineage"] == incumbent_lineage
+    )
+    seed_before = await colony.get_agent(seed_agent["id"])
+
     incumbent = await registry.create_strategy_version(
-        lineage=f"ci-stateful-incumbent-{suffix}",
+        lineage=incumbent_lineage,
         version=f"v1-{suffix}",
         strategy_type="weighted_signal_v1",
-        config_snapshot={
-            "lineage": f"ci-stateful-incumbent-{suffix}",
-            "trading_style": "day",
-            "entry_threshold": 0.5,
-            "exit_threshold": 0.5,
+        config_snapshot=incumbent_genome,
+        provenance={
+            "test": True,
+            "source_agent_id": str(seed_agent["id"]),
         },
-        provenance={"test": True},
     )
     promoted_version = await registry.create_strategy_version(
         lineage=lineage,
@@ -424,7 +442,13 @@ async def _exercise_stateful_champion_e2e() -> None:
         strategy_version_id=incumbent["id"],
         action="seeded",
         reason_code="ci_stateful_seed",
-        provenance={"test": True},
+        reason_details={
+            "source_agent_id": str(seed_agent["id"]),
+        },
+        provenance={
+            "test": True,
+            "source_agent_id": str(seed_agent["id"]),
+        },
     )
     await registry.append_challenger_event(
         challenger_id=challenger["id"],
@@ -507,6 +531,7 @@ async def _exercise_stateful_champion_e2e() -> None:
         activation_id=int(activation["id"])
     )
     assert current is not None
+    assert str(current["agent_id"]) == str(seed_agent["id"])
     agent = next(
         row
         for row in await colony.get_active_agents()
@@ -521,6 +546,13 @@ async def _exercise_stateful_champion_e2e() -> None:
     assert (
         str(agent["strategy_version_id"])
         == str(promoted_version["id"])
+    )
+    assert agent["agent_number"] == seed_before["agent_number"]
+    assert agent["lineage"] == seed_before["lineage"]
+    assert agent["born_at"] == seed_before["born_at"]
+    assert (
+        Decimal(str(agent["birth_capital_usd"]))
+        == Decimal(str(seed_before["birth_capital_usd"]))
     )
     assert (
         str(

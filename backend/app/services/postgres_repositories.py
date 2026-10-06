@@ -1310,11 +1310,16 @@ class PostgresColonyRepository(_PostgresBase):
                       = latest_champion.id
                     ) as paper_activation_is_current_champion
                   from public.agents a
-                  left join public.paper_strategy_activation_agents aa
-                    on aa.agent_id = a.id
-                  left join public.current_paper_strategy_activations
-                    current_activation
-                    on current_activation.activation_id = aa.activation_id
+                  left join lateral (
+                    select current_activation.*
+                    from public.paper_strategy_activation_agents aa
+                    join public.current_paper_strategy_activations
+                      current_activation
+                      on current_activation.activation_id = aa.activation_id
+                    where aa.agent_id = a.id
+                    order by aa.created_at desc, aa.activation_id desc
+                    limit 1
+                  ) current_activation on true
                   left join lateral (
                     select ch.id
                     from public.champion_history ch

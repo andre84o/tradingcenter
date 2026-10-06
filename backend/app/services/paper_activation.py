@@ -822,74 +822,292 @@ class PostgresPaperActivationRepository:
                                     "be positive"
                                 )
 
-                            lineage = (
-                                f"champion:{current['lineage']}:"
-                                f"{current['version']}"
+                            # Resolve the long-lived PAPER agent that owned the
+                            # previous Champion strategy. A strategy upgrade
+                            # must never create fresh capital or a replacement
+                            # lifecycle identity.
+                            target_agent_id = None
+                            source_activation_id = current.get(
+                                "source_activation_id"
                             )
+                            if source_activation_id is not None:
+                                await cur.execute(
+                                    """
+                                    select agent_id
+                                    from public.paper_strategy_activation_agents
+                                    where activation_id = %s
+                                    limit 1
+                                    """,
+                                    (source_activation_id,),
+                                )
+                                source_binding = await cur.fetchone()
+                                if source_binding is not None:
+                                    target_agent_id = source_binding[
+                                        "agent_id"
+                                    ]
+
+                            latest_evidence = (
+                                current.get("latest_evidence")
+                                if isinstance(
+                                    current.get("latest_evidence"),
+                                    dict,
+                                )
+                                else {}
+                            )
+                            if target_agent_id is None:
+                                raw_seed_agent_id = str(
+                                    latest_evidence.get(
+                                        "source_seed_agent_id"
+                                    )
+                                    or ""
+                                ).strip()
+                                if raw_seed_agent_id:
+                                    target_agent_id = UUID(
+                                        raw_seed_agent_id
+                                    )
+
+                            if target_agent_id is None:
+                                await cur.execute(
+                                    """
+                                    select previous_champion_version_id
+                                    from public.champion_history
+                                    where id = %s
+                                    limit 1
+                                    """,
+                                    (current["champion_history_id"],),
+                                )
+                                champion_history = await cur.fetchone()
+                                previous_version_id = (
+                                    champion_history[
+                                        "previous_champion_version_id"
+                                    ]
+                                    if champion_history is not None
+                                    else None
+                                )
+                                if previous_version_id is None:
+                                    raise PaperActivationError(
+                                        "Champion upgrade is missing "
+                                        "previous Champion provenance"
+                                    )
+
+                                await cur.execute(
+                                    """
+                                    select aa.agent_id
+                                    from public.paper_strategy_activation_agents
+                                      aa
+                                    join public.paper_strategy_activations psa
+                                      on psa.id = aa.activation_id
+                                    where psa.strategy_version_id = %s
+                                    order by
+                                      aa.created_at desc,
+                                      aa.activation_id desc
+                                    limit 1
+                                    """,
+                                    (previous_version_id,),
+                                )
+                                previous_binding = await cur.fetchone()
+                                if previous_binding is not None:
+                                    target_agent_id = previous_binding[
+                                        "agent_id"
+                                    ]
+
+                                if target_agent_id is None:
+                                    await cur.execute(
+                                        """
+                                        select
+                                          coalesce(
+                                            nullif(
+                                              reason_details
+                                                ->> 'source_agent_id',
+                                              ''
+                                            ),
+                                            nullif(
+                                              provenance
+                                                ->> 'source_agent_id',
+                                              ''
+                                            )
+                                          ) as source_agent_id
+                                        from public.champion_history
+                                        where strategy_version_id = %s
+                                          and action = 'seeded'
+                                        order by created_at desc, id desc
+                                        limit 1
+                                        """,
+                                        (previous_version_id,),
+                                    )
+                                    seed = await cur.fetchone()
+                                    raw_seed_agent_id = str(
+                                        (
+                                            seed.get("source_agent_id")
+                                            if seed is not None
+                                            else None
+                                        )
+                                        or ""
+                                    ).strip()
+                                    if raw_seed_agent_id:
+                                        target_agent_id = UUID(
+                                            raw_seed_agent_id
+                                        )
+
+                            if target_agent_id is None:
+                                raise PaperActivationError(
+                                    "Champion upgrade cannot resolve the "
+                                    "existing PAPER agent"
+                                )
+
                             await cur.execute(
                                 """
-                                insert into public.agents (
-                                  lineage,
-                                  model_provider,
-                                  model_name,
-                                  birth_capital_usd,
-                                  gross_equity_usd,
-                                  net_equity_usd,
-                                  peak_net_equity_usd,
-                                  status,
-                                  genome,
-                                  execution_mode,
-                                  trading_style,
-                                  max_holding_minutes,
-                                  execution_role,
-                                  strategy_version_id
+                                select
+                                  a.*,
+                                  pa.cash_balance_usd
+                                from public.agents a
+                                join public.paper_accounts pa
+                                  on pa.agent_id = a.id
+                                where a.id = %s
+                                for update of a, pa
+                                """,
+                                (target_agent_id,),
+                            )
+                            agent = await cur.fetchone()
+                            if agent is None:
+                                raise PaperActivationError(
+                                    "Champion upgrade target agent was "
+                                    "not found"
                                 )
-                                values (
-                                  %s,
-                                  'shared-ai',
-                                  'champion-activation-v1',
-                                  %s,
-                                  %s,
-                                  %s,
-                                  %s,
-                                  'active',
-                                  %s,
-                                  'paper',
-                                  %s,
-                                  %s,
-                                  'champion',
-                                  %s
+                            agent = dict(agent)
+
+                            if str(agent.get("execution_mode") or "") != "paper":
+                                raise PaperActivationError(
+                                    "Champion upgrade target is not a "
+                                    "PAPER agent"
                                 )
-                                returning id
+                            if str(agent.get("status") or "") not in {
+                                "active",
+                                "paused",
+                            }:
+                                raise PaperActivationError(
+                                    "Champion upgrade target must be "
+                                    "active or paused"
+                                )
+                            if bool(agent.get("execution_halted")):
+                                raise PaperActivationError(
+                                    "Champion upgrade target is execution "
+                                    "halted"
+                                )
+
+                            await cur.execute(
+                                """
+                                select count(*)::integer as open_count
+                                from public.paper_positions
+                                where agent_id = %s
+                                  and quantity > 0
+                                """,
+                                (target_agent_id,),
+                            )
+                            open_row = await cur.fetchone()
+                            if int(open_row["open_count"] or 0) > 0:
+                                raise PaperActivationError(
+                                    "Champion strategy upgrade requires "
+                                    "the existing agent to be flat"
+                                )
+
+                            previous_genome = (
+                                agent.get("genome")
+                                if isinstance(agent.get("genome"), dict)
+                                else {}
+                            )
+                            previous_strategy_version_id = agent.get(
+                                "strategy_version_id"
+                            )
+                            if previous_strategy_version_id is None:
+                                await cur.execute(
+                                    """
+                                    select previous_champion_version_id
+                                    from public.champion_history
+                                    where id = %s
+                                    limit 1
+                                    """,
+                                    (current["champion_history_id"],),
+                                )
+                                previous_row = await cur.fetchone()
+                                previous_strategy_version_id = (
+                                    previous_row[
+                                        "previous_champion_version_id"
+                                    ]
+                                    if previous_row is not None
+                                    else None
+                                )
+                            born_at = agent.get("born_at")
+                            identity_snapshot = {
+                                "agent_id": str(agent["id"]),
+                                "agent_number": int(agent["agent_number"]),
+                                "parent_id": (
+                                    str(agent["parent_id"])
+                                    if agent.get("parent_id") is not None
+                                    else None
+                                ),
+                                "generation": int(agent["generation"]),
+                                "lineage": str(agent["lineage"]),
+                                "born_at": (
+                                    born_at.isoformat()
+                                    if born_at is not None
+                                    else None
+                                ),
+                                "birth_capital_usd": str(
+                                    agent["birth_capital_usd"]
+                                ),
+                                "gross_equity_usd": str(
+                                    agent["gross_equity_usd"]
+                                ),
+                                "net_equity_usd": str(
+                                    agent["net_equity_usd"]
+                                ),
+                                "peak_net_equity_usd": str(
+                                    agent["peak_net_equity_usd"]
+                                ),
+                                "cash_balance_usd": str(
+                                    agent["cash_balance_usd"]
+                                ),
+                                "lifecycle_state": agent.get(
+                                    "lifecycle_state"
+                                ),
+                                "lifecycle_policy_version": agent.get(
+                                    "lifecycle_policy_version"
+                                ),
+                                "risk_policy_version": agent.get(
+                                    "risk_policy_version"
+                                ),
+                                "reproduction_count": int(
+                                    agent.get("reproduction_count") or 0
+                                ),
+                                "execution_role_before": str(
+                                    agent.get("execution_role")
+                                    or "evolution"
+                                ),
+                                "status_before": str(agent["status"]),
+                            }
+
+                            await cur.execute(
+                                """
+                                update public.agents
+                                set genome = %s,
+                                    trading_style = %s,
+                                    max_holding_minutes = %s,
+                                    execution_role = 'champion',
+                                    strategy_version_id = %s,
+                                    status = 'active',
+                                    updated_at = now()
+                                where id = %s
                                 """,
                                 (
-                                    lineage,
-                                    birth_capital_usd,
-                                    birth_capital_usd,
-                                    birth_capital_usd,
-                                    birth_capital_usd,
                                     Jsonb(config_snapshot),
                                     trading_style,
                                     max_holding_minutes,
                                     current["strategy_version_id"],
+                                    target_agent_id,
                                 ),
                             )
-                            agent_row = await cur.fetchone()
-                            agent_id = agent_row["id"]
 
-                            await cur.execute(
-                                """
-                                insert into public.paper_accounts (
-                                  agent_id,
-                                  cash_balance_usd
-                                )
-                                values (%s, %s)
-                                """,
-                                (
-                                    agent_id,
-                                    birth_capital_usd,
-                                ),
-                            )
                             await cur.execute(
                                 """
                                 insert into
@@ -902,19 +1120,95 @@ class PostgresPaperActivationRepository:
                                 """,
                                 (
                                     activation_id,
-                                    agent_id,
+                                    target_agent_id,
                                     current["strategy_version_id"],
                                 ),
                             )
+
+                            assignment_kind = (
+                                "ROLLBACK_RESTORE"
+                                if str(
+                                    current.get("activation_reason") or ""
+                                )
+                                == "ROLLBACK"
+                                else "CHAMPION_UPGRADE"
+                            )
+                            await cur.execute(
+                                """
+                                insert into public.agent_strategy_assignments (
+                                  agent_id,
+                                  activation_id,
+                                  champion_history_id,
+                                  previous_strategy_version_id,
+                                  strategy_version_id,
+                                  assignment_kind,
+                                  identity_snapshot,
+                                  previous_genome,
+                                  strategy_config_snapshot,
+                                  provenance
+                                )
+                                values (
+                                  %s, %s, %s, %s, %s,
+                                  %s, %s, %s, %s, %s
+                                )
+                                returning id
+                                """,
+                                (
+                                    target_agent_id,
+                                    activation_id,
+                                    current["champion_history_id"],
+                                    previous_strategy_version_id,
+                                    current["strategy_version_id"],
+                                    assignment_kind,
+                                    Jsonb(identity_snapshot),
+                                    Jsonb(previous_genome),
+                                    Jsonb(config_snapshot),
+                                    Jsonb(
+                                        {
+                                            "policy_version": (
+                                                "agent-strategy-upgrade-"
+                                                "lifecycle-v1"
+                                            ),
+                                            "actor": actor,
+                                            "reason_code": reason_code,
+                                            "activation_reason": current.get(
+                                                "activation_reason"
+                                            ),
+                                            "preserves_agent_identity": True,
+                                            "preserves_capital": True,
+                                            "preserves_birth_capital": True,
+                                            "preserves_lifecycle": True,
+                                            "preserves_risk_policy": True,
+                                            "automatic_activation": False,
+                                        }
+                                    ),
+                                ),
+                            )
+                            assignment = await cur.fetchone()
+                            agent_id = target_agent_id
+
                             evidence_payload[
                                 "canonical_champion_agent_id"
                             ] = str(agent_id)
+                            evidence_payload[
+                                "agent_strategy_assignment_id"
+                            ] = int(assignment["id"])
+                            evidence_payload[
+                                "previous_strategy_version_id"
+                            ] = (
+                                str(previous_strategy_version_id)
+                                if previous_strategy_version_id is not None
+                                else None
+                            )
                             evidence_payload[
                                 "frozen_strategy_version_id"
                             ] = str(current["strategy_version_id"])
                             evidence_payload[
                                 "frozen_config_snapshot"
                             ] = config_snapshot
+                            evidence_payload[
+                                "preserved_agent_identity"
+                            ] = identity_snapshot
 
                     if normalized_target == REVOKED:
                         agent_id = current.get("agent_id")
