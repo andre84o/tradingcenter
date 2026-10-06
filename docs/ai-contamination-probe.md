@@ -1,5 +1,7 @@
 # AI Contamination Probe v1
 
+Status: **implemented; diagnostic-only. No promotion, PAPER or LIVE authority.**
+
 AI Contamination Probe v1 is a diagnostic-only research tool for deciding whether
 Historical Behavioral Replay is obviously contaminated by model memory.
 
@@ -101,9 +103,21 @@ classification, evidence, and system-leakage checks.
 Observations are append-only. A run row is finalized with aggregate status, total
 cost, per-model result, and overall contamination risk.
 
+## Implementation
+
+Current implementation lives in:
+
+- `backend/app/services/ai_contamination_probe.py` — masking, prompt construction, leakage checks and classification;
+- `backend/app/services/ai_contamination_probe_repository.py` — append-only PostgreSQL persistence;
+- `backend/scripts/run_ai_contamination_probe.py` — bounded provider runner;
+- `backend/postgres/migrations/025_ai_contamination_probe.sql` — schema;
+- `backend/tests/test_ai_contamination_probe.py` — deterministic regression coverage.
+
+Supported roles are `quant`, `macro`, `critic` and `synthesis`; the default remains `quant,macro`. There is no unfinished implementation backlog in this document. Any future Historical Behavioral Replay remains separate and must not reinterpret probe output as performance evidence.
+
 ## Running
 
-Apply migration 025 before running the probe.
+The target PostgreSQL database must include migration `025_ai_contamination_probe.sql`. This is a runtime prerequisite, not a pending development task.
 
 From `backend/`:
 

@@ -4,6 +4,8 @@ Status: **SPECIFICATION FROZEN — IMPLEMENTATION AVAILABLE AS OPT-IN, NOT ACTIV
 
 Policy identifiers: `lifecycle-policy-v1` · `risk-guard-recovery-v1`
 
+Repository status: **implemented; operational migration remains opt-in.** Existing production PAPER agents are not changed merely by deploying this policy code.
+
 These policies form a mandatory activation pair. `lifecycle-policy-v1` **must not** be activated for an agent unless that agent is also assigned `risk-guard-recovery-v1`. See [Part 2 — Risk Guard Recovery Policy v1](#part-2--risk-guard-recovery-policy-v1) for the compatible Risk Guard specification.
 
 ---
@@ -862,53 +864,38 @@ For v1:
 
 Repository implementation is complete for the opt-in v1 path:
 
-1. The frozen specification and recovery-compatible Risk Guard policy exist.
-2. Database migrations add versioned lifecycle/risk assignment, audit state and clone inheritance without auto-migrating legacy agents.
-3. Deterministic lifecycle evaluation, transition persistence, reproduction separation and explicit paired migration are implemented.
-4. Focused lifecycle, repository, wiring and recovery-Risk-Guard tests cover the policy boundaries.
+- versioned lifecycle/risk assignment and append-only migration audit;
+- deterministic lifecycle evaluation and transition persistence;
+- reproduction separation and policy inheritance;
+- compatible `risk-guard-recovery-v1` sizing/recovery behavior;
+- per-entry audit persistence;
+- focused lifecycle, repository, wiring and Risk Guard regression coverage.
 
-Operational activation is still separate:
+Completed implementation work is not tracked as backlog here.
 
-5. Existing `legacy-lifecycle-v0` / `legacy-risk-v0` agents remain unchanged.
-6. Explicitly migrate the compatible policy pair only after production PAPER observability is accepted.
-7. Verify probation entry/recovery behavior on the VPS before broad activation.
+Operational rollout remains separate and intentionally pending:
+
+1. explicit approval to migrate selected legacy PAPER agents;
+2. paired `lifecycle-policy-v1` + `risk-guard-recovery-v1` migration on the production PAPER database;
+3. bounded VPS canary proving PROBATION, recovery and reactivation behavior with real forward episodes;
+4. accept recovery/reactivation observability before broader rollout.
 
 No rollout step may silently recapitalize an agent, rewrite historical decisions, alter LIVE execution, or make Lifecycle responsible for Challenger promotion.
 
 ---
 
-### 25. Required test matrix
+### 25. Regression coverage
 
-The implementation PR must include focused tests covering at least:
+The policy boundary is covered by focused tests in:
 
-- ACTIVE remains ACTIVE with fewer than 20 episodes;
-- incomplete R data blocks a statistical transition rather than silently skipping episodes;
-- ACTIVE -> PROBATION at the exact v1 boundaries;
-- material improvement prevents probation;
-- probation baseline captures exact episode window and equity state;
-- pre-probation-opened episodes do not count as new probation evidence;
-- PROBATION remains PROBATION with insufficient new evidence;
-- STALLED triggers diagnostics only;
-- PROBATION -> ACTIVE requires all edge/persistence/path requirements;
-- high path recovery with insufficient expectancy cannot return ACTIVE;
-- PROBATION -> RETIRED requires 40 new episodes;
-- both non-overlapping 20-episode windows must independently be negative;
-- recent material improvement prevents retirement;
-- unreliable data prevents retirement;
-- DEAD at exactly 25% of birth capital with reliable equity;
-- a 75% peak drawdown that leaves net equity at 100% of birth capital does not cause DEAD;
-- technical/data failure does not change lifecycle state;
-- manual safety stop does not cause DEAD;
-- explicit permanent kill causes DEAD;
-- DEAD precedence is above RETIRED/ACTIVE;
-- RETIRED precedence is above recovery when criteria could otherwise conflict;
-- only ACTIVE agents may reproduce;
-- child inherits parent lifecycle policy version;
-- new seed gets current default policy;
-- legacy agent does not auto-upgrade;
-- explicit migration is audit-logged;
-- migration during PROBATION is rejected/deferred;
-- historical lifecycle decisions retain their original policy version.
+- `backend/tests/test_lifecycle_v2.py`
+- `backend/tests/test_lifecycle_v2_repository.py`
+- `backend/tests/test_lifecycle_v2_schema.py`
+- `backend/tests/test_colony_lifecycle_wiring.py`
+- `backend/tests/test_risk_recovery_policy.py`
+- `backend/tests/test_risk_audit_persistence.py`
+
+These tests are regression requirements, not unfinished implementation tasks. Semantic changes to lifecycle thresholds, precedence, recovery sizing or migration invariants require a new/versioned policy decision rather than silent edits to v1.
 
 ---
 
@@ -1566,44 +1553,11 @@ Implementation must preserve these invariants:
 
 ---
 
-### 21. Required test matrix before activation
+### 21. Regression coverage
 
-Implementation tests must cover at least:
+Risk Guard Recovery v1 is implemented and covered by the same focused lifecycle/risk regression suite referenced in Part 1. Coverage includes drawdown caps, PROBATION sizing, reactivation stages, Critic composition, terminal-state blocking, base-notional bottlenecks, minimum-notional behavior, audit persistence and exit preservation.
 
-- ACTIVE drawdown below 10% -> `1.00x`;
-- exact 10% drawdown -> `0.75x`;
-- exact 15% drawdown -> `0.50x`;
-- exact 25% drawdown -> `0.25x`;
-- extreme peak drawdown still yields `0.25x`, not automatic block, when not DEAD;
-- PROBATION + low drawdown -> `0.25x`;
-- PROBATION + 18% drawdown -> `0.25x`;
-- PROBATION + Critic high -> `0.25x`, not `0.125x`;
-- ACTIVE + Critic high + 18% drawdown -> `0.50x`;
-- `critic_block_entry=true` still rejects;
-- event-risk rejection still rejects;
-- confidence rejection still rejects;
-- cooldown still rejects;
-- colony daily-loss guard still rejects;
-- colony total-exposure guard still rejects;
-- staged entry / scale-in uses current per-entry caps independently;
-- existing position is not force-closed by ACTIVE -> PROBATION;
-- RETIRED rejects new BUY but controlled close remains allowed;
-- DEAD rejects new BUY but controlled close remains allowed;
-- reactivation episodes 0-9 -> `0.50x` maximum;
-- reactivation episodes 10-19 -> `0.75x` maximum;
-- reactivation episode 20+ -> no reactivation reduction;
-- re-entry into PROBATION resets/cancels the reactivation ramp;
-- `max_drawdown_pct` genome mutation does not alter policy caps;
-- base-notional bottleneck reports POSITION_CAPACITY correctly;
-- base-notional bottleneck reports RISK_BASED_NOTIONAL correctly;
-- base-notional bottleneck reports ENTRY_CASH_CAPACITY correctly;
-- equal minimum components report MULTIPLE_EQUAL_LIMITS;
-- effective cap below min notional rejects with complete audit snapshot;
-- Risk Guard snapshot records all cap inputs and the winning effective cap;
-- high drawdown with birth capital intact does not invoke DEAD behavior;
-- a real PROBATION context can complete an approved BUY when all independent gates pass.
-
-The final integration test is an activation gate, not a substitute for this specification.
+This is verification coverage, not remaining build work.
 
 ---
 
@@ -1611,27 +1565,23 @@ The final integration test is an activation gate, not a substitute for this spec
 
 Risk Guard Recovery Policy v1 and Lifecycle Policy v1 are implemented as an opt-in compatible pair. They must not silently alter existing legacy agents.
 
-Repository-side activation prerequisites are now present:
+Repository-side prerequisites are complete:
 
-```text
-[x] risk-guard-recovery-v1 implementation
-[x] lifecycle-policy-v1 implementation
-[x] explicit compatible policy-assignment/migration path
-[x] focused Risk Guard/lifecycle tests
-[x] per-entry recovery audit snapshot
-[x] staged-entry/base-notional audit coverage
-[x] min-notional and Critic-high composition coverage
-[x] colony daily-loss/total-exposure guard coverage
-```
+- `risk-guard-recovery-v1` implementation;
+- `lifecycle-policy-v1` implementation;
+- explicit paired policy-assignment/migration path;
+- focused lifecycle/Risk Guard tests;
+- per-entry recovery audit snapshots;
+- staged-entry/base-notional audit coverage;
+- min-notional and Critic-high composition coverage;
+- colony daily-loss and total-exposure guard coverage.
 
-Operational activation remains intentionally pending:
+Only operational rollout remains:
 
-```text
-[ ] explicit approval to migrate existing legacy agents
-[ ] paired lifecycle/risk migration on the production PAPER database
-[ ] VPS canary verifies PROBATION can collect new episodes safely
-[ ] recovery/reactivation observability is accepted before broader rollout
-```
+1. explicit approval to migrate selected legacy agents;
+2. paired lifecycle/risk migration on the production PAPER database;
+3. VPS canary proving PROBATION can collect new episodes safely;
+4. recovery/reactivation observability accepted before broader rollout.
 
 No VPS service restart or agent migration is implied merely by this specification.
 

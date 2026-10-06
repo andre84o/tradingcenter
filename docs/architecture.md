@@ -614,211 +614,68 @@ Kraken OHLCVT archives do not contain historical order books or VWAP. Historical
 
 ## Current status
 
-### Completed foundation
+### Implemented foundation
 
-The current repository contains the full separation between deterministic trading authority and research/learning infrastructure:
+The repository now contains the complete controlled path from source research to guarded PAPER execution:
 
-- authenticated Next.js/Vercel observability and protected FastAPI APIs;
+- authenticated Next.js/Vercel observability with protected FastAPI APIs;
 - selectable Supabase REST / PostgreSQL application-data backend with Supabase Auth kept separate;
 - BTC/USD and ETH/USD market ingestion, deterministic Quant, support/resistance and Market Regime v2;
 - Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
-- Post-Trade Learning + Forward Outcome labeling and AI shadow evaluation;
-- historical BTC/ETH 1m/5m/15m/60m/4h/1d research data, prepared Quant caching and persistent market-structure cache;
-- purged/embargoed walk-forward evaluation, Research Results persistence, Historical Validation Adapter, Evidence Policy v1, immutable Challenger/PAPER Shadow persistence and Promotion Gate v2;
-- Loss/Path Failure Analyzer, Entry Failure Analyzer v1.1, Fixed-Entry Counterfactual Replay, Entry Counterfactual Research, Entry Baseline Exclusion Audit and Learning Decision Layer v1;
-- AI Contamination Probe v1 for historical behavioral-replay diagnostics;
-- Agent Replay Trading Chart with actual ENTRY/SL/TP, decision markers and point-in-time structure;
-- read-only blocked scale-in research, staged-only versus staged-plus-scale-in attribution and whole-population staged-entry sizing research;
-- Profit Protection Research v1 plus the frozen Profit Protection Historical Adapter v1;
-- multimodal Research Learning for video/YouTube, image + notes and text-only sources, all converging on the same deterministic validation chain.
+- Post-Trade Learning, forward outcome labels and AI-shadow evaluation;
+- multimodal Research Learning for video, YouTube, image and text sources;
+- deterministic Feature Builder / Feature Engine v2 with source-grounded stateful history specs;
+- purged/embargoed walk-forward evaluation, checkpoints/resume and isolated Research Runner;
+- Historical Validation, Evidence Policy v1, immutable Strategy Versions, Challenger Registry, PAPER Shadow and Promotion Gate v2;
+- Champion PAPER Activation v1 with append-only authority state;
+- PAPER Feature History runtime with exact ACTIVE Strategy Version binding, finalized input provenance, append-only per-decision audit and deterministic fingerprints;
+- focused Stateful Champion PAPER E2E proving source-grounded stateful history -> ACTIVE Champion -> Feature History Provider -> Activation Gate -> unchanged Risk Guard -> PAPER execution without future-candle access;
+- realtime PAPER protective exits over Kraken WebSocket quotes;
+- lifecycle-policy-v1 / risk-guard-recovery-v1 implemented as an opt-in pair;
+- AI Contamination Probe v1 and the existing entry/exit diagnostic research stack.
 
-Backend behavior is covered by focused regression tests plus the repository GitHub Actions suite. Fixed historical test-count snapshots are not used as architecture status because they become stale as the system grows.
+The completed Stateful Champion Feature History work is no longer backlog.
 
-### Controlled learning boundary
+### Current authority boundaries
 
-The original entry/exit learning loop has reached its explicit STOP/review boundary:
+- Research, Historical Validation, Evidence Policy, Challenger and PAPER Shadow do not grant execution authority.
+- Promotion Gate v2 may change Champion registry provenance but does not activate trading by itself.
+- Champion PAPER activation remains explicit and operator-controlled; repository defaults keep Champion execution disabled.
+- Existing production agents remain on legacy lifecycle/risk policy until explicitly migrated.
+- Automatic rollback execution is not implemented.
+- Regime-controlled Champion routing is deferred.
+- LIVE exchange execution is not implemented.
 
-~~~text
-PAPER outcome
-    |
-    +--> Loss/Path Failure Analyzer
-    |       |
-    |       +--> Fixed-Entry Counterfactual Replay
-    |
-    +--> Entry Failure Analyzer v1.1
-            |
-            +--> Entry Counterfactual Research
-            |
-            +--> Entry Baseline Exclusion Audit
-                    |
-                    v
-            Learning Decision Layer v1
-                    |
-                    v
-                STOP / REVIEW
-~~~
+### Current technical debt
 
-The current entry evidence remains insufficient for production rule selection because the comparable Entry Counterfactual cohort contains no winners. The baseline audit explains the excluded episodes as historical `missing_entry_genome` persistence gaps rather than hidden winners.
+PostgreSQL migrations currently contain both `045_paper_feature_history_runtime.sql` and `045_finalized_candle_provenance.sql`. They create related but distinct finalized-candle provenance structures:
 
-Post-review work is intentionally separated from that loop:
+- `finalized_feature_history_candles` is used by the current PAPER Feature History Provider;
+- `finalized_candle_versions` is the newer general finalized-candle provenance ledger and is not yet the provider's canonical read path.
 
-~~~text
-Sizing research
-  blocked scale-in
-  -> staged-only vs staged+scale-in
-  -> whole-population 8% / 10% initial sizing
+Do not casually rename already-applied migrations. Before adding more provenance/schema work, reconcile the numbering and decide the canonical long-term provenance path without rewriting production migration history.
 
-Exit research
-  Profit Protection Research v1
-  -> frozen +1.0% activation / 0.5% trail
-  -> BTC/USD + ETH/USD historical baseline comparison
+### Evidence state
 
-Separate parked branch
-  replay-derived take-profit historical adapter
-~~~
+The historical diagnostic branches remain research-only. The frozen Profit Protection `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL` and closed for this research cycle.
 
-These remain research branches rather than automatic production mutations. PAPER seed genomes now use explicit staged `entry_cash_pct` sizing through the deterministic Risk Guard, while legacy genomes without the field keep prior sizing. The research trailing-stop rule remains inactive and LIVE exchange execution is still not implemented.
+Evidence Policy must remain `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists. Promotion thresholds must not be tuned to one historical run.
 
-### Research Learning source model
+### Deferred research
 
-Research Learning now accepts video uploads, public YouTube URLs, images with optional strategy notes and text-only sources. Video uses Whisper + selected frames + Gemini vision; image sources skip Whisper/FFmpeg and use Gemini vision directly; text-only sources skip media/vision work. All paths converge on DeepSeek rule extraction and the existing deterministic adapter/preflight/walk-forward chain.
+The following remain deliberately deferred unless explicitly selected as a new research cycle:
 
-Kimi research-rule review is enabled by the current repository/VPS defaults when credentials are available, but remains advisory. It cannot override deterministic feature completeness, contradiction checks, broker capability or promotion boundaries.
+- point-in-time signal replay for `LATE_ENTRY`;
+- reranking remaining entry-failure families and one new frozen single-rule counterfactual;
+- Replay Take-Profit Historical Adapter;
+- additional staged-entry/scale-in policy changes beyond current bounded `entry_cash_pct`;
+- regime-controlled Champion activation;
+- local ML/meta-labeling until materially more forward labeled data exists.
 
-The authority boundary remains:
+No deferred item grants PAPER, Champion, promotion or LIVE authority automatically.
 
-~~~text
-RESEARCH != PAPER != LIVE
-~~~
 
-### Current learning/research sequence
-
-1. Keep completed BTC/ETH experiments immutable and keep Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists.
-2. Preserve Loss/Path, Fixed-Entry Replay, Entry Failure Analyzer v1.1, Entry Counterfactual Research and Entry Baseline Exclusion Audit as frozen diagnostic evidence.
-3. Treat Learning Decision Layer v1 as the end of that controlled diagnostic loop, not as permission to change PAPER.
-4. Keep blocked scale-in and staged-entry research read-only. Whole-population staged-entry replay tests 8%/10% remaining-cash initial sizing while freezing actual exits and excluding multi-BUY episodes from the primary comparison.
-5. Keep the current bounded `entry_cash_pct` PAPER sizing semantics for new seed genomes unchanged; legacy genomes without the field retain legacy sizing. Further staged-entry/scale-in changes stay research-only until separately validated.
-6. Profit Protection Research v1 plus the frozen `+1.0% activation / 0.5% trail` BTC/USD + ETH/USD historical comparison are complete. The result is `RULE_TESTED_NOT_BENEFICIAL`; no PAPER exit change follows and the same hypothesis is closed rather than retuned.
-7. PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions is implemented with finalized provenance, deterministic audit, provider verification and a focused stateful Champion PAPER E2E. Continue collecting independent forward PAPER evidence without changing Risk Guard or LIVE authority.
-8. Keep the replay-derived take-profit historical branch parked unless explicitly selected for the next research cycle.
-9. Keep LLM outputs in observation/advisory roles and delay ML/meta-labeling until materially more forward labeled evidence exists.
-10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.
-
-#### Deferred research backlog
-
-- Add a separate point-in-time signal replay for `LATE_ENTRY`, using only closed candles plus frozen historical strategy/genome inputs and failing closed when signal history cannot be reproduced.
-- Only in a later research cycle, rerank the remaining entry-failure families and design one new frozen single-rule counterfactual. Do not automatically reopen the rejected global `resistance_room_gate` hypothesis.
-- Keep Replay Take-Profit Historical Adapter v1 parked unless explicitly selected as the next frozen hypothesis.
-- Keep additional staged-entry/scale-in behavior changes research-only and separately versioned from the current bounded `entry_cash_pct` PAPER sizing policy.
-- Keep regime-controlled Champion activation for a later separately versioned policy.
-- Delay local ML/meta-labeling until materially more forward labeled data exists.
-
-No deferred item grants PAPER, Challenger, Champion, promotion or LIVE authority.
-
-## Roadmap
-
-### Phase 1: validate the deterministic strategy layer
-
-Current work: targeted validation of frozen post-review hypotheses without changing PAPER authority.
-
-Completed in this phase:
-
-1. 30-day BTC/USD momentum-day validation runs execute on an exact 2,880-step 15-minute cadence.
-2. Quant snapshot preparation is cached and reused so long historical runs no longer recompute every timeframe on every 1-minute candle.
-3. Per-trade audit data exposes entry/exit timestamps, strategy/Quant/timeframe scores, exit reason, holding time, fees, slippage and PnL.
-4. AI-cost assumptions can be isolated from trading performance. Historical research scripts make zero provider calls.
-5. Execution-cost scenarios show that trading friction materially worsens the current momentum strategy, but frictionless performance is still negative.
-6. Signal-exit delay analysis shows that a 15-minute delay is mildly helpful in the June sample, while 60/120-minute delays are not.
-7. Entry-quality diagnostics show weak post-entry price behavior, making entry timing the current research focus.
-8. Research-only entry gates have been implemented without changing the production genome.
-9. A strong-support-near filter survived the February/March Q1 check as a loss-reduction filter, although the surviving sample remained too small and still negative overall.
-10. Q2 confirmation discovery found that only positive 15m MACD histogram changed the strong-support results; it improved loss/drawdown modestly but did not create a profitable edge.
-11. Live/PAPER now maintains separate 4h/1d market-structure snapshots for major support/resistance context without adding those timeframes to the current trading-score weights.
-
-Latest June BTC/USD momentum-day FAITHFUL result:
-
-~~~text
-baseline PAPER costs       -9.1824%   27 trades   2 wins / 25 losses
-frictionless               -3.5000%   27 trades   7 wins / 20 losses
-80 bps fee stress          -13.9631%  27 trades   1 win  / 26 losses
-60m run-up <= 1% gate      -4.8408%   18 trades   2 wins / 16 losses
-~~~
-
-The rising-score, fresh-signal-30m and 15m-confirmation gates rejected zero entries in that sample. The 60m run-up guard rejected 18 candidate entry evaluations and removed nine completed losing trades without removing either winner, so it is the only current entry hypothesis worth broader validation.
-
-Latest six-window sweep result:
-
-~~~text
-120m / 0.25%   mean -1.3783%   positive 1/6   mean DD 1.7121%   42 trades
-90m  / 0.25%   mean -1.6087%   positive 1/6   mean DD 1.9116%   47 trades
-60m  / 0.25%   mean -2.8318%   positive 0/6   mean DD 2.9795%   63 trades
-30m  / 0.25%   mean -3.4755%   positive 0/6   mean DD 3.8468%   91 trades
-~~~
-
-The 120m / 0.25% gate is the strongest current damage-control hypothesis, but it is not profitable across the validation matrix and must not be promoted to PAPER as-is.
-
-Q2 gated-entry profile:
-
-~~~text
-42 trades total
-5 winners
-37 losers
-
-Strongest exploratory separators included:
-- lower 5m and 15m range position for winners;
-- more remaining distance to resistance on 5m/15m;
-- stronger immediate 1m RSI/Quant state;
-- less overheated 60m RSI/MACD/momentum.
-~~~
-
-These findings are discovery-only because they were measured on the same Q2 windows used to inspect the gate.
-
-Immediate next work:
-
-The frozen Profit Protection Historical Adapter comparison is complete. The `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL`, remains research-only and is closed for this research cycle. No PAPER exit-policy change follows.
-
-1. Complete verification for the no-lookahead-safe PAPER `feature_history` runtime. Shared building, finalized candle provenance, the PAPER provider, exact ACTIVE Champion binding and append-only decision audit are implemented, while history/stateful activation still fails closed with `paper_feature_history_unavailable`.
-2. Prove the runtime with the focused provider verification matrix and source-derived stateful Champion PAPER E2E before permitting such a strategy to become ACTIVE.
-3. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the 192-observation / 24-actionable-per-side Shadow floors provisional until a separately versioned recalibration is supported by data.
-4. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
-5. Complete the remaining pre-LIVE production hardening: authentication/rate limiting, database/RLS review, exchange reconciliation/startup recovery, emergency stop, duplicate-order/idempotency controls, persistent exchange-order/fill reconciliation and operational alerts.
-6. Keep Replay Take-Profit, LATE_ENTRY replay, richer hypothesis ranking, further staged-entry/scale-in policy changes, regime-controlled activation and local ML/meta-labeling deferred unless explicitly selected.
-7. Do not begin Kraken LIVE execution until PAPER strategy/risk behavior, reconciliation and emergency controls are stable.
-
-The previously planned self-learning/activation chain through Champion PAPER Activation and final Risk Guard/PAPER E2E is implemented and verified; it is no longer backlog work.
-
-Operationally, `--workers 3` is the verified heavy-run setting on the current 4-vCPU / 8-GB host. Three spawned child processes carry the CPU load; the orchestration parent remains low-CPU and owns persistence/checkpointing.
-
-The February/March 2026 ROOM_0.05pct validator is retained only for reproducibility:
-
-~~~bash
-nice -n 10 python scripts/validate_room_005_q1_oos.py
-~~~
-
-That run is complete. It must not be retuned or treated as validation of the intended entry-price-relative distance rule, because it exposed that the old market-structure distance fields were tied to timeframe snapshot closes. New structure research must consume absolute cached zones and rebase them against the actual decision price.
-
-Research guardrails:
-
-- PAPER remains unchanged until an independently validated deterministic rule exists.
-- Exit/ATR tuning remains frozen while entry-family research is unresolved.
-- Gemini Google Search/news discovery remains disabled during deterministic strategy research.
-- Historical backtests remain provider-free.
-- The current 18 completed Q2 trades are sufficient for diagnosis/hypothesis generation, not for ML training or proof of edge.
-
-FAITHFUL-mode interpretation warning:
-
-~~~text
-momentum-day can cross its current entry threshold from Quant alone.
-balanced-day, news-reactive-day, conservative-day and macro-swing cannot.
-~~~
-
-This follows from the current component weights and thresholds. In FAITHFUL mode News/Macro and the legacy chief/reserve slot stay neutral rather than renormalizing Quant. Therefore a zero-trade FAITHFUL run for those four lineages is expected by construction and is not a meaningful verdict on their full PAPER strategy.
-
-After the entry hypothesis has been validated, run the broader comparison matrix with this caveat explicitly reflected in reporting.
-
-No genome thresholds should be changed solely because one short backtest looks bad.
-
-### Research strategy family: trend-pullback
+## Research strategy family: trend-pullback
 
 `trend-pullback-v1` is implemented as a separate registered strategy, not a renamed or mutated `momentum-day` genome. It is marked `research_only=true`, so the PAPER colony returns HOLD if a research-only genome is ever supplied accidentally.
 
@@ -861,23 +718,7 @@ The registry separates **scoring timeframes** from **required context timeframes
 
 Because the first execution scope is long spot only, v1 emits BUY only after every entry gate passes, HOLD otherwise, and a SELL/close signal only when both 4h and 1d are materially bearish. Fixed deterministic Risk Guard, stop loss, take profit and maximum holding time remain downstream. No AI output is required for this research strategy.
 
-### Phase 2: backtest quality and research tooling
-
-- persist run-up sweep experiment results in Supabase after the cross-window output format is validated;
-- prepared Quant data is reusable across monthly windows and persisted to a fingerprinted local disk cache; the entry-failure and structure-risk diagnostics both reuse it; walk-forward windows may run concurrently in separate processes via `--workers N`, while the parent alone owns checkpoint/research persistence; `--workers 3` is verified on the current 4-vCPU / 8-GB host and the low-CPU parent PID is expected because spawned children perform the CPU-bound work; extend the same cache pattern only where future research scripts still recompute Quant unnecessarily;
-- use the imported 2019-2026 BTC/USD + ETH/USD history to evaluate materially different bull, bear, range and volatility regimes;
-- walk-forward evaluation now has chronological rolling partitions, explicit purge/embargo gaps, fee/slippage-aware buy-and-hold and a lookahead-free SMA-trend baseline;
-- keep v1 strategy parameters frozen on test partitions; use training partitions for parameter/candidate selection only when that selector is implemented;
-- keep correlated symbols/regimes from being counted as independent evidence;
-- add richer aggregate trade-audit comparison views and experiment persistence;
-- forward-return labels for persisted PAPER decisions and LLM shadow outputs are implemented in the local learning engine; accumulate enough DeepSeek/Claude-Macro/Claude-Critic samples before giving LLMs more trading authority, using historical Kimi Macro as a before/after comparator;
-- add actual AI-cost reporting from ai_usage beside trading-equity results;
-- add funding/open-interest/basis/liquidation history only after the deterministic trend-pullback baseline is measurable;
-- later add triple-barrier/meta-label datasets for LightGBM/XGBoost only when sample size is adequate;
-- separate trading-equity performance from operating-cost-adjusted economic performance in reports;
-- keep PAPER, FAITHFUL and RESEARCH metrics clearly separated.
-
-### Walk-forward evaluation contract
+## Walk-forward evaluation contract
 
 The deterministic walk-forward layer is intentionally separated from strategy logic.
 
@@ -913,89 +754,69 @@ Benchmark rules are fixed before results are inspected:
 
 The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
 
-### Phase 3: PAPER validation
+## Roadmap
 
-Run the autonomous colony continuously on live data only after the deterministic strategy experiments are understood.
+The remaining work is intentionally shorter than the historical roadmap. Completed research/build phases have been removed from this section.
 
-Before unattended PAPER operation, enforce global and provider-specific AI spend budgets. Global hourly/daily hard caps remain the final aggregate stop. Provider hourly/daily soft limits warn only; provider hard limits isolate new calls to that provider and PAPER Intelligence falls back locally without changing deterministic exits. Backtests remain provider-free.
+### 1. Reconcile finalized-candle migration/provenance housekeeping
 
-Measure:
+- resolve the duplicate `045_*` migration numbering without rewriting already-applied production history;
+- decide whether `finalized_candle_versions` becomes the canonical long-term provenance source or remains separate from `finalized_feature_history_candles`;
+- keep current PAPER behavior unchanged while doing this cleanup.
 
-- net equity;
-- realized and unrealized PnL;
-- trade count;
-- win/loss distribution;
-- drawdown;
-- exchange fees;
-- simulated slippage;
-- AI cost per agent;
-- cost per trade;
-- cost per profitable trade;
-- lifecycle/reproduction behavior.
+### 2. Accumulate independent forward PAPER evidence
 
-PAPER behavior must be compared with deterministic backtest expectations, but differences caused by live News/Macro and, in legacy mode, OpenAI-chief inputs must remain visible rather than being hidden.
+- collect real forward PAPER/PAPER-Shadow observations;
+- keep current Shadow sample floors provisional until enough independent evidence exists;
+- keep Evidence Policy fail-closed until non-overlapping same-symbol replication and cross-symbol confirmation exist.
 
-### Phase 4: production hardening
+### 3. Calibrate Promotion Gate from real evidence
 
-Before real-money trading:
+- keep the evidence contract fixed;
+- version any threshold recalibration;
+- calibrate window/regime consistency and economics only from accumulated independent evidence;
+- do not tune thresholds to force a promotion.
 
-- PAPER dashboard data-freshness monitoring plus read-only systemd health for Quant/Intelligence/Learning/Colony is implemented;
-- core worker crash recovery is layered: each unit uses `Restart=always`, and the optional root-run watchdog timer retries workers left failed/inactive/degraded without granting restart privileges to the API;
-- stale Intelligence-run recovery;
-- failed agent-cycle retry;
-- provider retry/resume policy;
-- stronger login/rate-limit protection;
+### 4. Build automatic rollback execution
+
+Rollback provenance and PENDING rollback activation support exist, but automatic rollback remains explicitly disabled. Define deterministic rollback triggers, preserve evidence/reason provenance and restore the prior Champion without bypassing Activation Authority or Risk Guard.
+
+### 5. Run a constrained Champion PAPER canary
+
+After promotion/rollback controls are accepted:
+
+- explicitly enable the approved Champion activation path;
+- start with constrained PAPER allocation/exposure;
+- compare realized forward behavior with frozen promotion evidence;
+- retain operator control and fail-closed shutdown behavior.
+
+### 6. Canary Lifecycle/Risk Guard v1 operational migration
+
+Repository implementation is complete, but legacy agents remain unchanged. Migrate only explicitly selected PAPER agents to the paired `lifecycle-policy-v1` + `risk-guard-recovery-v1` policy, verify PROBATION/recovery/reactivation forward behavior, then decide whether broader rollout is justified.
+
+### 7. Complete pre-LIVE production hardening
+
+Required before real-money execution:
+
+- stronger authentication/rate limiting;
 - database/RLS review;
-- exchange reconciliation;
+- exchange startup and continuous reconciliation;
+- persistent exchange order/fill IDs;
+- duplicate-order protection and idempotent order submission;
+- native exchange-side conditional protection/fail-safe handling;
 - emergency stop;
-- role-scoped AI provider kill switches are implemented; provider-specific hourly/daily soft+hard spend guards are also implemented. Soft limits are observability-only and must not alter role priority or trading behavior; hard limits isolate/block only the affected provider call with fail-soft PAPER behavior. Any future adaptive prioritization must be a separate versioned policy;
-- PAPER colony-wide maximum daily loss and total-exposure guards are implemented; the future LIVE adapter must enforce equivalent real-exchange limits;
-- duplicate-order protection;
-- idempotent execution;
-- persistent exchange-order IDs and fill reconciliation;
-- operational alerts.
+- operational alerting;
+- LIVE-side enforcement equivalent to PAPER colony daily-loss and total-exposure guards.
 
-### Phase 5: Kraken LIVE adapter
+### 8. Implement the Kraken LIVE adapter
 
-Kraken Spot is the first planned live execution provider because TradingCenter already consumes Kraken market data.
+The first LIVE execution provider remains Kraken Spot. LIVE requires private authentication, order submission/status, balances, private order/fill tracking, persistent exchange identifiers, reconciliation and deterministic Risk Guard enforcement.
 
-LIVE implementation must add:
+### 9. Controlled LIVE rollout
 
-- private Kraken authentication;
-- order submission;
-- order status;
-- private order/fill streaming where appropriate;
-- balances;
-- persistent exchange order IDs;
-- idempotent submission and duplicate-order protection;
-- reconciliation against exchange balances/orders/fills;
-- startup recovery;
-- emergency stop;
-- maximum daily loss and total-exposure enforcement;
-- strict permission checks;
-- credentials without withdrawal permission.
+Real-money activation comes last and begins with deliberately small capital. Exposure may increase only after real-fill execution, reconciliation, accounting and emergency controls are proven.
 
-The first live scope is:
-
-~~~text
-BTC/USD
-ETH/USD
-spot only
-no leverage
-no futures
-~~~
-
-LIVE remains disabled until PAPER validation and production hardening are complete.
-
-### Phase 6: controlled live rollout
-
-Real-money activation starts with deliberately small capital.
-
-The rollout should increase exposure only after execution, reconciliation, risk controls and accounting have been proven under real fills.
-
-The colony architecture should not assume that a profitable backtest implies safe live operation.
-
-### Phase 7: future expansion
+### Later expansion
 
 Only after the first exchange and strategy loop are stable:
 
@@ -1003,12 +824,10 @@ Only after the first exchange and strategy loop are stable:
 - multi-exchange market data;
 - optional second execution venue;
 - exchange-specific fee/liquidity models;
-- additional agent lineages;
-- improved evolutionary selection;
-- historical news/macro archives if reliable sources are available;
-- richer portfolio-level risk allocation.
+- additional agent lineages and improved evolutionary selection;
+- reliable historical news/macro archives;
+- local models for selected numeric AI roles when forward labels justify them.
 
-Multi-exchange complexity should not be added merely because another API exists.
 
 ## Security
 
