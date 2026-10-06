@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, AsyncIterator
 from uuid import UUID
 
@@ -15,6 +16,8 @@ class ResearchRepositoryError(RuntimeError):
 
 
 def _json_safe(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value)
     if isinstance(value, UUID):
         return str(value)
     if isinstance(value, datetime):
@@ -5351,7 +5354,7 @@ class PostgresResearchRepository:
                             symbol,
                             checkpoint_kind,
                             window_index,
-                            Jsonb(payload),
+                            Jsonb(_json_safe(payload)),
                         ),
                     )
         except Exception as exc:
