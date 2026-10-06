@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TradingCenter Daily Knowledge Consolidation
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+Unit=tradingcenter-knowledge-daily.service
+
+[Install]
+WantedBy=timers.target

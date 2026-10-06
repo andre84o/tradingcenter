@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TradingCenter Weekly Knowledge Re-evaluation
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+Persistent=true
+Unit=tradingcenter-knowledge-weekly.service
+
+[Install]
+WantedBy=timers.target
