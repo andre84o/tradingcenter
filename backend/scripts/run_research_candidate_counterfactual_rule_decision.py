@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
-from pathlib import Path
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_sorted_json_output
 from app.services.repository_factory import (
     create_backtest_repository,
 )
@@ -28,24 +27,6 @@ from app.services.research_repository import (
 DECISION_SUMMARY_KEY = (
     "counterfactual_rule_decision_v1"
 )
-
-
-def _write_output(
-    payload: dict,
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(
-            payload,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
 
 
 async def run(
@@ -158,7 +139,7 @@ async def run(
             ),
         },
     }
-    _write_output(payload, args.output)
+    write_sorted_json_output(payload, args.output)
     return payload
 
 

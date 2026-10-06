@@ -4,11 +4,11 @@ import argparse
 import asyncio
 from hashlib import sha256
 import json
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_json_output
 from app.services.entry_counterfactual_research import (
     ANALYZER_VERSION,
     run_entry_counterfactual_research,
@@ -30,18 +30,6 @@ def _fingerprint(value: Any) -> str:
             default=str,
         ).encode("utf-8")
     ).hexdigest()
-
-
-def _write_output(
-    result: dict[str, Any],
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(result, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
 
 
 def _validate_source(source_result: dict[str, Any]) -> str:
@@ -122,7 +110,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         },
     )
     result["run_id"] = run_id
-    _write_output(result, args.output)
+    write_json_output(result, args.output)
     return result
 
 

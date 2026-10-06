@@ -4,12 +4,11 @@ import argparse
 import asyncio
 from datetime import timedelta
 from decimal import Decimal
-import json
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_json_output
 from app.services.entry_failure_analyzer import (
     analyze_entry_failures,
 )
@@ -24,18 +23,6 @@ from app.services.loss_path_analyzer import (
     ANALYZER_VERSION as LOSS_PATH_ANALYZER_VERSION,
     estimate_break_even_mfe_pct,
 )
-
-
-def _write_output(
-    result: dict[str, Any],
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(result, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -192,7 +179,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         },
     )
     result["run_id"] = run_id
-    _write_output(result, args.output)
+    write_json_output(result, args.output)
     return result
 
 
