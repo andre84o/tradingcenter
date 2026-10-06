@@ -407,7 +407,10 @@ class PostgresLearningRepository:
                             path_data_available, outcome,
                             entry_market_regime,
                             entry_strategy_snapshot,
-                            entry_genome, exit_reason,
+                            entry_genome,
+                            entry_strategy_version_id,
+                            entry_genome_fingerprint,
+                            exit_reason,
                             entry_ai_cost_usd,
                             ai_cost_scope,
                             economic_pnl_after_entry_ai_cost_usd
@@ -436,6 +439,10 @@ class PostgresLearningRepository:
                                 excluded.entry_strategy_snapshot,
                             entry_genome =
                                 excluded.entry_genome,
+                            entry_strategy_version_id =
+                                excluded.entry_strategy_version_id,
+                            entry_genome_fingerprint =
+                                excluded.entry_genome_fingerprint,
                             exit_reason =
                                 excluded.exit_reason,
                             entry_ai_cost_usd =
