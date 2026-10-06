@@ -1,9 +1,13 @@
+from decimal import Decimal
+import json
+
 from app.services.knowledge_bank import (
     ASSOCIATION_ONLY,
     INSUFFICIENT,
     TESTED_NOT_SUPPORTED,
     build_learning_analysis_items,
     canonical_fingerprint,
+    to_json_compatible,
 )
 
 
@@ -157,4 +161,30 @@ def test_canonical_fingerprint_is_key_order_independent() -> None:
         {"a": 1, "b": {"x": 2}}
     ) == canonical_fingerprint(
         {"b": {"x": 2}, "a": 1}
+    )
+
+
+
+def test_json_compatible_normalizes_postgres_decimal_values() -> None:
+    value = {
+        "winner_mean": Decimal("0.3500"),
+        "effect_size": Decimal("-0.80"),
+        "sample_count": Decimal("20"),
+    }
+
+    normalized = to_json_compatible(value)
+
+    assert normalized == {
+        "winner_mean": 0.35,
+        "effect_size": -0.8,
+        "sample_count": 20,
+    }
+    assert json.loads(json.dumps(normalized)) == normalized
+
+
+def test_decimal_and_json_number_share_fingerprint_identity() -> None:
+    assert canonical_fingerprint(
+        {"effect_size": Decimal("-0.80")}
+    ) == canonical_fingerprint(
+        {"effect_size": -0.8}
     )

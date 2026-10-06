@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from datetime import date, datetime
+from decimal import Decimal
 from hashlib import sha256
 import json
 import re
 from typing import Any
+from uuid import UUID
 
 
 PROJECTOR_NAME = "learning-analysis"
@@ -22,12 +25,48 @@ _TIMEFRAME_PREFIX = re.compile(
 _SAFE_TOKEN = re.compile(r"[^a-z0-9._:-]+")
 
 
+def to_json_compatible(value: Any) -> Any:
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            return str(value)
+        integral = value.to_integral_value()
+        if value == integral:
+            return int(integral)
+        return float(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, dict):
+        return {
+            str(key): to_json_compatible(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [to_json_compatible(item) for item in value]
+    if isinstance(value, set):
+        normalized = [
+            to_json_compatible(item)
+            for item in value
+        ]
+        return sorted(
+            normalized,
+            key=lambda item: json.dumps(
+                item,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+    return str(value)
+
+
 def canonical_fingerprint(value: Any) -> str:
     payload = json.dumps(
-        value,
+        to_json_compatible(value),
         sort_keys=True,
         separators=(",", ":"),
-        default=str,
     )
     return sha256(payload.encode("utf-8")).hexdigest()
 
