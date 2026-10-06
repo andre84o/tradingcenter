@@ -273,7 +273,8 @@ where table_schema = 'public'
     'research_entry_failure_family_coverage',
     'research_entry_hypothesis_rankings',
     'research_entry_hypothesis_ranking_items',
-    'research_source_reextractions'
+    'research_source_reextractions',
+    'closed_learning_evolution_runs'
   )
 order by table_name;
 "
