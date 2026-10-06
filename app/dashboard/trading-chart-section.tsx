@@ -1107,7 +1107,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const supabase = useMemo(() => createClient(), []);
   const [mode, setMode] = useState<Mode>("live");
-  const [symbol, setSymbol] = useState<(typeof SYMBOLS)[number]>("BTC/USD");
+  const [symbol, setSymbol] = useState<(typeof SYMBOLS)[number] | "all">("BTC/USD");
+  const chartSymbol = symbol === "all" ? SYMBOLS[0] : symbol;
   const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>(1);
   const [rangeMinutes, setRangeMinutes] = useState(1440);
   const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
@@ -1140,7 +1141,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
   async function loadEpisodes() {
     const response = await apiFetch(
-      `/v1/agent-replay/trades?symbol=${encodeURIComponent(symbol)}&limit=40`,
+      `/v1/agent-replay/trades?symbol=${encodeURIComponent(chartSymbol)}&limit=40`,
     );
     const data = (await response.json()) as { episodes?: EpisodeSummary[] };
     const rows = data.episodes ?? [];
@@ -1153,7 +1154,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
   async function loadLive() {
     const response = await apiFetch(
-      `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${timeframe}&minutes=${rangeMinutes}`,
+      `/v1/agent-replay/live?symbol=${encodeURIComponent(chartSymbol)}&interval_minutes=${timeframe}&minutes=${rangeMinutes}`,
     );
     const next = (await response.json()) as LiveReplay;
     setPayload(next);
@@ -1161,11 +1162,13 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
   async function loadTimeline() {
     const params = new URLSearchParams({
-      symbol,
       action: timelineFilter,
       day_start: localDayStartIso(),
       limit: "200",
     });
+    if (symbol !== "all") {
+      params.set("symbol", symbol);
+    }
     if (selectedAgentId !== "all") {
       params.set("agent_id", selectedAgentId);
     }
@@ -1471,8 +1474,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
           <Select
             value={symbol}
-            onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number])}
-            options={SYMBOLS.map((s) => ({ value: s, label: s }))}
+            onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number] | "all")}
+            options={[{ value: "all", label: "Alla" }, ...SYMBOLS.map((s) => ({ value: s, label: s }))]}
             className="min-w-[100px]"
           />
 
@@ -1963,8 +1966,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
 
           <Select
             value={symbol}
-            onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number])}
-            options={SYMBOLS.map((s) => ({ value: s, label: s }))}
+            onChange={(v) => setSymbol(v as (typeof SYMBOLS)[number] | "all")}
+            options={[{ value: "all", label: "Alla" }, ...SYMBOLS.map((s) => ({ value: s, label: s }))]}
             className="min-w-[100px]"
           />
 
