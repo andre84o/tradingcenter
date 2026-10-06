@@ -115,6 +115,12 @@ async def _exercise_decimal_projection() -> None:
     assert result["item_count"] == 1
     assert result["reused"] is False
 
+    projection_rows = await repository.get_projection_items(
+        projection_run_id=str(result["projection_run_id"])
+    )
+    assert len(projection_rows) == 1
+    assert projection_rows[0]["source_id"] == source_id
+
     rows = await repository.list_items(
         subject_key="feature:15m.test_decimal",
         symbol="BTC/USD",

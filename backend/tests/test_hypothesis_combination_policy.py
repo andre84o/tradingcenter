@@ -342,3 +342,35 @@ def test_input_is_not_mutated() -> None:
     evaluate_knowledge_combination(items=[first, second])
 
     assert [first, second] == before
+
+
+def test_supported_counterfactual_rule_evidence_is_combinable() -> None:
+    counterfactual = _item(
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        knowledge_type="COUNTERFACTUAL_RULE_SYMBOL_RESULT",
+        subject_key=(
+            "counterfactual_rule:resistance_room_gate:"
+            "threshold_pct:0.1"
+        ),
+        evidence_state="TESTED_SUPPORTED",
+        evidence_quality="medium",
+        effect_direction="positive",
+        source_id="counterfactual-source",
+    )
+    context = _item(
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        knowledge_type="STRATEGY_HISTORICAL_VALIDATION",
+        subject_key="strategy:momentum-day:weighted_signal_v1",
+        evidence_state="TESTED_SUPPORTED",
+        evidence_quality="medium",
+        effect_direction="positive",
+        source_id="validation-source",
+    )
+
+    result = evaluate_knowledge_combination(
+        items=[counterfactual, context]
+    )
+
+    assert result["eligible"] is True
+    assert result["decision"] == "ELIGIBLE_FOR_COMPLEXITY_BUDGET"
+    assert result["blocks"] == []

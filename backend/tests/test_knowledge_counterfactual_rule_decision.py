@@ -169,6 +169,7 @@ def test_global_negative_preserves_positive_eth_symbol_result():
     )
     assert eth["evidence_state"] == TESTED_SUPPORTED
     assert eth["effect_direction"] == "positive"
+    assert eth["evidence_quality"] == "medium"
     assert eth["sample_size"] == 1934
 
     assert (
@@ -208,6 +209,7 @@ def test_full_beneficial_global_decision_maps_to_supported():
 
     assert items[0]["evidence_state"] == TESTED_SUPPORTED
     assert items[0]["effect_direction"] == "positive"
+    assert items[0]["evidence_quality"] == "medium"
 
 
 def test_source_fingerprint_changes_when_frozen_decision_changes():

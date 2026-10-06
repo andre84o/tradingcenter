@@ -1036,7 +1036,7 @@ async def execute_walk_forward(
                     f"projection_run_id="
                     f"{projected['projection_run_id']} "
                     f"reused={bool(projected.get('reused'))} "
-                    "automatic_hypothesis_creation=false "
+                    "automatic_candidate_creation=false "
                     "automatic_test_start=false "
                     "execution_authority=false",
                     flush=True,

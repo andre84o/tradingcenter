@@ -19,7 +19,7 @@ from app.services.research_candidate_counterfactual_rule_decision import (
 
 
 PROJECTOR_NAME = "counterfactual-rule-decision"
-PROJECTOR_VERSION = "v1"
+PROJECTOR_VERSION = "v1.1"
 SOURCE_KIND = "counterfactual_rule_decision"
 DECISION_SUMMARY_KEY = "counterfactual_rule_decision_v1"
 
@@ -40,9 +40,9 @@ def _status_mapping(
 ) -> tuple[str, str, str]:
     status = str(value or "").strip()
     if status == RULE_TESTED_BENEFICIAL:
-        return TESTED_SUPPORTED, "positive", "unknown"
+        return TESTED_SUPPORTED, "positive", "medium"
     if status == RULE_TESTED_NOT_BENEFICIAL:
-        return TESTED_NOT_SUPPORTED, "negative", "unknown"
+        return TESTED_NOT_SUPPORTED, "negative", "medium"
     if status == RULE_CANNOT_BE_RELIABLY_EVALUATED:
         return INSUFFICIENT, "unknown", "insufficient"
     raise CounterfactualKnowledgeProjectionError(
