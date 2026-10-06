@@ -223,7 +223,7 @@ SEC_MARKET_RELEVANCE_TERMS = (
 
 RISK_WIDE_CATEGORIES = {"macro", "geopolitics", "regulation"}
 EVENT_FUTURE_TOLERANCE = timedelta(minutes=5)
-GDELT_RETRY_DELAYS_SECONDS = (1.0, 3.0)
+GDELT_RETRY_DELAYS_SECONDS = (6.0,)
 
 
 def _clean_text(value: Any) -> str:
@@ -627,6 +627,8 @@ class MarketEventFeedClient:
         *,
         symbols: list[str],
     ) -> list[dict[str, Any]]:
+        if not self.settings.alpha_vantage_news_enabled:
+            return []
         if not self.settings.alpha_vantage_api_key:
             return []
 
@@ -916,7 +918,6 @@ class MarketEventFeedClient:
         symbols: list[str],
     ) -> dict[str, Any]:
         fetchers = [
-            ("alpha_vantage", self._fetch_alpha_vantage(symbols=symbols)),
             ("gdelt", self._fetch_gdelt(symbols=symbols)),
             (
                 "federal_reserve",
@@ -926,6 +927,14 @@ class MarketEventFeedClient:
             ("bls", self._fetch_bls(symbols=symbols)),
             ("bea", self._fetch_bea(symbols=symbols)),
         ]
+        if self.settings.alpha_vantage_news_enabled:
+            fetchers.insert(
+                0,
+                (
+                    "alpha_vantage",
+                    self._fetch_alpha_vantage(symbols=symbols),
+                ),
+            )
 
         results = await asyncio.gather(
             *(coroutine for _, coroutine in fetchers),
