@@ -416,6 +416,31 @@ def test_e2_binds_one_evidence_backed_gate_and_preserves_parent() -> None:
     ]
 
 
+def test_research_child_is_not_a_colony_agent() -> None:
+    _, binding, child = _child()
+
+    forbidden_economic_fields = {
+        "id",
+        "agent_id",
+        "parent_id",
+        "birth_capital_usd",
+        "gross_equity_usd",
+        "net_equity_usd",
+        "peak_net_equity_usd",
+        "cash_balance_usd",
+        "lifecycle_state",
+        "lifecycle_policy_version",
+        "execution_role",
+    }
+    assert not forbidden_economic_fields.intersection(child)
+    assert child["child"]["research_only"] is True
+    assert child["execution_ready"] is False
+    assert not any(child["authority"].values())
+    assert child["provenance"][
+        "source_parent_strategy_version_id"
+    ] == binding["parent"]["strategy_version_id"]
+
+
 def test_e2_fails_closed_when_rule_parameter_is_missing() -> None:
     plan = _plan()
     binding = _parent_binding(plan)
