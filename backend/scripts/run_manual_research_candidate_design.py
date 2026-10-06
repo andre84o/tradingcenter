@@ -173,6 +173,11 @@ async def run(
         "status": "candidate_created",
         "created_candidate_id": str(candidate["id"]),
         "candidate_created_now": created,
+        "candidate_creation_consumed": True,
+        "authority": {
+            **dict(approved.get("authority") or {}),
+            "candidate_creation_allowed": False,
+        },
         "next_stage": "manual_historical_validation",
     }
     updated_validation[DESIGN_SUMMARY_KEY] = (
