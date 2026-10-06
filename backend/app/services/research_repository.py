@@ -2292,6 +2292,148 @@ class PostgresResearchRepository:
                 f"Research feature-gap sync failed: {exc}"
             ) from exc
 
+    async def sync_capability_gap_observations(
+        self,
+        *,
+        observations: list[dict[str, Any]],
+    ) -> None:
+        if not observations:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        update public.research_feature_gaps
+                           set gap_domain = %(gap_domain)s,
+                               gap_code = %(gap_code)s,
+                               capability_ir = %(capability_ir)s,
+                               capability_registry_fingerprint =
+                                 %(registry_fingerprint)s,
+                               capability_classifier_version =
+                                 %(classifier_version)s,
+                               capability_observation_fingerprint =
+                                 %(observation_fingerprint)s,
+                               last_seen_at = now()
+                         where candidate_id = %(candidate_id)s
+                           and normalized_feature_key = %(feature_key)s
+                        """,
+                        [
+                            {
+                                **observation,
+                                "capability_ir": Jsonb(
+                                    observation.get("capability_ir") or {}
+                                ),
+                            }
+                            for observation in observations
+                        ],
+                    )
+
+                    await cur.executemany(
+                        """
+                        insert into public.research_capability_gap_events (
+                          event_fingerprint,
+                          candidate_id,
+                          research_source_id,
+                          normalized_feature_key,
+                          event_type,
+                          gap_domain,
+                          gap_code,
+                          capability_ir,
+                          registry_fingerprint,
+                          resolver_version,
+                          classifier_version,
+                          provenance
+                        )
+                        values (
+                          %(observation_fingerprint)s,
+                          %(candidate_id)s,
+                          %(source_id)s,
+                          %(feature_key)s,
+                          %(event_type)s,
+                          %(gap_domain)s,
+                          %(gap_code)s,
+                          %(capability_ir)s,
+                          %(registry_fingerprint)s,
+                          %(resolver_version)s,
+                          %(classifier_version)s,
+                          %(provenance)s
+                        )
+                        on conflict (event_fingerprint)
+                        do nothing
+                        """,
+                        [
+                            {
+                                **observation,
+                                "capability_ir": Jsonb(
+                                    observation.get("capability_ir") or {}
+                                ),
+                                "resolver_version": str(
+                                    (
+                                        observation.get("capability_ir")
+                                        if isinstance(
+                                            observation.get("capability_ir"),
+                                            dict,
+                                        )
+                                        else {}
+                                    ).get("resolver_version") or ""
+                                ),
+                                "provenance": Jsonb(
+                                    {
+                                        "observation_policy_version": (
+                                            observation.get(
+                                                "observation_policy_version"
+                                            )
+                                        ),
+                                        "authority": (
+                                            observation.get("authority")
+                                            or {}
+                                        ),
+                                    }
+                                ),
+                            }
+                            for observation in observations
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Capability gap observation sync failed: {exc}"
+            ) from exc
+
+    async def list_capability_gap_observation_rows(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          candidate_id,
+                          research_source_id,
+                          normalized_feature_key,
+                          gap_domain,
+                          gap_code,
+                          capability_ir,
+                          capability_registry_fingerprint,
+                          capability_classifier_version,
+                          first_seen_at,
+                          last_seen_at
+                        from public.research_feature_gaps
+                        where capability_ir is not null
+                        order by first_seen_at, candidate_id,
+                                 normalized_feature_key
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Capability gap observation read failed: {exc}"
+            ) from exc
+
     async def save_feature_builder_resolution(
         self,
         *,
