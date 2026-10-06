@@ -679,6 +679,175 @@ class PostgresKnowledgeRepository:
                 f"Knowledge contradiction persistence failed: {exc}"
             ) from exc
 
+    async def persist_reevaluation_trigger(
+        self,
+        *,
+        trigger_fingerprint: str,
+        trigger_version: str,
+        trigger_type: str,
+        anchor_knowledge_id: str,
+        prior_knowledge_id: str,
+        concept_key: str,
+        concept_fingerprint: str,
+        priority: str,
+        basis: dict[str, Any],
+    ) -> dict[str, Any]:
+        fingerprint = str(trigger_fingerprint or "").strip()
+        anchor_id = str(anchor_knowledge_id or "").strip()
+        prior_id = str(prior_knowledge_id or "").strip()
+
+        if len(fingerprint) != 64:
+            raise ValueError(
+                "trigger_fingerprint must be a sha256 hex digest"
+            )
+        if not anchor_id or not prior_id:
+            raise ValueError(
+                "reevaluation knowledge ids are required"
+            )
+        if anchor_id == prior_id:
+            raise ValueError(
+                "reevaluation requires distinct knowledge items"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.knowledge_reevaluation_triggers (
+                            trigger_fingerprint,
+                            trigger_version,
+                            trigger_type,
+                            anchor_knowledge_id,
+                            prior_knowledge_id,
+                            concept_key,
+                            concept_fingerprint,
+                            priority,
+                            basis
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        on conflict (trigger_fingerprint)
+                        do nothing
+                        returning
+                            id,
+                            trigger_fingerprint,
+                            trigger_version,
+                            trigger_type,
+                            anchor_knowledge_id,
+                            prior_knowledge_id,
+                            concept_key,
+                            concept_fingerprint,
+                            priority
+                        """,
+                        (
+                            fingerprint,
+                            trigger_version,
+                            trigger_type,
+                            anchor_id,
+                            prior_id,
+                            concept_key,
+                            concept_fingerprint,
+                            priority,
+                            Jsonb(to_json_compatible(basis)),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    reused = row is None
+
+                    if row is None:
+                        await cur.execute(
+                            """
+                            select
+                                id,
+                                trigger_fingerprint,
+                                trigger_version,
+                                trigger_type,
+                                anchor_knowledge_id,
+                                prior_knowledge_id,
+                                concept_key,
+                                concept_fingerprint,
+                                priority
+                              from public.knowledge_reevaluation_triggers
+                             where trigger_fingerprint = %s
+                             limit 1
+                            """,
+                            (fingerprint,),
+                        )
+                        row = await cur.fetchone()
+
+                    if row is None:
+                        raise KnowledgeRepositoryError(
+                            "Re-evaluation trigger was not persisted"
+                        )
+
+                    if (
+                        str(row["anchor_knowledge_id"]) != anchor_id
+                        or str(row["prior_knowledge_id"]) != prior_id
+                        or str(row["trigger_type"]) != trigger_type
+                        or str(row["trigger_version"]) != trigger_version
+                    ):
+                        raise KnowledgeRepositoryError(
+                            "Re-evaluation trigger fingerprint collision"
+                        )
+
+                    return {
+                        "trigger_id": int(row["id"]),
+                        "trigger_fingerprint": str(
+                            row["trigger_fingerprint"]
+                        ),
+                        "trigger_type": str(row["trigger_type"]),
+                        "priority": str(row["priority"]),
+                        "reused": reused,
+                    }
+        except KnowledgeRepositoryError:
+            raise
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge re-evaluation persistence failed: {exc}"
+            ) from exc
+
+    async def list_reevaluation_triggers(
+        self,
+        *,
+        anchor_knowledge_id: str | None = None,
+        prior_knowledge_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+
+        clauses = ["1 = 1"]
+        params: list[Any] = []
+        if anchor_knowledge_id:
+            clauses.append("anchor_knowledge_id = %s")
+            params.append(anchor_knowledge_id)
+        if prior_knowledge_id:
+            clauses.append("prior_knowledge_id = %s")
+            params.append(prior_knowledge_id)
+        params.append(limit)
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"""
+                        select *
+                          from public.knowledge_reevaluation_triggers
+                         where {" and ".join(clauses)}
+                         order by created_at desc, id desc
+                         limit %s
+                        """,
+                        tuple(params),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge re-evaluation retrieval failed: {exc}"
+            ) from exc
+
     async def list_items(
         self,
         *,

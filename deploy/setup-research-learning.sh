@@ -118,6 +118,10 @@ echo "[research-setup] applying Knowledge Retrieval migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/054_knowledge_retrieval.sql"
 
+echo "[research-setup] applying Knowledge Re-evaluation Triggers migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/055_knowledge_reevaluation_triggers.sql"
+
 echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
