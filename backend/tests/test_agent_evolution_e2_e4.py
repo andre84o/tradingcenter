@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from decimal import Decimal
 
@@ -502,8 +503,7 @@ def test_e3_builds_bounded_research_only_pair_contract() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_e3_executes_parent_and_child_under_same_frozen_protocol() -> None:
+def test_e3_executes_parent_and_child_under_same_frozen_protocol() -> None:
     plan, binding, child = _child()
     contract = build_research_execution_contract(
         test_plan=plan,
@@ -525,11 +525,11 @@ async def test_e3_executes_parent_and_child_under_same_frozen_protocol() -> None
             )
         }
 
-    report = await execute_research_pair(
+    report = asyncio.run(execute_research_pair(
         contract=contract,
         settings=_settings(),
         executor=fake_executor,
-    )
+    ))
 
     assert report["status"] == "COMPLETED"
     assert report["next_stage"] == (
@@ -556,8 +556,7 @@ async def test_e3_executes_parent_and_child_under_same_frozen_protocol() -> None
     assert not any(report["authority"].values())
 
 
-@pytest.mark.asyncio
-async def test_e4_requires_benchmarks_and_positive_parent_delta() -> None:
+def test_e4_requires_benchmarks_and_positive_parent_delta() -> None:
     plan, binding, child = _child()
     contract = build_research_execution_contract(
         test_plan=plan,
@@ -576,11 +575,11 @@ async def test_e4_requires_benchmarks_and_positive_parent_delta() -> None:
             )
         }
 
-    report = await execute_research_pair(
+    report = asyncio.run(execute_research_pair(
         contract=contract,
         settings=_settings(),
         executor=fake_executor,
-    )
+    ))
     comparison = compare_historical_parent_child(
         test_plan=plan,
         child_candidate=child,
@@ -618,8 +617,7 @@ async def test_e4_requires_benchmarks_and_positive_parent_delta() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_e4_marks_insufficient_sample_inconclusive() -> None:
+def test_e4_marks_insufficient_sample_inconclusive() -> None:
     plan, binding, child = _child()
     contract = build_research_execution_contract(
         test_plan=plan,
@@ -640,11 +638,11 @@ async def test_e4_marks_insufficient_sample_inconclusive() -> None:
             )
         }
 
-    report = await execute_research_pair(
+    report = asyncio.run(execute_research_pair(
         contract=contract,
         settings=_settings(),
         executor=fake_executor,
-    )
+    ))
     comparison = compare_historical_parent_child(
         test_plan=plan,
         child_candidate=child,
