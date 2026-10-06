@@ -339,15 +339,15 @@ export function CapabilityCenterSection({
           <span className="h-1.5 w-1.5 shrink-0" />
           <span className="flex-1 min-w-0">Feature</span>
           <div className="flex shrink-0 items-center gap-5">
-            <span className="w-20">Status</span>
-            <span className="w-28 text-right">Källa</span>
+            <span className="w-20">{ui.status}</span>
+            <span className="w-28 text-right">{ui.sources}</span>
             <span className="w-28 text-right">Uppdaterad</span>
           </div>
         </div>
         {/* Column labels — mobile */}
         <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-300 sm:hidden">
           <span>Feature</span>
-          <span className="text-right">Status</span>
+          <span className="text-right">{ui.status}</span>
         </div>
 
         {/* Rows */}
@@ -400,7 +400,7 @@ export function CapabilityCenterSection({
                     <span className={`w-20 text-[10px] font-semibold uppercase tracking-wide ${style.label}`}>
                       {stateLabel(notice.state)}
                     </span>
-                    <span className="w-28 text-right text-[10px] text-slate-500 truncate">{sources}</span>
+                    <span aria-label={ui.source} className="w-28 text-right text-[10px] text-slate-500 truncate">{sources}</span>
                     <span suppressHydrationWarning className="w-28 text-right text-[10px] tabular-nums text-slate-300">
                       {formattedTime(notice.updated_at)}
                     </span>
@@ -420,7 +420,7 @@ export function CapabilityCenterSection({
                   </div>
                   <p className="pl-3.5 text-[10px] leading-5 text-slate-400">{notice.message_sv}</p>
                   {sources && (
-                    <p className="pl-3.5 mt-0.5 text-[10px] text-slate-300">{sources}</p>
+                    <p aria-label={ui.source} className="pl-3.5 mt-0.5 text-[10px] text-slate-300">{sources}</p>
                   )}
                 </div>
               </div>
