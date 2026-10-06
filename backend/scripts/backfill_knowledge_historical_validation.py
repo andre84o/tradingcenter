@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from typing import Any
 from uuid import UUID
 
 from app.config import get_settings
@@ -11,7 +10,9 @@ from app.services.knowledge_historical_validation import (
     PROJECTOR_NAME,
     PROJECTOR_VERSION,
     SOURCE_KIND,
-    build_historical_validation_items,
+)
+from app.services.knowledge_historical_validation_projection import (
+    project_completed_historical_validation_knowledge,
 )
 from app.services.knowledge_repository import (
     PostgresKnowledgeRepository,
@@ -19,39 +20,6 @@ from app.services.knowledge_repository import (
 from app.services.research_results_repository import (
     PostgresResearchResultsRepository,
 )
-
-
-async def _project_experiment(
-    *,
-    research_repository: PostgresResearchResultsRepository,
-    knowledge_repository: PostgresKnowledgeRepository,
-    experiment: dict[str, Any],
-) -> dict[str, Any]:
-    experiment_id = UUID(str(experiment["id"]))
-    windows = await research_repository.get_experiment_windows(
-        experiment_id=experiment_id
-    )
-    source_fingerprint, run_key, items = (
-        build_historical_validation_items(
-            experiment=experiment,
-            windows=windows,
-        )
-    )
-    persisted = await knowledge_repository.project_items(
-        run_key=run_key,
-        projector_name=PROJECTOR_NAME,
-        projector_version=PROJECTOR_VERSION,
-        source_kind=SOURCE_KIND,
-        source_id=str(experiment_id),
-        source_fingerprint=source_fingerprint,
-        items=items,
-    )
-    return {
-        "research_experiment_id": str(experiment_id),
-        "window_count": len(windows),
-        "knowledge_item_count": len(items),
-        **persisted,
-    }
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -82,10 +50,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         if experiment is None:
             continue
         results.append(
-            await _project_experiment(
+            await project_completed_historical_validation_knowledge(
                 research_repository=research_repository,
                 knowledge_repository=knowledge_repository,
-                experiment=experiment,
+                experiment_id=UUID(str(experiment["id"])),
             )
         )
 
