@@ -303,13 +303,30 @@ async def main() -> None:
                 f"{result['losses']}/"
                 f"{result['flats']} "
                 f"directions={result['direction_entries']} "
-                f"mean_hold_min={result['mean_holding_minutes']}",
+                f"mean_hold_min={result['mean_holding_minutes']} "
+                f"mean_alloc_pct={result['mean_allocation_pct']}",
                 flush=True,
             )
             print(
                 "exits="
                 + json.dumps(
                     result["exit_reason_counts"],
+                    sort_keys=True,
+                ),
+                flush=True,
+            )
+            print(
+                "entry_rejections="
+                + json.dumps(
+                    result["setup_rejection_counts"],
+                    sort_keys=True,
+                ),
+                flush=True,
+            )
+            print(
+                "entry_rejection_details="
+                + json.dumps(
+                    result["setup_rejection_detail_counts"],
                     sort_keys=True,
                 ),
                 flush=True,
