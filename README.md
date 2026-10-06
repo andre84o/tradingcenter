@@ -50,6 +50,7 @@ Automatic rollback execution, regime-controlled Champion routing and LIVE exchan
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes and AI-shadow outcomes |
 | Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
+| Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |

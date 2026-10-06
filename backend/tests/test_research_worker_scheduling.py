@@ -1,7 +1,21 @@
 import asyncio
 
+import pytest
+
 from app.config import Settings
 import app.workers.research as worker
+
+
+@pytest.fixture(autouse=True)
+def _stub_capability_registry_sync(monkeypatch):
+    async def no_capability_registry(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        worker,
+        "_ensure_capability_registry",
+        no_capability_registry,
+    )
 
 
 def test_validation_has_priority_over_feature_builder_backlog(

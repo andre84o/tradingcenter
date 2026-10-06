@@ -1851,6 +1851,206 @@ class PostgresResearchRepository:
                 f"Research candidate validation save failed: {exc}"
             ) from exc
 
+    async def list_feature_registry(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            feature_key,
+                            feature_version,
+                            feature_kind,
+                            status,
+                            spec,
+                            verification,
+                            fingerprint,
+                            verified_at,
+                            updated_at
+                        from public.research_feature_registry
+                        order by feature_key, feature_version
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research feature registry read failed: {exc}"
+            ) from exc
+
+    async def list_historical_capability_coverage(
+        self,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            exchange,
+                            symbol,
+                            interval_minutes,
+                            min(open_time) as start_at,
+                            max(open_time) as end_at,
+                            count(*)::bigint as candle_count,
+                            array_agg(
+                              distinct source
+                              order by source
+                            ) as sources
+                        from public.historical_candles
+                        group by
+                            exchange,
+                            symbol,
+                            interval_minutes
+                        order by
+                            exchange,
+                            symbol,
+                            interval_minutes
+                        """
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Historical capability coverage read failed: {exc}"
+            ) from exc
+
+    async def sync_capability_registry(
+        self,
+        *,
+        snapshot: dict[str, Any],
+    ) -> None:
+        capabilities = [
+            item
+            for item in snapshot.get("capabilities") or []
+            if isinstance(item, dict)
+        ]
+        registry_fingerprint = str(
+            snapshot.get("registry_fingerprint") or ""
+        )
+        if not registry_fingerprint:
+            raise ValueError(
+                "Capability registry snapshot requires fingerprint"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    if capabilities:
+                        await cur.executemany(
+                            """
+                            insert into public.research_capability_registry (
+                                capability_key,
+                                capability_version,
+                                capability_type,
+                                lifecycle,
+                                definition,
+                                availability,
+                                provenance,
+                                verification,
+                                definition_fingerprint,
+                                availability_fingerprint,
+                                fingerprint,
+                                last_seen_registry_fingerprint
+                            )
+                            values (
+                                %(capability_key)s,
+                                %(capability_version)s,
+                                %(capability_type)s,
+                                %(lifecycle)s,
+                                %(definition)s,
+                                %(availability)s,
+                                %(provenance)s,
+                                %(verification)s,
+                                %(definition_fingerprint)s,
+                                %(availability_fingerprint)s,
+                                %(fingerprint)s,
+                                %(registry_fingerprint)s
+                            )
+                            on conflict (
+                                capability_key,
+                                capability_version
+                            )
+                            do update
+                               set capability_type = excluded.capability_type,
+                                   lifecycle = excluded.lifecycle,
+                                   definition = excluded.definition,
+                                   availability = excluded.availability,
+                                   provenance = excluded.provenance,
+                                   verification = excluded.verification,
+                                   definition_fingerprint =
+                                     excluded.definition_fingerprint,
+                                   availability_fingerprint =
+                                     excluded.availability_fingerprint,
+                                   fingerprint = excluded.fingerprint,
+                                   last_seen_at = now(),
+                                   last_seen_registry_fingerprint =
+                                     excluded.last_seen_registry_fingerprint
+                            """,
+                            [
+                                {
+                                    **item,
+                                    "definition": Jsonb(
+                                        item.get("definition") or {}
+                                    ),
+                                    "availability": Jsonb(
+                                        item.get("availability") or {}
+                                    ),
+                                    "provenance": Jsonb(
+                                        item.get("provenance") or {}
+                                    ),
+                                    "verification": Jsonb(
+                                        item.get("verification") or {}
+                                    ),
+                                    "registry_fingerprint": (
+                                        registry_fingerprint
+                                    ),
+                                }
+                                for item in capabilities
+                            ],
+                        )
+
+                    await cur.execute(
+                        """
+                        insert into
+                          public.research_capability_registry_snapshots (
+                            registry_fingerprint,
+                            registry_version,
+                            schema_version,
+                            capability_count,
+                            capability_fingerprints,
+                            authority,
+                            freshness
+                          )
+                        values (%s, %s, %s, %s, %s, %s, %s)
+                        on conflict (registry_fingerprint)
+                        do nothing
+                        """,
+                        (
+                            registry_fingerprint,
+                            str(snapshot.get("registry_version") or ""),
+                            str(snapshot.get("schema_version") or ""),
+                            int(snapshot.get("capability_count") or 0),
+                            Jsonb(
+                                snapshot.get(
+                                    "capability_fingerprints"
+                                )
+                                or {}
+                            ),
+                            Jsonb(snapshot.get("authority") or {}),
+                            Jsonb(snapshot.get("freshness") or {}),
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Capability registry sync failed: {exc}"
+            ) from exc
+
     async def sync_feature_registry(
         self,
         *,

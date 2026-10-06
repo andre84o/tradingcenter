@@ -9,6 +9,9 @@ from uuid import UUID
 from app.ai.catalog import get_model_spec
 from app.ai.providers import AIProviderClient
 from app.config import get_settings
+from app.services.capability_registry import (
+    build_capability_registry,
+)
 from app.services.repository_factory import (
     create_backtest_repository,
 )
@@ -81,6 +84,7 @@ from app.workers.research_retry import (
 
 
 _feature_registry_synced = False
+_capability_registry_synced = False
 
 
 async def _ensure_feature_registry(
@@ -93,6 +97,40 @@ async def _ensure_feature_registry(
         entries=native_feature_registry_entries()
     )
     _feature_registry_synced = True
+
+
+async def _ensure_capability_registry(
+    repository: PostgresResearchRepository,
+    settings,
+    *,
+    force: bool = False,
+) -> None:
+    global _capability_registry_synced
+    if _capability_registry_synced and not force:
+        return
+
+    feature_registry_entries = (
+        await repository.list_feature_registry()
+    )
+    historical_coverage = (
+        await repository.list_historical_capability_coverage()
+    )
+    snapshot = build_capability_registry(
+        settings=settings,
+        feature_registry_entries=feature_registry_entries,
+        historical_coverage=historical_coverage,
+    )
+    await repository.sync_capability_registry(
+        snapshot=snapshot
+    )
+    _capability_registry_synced = True
+    print(
+        "[research] capability_registry_synced "
+        f"capabilities={snapshot['capability_count']} "
+        f"fingerprint={snapshot['registry_fingerprint'][:12]} "
+        "execution_authority=false",
+        flush=True,
+    )
 
 
 async def _apply_feature_builder(
@@ -266,6 +304,11 @@ async def _process_feature_builder_backlog(
     updated, result = await _apply_feature_builder(
         repository=repository,
         candidate=candidate,
+    )
+    await _ensure_capability_registry(
+        repository,
+        settings,
+        force=True,
     )
     candidate_id = UUID(str(updated["id"]))
     source_id = UUID(
@@ -1573,6 +1616,10 @@ async def run_research_ingest_cycle() -> dict[str, int]:
     )
     await _ensure_feature_registry(
         repository
+    )
+    await _ensure_capability_registry(
+        repository,
+        settings,
     )
     recovered = await repository.release_expired_leases()
     worker_id = (
