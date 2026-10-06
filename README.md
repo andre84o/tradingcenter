@@ -53,6 +53,7 @@ Automatic rollback execution, regime-controlled Champion routing and LIVE exchan
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
 | Capability Operationalization Policy | Deterministic B1 policy decisions for capability gaps: auto-build eligibility, operator/re-extraction routing and append-only provenance; no proposal/build/PAPER/LIVE authority |
 | Capability Approval Gate | Fingerprint-bound B2 auto/operator gate with append-only review audit; manual approval authorizes remediation only, while generator handoff requires a fresh B1 AUTO_BUILDABLE decision |
+| Capability Feature Generator | B3 declarative research-only generator: re-verifies B2-eligible feature specs, persists immutable generation provenance and promotes only the exact non-stale proposed registry spec to verified |
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
