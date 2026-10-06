@@ -1003,11 +1003,17 @@ Välj vilken agent/Champion som hypotesen försöker förbättra.
 ### E2. Immutable child candidate
 Skapa `parent → child` provenance.
 
+**Implementationsstatus: v1 implementerad som ett deterministiskt, fail-closed child-binding-lager ovanpå D4+E1.** E2 laddar exakt de rule-knowledge-items som D4 frusit, normaliserar dem genom Knowledge Normalization och kräver en explicit exekverbar feature/operator/value-parameterisering; saknat värde, scope-mismatch eller motstridiga parametrar blockeras i stället för att systemet gissar. Den immutable parent-genomen bäddas oförändrad som `base_genome` i befintliga research-only `research_entry_gate_overlay_v1`, medan endast en deklarativ evidence-backed entry-gate läggs ovanpå. Child-genome, mutation, evidence och parent→child-provenance fingerprintas. E2 startar inget test och ger ingen PAPER/LIVE/Risk Guard- eller promotion-authority. V1 fail-closed för runtime-strategier och redan overlay-wrappade parents.
+
 ### E3. Research-only execution
 Barnet får endast research authority.
 
+**Implementationsstatus: v1 implementerad som ett explicit paired execution-contract ovanpå befintliga `execute_walk_forward`.** E3 re-verifierar D4/E1/E2-fingerprint-kedjan, kräver D4:s paired purged walk-forward-design och fryser samma symbol, datum, train/test, purge, embargo, benchmark, cost/execution-protokoll och structure-cache-mode för parent och child. Själva kontraktet startar inget jobb; en separat explicit execution-funktion kör parent och child i `BacktestMode.RESEARCH` och återanvänder befintlig deterministic walk-forward-motor med AI-provider-calls = 0. Ingen strategy-, Risk Guard-, PAPER-, promotion- eller LIVE-mutation tillåts.
+
 ### E4. Historical comparison
 Child jämförs mot parent, benchmarks och andra relevanta baselines.
+
+**Implementationsstatus: v1 implementerad som en fail-closed paired comparison-policy.** E4 kräver exakt samma walk-forward-window-identiteter mellan parent och child, återanvänder befintliga `research_validation.challenger_eligibility`-gates för minimum windows/trades, positiv mean return, benchmark-delta och max drawdown, och lägger därutöver ett explicit parent-krav: mean child-minus-parent return över de parade fönstren måste vara strikt positiv (>0). Saknat/misaligned historical evidence eller otillräckligt sample blir `INCONCLUSIVE`; full gate + positiv parent-delta blir `SUCCESS`; adekvat sample som missar något krav blir `FAILED_SUCCESS_CRITERIA`. E4 klassificerar endast research-evidens och skapar inte Challenger eller execution authority.
 
 ---
 
