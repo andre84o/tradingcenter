@@ -15,6 +15,15 @@ from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
 )
+from app.services.knowledge_forward_repository import (
+    PostgresKnowledgeForwardRepository,
+)
+from app.services.knowledge_paper_trade_projection import (
+    project_paper_trade_snapshot_knowledge,
+)
+from app.services.knowledge_repository import (
+    PostgresKnowledgeRepository,
+)
 from app.services.lifecycle_metrics import (
     compute_lifecycle_r_evidence,
 )
@@ -28,6 +37,10 @@ async def run_learning_cycle() -> dict[str, int]:
             "ai_shadow_outcomes": 0,
             "trade_outcomes": 0,
             "lifecycle_r_outcomes": 0,
+            "paper_knowledge_projections": 0,
+            "paper_knowledge_reused": 0,
+            "paper_knowledge_errors": 0,
+            "paper_knowledge_closed_loop_errors": 0,
         }
 
     repository = PostgresLearningRepository(
@@ -184,11 +197,95 @@ async def run_learning_cycle() -> dict[str, int]:
         )
         lifecycle_r_outcomes += 1
 
+    paper_knowledge_projections = 0
+    paper_knowledge_reused = 0
+    paper_knowledge_errors = 0
+    paper_knowledge_closed_loop_errors = 0
+
+    try:
+        forward_knowledge_repository = (
+            PostgresKnowledgeForwardRepository(
+                database_url=settings.database_url
+            )
+        )
+        knowledge_repository = PostgresKnowledgeRepository(
+            database_url=settings.database_url
+        )
+        pending_snapshots = (
+            await forward_knowledge_repository
+            .get_pending_paper_trade_projection_keys(
+                limit=100,
+            )
+        )
+        for pending_snapshot in pending_snapshots:
+            lineage = str(
+                pending_snapshot.get("lineage") or ""
+            ).strip()
+            symbol = str(
+                pending_snapshot.get("symbol") or ""
+            ).strip()
+            if not lineage or not symbol:
+                paper_knowledge_errors += 1
+                print(
+                    "[learning] paper_knowledge_error="
+                    "missing_lineage_or_symbol "
+                    f"snapshot={pending_snapshot!r}",
+                    flush=True,
+                )
+                continue
+
+            try:
+                projection = (
+                    await project_paper_trade_snapshot_knowledge(
+                        forward_repository=(
+                            forward_knowledge_repository
+                        ),
+                        knowledge_repository=knowledge_repository,
+                        lineage=lineage,
+                        symbol=symbol,
+                        queue_evolution=False,
+                    )
+                )
+                paper_knowledge_projections += 1
+                if projection.get("reused"):
+                    paper_knowledge_reused += 1
+                if projection.get("closed_learning_loop_error"):
+                    paper_knowledge_closed_loop_errors += 1
+                    print(
+                        "[learning] paper_knowledge_closed_loop_error="
+                        f"{projection['closed_learning_loop_error']} "
+                        f"lineage={lineage} symbol={symbol}",
+                        flush=True,
+                    )
+            except Exception as exc:
+                paper_knowledge_errors += 1
+                print(
+                    "[learning] paper_knowledge_error="
+                    f"{type(exc).__name__}: {exc} "
+                    f"lineage={lineage} symbol={symbol} "
+                    "repair_path=backfill_knowledge_paper_trades",
+                    flush=True,
+                )
+    except Exception as exc:
+        paper_knowledge_errors += 1
+        print(
+            "[learning] paper_knowledge_pending_lookup_error="
+            f"{type(exc).__name__}: {exc} "
+            "repair_path=backfill_knowledge_paper_trades",
+            flush=True,
+        )
+
     return {
         "forward_labels": forward_labels,
         "ai_shadow_outcomes": ai_shadow_outcomes,
         "trade_outcomes": trade_outcomes,
         "lifecycle_r_outcomes": lifecycle_r_outcomes,
+        "paper_knowledge_projections": paper_knowledge_projections,
+        "paper_knowledge_reused": paper_knowledge_reused,
+        "paper_knowledge_errors": paper_knowledge_errors,
+        "paper_knowledge_closed_loop_errors": (
+            paper_knowledge_closed_loop_errors
+        ),
     }
 
 
@@ -213,7 +310,15 @@ async def run_forever() -> None:
                     f"{result['ai_shadow_outcomes']} "
                     f"trade_outcomes={result['trade_outcomes']} "
                     "lifecycle_r_outcomes="
-                    f"{result['lifecycle_r_outcomes']}",
+                    f"{result['lifecycle_r_outcomes']} "
+                    "paper_knowledge_projections="
+                    f"{result['paper_knowledge_projections']} "
+                    "paper_knowledge_reused="
+                    f"{result['paper_knowledge_reused']} "
+                    "paper_knowledge_errors="
+                    f"{result['paper_knowledge_errors']} "
+                    "paper_knowledge_closed_loop_errors="
+                    f"{result['paper_knowledge_closed_loop_errors']}",
                     flush=True,
                 )
         except LearningRepositoryError as exc:
@@ -250,7 +355,15 @@ def main() -> None:
             f"{result['ai_shadow_outcomes']} "
             f"trade_outcomes={result['trade_outcomes']} "
             "lifecycle_r_outcomes="
-            f"{result['lifecycle_r_outcomes']}",
+            f"{result['lifecycle_r_outcomes']} "
+            "paper_knowledge_projections="
+            f"{result['paper_knowledge_projections']} "
+            "paper_knowledge_reused="
+            f"{result['paper_knowledge_reused']} "
+            "paper_knowledge_errors="
+            f"{result['paper_knowledge_errors']} "
+            "paper_knowledge_closed_loop_errors="
+            f"{result['paper_knowledge_closed_loop_errors']}",
             flush=True,
         )
         return
