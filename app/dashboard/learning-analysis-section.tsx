@@ -853,7 +853,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   );
 
   return (
-    <>
+    <div className="flex flex-col gap-10">
       {listError && (
         <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
           {listError}
@@ -885,7 +885,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       </div>
 
       {/* List */}
-      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20">
+      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20 shadow-[0_20px_80px_rgba(0,0,0,1),0_8px_30px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.22),0_0_50px_rgba(255,255,255,0.14)]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
           <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
@@ -931,7 +931,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
               key={analysis.id}
               type="button"
               onClick={() => openAnalysis(analysis.id)}
-              className="group w-full border-b border-white/[0.04] px-4 py-2 text-left transition-colors hover:bg-white/[0.04] last:border-0"
+              className="group w-full border-b border-white/[0.04] px-4 py-3 text-left transition-colors hover:bg-white/[0.04] last:border-0"
             >
               {/* Desktop row */}
               <div className="hidden items-center gap-3 sm:flex">
@@ -994,6 +994,6 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
