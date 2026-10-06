@@ -910,6 +910,120 @@ def test_research_rule_spec_runs_in_existing_backtest_engine() -> None:
     assert result["score_diagnostics"][
         "entry_signal_count"
     ] >= 1
+    first_trade = result["trade_audit"][0]
+    exit_snapshot = first_trade["exit_strategy_snapshot"]
+    assert exit_snapshot["strategy_type"] == (
+        "research_rule_spec_v1"
+    )
+    assert exit_snapshot["audit"]["point_in_time"] is True
+    assert exit_snapshot["audit"]["as_of"] == (
+        first_trade["exit_time"]
+    )
+
+
+def test_intrabar_exit_strategy_snapshot_uses_only_closed_candles() -> None:
+    candle_sets = {
+        1: _candles(
+            240,
+            interval_minutes=1,
+        )
+    }
+    genome = {
+        "lineage": "exit-snapshot-no-lookahead",
+        "strategy_type": "research_rule_spec_v1",
+        "trading_style": "day",
+        "weights": {
+            "quant": 1.0,
+            "news": 0.0,
+            "macro": 0.0,
+            "chief": 0.0,
+        },
+        "timeframe_weights": {"1": 1.0},
+        "min_confidence": 0.10,
+        "risk_per_trade_pct": 0.01,
+        "max_position_pct": 0.20,
+        "stop_loss_pct": 0.02,
+        "take_profit_rr": 0.10,
+        "max_drawdown_pct": 0.50,
+        "cooldown_minutes": 0,
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "long",
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "required_features": [],
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 1,
+                    "feature": "candle_color",
+                    "operator": "eq",
+                    "value": "bullish",
+                }
+            ],
+            "exit_rules": [
+                {
+                    "timeframe_minutes": 1,
+                    "feature": "candle_color",
+                    "operator": "eq",
+                    "value": "bearish",
+                }
+            ],
+        },
+    }
+
+    result = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        evaluation_interval_minutes=15,
+        history_candles=60,
+        min_candles=40,
+    )
+
+    trade = next(
+        item
+        for item in result["trade_audit"]
+        if item["exit_reason"] == "take_profit_exit"
+    )
+    snapshot = trade["exit_strategy_snapshot"]
+    audit = snapshot["audit"]
+    exit_time = datetime.fromisoformat(
+        trade["exit_time"].replace("Z", "+00:00")
+    )
+
+    assert audit["point_in_time"] is True
+    assert audit["source"] == (
+        "exit_time_closed_candle_replay"
+    )
+    assert audit["as_of"] == trade["exit_time"]
+    assert snapshot["exit_rules"]
+    assert snapshot["exit_rules"][0]["passed"] is False
+
+    for interval, closed_at in (
+        audit["source_candle_close_times"].items()
+    ):
+        candle_close = datetime.fromisoformat(
+            str(closed_at).replace("Z", "+00:00")
+        )
+        assert candle_close <= exit_time
+        opened_at = datetime.fromisoformat(
+            str(
+                audit["source_candle_open_times"][
+                    interval
+                ]
+            ).replace("Z", "+00:00")
+        )
+        assert (
+            opened_at
+            + timedelta(minutes=int(interval))
+            <= exit_time
+        )
+
 
 def test_prepared_quant_snapshots_ignore_future_candle_mutations() -> None:
     end = datetime(2026, 1, 10, tzinfo=timezone.utc)
