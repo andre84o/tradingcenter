@@ -1526,7 +1526,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
     try:
         candidate = _candidate(candidate_id, "Builder version requeue")
         candidate["evidence"]["feature_builder"] = {
-            "builder_version": "research-feature-builder-v1.1",
+            "builder_version": "research-feature-builder-v1.2",
             "registry_fingerprint": "same-registry",
         }
         await repository.save_strategy_candidates(
