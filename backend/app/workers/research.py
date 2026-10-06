@@ -12,6 +12,9 @@ from app.config import get_settings
 from app.services.capability_registry import (
     build_capability_registry,
 )
+from app.services.capability_requirements import (
+    build_capability_gap_observations,
+)
 from app.services.repository_factory import (
     create_backtest_repository,
 )
@@ -104,10 +107,10 @@ async def _ensure_capability_registry(
     settings,
     *,
     force: bool = False,
-) -> None:
+) -> dict | None:
     global _capability_registry_synced
     if _capability_registry_synced and not force:
-        return
+        return None
 
     feature_registry_entries = (
         await repository.list_feature_registry()
@@ -128,6 +131,56 @@ async def _ensure_capability_registry(
         "[research] capability_registry_synced "
         f"capabilities={snapshot['capability_count']} "
         f"fingerprint={snapshot['registry_fingerprint'][:12]} "
+        "execution_authority=false",
+        flush=True,
+    )
+    return snapshot
+
+
+async def _observe_capability_gaps(
+    *,
+    repository: PostgresResearchRepository,
+    candidate_id: UUID,
+    source_id: UUID | None,
+    resolutions: list[dict],
+    registry_snapshot: dict | None,
+) -> None:
+    if registry_snapshot is None:
+        raise ResearchRepositoryError(
+            "Capability registry snapshot missing during gap observation"
+        )
+    observations = build_capability_gap_observations(
+        candidate_id=str(candidate_id),
+        source_id=(
+            str(source_id)
+            if source_id is not None
+            else None
+        ),
+        resolutions=resolutions,
+        registry_snapshot=registry_snapshot,
+    )
+    await repository.sync_capability_gap_observations(
+        observations=observations
+    )
+    counts = {
+        "external_gap": 0,
+        "internal_defect": 0,
+        "resolved": 0,
+    }
+    for observation in observations:
+        domain = str(
+            observation.get("gap_domain") or ""
+        )
+        if domain in counts:
+            counts[domain] += 1
+    print(
+        "[research] capability_gap_observed "
+        f"candidate_id={candidate_id} "
+        f"external={counts['external_gap']} "
+        f"internal_defects={counts['internal_defect']} "
+        f"resolved={counts['resolved']} "
+        "proposal_generation=false "
+        "capability_building=false "
         "execution_authority=false",
         flush=True,
     )
@@ -305,7 +358,7 @@ async def _process_feature_builder_backlog(
         repository=repository,
         candidate=candidate,
     )
-    await _ensure_capability_registry(
+    capability_snapshot = await _ensure_capability_registry(
         repository,
         settings,
         force=True,
@@ -313,6 +366,13 @@ async def _process_feature_builder_backlog(
     candidate_id = UUID(str(updated["id"]))
     source_id = UUID(
         str(updated["research_source_id"])
+    )
+    await _observe_capability_gaps(
+        repository=repository,
+        candidate_id=candidate_id,
+        source_id=source_id,
+        resolutions=result["resolutions"],
+        registry_snapshot=capability_snapshot,
     )
     summary = result["summary"]
 
