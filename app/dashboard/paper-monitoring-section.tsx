@@ -38,6 +38,26 @@ function LabelTip({ label, tip }: { label: string; tip: string }) {
   );
 }
 
+export type GenomeCapabilityStatus = {
+  lineage: string;
+  status:
+    | "READY"
+    | "CURRENTLY_UNREACHABLE"
+    | "INCOMPATIBLE_WITH_RUNTIME";
+  reason_code: string;
+  reason: string;
+  contract_version: string;
+  required_components: string[];
+  optional_components: string[];
+  missing_required_components: string[];
+  blocking_components: string[];
+  entry_threshold: number | null;
+  max_reachable_buy_score: number | null;
+  current_state_max_score: number | null;
+  required_quant_score: number | null;
+  required_macro_state: string | null;
+};
+
 export type PaperMonitoring = {
   generated_at: string;
   risk: {
@@ -86,6 +106,7 @@ export type PaperMonitoring = {
     claude_critic_enabled: boolean;
     openai_synthesis_enabled: boolean;
   };
+  genome_capability_statuses?: GenomeCapabilityStatus[];
   ai_agents: Array<{
     role: string;
     provider: string;
