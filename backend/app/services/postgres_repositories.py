@@ -2921,7 +2921,7 @@ class PostgresDashboardRepository(_PostgresBase):
         try:
             agents = await self._fetchall(
                 """
-                select id, parent_id, generation, lineage,
+                select id, agent_number, parent_id, generation, lineage,
                        birth_capital_usd, gross_equity_usd,
                        net_equity_usd, peak_net_equity_usd,
                        status, trading_style, reproduction_count,
@@ -2932,7 +2932,7 @@ class PostgresDashboardRepository(_PostgresBase):
                        execution_halted, execution_halt_reason,
                        born_at, died_at, updated_at
                   from public.agents
-                 order by generation asc, born_at asc
+                 order by agent_number asc
                 """
             )
             accounts = await self._fetchall(
@@ -3328,6 +3328,13 @@ class PostgresDashboardRepository(_PostgresBase):
                         1
                         for row in agents
                         if str(row.get("status")) == "dead"
+                    ),
+                    "total_agents_created": max(
+                        (
+                            int(row.get("agent_number") or 0)
+                            for row in agents
+                        ),
+                        default=0,
                     ),
                     "generations": (
                         max(

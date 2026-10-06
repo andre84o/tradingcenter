@@ -460,6 +460,7 @@ async def _exercise_repositories() -> None:
 
     overview = await dashboard.get_overview()
     assert overview["summary"]["active_agents"] >= 1
+    assert overview["summary"]["total_agents_created"] >= 1
     assert overview["latest_intelligence"] is not None
 
     dashboard_agent = next(
@@ -467,6 +468,8 @@ async def _exercise_repositories() -> None:
         for row in overview["agents"]
         if row["lineage"] == "postgres-ci"
     )
+    assert int(dashboard_agent["agent_number"]) >= 1
+    assert dashboard_agent["born_at"] is not None
     assert "lifecycle_state" in dashboard_agent
     assert "current_drawdown_pct" in dashboard_agent
     assert "risk_multiplier" in dashboard_agent
