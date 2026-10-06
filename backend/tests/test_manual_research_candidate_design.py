@@ -200,6 +200,34 @@ def test_manual_design_rejects_noneligible_decision() -> None:
         )
 
 
+def test_manual_design_rejects_scope_drift() -> None:
+    decision = _eligible_decision()
+    decision["scope"] = "ETH_ONLY"
+
+    with pytest.raises(
+        ManualResearchCandidateDesignError,
+        match="global BTC\+ETH scope",
+    ):
+        build_manual_research_candidate_design(
+            source_candidate=_source_candidate(),
+            decision=decision,
+        )
+
+
+def test_manual_design_rejects_strategy_type_mismatch() -> None:
+    source = _source_candidate()
+    source["strategy_type"] = "trend_pullback_v1"
+
+    with pytest.raises(
+        ManualResearchCandidateDesignError,
+        match="does not match frozen genome",
+    ):
+        build_manual_research_candidate_design(
+            source_candidate=source,
+            decision=_eligible_decision(),
+        )
+
+
 def test_manual_design_rejects_weighted_signal_base() -> None:
     source = _source_candidate()
     source["strategy_type"] = "weighted_signal_v1"
