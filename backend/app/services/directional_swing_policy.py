@@ -516,8 +516,13 @@ def evaluate_directional_swing_setup(
     current_price: Decimal,
     event_context: dict[str, Any] | None = None,
     friction_pct_by_direction: dict[str, Decimal] | None = None,
+    profile_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    profile = get_directional_swing_profile(lineage)
+    profile = (
+        deepcopy(profile_override)
+        if profile_override is not None
+        else get_directional_swing_profile(lineage)
+    )
     if current_price <= 0:
         return {
             "eligible": False,

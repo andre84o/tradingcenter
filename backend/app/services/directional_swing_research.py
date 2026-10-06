@@ -493,7 +493,7 @@ def _structure_reversal_exit(
     return False
 
 
-def _round_trip_friction_pct(
+def round_trip_friction_pct(
     *,
     direction: str,
     market_price: Decimal,
@@ -844,6 +844,7 @@ def run_directional_swing_research(
     slippage_bps: Decimal,
     event_context_provider: EventContextProvider | None = None,
     entry_window_end: datetime | None = None,
+    profile_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if initial_capital_usd <= ZERO:
         raise ValueError("initial_capital_usd must be positive")
@@ -857,7 +858,11 @@ def run_directional_swing_research(
         else None
     )
 
-    profile = get_directional_swing_profile(lineage)
+    profile = (
+        dict(profile_override)
+        if profile_override is not None
+        else get_directional_swing_profile(lineage)
+    )
     base_interval = prepared.base_interval_minutes
     base_candles = prepared.ordered_sets[base_interval]
     base_close_times = [
@@ -1036,7 +1041,7 @@ def run_directional_swing_research(
                 else None
             )
             friction_pct_by_direction = {
-                direction: _round_trip_friction_pct(
+                direction: round_trip_friction_pct(
                     direction=direction,
                     market_price=price,
                     fee_bps=fee_bps,
@@ -1052,6 +1057,7 @@ def run_directional_swing_research(
                 friction_pct_by_direction=(
                     friction_pct_by_direction
                 ),
+                profile_override=profile,
             )
             if setup.get("eligible") is True:
                 reentry = _zone_reentry_decision(
