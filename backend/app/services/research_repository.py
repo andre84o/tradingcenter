@@ -2550,7 +2550,7 @@ class PostgresResearchRepository:
                           authority,
                           created_at
                         from public.research_capability_operationalization_decisions
-                        where (%s is null or policy_version = %s)
+                        where (%s::text is null or policy_version = %s::text)
                         order by
                           candidate_id,
                           normalized_feature_key,
@@ -2702,7 +2702,7 @@ class PostgresResearchRepository:
                         select
                           *
                         from public.research_capability_approval_requests
-                        where (%s is null or gate_version = %s)
+                        where (%s::text is null or gate_version = %s::text)
                         order by created_at, id
                         """,
                         (
