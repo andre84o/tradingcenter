@@ -58,10 +58,23 @@ RESEARCH_RULE_SPEC_V1 = StrategyDefinition(
     research_only=True,
 )
 
+RESEARCH_ENTRY_GATE_OVERLAY_V1 = StrategyDefinition(
+    strategy_type="research_entry_gate_overlay_v1",
+    description=(
+        "Research-only wrapper that preserves a frozen registered base "
+        "strategy and applies one evidence-backed deterministic entry gate."
+    ),
+    required_timeframes=(),
+    research_only=True,
+)
+
 STRATEGY_REGISTRY: dict[str, StrategyDefinition] = {
     WEIGHTED_SIGNAL_V1.strategy_type: WEIGHTED_SIGNAL_V1,
     TREND_PULLBACK_V1.strategy_type: TREND_PULLBACK_V1,
     RESEARCH_RULE_SPEC_V1.strategy_type: RESEARCH_RULE_SPEC_V1,
+    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type: (
+        RESEARCH_ENTRY_GATE_OVERLAY_V1
+    ),
 }
 
 
@@ -194,6 +207,31 @@ def required_timeframes_for_genome(
                     continue
                 if interval > 0:
                     dynamic.add(interval)
+
+    if (
+        definition.strategy_type
+        == RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+    ):
+        base_genome = genome.get("base_genome")
+        if isinstance(base_genome, dict) and base_genome:
+            dynamic.update(
+                required_timeframes_for_genome(base_genome)
+            )
+        gate = (
+            genome.get("entry_gate_overlay")
+            if isinstance(
+                genome.get("entry_gate_overlay"),
+                dict,
+            )
+            else {}
+        )
+        for value in gate.get("timeframes") or []:
+            try:
+                interval = int(value)
+            except (TypeError, ValueError):
+                continue
+            if interval > 0:
+                dynamic.add(interval)
 
     return tuple(
         sorted(
@@ -988,6 +1026,314 @@ def _research_rule_spec_signal(
     )
 
 
+def _research_entry_gate_overlay_signal(
+    *,
+    genome: dict[str, Any],
+    snapshots: dict[Any, dict[str, Any]],
+    current_price: Decimal,
+    feature_history: dict[int, list[dict[str, Any]]] | None = None,
+) -> StrategySignal:
+    base_genome = genome.get("base_genome")
+    if not isinstance(base_genome, dict) or not base_genome:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale="research entry-gate overlay missing frozen base genome",
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "missing_base_genome",
+            },
+        )
+
+    base_type = strategy_type_for_genome(base_genome)
+    if base_type in {
+        WEIGHTED_SIGNAL_V1.strategy_type,
+        RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type,
+    }:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale=(
+                "research entry-gate overlay requires a non-overlay "
+                "registered base strategy"
+            ),
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "unsupported_base_strategy",
+                "base_strategy_type": base_type,
+            },
+        )
+
+    base_signal = evaluate_registered_strategy(
+        genome=base_genome,
+        snapshots=snapshots,
+        current_price=current_price,
+        feature_history=feature_history,
+    )
+    if base_signal is None:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale="research entry-gate overlay base strategy unavailable",
+            snapshot={
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "base_strategy_unavailable",
+                "base_strategy_type": base_type,
+            },
+        )
+
+    base_snapshot = dict(base_signal.snapshot)
+    if base_signal.action != TradeAction.BUY:
+        return StrategySignal(
+            action=base_signal.action,
+            confidence=base_signal.confidence,
+            score=base_signal.score,
+            rationale=base_signal.rationale,
+            snapshot={
+                **base_snapshot,
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "base_strategy_type": base_type,
+                "entry_gate_overlay": {
+                    "evaluated": False,
+                    "reason": "base_strategy_not_entering",
+                },
+            },
+        )
+
+    gate = (
+        genome.get("entry_gate_overlay")
+        if isinstance(
+            genome.get("entry_gate_overlay"),
+            dict,
+        )
+        else {}
+    )
+    if str(gate.get("version") or "") != "resistance-room-gate-v1":
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale="research entry-gate overlay has unsupported gate version",
+            snapshot={
+                **base_snapshot,
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "unsupported_entry_gate_overlay",
+                "base_strategy_type": base_type,
+            },
+        )
+
+    timeframes: list[int] = []
+    for value in gate.get("timeframes") or []:
+        try:
+            interval = int(value)
+        except (TypeError, ValueError):
+            continue
+        if interval > 0 and interval not in timeframes:
+            timeframes.append(interval)
+
+    min_distance = _d(gate.get("min_distance_pct"), "-1")
+    if not timeframes or min_distance < ZERO:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=ZERO,
+            score=ZERO,
+            rationale="research entry-gate overlay configuration invalid",
+            snapshot={
+                **base_snapshot,
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "invalid_entry_gate_overlay",
+                "base_strategy_type": base_type,
+            },
+        )
+
+    absolute_level_data_available = False
+    candidates: list[dict[str, Any]] = []
+    for interval in timeframes:
+        snapshot = _snapshot(snapshots, interval)
+        if not snapshot:
+            continue
+        if (
+            snapshot.get("nearest_support") is not None
+            or snapshot.get("nearest_resistance") is not None
+            or bool(snapshot.get("support_levels"))
+            or bool(snapshot.get("resistance_levels"))
+        ):
+            absolute_level_data_available = True
+        for candidate in _level_candidates(
+            snapshot=snapshot,
+            current_price=current_price,
+            side="resistance",
+        ):
+            candidates.append(
+                {
+                    **candidate,
+                    "interval_minutes": interval,
+                    "provenance": (
+                        "absolute_zone_rebased_to_decision_price"
+                    ),
+                }
+            )
+
+    provenance = "absolute_zone_rebased_to_decision_price"
+    if not candidates and not absolute_level_data_available:
+        for interval in timeframes:
+            snapshot = _snapshot(snapshots, interval)
+            room = _d(
+                snapshot.get(
+                    "nearest_resistance_distance_pct"
+                ),
+                "-1",
+            )
+            if room < ZERO:
+                continue
+            candidates.append(
+                {
+                    "price": _d(
+                        snapshot.get("nearest_resistance")
+                    ),
+                    "strength": _d(
+                        snapshot.get(
+                            "nearest_resistance_strength"
+                        )
+                    ),
+                    "distance_pct": room,
+                    "interval_minutes": interval,
+                    "provenance": (
+                        "persisted_snapshot_distance"
+                    ),
+                }
+            )
+        if candidates:
+            provenance = "persisted_snapshot_distance"
+
+    controlling = (
+        min(
+            candidates,
+            key=lambda row: (
+                row["distance_pct"],
+                int(row["interval_minutes"]),
+            ),
+        )
+        if candidates
+        else None
+    )
+    resistance_present = controlling is not None
+    room_pct = (
+        controlling["distance_pct"]
+        if controlling is not None
+        else None
+    )
+    gate_passed = (
+        not resistance_present
+        or (
+            room_pct is not None
+            and room_pct >= min_distance
+        )
+    )
+
+    gate_snapshot = {
+        "evaluated": True,
+        "version": "resistance-room-gate-v1",
+        "rule_family": "resistance_room_gate",
+        "timeframes": timeframes,
+        "min_distance_pct": float(min_distance),
+        "missing_resistance_policy": "allow",
+        "resistance_present": resistance_present,
+        "resistance_timeframe": (
+            int(controlling["interval_minutes"])
+            if controlling is not None
+            else None
+        ),
+        "resistance_room_pct": (
+            float(room_pct)
+            if room_pct is not None
+            else None
+        ),
+        "resistance_price": (
+            float(controlling["price"])
+            if (
+                controlling is not None
+                and controlling.get("price") is not None
+            )
+            else None
+        ),
+        "resistance_strength": (
+            float(controlling["strength"])
+            if (
+                controlling is not None
+                and controlling.get("strength") is not None
+            )
+            else None
+        ),
+        "context_provenance": (
+            controlling.get("provenance")
+            if controlling is not None
+            else provenance
+        ),
+        "passed": gate_passed,
+    }
+
+    if not gate_passed:
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=base_signal.confidence,
+            score=ZERO,
+            rationale=(
+                "research entry-gate overlay blocked entry: "
+                "insufficient room to closest resistance"
+            ),
+            snapshot={
+                **base_snapshot,
+                "strategy_type": (
+                    RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "resistance_room_gate",
+                "base_strategy_type": base_type,
+                "entry_gate_overlay": gate_snapshot,
+            },
+        )
+
+    return StrategySignal(
+        action=base_signal.action,
+        confidence=base_signal.confidence,
+        score=base_signal.score,
+        rationale=(
+            base_signal.rationale
+            + "; resistance-room overlay passed"
+        ),
+        snapshot={
+            **base_snapshot,
+            "strategy_type": (
+                RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+            ),
+            "entry_allowed": True,
+            "base_strategy_type": base_type,
+            "entry_gate_overlay": gate_snapshot,
+        },
+    )
+
+
 def evaluate_registered_strategy(
     *,
     genome: dict[str, Any],
@@ -1031,6 +1377,17 @@ def evaluate_registered_strategy(
         return _research_rule_spec_signal(
             genome=genome,
             snapshots=snapshots,
+            feature_history=feature_history,
+        )
+
+    if (
+        definition.strategy_type
+        == RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+    ):
+        return _research_entry_gate_overlay_signal(
+            genome=genome,
+            snapshots=snapshots,
+            current_price=price,
             feature_history=feature_history,
         )
 
