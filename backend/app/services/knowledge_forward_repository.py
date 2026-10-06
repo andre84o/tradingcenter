@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+
+
+class KnowledgeForwardRepositoryError(RuntimeError):
+    pass
+
+
+class PostgresKnowledgeForwardRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError(
+                "DATABASE_URL is required for forward knowledge"
+            )
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(
+        self,
+    ) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def get_paper_trade_outcomes(
+        self,
+        *,
+        lineage: str,
+        symbol: str,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          tlo.id,
+                          tlo.closing_trade_id,
+                          tlo.agent_id,
+                          coalesce(
+                            nullif(
+                              tlo.entry_genome->>'lineage',
+                              ''
+                            ),
+                            a.lineage
+                          ) as lineage,
+                          tlo.symbol,
+                          tlo.opened_at,
+                          tlo.closed_at,
+                          tlo.holding_minutes,
+                          tlo.net_trade_pnl_usd,
+                          tlo.net_return_pct,
+                          tlo.exchange_fee_usd,
+                          tlo.slippage_cost_usd,
+                          tlo.mfe_pct,
+                          tlo.mae_pct,
+                          tlo.outcome,
+                          tlo.entry_market_regime,
+                          tlo.entry_genome,
+                          tlo.exit_reason,
+                          tlo.entry_ai_cost_usd,
+                          tlo.ai_cost_scope,
+                          tlo.economic_pnl_after_entry_ai_cost_usd,
+                          tlo.lifecycle_r,
+                          tlo.lifecycle_metric_version,
+                          tlo.lifecycle_evidence_reliable,
+                          tlo.lifecycle_evidence_block_reason,
+                          tlo.updated_at
+                        from public.trade_learning_outcomes tlo
+                        join public.agents a
+                          on a.id = tlo.agent_id
+                        where coalesce(
+                                nullif(
+                                  tlo.entry_genome->>'lineage',
+                                  ''
+                                ),
+                                a.lineage
+                              ) = %s
+                          and tlo.symbol = %s
+                        order by
+                          tlo.closed_at asc,
+                          tlo.id asc
+                        """,
+                        (lineage, symbol),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise KnowledgeForwardRepositoryError(
+                f"PAPER trade knowledge read failed: {exc}"
+            ) from exc
+
+    async def get_shadow_result(
+        self,
+        *,
+        result_id: int,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          pr.*,
+                          psr.challenger_id,
+                          psr.execution_authority,
+                          psr.config_snapshot as shadow_config_snapshot,
+                          psr.provenance as shadow_run_provenance,
+                          psr.champion_strategy_version_id,
+                          psr.challenger_strategy_version_id,
+                          csv.lineage as challenger_lineage,
+                          csv.version as challenger_strategy_version,
+                          csv.strategy_type as challenger_strategy_type,
+                          psv.lineage as champion_lineage,
+                          psv.version as champion_strategy_version,
+                          psv.strategy_type as champion_strategy_type,
+                          coalesce(obs.observation_count, 0)::integer
+                            as observation_count,
+                          coalesce(obs.symbols, '{}'::text[])
+                            as symbols
+                        from public.paper_shadow_results pr
+                        join public.paper_shadow_runs psr
+                          on psr.id = pr.paper_shadow_run_id
+                        join public.strategy_versions csv
+                          on csv.id =
+                             psr.challenger_strategy_version_id
+                        join public.strategy_versions psv
+                          on psv.id =
+                             psr.champion_strategy_version_id
+                        left join lateral (
+                          select
+                            count(*)::integer as observation_count,
+                            array_agg(
+                              distinct pso.symbol
+                              order by pso.symbol
+                            ) as symbols
+                          from public.paper_shadow_observations pso
+                          where pso.paper_shadow_run_id =
+                                psr.id
+                        ) obs on true
+                        where pr.id = %s
+                        limit 1
+                        """,
+                        (int(result_id),),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise KnowledgeForwardRepositoryError(
+                f"PAPER Shadow knowledge read failed: {exc}"
+            ) from exc

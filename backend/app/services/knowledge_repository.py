@@ -311,6 +311,141 @@ class PostgresKnowledgeRepository:
                 f"Knowledge projection failed: {exc}"
             ) from exc
 
+    async def project_snapshot_items(
+        self,
+        *,
+        run_key: str,
+        projector_name: str,
+        projector_version: str,
+        source_kind: str,
+        source_id: str,
+        source_fingerprint: str,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        result = await self.project_items(
+            run_key=run_key,
+            projector_name=projector_name,
+            projector_version=projector_version,
+            source_kind=source_kind,
+            source_id=source_id,
+            source_fingerprint=source_fingerprint,
+            items=items,
+        )
+
+        superseded_item_count = 0
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select id, knowledge_type, subject_key
+                          from public.knowledge_items
+                         where projection_run_id = %s
+                         order by created_at asc, id asc
+                        """,
+                        (result["projection_run_id"],),
+                    )
+                    current_items = await cur.fetchall()
+
+                    for current in current_items:
+                        await cur.execute(
+                            """
+                            select ki.id, ki.projector_version,
+                                   ki.source_fingerprint
+                              from public.knowledge_items ki
+                             where ki.projector_name = %s
+                               and ki.source_kind = %s
+                               and ki.source_id = %s
+                               and ki.id <> %s
+                               and ki.source_fingerprint <> %s
+                               and ki.knowledge_type = %s
+                               and ki.subject_key = %s
+                               and not exists (
+                                   select 1
+                                     from public.knowledge_relations relation
+                                    where relation.target_knowledge_id = ki.id
+                                      and relation.relation_type = 'SUPERSEDES'
+                               )
+                             order by ki.created_at desc, ki.id desc
+                            """,
+                            (
+                                projector_name,
+                                source_kind,
+                                source_id,
+                                current["id"],
+                                source_fingerprint,
+                                current["knowledge_type"],
+                                current["subject_key"],
+                            ),
+                        )
+                        previous_items = await cur.fetchall()
+
+                        for previous in previous_items:
+                            relation_fingerprint = canonical_fingerprint(
+                                {
+                                    "relation_type": "SUPERSEDES",
+                                    "source_knowledge_id": str(
+                                        current["id"]
+                                    ),
+                                    "target_knowledge_id": str(
+                                        previous["id"]
+                                    ),
+                                }
+                            )
+                            await cur.execute(
+                                """
+                                insert into public.knowledge_relations (
+                                    source_knowledge_id,
+                                    target_knowledge_id,
+                                    relation_type,
+                                    relation_fingerprint,
+                                    basis
+                                )
+                                values (%s, %s, 'SUPERSEDES', %s, %s)
+                                on conflict (relation_fingerprint)
+                                do nothing
+                                returning id
+                                """,
+                                (
+                                    current["id"],
+                                    previous["id"],
+                                    relation_fingerprint,
+                                    Jsonb(
+                                        {
+                                            "reason": "source_snapshot",
+                                            "projector_name": projector_name,
+                                            "projector_version": (
+                                                projector_version
+                                            ),
+                                            "previous_projector_version": (
+                                                previous[
+                                                    "projector_version"
+                                                ]
+                                            ),
+                                            "previous_source_fingerprint": (
+                                                previous[
+                                                    "source_fingerprint"
+                                                ]
+                                            ),
+                                            "current_source_fingerprint": (
+                                                source_fingerprint
+                                            ),
+                                        }
+                                    ),
+                                ),
+                            )
+                            if await cur.fetchone() is not None:
+                                superseded_item_count += 1
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge snapshot supersession failed: {exc}"
+            ) from exc
+
+        return {
+            **result,
+            "superseded_item_count": superseded_item_count,
+        }
+
     async def list_items(
         self,
         *,
