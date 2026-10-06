@@ -32,6 +32,11 @@ from app.services.repository_factory import (
 from app.services.research_results_repository import (
     ResearchResultsRepositoryError,
 )
+from app.services.research_entry_gate import (
+    compile_research_entry_gate,
+    required_timeframes_for_entry_gate,
+    validate_research_entry_gate_spec,
+)
 from app.services.strategy_registry import (
     get_strategy_definition,
     required_timeframes_for_genome,
@@ -271,6 +276,19 @@ async def _evaluate_window_job(
     raw_research_exit_policy = payload.get(
         "research_exit_policy"
     )
+    raw_research_entry_gate_spec = payload.get(
+        "research_entry_gate_spec"
+    )
+    research_entry_gate_spec = (
+        dict(raw_research_entry_gate_spec)
+        if isinstance(raw_research_entry_gate_spec, dict)
+        else None
+    )
+    entry_gate = (
+        compile_research_entry_gate(research_entry_gate_spec)
+        if research_entry_gate_spec is not None
+        else None
+    )
     research_exit_policy = (
         dict(raw_research_exit_policy)
         if isinstance(raw_research_exit_policy, dict)
@@ -306,6 +324,11 @@ async def _evaluate_window_job(
         int(value)
         for value in payload["strategy_timeframes"]
     )
+    gate_timeframes = set(
+        int(value)
+        for value in payload.get("gate_timeframes", [])
+    )
+    context_timeframes = strategy_timeframes | gate_timeframes
     fetch_timeframes = [
         int(value)
         for value in payload["fetch_timeframes"]
@@ -406,7 +429,7 @@ async def _evaluate_window_job(
         cache_intervals = sorted(
             interval
             for interval in (
-                strategy_timeframes
+                context_timeframes
                 & set(DEFAULT_HISTORICAL_STRUCTURE_INTERVALS)
             )
             if source_interval_for(interval) == interval
@@ -441,7 +464,7 @@ async def _evaluate_window_job(
                 str(item["open_time"])
             ),
         )
-        for interval in strategy_timeframes
+        for interval in context_timeframes
     }
     fingerprint = prepared_backtest_fingerprint(
         symbol=symbol,
@@ -481,6 +504,7 @@ async def _evaluate_window_job(
             prepared is None
             and feature_profile != legacy_profile
             and definition.strategy_type != "trend_pullback_v1"
+            and research_entry_gate_spec is None
         ):
             legacy_fingerprint = prepared_backtest_fingerprint(
                 symbol=symbol,
@@ -596,6 +620,7 @@ async def _evaluate_window_job(
             skip_price_action_intervals
         ),
         research_exit_policy=research_exit_policy,
+        entry_gate=entry_gate,
     )
     return result
 
@@ -639,6 +664,7 @@ async def execute_walk_forward(
     ownership_check: OwnershipCheck | None = None,
     finalizer: Finalizer | None = None,
     research_exit_policy: dict[str, Any] | None = None,
+    research_entry_gate_spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     worker_count = validate_worker_count(workers)
 
@@ -648,12 +674,28 @@ async def execute_walk_forward(
         if isinstance(research_exit_policy, dict)
         else None
     )
+    frozen_research_entry_gate_spec = (
+        deepcopy(research_entry_gate_spec)
+        if isinstance(research_entry_gate_spec, dict)
+        else None
+    )
+    if frozen_research_entry_gate_spec is not None:
+        validate_research_entry_gate_spec(
+            frozen_research_entry_gate_spec
+        )
     definition = get_strategy_definition(frozen_genome)
     mode = (
         backtest_mode
         if isinstance(backtest_mode, BacktestMode)
         else BacktestMode(str(backtest_mode))
     )
+    if (
+        frozen_research_entry_gate_spec is not None
+        and mode != BacktestMode.RESEARCH
+    ):
+        raise ValueError(
+            "research_entry_gate_spec is allowed only in research mode"
+        )
     protocol = dict(
         execution_protocol
         or build_walk_forward_execution_protocol(settings)
@@ -693,8 +735,14 @@ async def execute_walk_forward(
     strategy_timeframes = set(
         required_timeframes_for_genome(frozen_genome)
     )
+    gate_timeframes = set(
+        required_timeframes_for_entry_gate(
+            frozen_research_entry_gate_spec
+        )
+    )
+    context_timeframes = strategy_timeframes | gate_timeframes
     fetch_timeframes = sorted(
-        strategy_timeframes
+        context_timeframes
         | {benchmark_interval_minutes}
     )
     (
@@ -705,6 +753,16 @@ async def execute_walk_forward(
         genome=frozen_genome,
         structure_cache_mode=structure_cache_mode,
     )
+    if frozen_research_entry_gate_spec is not None:
+        feature_profile = (
+            feature_profile
+            + ":entry_gate="
+            + str(
+                frozen_research_entry_gate_spec[
+                    "spec_fingerprint"
+                ]
+            )
+        )
 
     results = [
         dict(item)
@@ -774,6 +832,7 @@ async def execute_walk_forward(
             "genome": frozen_genome,
             "mode": mode.value,
             "strategy_timeframes": sorted(strategy_timeframes),
+            "gate_timeframes": sorted(gate_timeframes),
             "fetch_timeframes": fetch_timeframes,
             "skip_market_structure_intervals": sorted(
                 skip_market_structure_intervals
@@ -790,6 +849,9 @@ async def execute_walk_forward(
             "execution_protocol": protocol,
             "research_exit_policy": (
                 frozen_research_exit_policy
+            ),
+            "research_entry_gate_spec": (
+                frozen_research_entry_gate_spec
             ),
         }
 

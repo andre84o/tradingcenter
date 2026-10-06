@@ -1007,11 +1007,17 @@ Välj vilken agent/Champion som hypotesen försöker förbättra.
 ### E2. Immutable child candidate
 Skapa `parent → child` provenance.
 
+**Implementationsstatus: v1 implementerad som ett deterministiskt, fail-closed child-binding-lager ovanpå D4+E1.** E2 laddar exakt de rule-knowledge-items som D4 frusit, normaliserar dem genom Knowledge Normalization och kräver en explicit exekverbar feature/operator/value-parameterisering; saknat värde, scope-mismatch, unsupported runtime-feature eller motstridiga parametrar blockeras i stället för att systemet gissar. Parent-genomen bevaras exakt oförändrad, även för runtime-typen `weighted_signal_v1`; child-skillnaden representeras i stället av en separat fingerprintad research-only entry-gate-spec som använder den befintliga backtestmotorns `entry_gate`-hook. Därmed ändras endast entry-beteendet under research, inte strategy type, exit-logik, Risk Guard eller parent-genome. E2 startar inget test och skapar ingen Strategy Version/PAPER/LIVE/promotion-authority.
+
 ### E3. Research-only execution
 Barnet får endast research authority.
 
+**Implementationsstatus: v1 implementerad som ett explicit paired execution-contract ovanpå befintliga `execute_walk_forward`.** E3 re-verifierar D4/E1/E2-fingerprint-kedjan, kräver D4:s paired purged walk-forward-design och fryser samma symbol, datum, train/test, purge, embargo, benchmark, cost/execution-protokoll och structure-cache-mode för parent och child. Parent och child kör exakt samma immutable genome; endast child-körningen får den fingerprintade E2 entry-gate-specen. Walk-forward-runnern kompilerar gaten inne i research-workern, laddar även gate-required timeframes och tillåter den endast i `BacktestMode.RESEARCH`. Själva kontraktet startar inget jobb och AI-provider-calls förblir 0. Ingen strategy-, Risk Guard-, PAPER-, promotion- eller LIVE-mutation tillåts.
+
 ### E4. Historical comparison
 Child jämförs mot parent, benchmarks och andra relevanta baselines.
+
+**Implementationsstatus: v1 implementerad som en fail-closed paired comparison-policy.** E4 kräver exakt samma walk-forward-window-identiteter mellan parent och child, återanvänder befintliga `research_validation.challenger_eligibility`-gates för minimum windows/trades, positiv mean return, benchmark-delta och max drawdown, och lägger därutöver ett explicit parent-krav: mean child-minus-parent return över de parade fönstren måste vara strikt positiv (>0). Saknat/misaligned historical evidence eller otillräckligt sample blir `INCONCLUSIVE`; full gate + positiv parent-delta blir `SUCCESS`; adekvat sample som missar något krav blir `FAILED_SUCCESS_CRITERIA`. E4 klassificerar endast research-evidens och skapar inte Challenger eller execution authority.
 
 ---
 

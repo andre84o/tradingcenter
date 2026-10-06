@@ -8,6 +8,7 @@ from typing import Any, Iterable
 
 from app.domain.models import BacktestMode
 from app.services.backtest import (
+    EntryGate,
     PreparedMultitimeframeBacktest,
     ProgressCallback,
     prepare_multitimeframe_backtest,
@@ -519,6 +520,7 @@ def evaluate_walk_forward_window(
     skip_market_structure_intervals: set[int] | None = None,
     skip_price_action_intervals: set[int] | None = None,
     research_exit_policy: dict[str, Any] | None = None,
+    entry_gate: EntryGate | None = None,
 ) -> dict[str, Any]:
     strategy_timeframes = required_timeframes_for_genome(
         genome
@@ -584,6 +586,7 @@ def evaluate_walk_forward_window(
         prepared=prepared,
         progress_callback=progress_callback,
         research_exit_policy=research_exit_policy,
+        entry_gate=entry_gate,
     )
 
     base_candles = candle_sets.get(base_interval_minutes)
