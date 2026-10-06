@@ -191,3 +191,100 @@ def test_empty_macro_output_fails_closed_as_missing() -> None:
     macro = report["components"]["macro"]
     assert macro["availability"] == "missing"
     assert macro["contribution_available"] is False
+
+
+
+def test_runtime_state_reachability_separates_structural_from_current() -> None:
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=_intelligence_run(),
+    )
+    by_lineage = _by_lineage(report)
+
+    momentum = by_lineage["momentum-day"]
+    assert momentum["reachability_status"] == "CURRENTLY_REACHABLE"
+    assert momentum["current_state_max_score"] == pytest.approx(
+        1.5 / 3.2
+    )
+    assert momentum["required_quant_score"] == pytest.approx(
+        (0.26 * 3.2) / 1.5
+    )
+    assert momentum["required_macro_state"] == "current"
+
+    balanced = by_lineage["balanced-day"]
+    assert balanced["buy_reachable"] is True
+    assert balanced["reachability_status"] == "CURRENTLY_UNREACHABLE"
+    assert balanced["current_state_max_score"] == pytest.approx(
+        1.0 / 3.7
+    )
+    assert balanced["required_quant_score"] == pytest.approx(1.258)
+    assert balanced["required_macro_state"] == "bullish_or_risk_on"
+
+    news_reactive = by_lineage["news-reactive-day"]
+    assert news_reactive["buy_reachable"] is True
+    assert news_reactive["reachability_status"] == "CURRENTLY_UNREACHABLE"
+    assert news_reactive["current_state_max_score"] == pytest.approx(
+        0.7 / 3.7
+    )
+    assert news_reactive["required_quant_score"] == pytest.approx(
+        (0.31 * 3.7) / 0.7
+    )
+    assert (
+        news_reactive["required_macro_state"]
+        == "bullish_or_risk_on"
+    )
+
+    conservative = by_lineage["conservative-day"]
+    assert conservative["buy_reachable"] is False
+    assert (
+        conservative["reachability_status"]
+        == "STRUCTURALLY_UNREACHABLE"
+    )
+    assert conservative["current_state_max_score"] == pytest.approx(
+        1.0 / 3.4
+    )
+    assert conservative["required_quant_score"] == pytest.approx(1.632)
+    assert (
+        conservative["required_macro_state"]
+        == "insufficient_even_bullish"
+    )
+
+    macro_swing = by_lineage["macro-swing"]
+    assert macro_swing["buy_reachable"] is True
+    assert (
+        macro_swing["reachability_status"]
+        == "CURRENTLY_UNREACHABLE"
+    )
+    assert macro_swing["current_state_max_score"] == pytest.approx(
+        0.6 / 4.0
+    )
+    assert macro_swing["required_quant_score"] == pytest.approx(2.0)
+    assert macro_swing["required_macro_state"] == "bullish_or_risk_on"
+
+
+def test_runtime_state_reports_actual_pre_veto_score_by_symbol() -> None:
+    run = _intelligence_run()
+    run["quant_context"]["ETH/USD"] = {
+        "1": {"score": -0.1},
+        "5": {"score": -0.2},
+        "15": {"score": -0.3},
+        "60": {"score": -0.4},
+    }
+
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=run,
+    )
+    balanced = _by_lineage(report)["balanced-day"]
+
+    btc = balanced["current_state_by_symbol"]["BTC/USD"]
+    eth = balanced["current_state_by_symbol"]["ETH/USD"]
+
+    assert btc["current_score"] > 0
+    assert eth["current_score"] < 0
+    assert btc["current_state_max_score"] == pytest.approx(
+        eth["current_state_max_score"]
+    )
+    assert report["normalization_policy"]["reachability_scope"] == (
+        "pre_critic_pre_higher_timeframe_score_gate"
+    )
