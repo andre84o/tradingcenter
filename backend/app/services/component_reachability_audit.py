@@ -81,6 +81,7 @@ def _component_availability(
             if quant_available
             else "deterministic_quant_context_missing"
         ),
+        "deepseek_quant_enabled": bool(settings.deepseek_quant_enabled),
         "note": (
             "Numeric Quant scoring is deterministic Python and does not depend "
             "on the DeepSeek Quant role kill switch."
@@ -96,7 +97,7 @@ def _component_availability(
         news_availability = "disabled"
         news_contribution = False
         news_reason = "all_news_event_sources_disabled"
-    elif not isinstance(news_output, dict):
+    elif not isinstance(news_output, dict) or not news_output:
         news_availability = "missing"
         news_contribution = False
         news_reason = "configured_news_output_missing"
@@ -130,7 +131,7 @@ def _component_availability(
         macro_availability = "disabled"
         macro_contribution = False
         macro_reason = "claude_macro_disabled"
-    elif not isinstance(macro_output, dict):
+    elif not isinstance(macro_output, dict) or not macro_output:
         macro_availability = "missing"
         macro_contribution = False
         macro_reason = "configured_macro_output_missing"
