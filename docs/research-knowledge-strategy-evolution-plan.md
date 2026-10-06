@@ -960,6 +960,8 @@ Hämta relevanta gamla lärdomar när en ny idé analyseras.
 ### C3. Contradiction detection
 Identifiera när två knowledge items motsäger varandra.
 
+**Implementationsstatus: v1 implementerad ovanpå C1 + C2 och befintliga append-only Knowledge Relations.** Detektorn jämför endast current/non-superseded Knowledge som C2 hämtat och kräver samma normaliserade concept, samma claim-semantik, kompatibelt symbol/timeframe/regime/lineage/strategy-version-scope, användbar evidence state/quality och exakt motsatta positive/negative effect-directions. Disjoint scope, olika strategy-versioner, neutral/mixed/unknown effect och insufficient evidence blir inte CONTRADICTS. En verifierad motsägelse får en kanonisk, ordningsoberoende relation identity och kan persisteras idempotent som befintlig CONTRADICTS-relation med full C1/C2/C3 provenance i basis. C3 startar inga hypoteser eller tester och ger ingen candidate/PAPER/promotion/LIVE-authority; den befintliga D1 Combination Policy kan redan blockera relationen. Ett bounded audit-script kan verifiera och, med explicit --persist, skriva relationerna först när hela scannen är komplett. C4 Re-evaluation Triggers återstår.
+
 ### C4. Re-evaluation triggers
 Ny evidens ska kunna väcka gamla idéer till liv som nya hypoteser.
 

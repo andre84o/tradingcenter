@@ -573,6 +573,66 @@ class PostgresKnowledgeRepository:
                 f"Knowledge retrieval candidate lookup failed: {exc}"
             ) from exc
 
+
+    async def append_relations(
+        self,
+        *,
+        relations: list[dict[str, Any]],
+    ) -> dict[str, int]:
+        if not relations:
+            return {
+                "inserted_count": 0,
+                "existing_count": 0,
+            }
+
+        inserted_count = 0
+        existing_count = 0
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    for relation in relations:
+                        basis = relation.get("basis")
+                        if not isinstance(basis, dict):
+                            raise ValueError(
+                                "knowledge relation basis must be an object"
+                            )
+
+                        await cur.execute(
+                            """
+                            insert into public.knowledge_relations (
+                                source_knowledge_id,
+                                target_knowledge_id,
+                                relation_type,
+                                relation_fingerprint,
+                                basis
+                            )
+                            values (%s, %s, %s, %s, %s)
+                            on conflict (relation_fingerprint)
+                            do nothing
+                            returning id
+                            """,
+                            (
+                                relation["source_knowledge_id"],
+                                relation["target_knowledge_id"],
+                                relation["relation_type"],
+                                relation["relation_fingerprint"],
+                                Jsonb(to_json_compatible(basis)),
+                            ),
+                        )
+                        if await cur.fetchone() is None:
+                            existing_count += 1
+                        else:
+                            inserted_count += 1
+
+            return {
+                "inserted_count": inserted_count,
+                "existing_count": existing_count,
+            }
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge relation persistence failed: {exc}"
+            ) from exc
+
     async def list_items(
         self,
         *,
