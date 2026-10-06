@@ -492,7 +492,7 @@ def _data_source_capabilities(
         (
             "kraken_websocket",
             "app.workers.realtime_execution",
-            "run_realtime_execution",
+            "RealtimePaperExecutionWorker",
             bool(settings.realtime_execution_enabled),
             False,
             True,
