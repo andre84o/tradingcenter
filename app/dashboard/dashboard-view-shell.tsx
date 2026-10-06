@@ -367,7 +367,7 @@ function ShellInner({
           )}
         </aside>
 
-        <div className="flex-1 min-w-0 px-4 pb-12 sm:pb-6">
+        <div className="flex-1 min-w-0 pl-4 pb-12 sm:pb-6">
           {activeView === "overview" && (
             <div data-dashboard-view="overview">{children}</div>
           )}

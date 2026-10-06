@@ -659,7 +659,7 @@ export function SystemSidebar({
 
         {/* expanded panel */}
         {open && (
-          <div className="border-l border-white/[0.04] px-3 py-4">{expandedContent}</div>
+          <div className="border-l border-white/[0.04] pr-3 py-4">{expandedContent}</div>
         )}
       </aside>
     </>
