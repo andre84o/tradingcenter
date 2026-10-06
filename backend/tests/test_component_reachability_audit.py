@@ -165,3 +165,29 @@ def test_audit_does_not_mutate_seed_genomes() -> None:
         "live": False,
     }
     assert SEED_AGENT_GENOMES == before
+
+
+def test_deepseek_kill_switch_does_not_disable_numeric_quant() -> None:
+    report = build_component_reachability_audit(
+        settings=Settings(deepseek_quant_enabled=False),
+        intelligence_run=_intelligence_run(),
+    )
+
+    quant = report["components"]["quant"]
+    assert quant["availability"] == "available"
+    assert quant["contribution_available"] is True
+    assert quant["deepseek_quant_enabled"] is False
+
+
+def test_empty_macro_output_fails_closed_as_missing() -> None:
+    run = _intelligence_run()
+    run["outputs"][0]["output"] = {}
+
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=run,
+    )
+
+    macro = report["components"]["macro"]
+    assert macro["availability"] == "missing"
+    assert macro["contribution_available"] is False
