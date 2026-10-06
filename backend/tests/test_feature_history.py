@@ -311,53 +311,54 @@ def test_builder_rejects_requirement_fingerprint_mismatch() -> None:
     )
 
 
-def test_history_fingerprint_includes_finalized_provenance() -> None:
+def test_history_fingerprint_is_source_agnostic() -> None:
     candles = _candles(5)
     genome = _genome()
     requirement_fingerprint = (
         history_requirement_fingerprint(genome)
     )
     cutoff = candles[-1]["open_time"]
-    first = {15: deepcopy(candles[-3:])}
-    second = deepcopy(first)
-    for rows, prefix in (
-        (first[15], "a"),
-        (second[15], "b"),
-    ):
-        for index, candle in enumerate(rows):
-            candle["_provenance"] = {
-                "candle_fingerprint": (
-                    prefix * 63 + str(index)
-                )[:64],
-                "source_kind": "market_candles",
-                "source_version": (
-                    "finalized-feature-history-candle-v1"
-                ),
-            }
+    plain = {15: deepcopy(candles[-3:])}
+    finalized = deepcopy(plain)
+    for index, candle in enumerate(finalized[15]):
+        candle["_provenance"] = {
+            "finalized_candle_version_id": index + 1,
+            "candle_fingerprint": "a" * 64,
+            "source_kind": "market_candles",
+            "source_version": (
+                "finalized-candle-provenance-v1"
+            ),
+        }
 
-    first_fp = feature_history_fingerprint(
+    assert feature_history_fingerprint(
         requirement_fingerprint=requirement_fingerprint,
         cutoff_open_times={15: cutoff},
-        feature_history=first,
-        history_identity={
-            "exchange": "kraken",
-            "symbol": "BTC/USD",
-            "source": (
-                "public.finalized_feature_history_candles"
-            ),
-        },
-    )
-    second_fp = feature_history_fingerprint(
+        feature_history=plain,
+    ) == feature_history_fingerprint(
         requirement_fingerprint=requirement_fingerprint,
         cutoff_open_times={15: cutoff},
-        feature_history=second,
-        history_identity={
-            "exchange": "kraken",
-            "symbol": "BTC/USD",
-            "source": (
-                "public.finalized_feature_history_candles"
-            ),
+        feature_history=finalized,
+    )
+
+
+def test_builder_rejects_schema_version_mismatch() -> None:
+    genome = _genome()
+    manifest = history_requirement_manifest(genome)
+    manifest["feature_history_schema_version"] = (
+        "feature-history-schema-v999"
+    )
+    result = build_feature_history(
+        requirement_manifest=manifest,
+        requirement_fingerprint=(
+            history_requirement_manifest_fingerprint(
+                manifest
+            )
+        ),
+        candle_sets={15: _candles(5)},
+        cutoff_open_times={
+            15: _candles(5)[-1]["open_time"]
         },
     )
 
-    assert first_fp != second_fp
+    assert result["ok"] is False
+    assert result["reason"] == "feature_history_schema_mismatch"

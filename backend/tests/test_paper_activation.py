@@ -149,7 +149,7 @@ def test_strategy_snapshot_identity_must_match_registry_type() -> None:
     assert "strategy_type_snapshot_mismatch" in reasons
 
 
-def test_history_dependent_strategy_is_not_paper_runtime_compatible() -> None:
+def test_source_grounded_history_strategy_is_paper_runtime_compatible() -> None:
     genome = _research_genome()
     genome["rule_spec"]["entry_rules"] = [
         {
@@ -206,8 +206,49 @@ def test_history_dependent_strategy_is_not_paper_runtime_compatible() -> None:
         strategy_type="research_rule_spec_v1",
     )
 
+    assert compatible is True
+    assert reasons == []
+
+
+def test_unsafe_history_strategy_is_not_paper_runtime_compatible() -> None:
+    genome = _research_genome()
+    genome["rule_spec"]["entry_rules"] = [
+        {
+            "timeframe_minutes": 15,
+            "feature": "unsafe_history",
+            "operator": "eq",
+            "value": True,
+        }
+    ]
+    genome["rule_spec"]["feature_adapters"] = {
+        "unsafe_history": {
+            "feature_key": "unsafe_history",
+            "mode": "pattern_geometry",
+            "value_type": "boolean",
+            "history_spec": {
+                "lookback_bars": 3,
+                "parameter_provenance": {
+                    "source": "model_default",
+                    "segment_indexes": [0],
+                },
+                "expression": {
+                    "op": "gt",
+                    "args": [
+                        {"field": "candle_close"},
+                        {"lag": {"field": "candle_close", "bars": 1}},
+                    ],
+                },
+            },
+        }
+    }
+
+    compatible, reasons = paper_runtime_compatibility(
+        genome=genome,
+        strategy_type="research_rule_spec_v1",
+    )
+
     assert compatible is False
-    assert reasons == ["paper_feature_history_unavailable"]
+    assert reasons == ["invalid_history_requirement"]
 
 
 def test_unresolved_research_features_are_not_runtime_compatible() -> None:

@@ -43,12 +43,12 @@ def _decimal_text(value: Any) -> str:
     return "0" if text in {"", "-0"} else text
 
 
-def _canonical_candle(candle: dict[str, Any]) -> dict[str, Any]:
+def _canonical_candle(candle: dict[str, Any]) -> dict[str, str]:
     if not isinstance(candle, dict):
         raise ValueError("candle must be an object")
     if candle.get("open_time") is None:
         raise ValueError("candle open_time is required")
-    canonical: dict[str, Any] = {
+    canonical = {
         "open_time": _utc_time(
             candle["open_time"]
         ).isoformat(),
@@ -61,20 +61,6 @@ def _canonical_candle(candle: dict[str, Any]) -> dict[str, Any]:
         canonical[field] = _decimal_text(
             candle[field]
         )
-
-    provenance = candle.get("_provenance")
-    if isinstance(provenance, dict):
-        canonical["provenance"] = {
-            "candle_fingerprint": str(
-                provenance.get("candle_fingerprint") or ""
-            ),
-            "source_kind": str(
-                provenance.get("source_kind") or ""
-            ),
-            "source_version": str(
-                provenance.get("source_version") or ""
-            ),
-        }
     return canonical
 
 
@@ -149,7 +135,6 @@ def feature_history_fingerprint(
     requirement_fingerprint: str,
     cutoff_open_times: dict[int, Any],
     feature_history: dict[int, list[dict[str, Any]]],
-    history_identity: dict[str, Any] | None = None,
 ) -> str:
     canonical_timeframes: list[dict[str, Any]] = []
     for interval in sorted(feature_history):
@@ -185,16 +170,6 @@ def feature_history_fingerprint(
             "history_requirement_fingerprint": (
                 requirement_fingerprint
             ),
-            "history_identity": (
-                {
-                    str(key): str(value)
-                    for key, value in sorted(
-                        (history_identity or {}).items()
-                    )
-                }
-                if history_identity
-                else None
-            ),
             "timeframes": canonical_timeframes,
         }
     )
@@ -207,7 +182,6 @@ def build_feature_history(
     candle_sets: dict[int, list[dict[str, Any]]],
     cutoff_open_times: dict[int, Any],
     candle_open_times: dict[int, list[datetime]] | None = None,
-    history_identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Build the exact closed-candle history required by one Strategy Version.
@@ -478,7 +452,6 @@ def build_feature_history(
                     normalized_cutoffs
                 ),
                 feature_history=history,
-                history_identity=history_identity,
             )
         )
     except (TypeError, ValueError):
