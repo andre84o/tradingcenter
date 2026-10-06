@@ -245,3 +245,24 @@ def test_projection_queues_selected_hypothesis_for_evolution() -> None:
     assert len(queued["trigger_fingerprint"]) == 64
     assert len(queued["synthesis_fingerprint"]) == 64
     assert len(queued["hypothesis_identity_fingerprint"]) == 64
+
+
+def test_projection_replay_does_not_auto_queue_evolution() -> None:
+    anchor, prior = _anchor_and_prior()
+    repository = _FakeRepository(anchor, prior)
+    repository.database_url = (
+        "postgresql://unused:unused@localhost/unused"
+    )
+
+    result = asyncio.run(
+        process_projection_for_closed_learning_loop(
+            repository=repository,
+            projection_run_id="projection-1",
+            queue_evolution=False,
+        )
+    )
+
+    assert result["selected_hypothesis_count"] == 1
+    assert result["queued_evolution_count"] == 0
+    assert result["reused_evolution_count"] == 0
+    assert result["next_stage"] == "test_plan_generation"
