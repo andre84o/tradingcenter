@@ -20,13 +20,9 @@ from app.services.research_rules import (
     review_is_complete,
     review_rules_with_kimi,
 )
-
-
-def _retry_delay(attempt: int) -> int:
-    return min(
-        60 * (2 ** max(0, attempt - 1)),
-        15 * 60,
-    )
+from app.workers.research_retry import (
+    research_retry_delay_seconds,
+)
 
 
 async def run_review_cycle() -> int:
@@ -216,7 +212,7 @@ async def run_review_cycle() -> int:
         status = await repository.fail_rule_review(
             source_id=source_id,
             error=f"{type(exc).__name__}: {exc}",
-            retry_delay_seconds=_retry_delay(
+            retry_delay_seconds=research_retry_delay_seconds(
                 attempt
             ),
         )
