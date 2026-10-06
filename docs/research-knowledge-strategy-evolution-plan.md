@@ -951,6 +951,8 @@ Gör video/text/trade/backtest-evidens jämförbar.
 ### C2. Knowledge Retrieval
 Hämta relevanta gamla lärdomar när en ny idé analyseras.
 
+**Implementationsstatus: v1 implementerad.** Retrieval använder C1:s normaliserade Knowledge IR och ett read-only, strukturellt prefilter över current/non-superseded Knowledge Bank-items. Kandidater hämtas deterministiskt via persisted subject, symbol, timeframe, regime och lineage; ett separat lineage-index stöder strategy-context utan att ändra Knowledge Bank-semantiken. Ranking skiljer mellan `direct_evidence` för samma normaliserade concept och kompatibel `strategy_context` för samma lineage. Cross-symbol direct evidence behålls så att C3 senare kan upptäcka replikerad eller motsägande evidens i stället för att retrieval gömmer den. Positiv och negativ effect-direction behandlas lika i relevance-score; evidence quality/state/sample size används endast som deterministiska tie-breakers och ingen freshness decay används i v1. Scope-only likhet räcker inte för att kalla två olika feature/rule concepts relevanta. Retrieval fail-closed om candidate-prefiltret når sin bound eller om ett item inte längre kan C1-normaliseras. C2 är read-only och ger ingen candidate/PAPER/promotion/LIVE-authority. C3 Contradiction Detection är nästa steg.
+
 ### C3. Contradiction detection
 Identifiera när två knowledge items motsäger varandra.
 
