@@ -3,12 +3,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 from datetime import timedelta
-import json
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_json_output
 from app.services.fixed_entry_replay import (
     fingerprint_source_result,
     run_fixed_entry_counterfactual_replay,
@@ -18,18 +17,6 @@ from app.services.learning_analysis_repository import (
 )
 from app.services.learning_repository import PostgresLearningRepository
 from app.services.loss_path_analyzer import ANALYZER_VERSION as LOSS_PATH_ANALYZER_VERSION
-
-
-def _write_output(
-    result: dict[str, Any],
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(result, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -147,7 +134,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         },
     )
     result["run_id"] = run_id
-    _write_output(result, args.output)
+    write_json_output(result, args.output)
     return result
 
 
