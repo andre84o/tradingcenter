@@ -48,11 +48,11 @@ class SupabaseDashboardRepository:
             "agents",
             {
                 "select": (
-                    "id,parent_id,generation,lineage,birth_capital_usd,"
+                    "id,agent_number,parent_id,generation,lineage,birth_capital_usd,"
                     "gross_equity_usd,net_equity_usd,peak_net_equity_usd,"
                     "status,trading_style,reproduction_count,born_at,died_at"
                 ),
-                "order": "generation.asc,born_at.asc",
+                "order": "agent_number.asc",
             },
         )
         accounts = await self._get(
@@ -228,6 +228,13 @@ class SupabaseDashboardRepository:
                 "dead_agents": sum(
                     1 for row in agents
                     if str(row.get("status")) == "dead"
+                ),
+                "total_agents_created": max(
+                    (
+                        int(row.get("agent_number") or 0)
+                        for row in agents
+                    ),
+                    default=0,
                 ),
                 "generations": (
                     max(

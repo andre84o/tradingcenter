@@ -9,6 +9,7 @@ import type { PaperMonitoring } from "./paper-monitoring-section";
 type OverviewSummary = {
   active_agents: number;
   dead_agents: number;
+  total_agents_created: number;
   generations: number;
   total_net_equity_usd: string;
   total_ai_cost_usd: string;
@@ -27,6 +28,7 @@ type LifecycleDecision = {
 
 type Agent = {
   id: string;
+  agent_number: number;
   parent_id: string | null;
   generation: number;
   lineage: string;
@@ -39,6 +41,7 @@ type Agent = {
   trading_style: string;
   reproduction_count: number;
   cumulative_ai_cost_usd: string;
+  born_at: string;
   lifecycle_state?: string | null;
   lifecycle_policy_version?: string | null;
   risk_policy_version?: string | null;
@@ -155,6 +158,13 @@ function dateTime(value: string | null | undefined) {
   }).format(parsed);
 }
 
+function birthDate(value: string | null | undefined) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return parsed.toISOString().slice(0, 10);
+}
+
 export function HeaderRight() {
   const t = useT();
   const [isDesktop, setIsDesktop] = useState(false);
@@ -209,6 +219,9 @@ export function OverviewContent({
 }) {
   const t = useT();
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+  const agentNumberById = new Map(
+    agents.map((agent) => [agent.id, agent.agent_number]),
+  );
 
   useEffect(() => {
     document.body.style.overflow = selectedAgent ? "hidden" : "";
@@ -288,7 +301,9 @@ export function OverviewContent({
               <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.activeAgents}</p>
               <div className="mt-0.5 flex items-baseline gap-1.5">
                 <p className="text-lg font-semibold text-white sm:text-2xl">{summary.active_agents}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{summary.reproductions} {t.overview.births}</span>
+                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">
+                  {summary.total_agents_created} {t.overview.totalCreated} · {summary.reproductions} {t.overview.births}
+                </span>
               </div>
             </div>
             <div className="px-3 py-2.5 sm:px-5 sm:py-3">
@@ -400,7 +415,7 @@ export function OverviewContent({
                         "NO TRADES"
                       )}
                     </span>
-                    <span className="text-[9px] font-mono text-slate-300">G{agent.generation}</span>
+                    <span className="text-[9px] font-mono text-slate-300">#{agent.agent_number} · G{agent.generation}</span>
                   </div>
 
                   <div className="relative">
@@ -417,6 +432,11 @@ export function OverviewContent({
                         </span>
                       )}
                     </div>
+                    {agent.parent_id && (
+                      <p className="mt-0.5 text-[9px] text-slate-400">
+                        {t.overview.childOf} #{agentNumberById.get(agent.parent_id) ?? "?"}
+                      </p>
+                    )}
                     <p className={`mt-0.5 text-sm font-semibold tabular-nums ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
                       {pct(ret)}
                     </p>
@@ -484,6 +504,10 @@ export function OverviewContent({
               const birth = Number(selectedAgent.birth_capital_usd);
               const net = Number(selectedAgent.net_equity_usd);
               const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
+              const directChildNumbers = agents
+                .filter((agent) => agent.parent_id === selectedAgent.id)
+                .map((agent) => agent.agent_number)
+                .sort((a, b) => a - b);
 
               const stripeColor = state === "ACTIVE"
                 ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
@@ -507,6 +531,7 @@ export function OverviewContent({
                             <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_4px_rgba(52,211,153,0.6)]" />
                           )}
                           <h3 className="text-xl font-bold tracking-tight text-white">{selectedAgent.lineage}</h3>
+                          <span className="rounded-full border border-cyan-300/20 bg-cyan-400/[0.08] px-2.5 py-0.5 text-[10px] font-semibold text-cyan-100">#{selectedAgent.agent_number}</span>
                           <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-slate-300">G{selectedAgent.generation}</span>
                           {state === "ACTIVE" ? (
                             <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">{stateLabel}</span>
@@ -523,6 +548,20 @@ export function OverviewContent({
                         {selectedAgent.latest_lifecycle_reason && (
                           <p className="mt-1.5 text-[11px] text-slate-400">{selectedAgent.latest_lifecycle_reason}</p>
                         )}
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                          <span>{t.overview.agentNumber} #{selectedAgent.agent_number}</span>
+                          <span>{t.overview.birthDate} {birthDate(selectedAgent.born_at)}</span>
+                          <span>
+                            {selectedAgent.parent_id
+                              ? `${t.overview.childOf} #${agentNumberById.get(selectedAgent.parent_id) ?? "?"}`
+                              : t.overview.seedAgent}
+                          </span>
+                          <span>
+                            {t.overview.children}: {directChildNumbers.length
+                              ? directChildNumbers.map((number) => `#${number}`).join(", ")
+                              : "0"}
+                          </span>
+                        </div>
                       </div>
                       <button
                         type="button"
