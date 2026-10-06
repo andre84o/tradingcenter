@@ -741,7 +741,7 @@ def _data_source_capabilities(
             "gdelt",
             "app.services.market_events",
             "MarketEventFeedClient._fetch_gdelt",
-            market_events,
+            market_events and bool(settings.gdelt_news_enabled),
             True,
             True,
         ),
