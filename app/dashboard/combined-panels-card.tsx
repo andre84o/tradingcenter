@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { usePanels, type PanelId } from "./panels-context";
 import { SlideOverPanel } from "./slide-over-panel";
 import { providerDotClass } from "./provider-colors";
@@ -93,9 +93,65 @@ function ColTip({ label, tip, align = "left" }: { label: string; tip?: string; a
   );
 }
 
+/* ── sort arrows ── */
+type SortDir = "asc" | "desc";
+
+function SortBtn({ col, sortCol, sortDir, onSort }: {
+  col: string; sortCol: string | null; sortDir: SortDir; onSort: (col: string) => void;
+}) {
+  const active = sortCol === col;
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onSort(col); }}
+      className="ml-0.5 inline-flex flex-col items-center gap-[1.5px] align-middle transition-opacity hover:opacity-100"
+      style={{ opacity: active ? 1 : 0.35 }}
+    >
+      <svg viewBox="0 0 5 3" className={`h-[3.5px] w-[5px] ${active && sortDir === "asc" ? "text-white" : "text-slate-400"}`} fill="currentColor">
+        <path d="M2.5 0L5 3H0z" />
+      </svg>
+      <svg viewBox="0 0 5 3" className={`h-[3.5px] w-[5px] ${active && sortDir === "desc" ? "text-white" : "text-slate-400"}`} fill="currentColor">
+        <path d="M0 0h5L2.5 3z" />
+      </svg>
+    </button>
+  );
+}
+
+function useSort(initialCol: string | null = null, initialDir: SortDir = "desc") {
+  const [sortCol, setSortCol] = useState<string | null>(initialCol);
+  const [sortDir, setSortDir] = useState<SortDir>(initialDir);
+  function handleSort(col: string) {
+    if (sortCol === col) {
+      if (sortDir === "desc") setSortDir("asc");
+      else { setSortCol(null); setSortDir("desc"); }
+    } else {
+      setSortCol(col); setSortDir("desc");
+    }
+  }
+  return { sortCol, sortDir, handleSort };
+}
+
 /* ── tab content ── */
 function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
   const t = useT();
+  const { sortCol, sortDir, handleSort } = useSort();
+
+  const sorted = useMemo(() => {
+    if (!sortCol) return rows;
+    const getVal: Record<string, (r: ShadowRow) => number> = {
+      horizon:  r => r.horizon_minutes,
+      samples:  r => r.samples,
+      coverage: r => Number(r.scoring_coverage ?? 0),
+      accuracy: r => Number(r.accuracy ?? 0),
+      baseline: r => Number(r.best_naive_accuracy ?? 0),
+      edge:     r => Number(r.edge_vs_best_naive_pp ?? 0),
+    };
+    const fn = getVal[sortCol];
+    if (!fn) return rows;
+    return [...rows].sort((a, b) => sortDir === "asc" ? fn(a) - fn(b) : fn(b) - fn(a));
+  }, [rows, sortCol, sortDir]);
+
+  const sp = { sortCol, sortDir, onSort: handleSort };
+
   return (
     <div className="flex-1 overflow-y-auto px-5 py-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
       {rows.length === 0 ? (
@@ -105,18 +161,18 @@ function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
           <div className="hidden sm:block">
             <div className="grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
               <span>Agent</span>
-              <span><ColTip label={t.accuracy.cols.horizon} tip={t.accuracy.colTips.horizon} /></span>
-              <span><ColTip label={t.accuracy.cols.samples} tip={t.accuracy.colTips.samples} /></span>
-              <span><ColTip label={t.accuracy.cols.coverage} tip={t.accuracy.colTips.coverage} /></span>
-              <span><ColTip label={t.accuracy.cols.accuracy} tip={t.accuracy.colTips.accuracy} /></span>
-              <span><ColTip label={t.accuracy.cols.baseline} tip={t.accuracy.colTips.baseline} /></span>
-              <span className="text-right"><ColTip label={t.accuracy.cols.edge} tip={t.accuracy.colTips.edge} align="right" /></span>
+              <span className="flex items-center"><ColTip label={t.accuracy.cols.horizon} tip={t.accuracy.colTips.horizon} /><SortBtn col="horizon" {...sp} /></span>
+              <span className="flex items-center"><ColTip label={t.accuracy.cols.samples} tip={t.accuracy.colTips.samples} /><SortBtn col="samples" {...sp} /></span>
+              <span className="flex items-center"><ColTip label={t.accuracy.cols.coverage} tip={t.accuracy.colTips.coverage} /><SortBtn col="coverage" {...sp} /></span>
+              <span className="flex items-center"><ColTip label={t.accuracy.cols.accuracy} tip={t.accuracy.colTips.accuracy} /><SortBtn col="accuracy" {...sp} /></span>
+              <span className="flex items-center"><ColTip label={t.accuracy.cols.baseline} tip={t.accuracy.colTips.baseline} /><SortBtn col="baseline" {...sp} /></span>
+              <span className="flex items-center justify-end"><ColTip label={t.accuracy.cols.edge} tip={t.accuracy.colTips.edge} align="right" /><SortBtn col="edge" {...sp} /></span>
             </div>
-            {rows.map((row, i) => {
+            {sorted.map((row, i) => {
               const hasEdge = row.edge_vs_best_naive_pp !== null && row.edge_vs_best_naive_pp !== undefined;
               const edge = hasEdge ? Number(row.edge_vs_best_naive_pp) : 0;
               return (
-                <div key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}-d`} className={`grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < rows.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
+                <div key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}-d`} className={`grid grid-cols-[1.6fr_0.5fr_0.6fr_0.7fr_0.8fr_0.9fr_0.7fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < sorted.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(row.provider)}`} />
                     <div className="min-w-0">
@@ -143,13 +199,15 @@ function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
           </div>
           <div className="sm:hidden">
             <div className="grid grid-cols-[1fr_3.5rem_3rem] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
-              <span>Agent</span><span>Acc.</span><span className="text-right">Edge</span>
+              <span>Agent</span>
+              <span className="flex items-center">Acc.<SortBtn col="accuracy" {...sp} /></span>
+              <span className="flex items-center justify-end">Edge<SortBtn col="edge" {...sp} /></span>
             </div>
-            {rows.map((row, i) => {
+            {sorted.map((row, i) => {
               const hasEdge = row.edge_vs_best_naive_pp !== null && row.edge_vs_best_naive_pp !== undefined;
               const edge = hasEdge ? Number(row.edge_vs_best_naive_pp) : 0;
               return (
-                <div key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}-m`} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < rows.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
+                <div key={`${row.role}-${row.provider}-${row.model}-${row.horizon_minutes}-m`} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < sorted.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
                   <div className="flex items-center gap-2 mb-1.5">
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(row.provider)}`} />
                     <span className="truncate text-[11px] font-semibold text-white leading-none">{roleLabel(row.role)}</span>
@@ -175,6 +233,23 @@ function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
 
 function QuantContent({ rows }: { rows: QuantRow[] }) {
   const t = useT();
+  const { sortCol, sortDir, handleSort } = useSort();
+
+  const sorted = useMemo(() => {
+    if (!sortCol) return rows;
+    const getVal: Record<string, (r: QuantRow) => number> = {
+      tf:    r => r.interval_minutes,
+      price: r => Number(r.close_price),
+      rsi:   r => Number(r.rsi_14),
+      score: r => Number(r.score),
+    };
+    const fn = getVal[sortCol];
+    if (!fn) return rows;
+    return [...rows].sort((a, b) => sortDir === "asc" ? fn(a) - fn(b) : fn(b) - fn(a));
+  }, [rows, sortCol, sortDir]);
+
+  const sp = { sortCol, sortDir, onSort: handleSort };
+
   return (
     <div className="flex-1 overflow-y-auto px-5 py-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
       {rows.length === 0 ? (
@@ -183,13 +258,17 @@ function QuantContent({ rows }: { rows: QuantRow[] }) {
         <div className="overflow-hidden rounded-2xl border border-white/[0.07] [background:linear-gradient(160deg,rgba(255,255,255,0.04)_0%,rgba(255,255,255,0.01)_50%,rgba(14,35,74,0.06)_100%)]">
           <div className="hidden sm:block">
             <div className="grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-              <span>{t.quant.cols.symbol}</span><span>{t.quant.cols.tf}</span><span>{t.quant.cols.price}</span>
-              <span>{t.quant.cols.rsi}</span><span>{t.quant.cols.score}</span><span>{t.quant.cols.bias}</span>
+              <span>{t.quant.cols.symbol}</span>
+              <span className="flex items-center">{t.quant.cols.tf}<SortBtn col="tf" {...sp} /></span>
+              <span className="flex items-center">{t.quant.cols.price}<SortBtn col="price" {...sp} /></span>
+              <span className="flex items-center">{t.quant.cols.rsi}<SortBtn col="rsi" {...sp} /></span>
+              <span className="flex items-center">{t.quant.cols.score}<SortBtn col="score" {...sp} /></span>
+              <span>{t.quant.cols.bias}</span>
             </div>
-            {rows.map((row, i) => {
+            {sorted.map((row, i) => {
               const rsi = Number(row.rsi_14); const score = Number(row.score); const bias = biasBadge(row.bias);
               return (
-                <div key={`${row.symbol}-${row.interval_minutes}-d`} className={`grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < rows.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
+                <div key={`${row.symbol}-${row.interval_minutes}-d`} className={`grid grid-cols-[1.4fr_0.5fr_1fr_1.3fr_0.7fr_1fr] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < sorted.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]" />
                     <span className="truncate text-xs font-semibold text-white">{row.symbol}</span>
@@ -210,12 +289,14 @@ function QuantContent({ rows }: { rows: QuantRow[] }) {
           </div>
           <div className="sm:hidden">
             <div className="grid grid-cols-[1fr_5rem_3.5rem] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
-              <span>{t.quant.cols.symbol}</span><span>RSI</span><span className="text-right">{t.quant.cols.score}</span>
+              <span>{t.quant.cols.symbol}</span>
+              <span className="flex items-center">RSI<SortBtn col="rsi" {...sp} /></span>
+              <span className="flex items-center justify-end">{t.quant.cols.score}<SortBtn col="score" {...sp} /></span>
             </div>
-            {rows.map((row, i) => {
+            {sorted.map((row, i) => {
               const rsi = Number(row.rsi_14); const score = Number(row.score); const bias = biasBadge(row.bias);
               return (
-                <div key={`${row.symbol}-${row.interval_minutes}-m`} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < rows.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
+                <div key={`${row.symbol}-${row.interval_minutes}-m`} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < sorted.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
                   <div className="flex items-center gap-2 mb-1.5">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.35)]" />
                     <span className="truncate text-xs font-semibold text-white leading-none">{row.symbol}</span>
@@ -245,6 +326,22 @@ function QuantContent({ rows }: { rows: QuantRow[] }) {
 
 function DecisionsContent({ decisions }: { decisions: DecisionRow[] }) {
   const t = useT();
+  const { sortCol, sortDir, handleSort } = useSort();
+
+  const sorted = useMemo(() => {
+    if (!sortCol) return decisions;
+    const getVal: Record<string, (r: DecisionRow) => number> = {
+      score:      r => Number(r.strategy_score ?? 0),
+      confidence: r => Number(r.confidence ?? 0),
+      when:       r => new Date(r.created_at).getTime(),
+    };
+    const fn = getVal[sortCol];
+    if (!fn) return decisions;
+    return [...decisions].sort((a, b) => sortDir === "asc" ? fn(a) - fn(b) : fn(b) - fn(a));
+  }, [decisions, sortCol, sortDir]);
+
+  const sp = { sortCol, sortDir, onSort: handleSort };
+
   return (
     <div className="flex-1 overflow-y-auto px-5 py-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
       {decisions.length === 0 ? (
@@ -256,14 +353,14 @@ function DecisionsContent({ decisions }: { decisions: DecisionRow[] }) {
               <tr className="border-b border-white/[0.06] bg-white/[0.03] text-[9.5px] font-semibold uppercase tracking-[0.14em] text-slate-600">
                 <th className="px-4 py-2.5 font-semibold">Agent · <ColTip label={t.decisions.cols.market} tip={t.decisions.colTips.market} /></th>
                 <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.action} tip={t.decisions.colTips.action} /></th>
-                <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.score} tip={t.decisions.colTips.score} /></th>
-                <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.confidence} tip={t.decisions.colTips.confidence} /></th>
-                <th className="px-4 py-2.5 font-semibold"><ColTip label={t.decisions.cols.when} tip={t.decisions.colTips.when} align="right" /></th>
+                <th className="px-4 py-2.5 font-semibold"><span className="flex items-center gap-0.5"><ColTip label={t.decisions.cols.score} tip={t.decisions.colTips.score} /><SortBtn col="score" {...sp} /></span></th>
+                <th className="px-4 py-2.5 font-semibold"><span className="flex items-center gap-0.5"><ColTip label={t.decisions.cols.confidence} tip={t.decisions.colTips.confidence} /><SortBtn col="confidence" {...sp} /></span></th>
+                <th className="px-4 py-2.5 font-semibold"><span className="flex items-center gap-0.5 justify-end"><ColTip label={t.decisions.cols.when} tip={t.decisions.colTips.when} align="right" /><SortBtn col="when" {...sp} /></span></th>
               </tr>
             </thead>
             <tbody>
-              {decisions.map((d, i) => (
-                <tr key={d.id} className={`transition-colors hover:bg-white/[0.03] ${i < decisions.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
+              {sorted.map((d, i) => (
+                <tr key={d.id} className={`transition-colors hover:bg-white/[0.03] ${i < sorted.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${providerDotClass(d.provider, d.agent_name)}`} />
@@ -283,9 +380,11 @@ function DecisionsContent({ decisions }: { decisions: DecisionRow[] }) {
           </table>
           <div className="sm:hidden">
             <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-600">
-              <span>Agent</span><span>Score</span><span className="text-right">Tid</span>
+              <span>Agent</span>
+              <span className="flex items-center">Score<SortBtn col="score" {...sp} /></span>
+              <span className="flex items-center justify-end">Tid<SortBtn col="when" {...sp} /></span>
             </div>
-            {decisions.map((d, i) => {
+            {sorted.map((d, i) => {
               const s = scoreBadge(d.strategy_score);
               return (
                 <div key={d.id} className={`px-4 py-3 transition-colors hover:bg-white/[0.03] ${i < decisions.length - 1 ? "border-b border-white/[0.04]" : ""}`}>
@@ -352,29 +451,47 @@ export function CombinedPanelsCard({
   return (
     <SlideOverPanel isOpen={isOpen} onClose={close} size="fullscreen">
       {/* Tab bar header */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.06] px-4 py-3">
-        <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1">
-          {TABS.map((tab) => {
-            const isActive = active === tab.id;
-            const label = tab.labelKey === "accuracy" ? t.accuracy.title
-              : tab.labelKey === "quant" ? t.quant.title
-              : t.decisions.title;
+      <div className="relative flex shrink-0 items-center border-b border-white/[0.06] px-4 py-3">
+        {/* title — left */}
+        <div className="min-w-0 flex-1">
+          {active && (() => {
+            const eyebrow = active === "accuracy" ? t.accuracy.eyebrow : active === "quant" ? t.quant.eyebrow : t.decisions.eyebrow;
+            const title   = active === "accuracy" ? t.accuracy.title   : active === "quant" ? t.quant.title   : t.decisions.title;
             return (
-              <button
-                key={tab.id}
-                onClick={() => open(tab.id)}
-                className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150 ${isActive ? tab.activeColor : tab.color}`}
-              >
-                {tab.icon}
-                <span>{label}</span>
-              </button>
+              <>
+                <p className="eyebrow">{eyebrow}</p>
+                <h3 className="mt-0.5 text-sm font-semibold text-white">{title}</h3>
+              </>
             );
-          })}
+          })()}
         </div>
-        <div className="flex-1" />
+        {/* tabs — absolutely centered */}
+        <div className="absolute inset-x-0 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto">
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1">
+              {TABS.map((tab) => {
+                const isActive = active === tab.id;
+                const label = tab.labelKey === "accuracy" ? t.accuracy.title
+                  : tab.labelKey === "quant" ? t.quant.title
+                  : t.decisions.title;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => open(tab.id)}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150 ${isActive ? tab.activeColor : tab.color}`}
+                  >
+                    {tab.icon}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        {/* close — right */}
         <button
           onClick={close}
-          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+          className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
         >
           <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
             <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
