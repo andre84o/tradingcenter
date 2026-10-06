@@ -130,6 +130,10 @@ echo "[research-setup] applying Knowledge Maintenance migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/058_knowledge_maintenance_runs.sql"
 
+echo "[research-setup] applying Capability Remediation audit migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/060_capability_remediation_events.sql"
+
 echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
