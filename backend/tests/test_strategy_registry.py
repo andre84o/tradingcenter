@@ -7,6 +7,7 @@ from app.services.research_feature_builder import (
     verify_feature_spec,
 )
 from app.services.strategy_registry import (
+    RESEARCH_ENTRY_GATE_OVERLAY_V1,
     RESEARCH_RULE_SPEC_V1,
     TREND_PULLBACK_RESEARCH_GENOME,
     evaluate_registered_strategy,
@@ -322,6 +323,140 @@ def _research_rule_genome(
                 }
             ],
         },
+    }
+
+
+def _resistance_overlay_genome() -> dict:
+    base = _research_rule_genome()
+    return {
+        **deepcopy(base),
+        "lineage": "video-rule-test-resistance-room-010",
+        "strategy_type": (
+            RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
+        ),
+        "research_only": True,
+        "base_genome": base,
+        "entry_gate_overlay": {
+            "version": "resistance-room-gate-v1",
+            "rule_family": "resistance_room_gate",
+            "timeframes": [5, 15, 60],
+            "min_distance_pct": 0.10,
+            "missing_resistance_policy": "allow",
+        },
+    }
+
+
+def _overlay_snapshots() -> dict[int, dict]:
+    return {
+        5: {
+            "close_price": "100",
+            "support_levels": [],
+            "resistance_levels": [],
+        },
+        15: {
+            "close_price": "100",
+            "higher_high": True,
+            "candle_color": "bullish",
+            "support_levels": [],
+            "resistance_levels": [
+                {
+                    "price": "100.20",
+                    "strength": "60",
+                }
+            ],
+        },
+        60: {
+            "close_price": "100",
+            "support_levels": [],
+            "resistance_levels": [],
+        },
+    }
+
+
+def test_research_entry_gate_overlay_uses_base_plus_gate_timeframes() -> None:
+    assert required_timeframes_for_genome(
+        _resistance_overlay_genome()
+    ) == (5, 15, 60)
+
+
+def test_research_entry_gate_overlay_passes_when_room_is_sufficient() -> None:
+    signal = evaluate_registered_strategy(
+        genome=_resistance_overlay_genome(),
+        snapshots=_overlay_snapshots(),
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.BUY
+    gate = signal.snapshot["entry_gate_overlay"]
+    assert gate["passed"] is True
+    assert gate["resistance_present"] is True
+    assert gate["resistance_timeframe"] == 15
+    assert gate["resistance_room_pct"] == 0.2
+
+
+def test_research_entry_gate_overlay_blocks_closest_resistance() -> None:
+    snapshots = _overlay_snapshots()
+    snapshots[5]["resistance_levels"] = [
+        {
+            "price": "100.08",
+            "strength": "50",
+        }
+    ]
+
+    signal = evaluate_registered_strategy(
+        genome=_resistance_overlay_genome(),
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["failed_gate"] == (
+        "resistance_room_gate"
+    )
+    gate = signal.snapshot["entry_gate_overlay"]
+    assert gate["passed"] is False
+    assert gate["resistance_timeframe"] == 5
+    assert gate["resistance_room_pct"] == 0.08
+
+
+def test_research_entry_gate_overlay_allows_missing_resistance() -> None:
+    snapshots = _overlay_snapshots()
+    for interval in (5, 15, 60):
+        snapshots[interval]["resistance_levels"] = []
+        snapshots[interval]["support_levels"] = []
+
+    signal = evaluate_registered_strategy(
+        genome=_resistance_overlay_genome(),
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.BUY
+    gate = signal.snapshot["entry_gate_overlay"]
+    assert gate["resistance_present"] is False
+    assert gate["passed"] is True
+
+
+def test_research_entry_gate_overlay_preserves_base_exit() -> None:
+    snapshots = _overlay_snapshots()
+    snapshots[15]["higher_high"] = False
+    snapshots[15]["candle_color"] = "bearish"
+
+    signal = evaluate_registered_strategy(
+        genome=_resistance_overlay_genome(),
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.SELL
+    assert signal.snapshot["exit_triggered"] is True
+    assert signal.snapshot["entry_gate_overlay"] == {
+        "evaluated": False,
+        "reason": "base_strategy_not_entering",
     }
 
 
