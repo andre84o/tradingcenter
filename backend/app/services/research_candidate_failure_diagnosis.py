@@ -13,7 +13,7 @@ from app.services.research_entry_failure_adapter import (
 )
 
 
-DIAGNOSIS_VERSION = "research-candidate-failure-diagnosis-v1"
+DIAGNOSIS_VERSION = "research-candidate-failure-diagnosis-v1.1"
 RECOMMENDATION_POLICY_VERSION = (
     "single-rule-counterfactual-priority-v1"
 )
@@ -313,6 +313,14 @@ def _flatten_checkpoint_trades(
                 )
                 else {}
             )
+            exit_snapshot = (
+                raw.get("exit_strategy_snapshot")
+                if isinstance(
+                    raw.get("exit_strategy_snapshot"),
+                    dict,
+                )
+                else {}
+            )
             post_exit = (
                 raw.get("post_exit")
                 if isinstance(raw.get("post_exit"), dict)
@@ -331,6 +339,9 @@ def _flatten_checkpoint_trades(
                     "net_pnl_usd": pnl,
                     "net_return_pct": _trade_return_pct(raw),
                     "holding_minutes": raw.get("holding_minutes"),
+                    "exit_time": str(
+                        raw.get("exit_time") or ""
+                    ),
                     "exit_reason": str(
                         raw.get("exit_reason") or "unknown"
                     ),
@@ -341,6 +352,7 @@ def _flatten_checkpoint_trades(
                     "total_cost_pct": _trade_cost_pct(raw),
                     "entry_regime": entry_regime,
                     "entry_strategy_snapshot": entry_snapshot,
+                    "exit_strategy_snapshot": exit_snapshot,
                     "entry_failure_context": (
                         raw.get("entry_failure_context")
                         if isinstance(
@@ -727,6 +739,324 @@ def _mfe_mae_analysis(
     }
 
 
+def _exit_snapshot_evidence(
+    trade: dict[str, Any],
+) -> dict[str, Any]:
+    snapshot = (
+        trade.get("exit_strategy_snapshot")
+        if isinstance(
+            trade.get("exit_strategy_snapshot"),
+            dict,
+        )
+        else {}
+    )
+    audit = (
+        snapshot.get("audit")
+        if isinstance(snapshot.get("audit"), dict)
+        else {}
+    )
+    rules = (
+        snapshot.get("exit_rules")
+        if isinstance(snapshot.get("exit_rules"), list)
+        else []
+    )
+    rules = [
+        rule
+        for rule in rules
+        if isinstance(rule, dict)
+    ]
+    point_in_time = audit.get("point_in_time") is True
+    as_of = str(audit.get("as_of") or "")
+    exit_time = str(trade.get("exit_time") or "")
+    timestamp_aligned = bool(
+        point_in_time
+        and as_of
+        and exit_time
+        and as_of == exit_time
+    )
+    return {
+        "snapshot_available": bool(snapshot),
+        "point_in_time": point_in_time,
+        "timestamp_aligned": timestamp_aligned,
+        "rules": rules,
+        "exact_rule_values_available": bool(
+            timestamp_aligned and rules
+        ),
+    }
+
+
+def _exit_rule_attribution(
+    trades: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    for trade in trades:
+        evidence = _exit_snapshot_evidence(trade)
+        if not evidence["exact_rule_values_available"]:
+            continue
+
+        for raw in evidence["rules"]:
+            shape = _rule_shape(raw)
+            actual = _d(raw.get("actual"))
+            expected = _d(shape["value"])
+            groups[shape["rule_id"]].append(
+                {
+                    **shape,
+                    "actual_raw": raw.get("actual"),
+                    "actual": actual,
+                    "margin": _threshold_margin(
+                        operator=shape["operator"],
+                        actual=actual,
+                        expected=expected,
+                    ),
+                    "passed": bool(raw.get("passed")),
+                    "outcome": trade["outcome"],
+                    "exit_reason": trade["exit_reason"],
+                    "symbol": trade["symbol"],
+                    "window_index": trade["window_index"],
+                }
+            )
+
+    output: list[dict[str, Any]] = []
+    for rule_id, rows in sorted(groups.items()):
+        base = {
+            key: rows[0][key]
+            for key in (
+                "rule_id",
+                "timeframe_minutes",
+                "feature",
+                "operator",
+                "value",
+            )
+        }
+        passed = [
+            row for row in rows if row["passed"]
+        ]
+        winners = [
+            row
+            for row in rows
+            if row["outcome"] == "winner"
+        ]
+        losers = [
+            row
+            for row in rows
+            if row["outcome"] == "loser"
+        ]
+        winner_passed = [
+            row for row in winners if row["passed"]
+        ]
+        loser_passed = [
+            row for row in losers if row["passed"]
+        ]
+        numeric = [
+            row for row in rows
+            if row["actual"] is not None
+        ]
+        numeric_values = [
+            row["actual"] for row in numeric
+        ]
+        margins = [
+            row["margin"]
+            for row in rows
+            if row["margin"] is not None
+        ]
+
+        by_exit_reason: dict[str, Any] = {}
+        exit_reasons = sorted(
+            {str(row["exit_reason"]) for row in rows}
+        )
+        for reason in exit_reasons:
+            reason_rows = [
+                row
+                for row in rows
+                if row["exit_reason"] == reason
+            ]
+            reason_passed = [
+                row
+                for row in reason_rows
+                if row["passed"]
+            ]
+            by_exit_reason[reason] = {
+                "observations": len(reason_rows),
+                "passed_count": len(reason_passed),
+                "passed_rate": _metric(
+                    _rate(
+                        len(reason_passed),
+                        len(reason_rows),
+                    )
+                ),
+            }
+
+        output.append(
+            {
+                **base,
+                "observations": len(rows),
+                "passed_count": len(passed),
+                "passed_rate": _metric(
+                    _rate(len(passed), len(rows))
+                ),
+                "winner_observations": len(winners),
+                "winner_passed_count": len(
+                    winner_passed
+                ),
+                "winner_passed_rate": _metric(
+                    _rate(
+                        len(winner_passed),
+                        len(winners),
+                    )
+                ),
+                "loser_observations": len(losers),
+                "loser_passed_count": len(
+                    loser_passed
+                ),
+                "loser_passed_rate": _metric(
+                    _rate(
+                        len(loser_passed),
+                        len(losers),
+                    )
+                ),
+                "numeric_coverage": _metric(
+                    _rate(len(numeric), len(rows))
+                ),
+                "actual_mean": _metric(
+                    _mean(numeric_values)
+                ),
+                "actual_median": _metric(
+                    _median(numeric_values)
+                ),
+                "threshold_margin_mean": _metric(
+                    _mean(margins)
+                ),
+                "by_exit_reason": by_exit_reason,
+                "evidence_type": (
+                    "point_in_time_exit_rule_observation"
+                ),
+                "causal_interpretation_allowed": False,
+            }
+        )
+
+    return output
+
+
+def _avoidable_loss_analysis(
+    trades: list[dict[str, Any]],
+) -> dict[str, Any]:
+    assessments: list[dict[str, Any]] = []
+    not_assessable = 0
+    not_supported = 0
+    counterfactual_required = 0
+
+    losers = [
+        trade
+        for trade in trades
+        if trade["outcome"] == "loser"
+    ]
+
+    for trade in losers:
+        evidence = _exit_snapshot_evidence(trade)
+        mfe = trade.get("mfe_pct")
+        cost = trade.get("total_cost_pct")
+        path_available = (
+            mfe is not None and cost is not None
+        )
+        moved_beyond_cost = bool(
+            path_available and mfe > cost
+        )
+        triggered_rules = [
+            _rule_shape(rule)
+            for rule in evidence["rules"]
+            if bool(rule.get("passed"))
+        ]
+        post = trade.get("post_exit") or {}
+        post_60 = (
+            post.get("60")
+            if isinstance(post.get("60"), dict)
+            else {}
+        )
+        post_240 = (
+            post.get("240")
+            if isinstance(post.get("240"), dict)
+            else {}
+        )
+
+        if (
+            not evidence["exact_rule_values_available"]
+            or not path_available
+        ):
+            status = "not_assessable"
+            reason = (
+                "missing_exact_exit_rule_or_path_evidence"
+            )
+            not_assessable += 1
+        elif moved_beyond_cost:
+            status = "counterfactual_required"
+            reason = (
+                "loss_had_intratrade_favorable_excursion_"
+                "beyond_cost_but_observational_exit_state_"
+                "cannot_prove_an_earlier_exit_was_better"
+            )
+            counterfactual_required += 1
+        else:
+            status = "not_supported"
+            reason = (
+                "no_intratrade_favorable_excursion_beyond_"
+                "total_cost"
+            )
+            not_supported += 1
+
+        assessments.append(
+            {
+                "trade_key": trade["trade_key"],
+                "symbol": trade["symbol"],
+                "window_index": trade["window_index"],
+                "exit_reason": trade["exit_reason"],
+                "status": status,
+                "avoidable_loss_proven": False,
+                "reason": reason,
+                "point_in_time_exit_evidence": bool(
+                    evidence["exact_rule_values_available"]
+                ),
+                "triggered_exit_rules": triggered_rules,
+                "mfe_pct": _metric(mfe),
+                "total_cost_pct": _metric(cost),
+                "moved_beyond_total_cost_intratrade": (
+                    moved_beyond_cost
+                ),
+                "post_exit_60m_max_up_pct": (
+                    post_60.get("max_up_pct")
+                    if post_60.get("available")
+                    else None
+                ),
+                "post_exit_240m_max_up_pct": (
+                    post_240.get("max_up_pct")
+                    if post_240.get("available")
+                    else None
+                ),
+            }
+        )
+
+    return {
+        "policy_version": (
+            "avoidable-loss-point-in-time-v1"
+        ),
+        "losing_trades": len(losers),
+        "proven_count": 0,
+        "counterfactual_required_count": (
+            counterfactual_required
+        ),
+        "not_supported_count": not_supported,
+        "not_assessable_count": not_assessable,
+        "assessments": assessments,
+        "interpretation": (
+            "Point-in-time exit state and path data can identify "
+            "losses worth counterfactual testing, but cannot by "
+            "themselves prove that a loss was avoidable. "
+            "avoidable_loss_proven remains false until a frozen "
+            "counterfactual exit replay demonstrates improvement."
+        ),
+    }
+
+
 def _exit_analysis(
     trades: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -773,7 +1103,7 @@ def _exit_analysis(
             ),
         }
 
-    exit_snapshot_coverage = sum(
+    entry_definition_count = sum(
         1
         for trade in trades
         if isinstance(
@@ -783,26 +1113,77 @@ def _exit_analysis(
             list,
         )
     )
+    evidence = [
+        _exit_snapshot_evidence(trade)
+        for trade in trades
+    ]
+    snapshot_count = sum(
+        int(item["snapshot_available"])
+        for item in evidence
+    )
+    point_in_time_count = sum(
+        int(item["point_in_time"])
+        for item in evidence
+    )
+    timestamp_aligned_count = sum(
+        int(item["timestamp_aligned"])
+        for item in evidence
+    )
+    exact_rule_count = sum(
+        int(item["exact_rule_values_available"])
+        for item in evidence
+    )
+    triggered_trade_count = sum(
+        1
+        for item in evidence
+        if item["exact_rule_values_available"]
+        and any(
+            bool(rule.get("passed"))
+            for rule in item["rules"]
+        )
+    )
+
     return {
         "by_exit_reason": reasons,
-        "exit_rule_value_at_exit_available": False,
+        "exit_rule_value_at_exit_available": (
+            exact_rule_count > 0
+        ),
+        "exit_strategy_snapshot_coverage": _metric(
+            _rate(snapshot_count, len(trades))
+        ),
+        "point_in_time_exit_snapshot_coverage": _metric(
+            _rate(point_in_time_count, len(trades))
+        ),
+        "timestamp_aligned_exit_snapshot_coverage": _metric(
+            _rate(timestamp_aligned_count, len(trades))
+        ),
+        "exact_exit_rule_value_coverage": _metric(
+            _rate(exact_rule_count, len(trades))
+        ),
         "entry_snapshot_exit_rule_definition_coverage": (
             _metric(
                 _rate(
-                    exit_snapshot_coverage,
+                    entry_definition_count,
                     len(trades),
                 )
             )
         ),
+        "exit_rule_triggered_trade_count": (
+            triggered_trade_count
+        ),
+        "rule_attribution": _exit_rule_attribution(
+            trades
+        ),
+        "avoidable_loss": _avoidable_loss_analysis(
+            trades
+        ),
         "limitation": (
-            "Current saved trade_audit does not persist the "
-            "registered strategy snapshot at exit. Exit behavior "
-            "can be diagnosed by reason, holding time, path and "
-            "post-exit movement, but not by exact exit-rule value "
-            "without a future enriched audit."
+            "Exit-rule attribution is observational point-in-time "
+            "evidence. It can identify which exact registered exit "
+            "rules were true at the realized exit, but it does not "
+            "prove an earlier or alternative exit would improve PnL."
         ),
     }
-
 
 def _association_component(
     association: dict[str, Any],
@@ -1369,8 +1750,10 @@ def build_research_candidate_failure_diagnosis(
                 "only and must not mutate PAPER or LIVE."
             ),
             (
-                "Exact exit-rule values at exit are not present in "
-                "the current saved trade audit."
+                "Exact exit-rule values are point-in-time "
+                "observations. They support attribution but do not "
+                "prove that an alternative exit would have improved "
+                "PnL without a frozen counterfactual replay."
             ),
         ],
     }
