@@ -273,6 +273,8 @@ class PostgresLearningRepository:
                         """
                         select closing_trade_id
                           from public.trade_learning_outcomes
+                         where return_attribution_version =
+                               'trade-outcome-attribution-v1'
                         """
                     )
                     return {
@@ -401,6 +403,15 @@ class PostgresLearningRepository:
                             exit_cash_in_usd,
                             net_trade_pnl_usd,
                             net_return_pct,
+                            raw_return_pct,
+                            benchmark_return_pct,
+                            excess_return_pct,
+                            benchmark_start_price_usd,
+                            benchmark_end_price_usd,
+                            benchmark_start_at,
+                            benchmark_end_at,
+                            return_attribution_available,
+                            return_attribution_version,
                             exchange_fee_usd,
                             slippage_cost_usd,
                             mfe_pct, mae_pct,
@@ -420,7 +431,8 @@ class PostgresLearningRepository:
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s
                         )
                         on conflict (closing_trade_id)
                         do update set
@@ -428,6 +440,24 @@ class PostgresLearningRepository:
                                 excluded.net_trade_pnl_usd,
                             net_return_pct =
                                 excluded.net_return_pct,
+                            raw_return_pct =
+                                excluded.raw_return_pct,
+                            benchmark_return_pct =
+                                excluded.benchmark_return_pct,
+                            excess_return_pct =
+                                excluded.excess_return_pct,
+                            benchmark_start_price_usd =
+                                excluded.benchmark_start_price_usd,
+                            benchmark_end_price_usd =
+                                excluded.benchmark_end_price_usd,
+                            benchmark_start_at =
+                                excluded.benchmark_start_at,
+                            benchmark_end_at =
+                                excluded.benchmark_end_at,
+                            return_attribution_available =
+                                excluded.return_attribution_available,
+                            return_attribution_version =
+                                excluded.return_attribution_version,
                             mfe_pct = excluded.mfe_pct,
                             mae_pct = excluded.mae_pct,
                             path_data_available =
@@ -494,6 +524,25 @@ class PostgresLearningRepository:
                             outcome["exit_cash_in_usd"],
                             outcome["net_trade_pnl_usd"],
                             outcome["net_return_pct"],
+                            outcome.get("raw_return_pct"),
+                            outcome.get("benchmark_return_pct"),
+                            outcome.get("excess_return_pct"),
+                            outcome.get(
+                                "benchmark_start_price_usd"
+                            ),
+                            outcome.get(
+                                "benchmark_end_price_usd"
+                            ),
+                            outcome.get("benchmark_start_at"),
+                            outcome.get("benchmark_end_at"),
+                            bool(
+                                outcome.get(
+                                    "return_attribution_available"
+                                )
+                            ),
+                            outcome.get(
+                                "return_attribution_version"
+                            ),
                             outcome["exchange_fee_usd"],
                             outcome["slippage_cost_usd"],
                             outcome["mfe_pct"],
