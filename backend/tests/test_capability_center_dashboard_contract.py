@@ -32,7 +32,8 @@ def test_capability_center_uses_plain_language_not_raw_status_codes() -> None:
     ).read_text(encoding="utf-8")
 
     assert "message_sv" in component
-    assert "message_en" in component
+    assert "notice.message_sv" in component
+    assert "lang === \"sv\"" not in component
     assert "build_disposition" not in component
     assert "approval_status" not in component
     assert "PENDING_OPERATOR_APPROVAL" not in component
@@ -65,3 +66,25 @@ def test_tauri_menu_exposes_capability_center() -> None:
 
     assert '"research:capabilities"' in source
     assert '"System Needs"' in source
+
+
+def test_capability_center_groups_and_uses_swedish_24h_time() -> None:
+    component = (
+        _repo_root() / "app/dashboard/capability-center-section.tsx"
+    ).read_text(encoding="utf-8")
+    main = (
+        _repo_root() / "backend/app/main.py"
+    ).read_text(encoding="utf-8")
+
+    assert "build_capability_dashboard_notices(rows)" in main
+    assert "occurrence_count" in component
+    assert "source_labels" in component
+    assert 'definition: 1' in component
+    assert 'timeZone: "Europe/Stockholm"' in component
+    assert 'hourCycle: "h23"' in component
+    assert 'part("year")' in component
+    assert 'part("month")' in component
+    assert 'part("day")' in component
+    assert 'part("hour")' in component
+    assert 'part("minute")' in component
+    assert "translations.sv.capabilityCenter" in component
