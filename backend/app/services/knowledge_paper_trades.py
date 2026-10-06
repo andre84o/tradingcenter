@@ -486,7 +486,14 @@ def build_paper_trade_items(
     ):
         strategy_identity = _strategy_identity(identity_rows[0])
         for row in identity_rows[1:]:
-            if _strategy_identity(row)["key"] != identity_key:
+            candidate_identity = _strategy_identity(row)
+            if (
+                candidate_identity["key"] != identity_key
+                or candidate_identity["strategy_version_id"]
+                != strategy_identity["strategy_version_id"]
+                or candidate_identity["genome_fingerprint"]
+                != strategy_identity["genome_fingerprint"]
+            ):
                 raise ValueError(
                     "PAPER trade strategy identity grouping mismatch"
                 )
