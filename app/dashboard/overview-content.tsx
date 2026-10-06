@@ -372,7 +372,7 @@ export function OverviewContent({
             <p className="text-xs text-slate-300">{t.overview.livePaperState}</p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-3 sm:overflow-x-auto sm:pb-1 sm:[scrollbar-width:thin] sm:[scrollbar-color:rgba(255,255,255,0.1)_transparent]">
+          <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:gap-3 sm:overflow-x-auto sm:px-0.5 sm:pb-1.5 sm:pt-1 sm:[scrollbar-width:thin] sm:[scrollbar-color:rgba(255,255,255,0.1)_transparent]">
             {agents.map((agent) => {
               const birth = Number(agent.birth_capital_usd);
               const net = Number(agent.net_equity_usd);
