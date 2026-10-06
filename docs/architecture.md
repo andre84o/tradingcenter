@@ -436,6 +436,36 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
+### Differentiated seed-agent research profiles v1
+
+The five seed lineages now also have frozen research-only strategy hypotheses.
+These profiles do not change seed genomes, normalized Quant scoring, Risk Guard
+or PAPER/LIVE execution authority until historical validation justifies a
+separate activation decision.
+
+- `momentum-day`: breakout/trend. Bollinger breakout or confirmed
+  breakout/retest, relative volume, RSI, MACD, EMA200, momentum, ATR and
+  order-book context. Stop research tests 1.5/2.0/2.5 x ATR and stops below a
+  confirmed breakout/retest structure.
+- `balanced-day`: mean reversion. Bullish RSI divergence near verified
+  support, VWAP/fair-value context, MACD, EMA200 and ATR. Stop research places
+  invalidation below support with optional ATR buffers.
+- `news-reactive-day`: event impulse -> retracement/retest. ATR expansion,
+  relative volume, VWAP, MACD, EMA200 and bullish fair-value-gap context.
+  Stop research tests 2.0/2.5/3.0 x ATR. Full historical entry research remains
+  fail-closed until point-in-time event context is available.
+- `conservative-day`: liquidity-sweep reversal. Confirmed sweep below a prior
+  swing/support reference followed by reclaim, relative volume, MACD, EMA200
+  and support context. Stop research is below the actual sweep low with
+  optional ATR buffer.
+- `macro-swing`: higher-timeframe market-structure shift. A lower-high break
+  followed by a confirmed higher low, with MACD, EMA200, ATR and
+  support/resistance context. Stop research is tied to the higher low belonging
+  to that validated structure-shift sequence.
+
+Full profile research uses at least 200 closed candles for EMA200 readiness and
+a 240-candle research history window. Runtime Quant history remains unchanged.
+
 Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude is not converted into trade direction: `block_entry=true` deterministically changes a candidate Python BUY to HOLD and remains a second hard check in Risk Guard. `risk_level=high` reduces approved BUY notional by the configured multiplier (default 0.50); exits are never blocked by the critic.
 
 ## Risk and execution
