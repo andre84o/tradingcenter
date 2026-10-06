@@ -230,6 +230,8 @@ async def _exercise_v1_clone() -> None:
     assert child_id is not None
 
     child = await repo.get_agent(child_id)
+    assert int(parent["agent_number"]) >= 1
+    assert int(child["agent_number"]) > int(parent["agent_number"])
     assert child["lifecycle_state"] == "ACTIVE"
     assert child["lifecycle_policy_version"] == "lifecycle-policy-v1"
     assert child["risk_policy_version"] == "risk-guard-recovery-v1"
