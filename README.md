@@ -45,7 +45,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Quant | Deterministic 1m / 5m / 15m / 60m Quant plus 4h / 1d market-structure context |
 | Market structure | Confirmed pivots, clustered support/resistance zones and point-in-time regime metadata |
 | Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
-| PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation |
+| PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
 | Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes and AI-shadow outcomes |
 | Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |

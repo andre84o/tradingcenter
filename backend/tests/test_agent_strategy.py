@@ -64,6 +64,62 @@ def _run(*, python_chief: bool = False):
     return run
 
 
+def _genome(lineage: str) -> dict:
+    return next(
+        genome
+        for genome in SEED_AGENT_GENOMES
+        if genome["lineage"] == lineage
+    )
+
+
+def _bullish_run() -> dict:
+    run = _run()
+    for output in run["outputs"]:
+        if output["role"] == "news":
+            output["output"]["events"] = [
+                {
+                    "impact": "bullish",
+                    "confidence": 1.0,
+                    "symbols": ["BTC/USD"],
+                }
+            ]
+        elif output["role"] == "macro":
+            output["output"]["macro_regime"] = "risk_on"
+
+    run["final_decisions"]["decisions"][0] = {
+        "symbol": "BTC/USD",
+        "action": "buy",
+        "confidence": 1.0,
+    }
+    run["quant_context"] = {
+        "BTC/USD": {
+            "1": {"score": 1.0, "bias": "bullish"},
+            "5": {"score": 1.0, "bias": "bullish"},
+            "15": {"score": 1.0, "bias": "bullish"},
+            "60": {"score": 1.0, "bias": "bullish"},
+            "240": {
+                "score": 0.5,
+                "bias": "bullish",
+                "market_structure_version": "test-v1",
+                "nearest_support": "95",
+                "nearest_support_distance_pct": "5",
+                "nearest_resistance": "110",
+                "nearest_resistance_distance_pct": "10",
+            },
+            "1440": {
+                "score": 0.3,
+                "bias": "neutral",
+                "market_structure_version": "test-v1",
+                "nearest_support": "90",
+                "nearest_support_distance_pct": "10",
+                "nearest_resistance": "120",
+                "nearest_resistance_distance_pct": "20",
+            },
+        }
+    }
+    return run
+
+
 def test_seed_genomes_have_staged_entry_cash_limits() -> None:
     by_lineage = {
         genome["lineage"]: genome["entry_cash_pct"]
@@ -77,6 +133,153 @@ def test_seed_genomes_have_staged_entry_cash_limits() -> None:
         "conservative-day": 0.05,
         "macro-swing": 0.07,
     }
+
+
+def test_seed_genomes_configure_higher_timeframe_entry_filters() -> None:
+    balanced = _genome("balanced-day")
+    conservative = _genome("conservative-day")
+    macro_swing = _genome("macro-swing")
+
+    assert balanced["higher_timeframe_entry_filter"]["rules"] == [
+        {
+            "timeframe_minutes": 240,
+            "allowed_biases": ["bullish", "neutral"],
+        }
+    ]
+    assert conservative["higher_timeframe_entry_filter"]["rules"] == [
+        {
+            "timeframe_minutes": 240,
+            "allowed_biases": ["bullish"],
+        }
+    ]
+    assert macro_swing["timeframe_weights"] == {
+        "15": 0.40,
+        "60": 0.60,
+    }
+    assert macro_swing["higher_timeframe_entry_filter"]["rules"] == [
+        {
+            "timeframe_minutes": 240,
+            "allowed_biases": ["bullish"],
+        },
+        {
+            "timeframe_minutes": 1440,
+            "allowed_biases": ["bullish", "neutral"],
+        },
+    ]
+
+
+def test_balanced_day_uses_4h_as_entry_filter_not_score_weight() -> None:
+    run = _bullish_run()
+    run["quant_context"]["BTC/USD"]["240"]["bias"] = "bearish"
+    run["quant_context"]["BTC/USD"]["240"]["score"] = -1.0
+
+    signal = evaluate_agent_signal(
+        genome=_genome("balanced-day"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.score == 1
+    assert signal.snapshot["components"]["quant"] == 1.0
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["higher_timeframe_veto_applied"] is True
+    gate = signal.snapshot["higher_timeframe_entry_filter"]
+    assert gate["reason"] == "bias_not_allowed"
+    assert gate["context"]["240"]["nearest_support"] == "95"
+
+
+def test_conservative_day_requires_bullish_4h_for_new_entry() -> None:
+    run = _bullish_run()
+    run["quant_context"]["BTC/USD"]["240"]["bias"] = "neutral"
+
+    blocked = evaluate_agent_signal(
+        genome=_genome("conservative-day"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+    assert blocked.action == TradeAction.HOLD
+    assert blocked.snapshot["higher_timeframe_veto_applied"] is True
+
+    run["quant_context"]["BTC/USD"]["240"]["bias"] = "bullish"
+    allowed = evaluate_agent_signal(
+        genome=_genome("conservative-day"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+    assert allowed.action == TradeAction.BUY
+    assert allowed.snapshot["higher_timeframe_veto_applied"] is False
+
+
+def test_macro_swing_scores_15m_60m_and_filters_with_4h_1d() -> None:
+    run = _bullish_run()
+    run["quant_context"]["BTC/USD"]["1"]["score"] = -1.0
+    run["quant_context"]["BTC/USD"]["5"]["score"] = -1.0
+
+    allowed = evaluate_agent_signal(
+        genome=_genome("macro-swing"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+    assert allowed.action == TradeAction.BUY
+    assert allowed.snapshot["timeframe_scores"] == {
+        "15": 1.0,
+        "60": 1.0,
+    }
+
+    run["quant_context"]["BTC/USD"]["1440"]["bias"] = "bearish"
+    blocked = evaluate_agent_signal(
+        genome=_genome("macro-swing"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+    assert blocked.action == TradeAction.HOLD
+    assert blocked.snapshot["higher_timeframe_veto_applied"] is True
+
+
+def test_higher_timeframe_filter_fails_closed_when_context_missing() -> None:
+    run = _bullish_run()
+    del run["quant_context"]["BTC/USD"]["240"]
+
+    signal = evaluate_agent_signal(
+        genome=_genome("balanced-day"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.HOLD
+    gate = signal.snapshot["higher_timeframe_entry_filter"]
+    assert gate["passed"] is False
+    assert gate["reason"] == "missing_required_timeframe"
+
+
+def test_higher_timeframe_filter_never_blocks_exit_signal() -> None:
+    run = _bullish_run()
+    del run["quant_context"]["BTC/USD"]["240"]
+    for interval in ("1", "5", "15", "60"):
+        run["quant_context"]["BTC/USD"][interval] = {
+            "score": -1.0,
+            "bias": "bearish",
+        }
+    for output in run["outputs"]:
+        if output["role"] == "news":
+            output["output"]["events"][0]["impact"] = "bearish"
+        elif output["role"] == "macro":
+            output["output"]["macro_regime"] = "risk_off"
+    run["final_decisions"]["decisions"][0] = {
+        "symbol": "BTC/USD",
+        "action": "sell",
+        "confidence": 1.0,
+    }
+
+    signal = evaluate_agent_signal(
+        genome=_genome("balanced-day"),
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.SELL
+    assert signal.snapshot["higher_timeframe_veto_applied"] is False
+    assert signal.snapshot["higher_timeframe_entry_filter"]["passed"] is False
 
 
 def test_seed_genomes_can_reach_different_conclusions() -> None:
