@@ -1541,7 +1541,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
 
         queued = await repository.get_next_needs_feature_candidate(
             registry_fingerprint="same-registry",
-            builder_version="research-feature-builder-v1.2",
+            builder_version="research-feature-builder-v1.3",
         )
         assert queued is not None
         assert queued["id"] == candidate_id
@@ -1552,7 +1552,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
             evidence={
                 **candidate["evidence"],
                 "feature_builder": {
-                    "builder_version": "research-feature-builder-v1.2",
+                    "builder_version": "research-feature-builder-v1.3",
                     "registry_fingerprint": "same-registry",
                 },
             },
@@ -1560,7 +1560,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
 
         no_longer_queued = await repository.get_next_needs_feature_candidate(
             registry_fingerprint="same-registry",
-            builder_version="research-feature-builder-v1.2",
+            builder_version="research-feature-builder-v1.3",
         )
         assert no_longer_queued is None
     finally:

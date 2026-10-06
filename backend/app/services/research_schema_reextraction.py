@@ -129,10 +129,6 @@ def has_terminal_post_reextract_source_evidence_gap(
         if spec.get("history_spec") not in (None, {}, []):
             return False
 
-        source_evidence = row.get("source_evidence")
-        if source_evidence not in (None, []):
-            return False
-
     return saw_reextract_required
 
 
