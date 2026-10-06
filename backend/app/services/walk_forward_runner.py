@@ -24,6 +24,12 @@ from app.services.backtest_cache import (
 from app.services.historical_structure_cache import (
     DEFAULT_HISTORICAL_STRUCTURE_INTERVALS,
 )
+from app.services.knowledge_historical_validation_projection import (
+    project_completed_historical_validation_knowledge,
+)
+from app.services.knowledge_repository import (
+    PostgresKnowledgeRepository,
+)
 from app.services.market_structure import MARKET_STRUCTURE_VERSION
 from app.services.repository_factory import (
     create_backtest_repository,
@@ -1008,6 +1014,44 @@ async def execute_walk_forward(
             summary=report["summary"],
             strict_persistence=strict_persistence,
         )
+        if (
+            research_repository is not None
+            and research_experiment_id is not None
+        ):
+            try:
+                knowledge_repository = PostgresKnowledgeRepository(
+                    database_url=settings.database_url
+                )
+                projected = (
+                    await project_completed_historical_validation_knowledge(
+                        research_repository=research_repository,
+                        knowledge_repository=knowledge_repository,
+                        experiment_id=research_experiment_id,
+                    )
+                )
+                print(
+                    "historical_validation_knowledge_projected "
+                    f"experiment_id={research_experiment_id} "
+                    f"items={projected['knowledge_item_count']} "
+                    f"projection_run_id="
+                    f"{projected['projection_run_id']} "
+                    f"reused={bool(projected.get('reused'))} "
+                    "automatic_hypothesis_creation=false "
+                    "automatic_test_start=false "
+                    "execution_authority=false",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(
+                    "historical_validation_knowledge_error "
+                    f"experiment_id={research_experiment_id} "
+                    f"error={type(exc).__name__}: {exc} "
+                    "experiment_result_preserved=true "
+                    "repair_path="
+                    "backfill_knowledge_historical_validation "
+                    "execution_authority=false",
+                    flush=True,
+                )
     except (
         KeyboardInterrupt,
         asyncio.CancelledError,
