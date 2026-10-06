@@ -671,6 +671,7 @@ async def execute_walk_forward(
     finalizer: Finalizer | None = None,
     research_exit_policy: dict[str, Any] | None = None,
     research_entry_gate_spec: dict[str, Any] | None = None,
+    project_knowledge_on_completion: bool = True,
 ) -> dict[str, Any]:
     worker_count = validate_worker_count(workers)
 
@@ -1015,7 +1016,8 @@ async def execute_walk_forward(
             strict_persistence=strict_persistence,
         )
         if (
-            research_repository is not None
+            project_knowledge_on_completion
+            and research_repository is not None
             and research_experiment_id is not None
         ):
             try:

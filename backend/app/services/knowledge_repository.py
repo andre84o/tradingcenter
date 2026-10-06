@@ -1135,6 +1135,42 @@ class PostgresKnowledgeRepository:
                 f"Knowledge maintenance persistence failed: {exc}"
             ) from exc
 
+    async def get_items_by_ids(
+        self,
+        *,
+        item_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        normalized = sorted(
+            {
+                str(value or "").strip()
+                for value in item_ids
+                if str(value or "").strip()
+            }
+        )
+        if not normalized:
+            return []
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select ki.*
+                          from public.knowledge_items ki
+                         where ki.id = any(%s::uuid[])
+                         order by ki.created_at asc, ki.id asc
+                        """,
+                        (normalized,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge exact-id retrieval failed: {exc}"
+            ) from exc
+
     async def list_items(
         self,
         *,

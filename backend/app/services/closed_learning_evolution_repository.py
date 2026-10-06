@@ -1,0 +1,360 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.services.knowledge_bank import to_json_compatible
+
+
+class ClosedLearningEvolutionRepositoryError(RuntimeError):
+    pass
+
+
+class PostgresClosedLearningEvolutionRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError(
+                "DATABASE_URL is required for closed learning evolution"
+            )
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(
+        self,
+    ) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+        )
+        try:
+            yield conn
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def enqueue(
+        self,
+        *,
+        trigger_id: int,
+        trigger_fingerprint: str,
+        synthesis_fingerprint: str,
+        hypothesis_identity_fingerprint: str,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.closed_learning_evolution_runs (
+                            trigger_id,
+                            trigger_fingerprint,
+                            synthesis_fingerprint,
+                            hypothesis_identity_fingerprint
+                        )
+                        values (%s, %s, %s, %s)
+                        on conflict (trigger_fingerprint)
+                        do nothing
+                        returning *
+                        """,
+                        (
+                            int(trigger_id),
+                            trigger_fingerprint,
+                            synthesis_fingerprint,
+                            hypothesis_identity_fingerprint,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    reused = row is None
+                    if row is None:
+                        await cur.execute(
+                            """
+                            select *
+                              from public.closed_learning_evolution_runs
+                             where trigger_fingerprint = %s
+                             limit 1
+                            """,
+                            (trigger_fingerprint,),
+                        )
+                        row = await cur.fetchone()
+                    if row is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Evolution run was not persisted"
+                        )
+                    if (
+                        int(row["trigger_id"]) != int(trigger_id)
+                        or str(row["synthesis_fingerprint"])
+                        != synthesis_fingerprint
+                        or str(row["hypothesis_identity_fingerprint"])
+                        != hypothesis_identity_fingerprint
+                    ):
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Evolution run fingerprint collision detected"
+                        )
+                    result = dict(row)
+                    result["reused"] = reused
+                    return result
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution enqueue failed: {exc}"
+            ) from exc
+
+    async def claim_next(
+        self,
+        *,
+        worker_id: str,
+        lease_minutes: int,
+    ) -> dict[str, Any] | None:
+        if lease_minutes < 1:
+            raise ValueError("lease_minutes must be at least 1")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select id
+                          from public.closed_learning_evolution_runs
+                         where status = 'queued'
+                         order by created_at asc, id asc
+                         for update skip locked
+                         limit 1
+                        """
+                    )
+                    selected = await cur.fetchone()
+                    if selected is None:
+                        return None
+                    await cur.execute(
+                        """
+                        update public.closed_learning_evolution_runs
+                           set status = 'running',
+                               stage = case
+                                   when stage = 'queued' then 'planning'
+                                   else stage
+                               end,
+                               attempt_count = attempt_count + 1,
+                               worker_id = %s,
+                               claimed_at = now(),
+                               lease_until = now()
+                                   + (%s * interval '1 minute'),
+                               error_metadata = '{}'::jsonb,
+                               updated_at = now()
+                         where id = %s
+                        returning *
+                        """,
+                        (
+                            worker_id,
+                            lease_minutes,
+                            selected["id"],
+                        ),
+                    )
+                    run = await cur.fetchone()
+                    if run is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Claimed evolution run disappeared"
+                        )
+                    await cur.execute(
+                        """
+                        select basis
+                          from public.knowledge_reevaluation_triggers
+                         where id = %s
+                         limit 1
+                        """,
+                        (run["trigger_id"],),
+                    )
+                    trigger = await cur.fetchone()
+                    if trigger is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Evolution source trigger disappeared"
+                        )
+                    result = dict(run)
+                    result["trigger_basis"] = trigger["basis"]
+                    return result
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution claim failed: {exc}"
+            ) from exc
+
+    async def save_artifact(
+        self,
+        *,
+        run_id: UUID,
+        worker_id: str,
+        stage: str,
+        artifact_key: str,
+        artifact: dict[str, Any],
+        lease_minutes: int,
+    ) -> dict[str, Any]:
+        if lease_minutes < 1:
+            raise ValueError("lease_minutes must be at least 1")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.closed_learning_evolution_runs
+                           set stage = %s,
+                               artifacts = artifacts || %s,
+                               lease_until = now()
+                                   + (%s * interval '1 minute'),
+                               updated_at = now()
+                         where id = %s
+                           and status = 'running'
+                           and worker_id = %s
+                        returning *
+                        """,
+                        (
+                            stage,
+                            Jsonb(
+                                {
+                                    artifact_key: to_json_compatible(
+                                        artifact
+                                    )
+                                }
+                            ),
+                            lease_minutes,
+                            run_id,
+                            worker_id,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Evolution artifact write lost worker ownership"
+                        )
+                    return dict(row)
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution artifact persistence failed: {exc}"
+            ) from exc
+
+    async def complete(
+        self,
+        *,
+        run_id: UUID,
+        worker_id: str,
+        projection_run_id: str,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.closed_learning_evolution_runs
+                           set status = 'completed',
+                               stage = 'completed',
+                               result_knowledge_projection_run_id = %s,
+                               worker_id = null,
+                               claimed_at = null,
+                               lease_until = null,
+                               error_metadata = '{}'::jsonb,
+                               updated_at = now()
+                         where id = %s
+                           and status = 'running'
+                           and worker_id = %s
+                        returning *
+                        """,
+                        (projection_run_id, run_id, worker_id),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Evolution completion lost worker ownership"
+                        )
+                    return dict(row)
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution completion failed: {exc}"
+            ) from exc
+
+    async def mark_terminal(
+        self,
+        *,
+        run_id: UUID,
+        worker_id: str,
+        status: str,
+        stage: str,
+        error_metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        if status not in {"blocked", "failed"}:
+            raise ValueError("terminal status must be blocked or failed")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.closed_learning_evolution_runs
+                           set status = %s,
+                               stage = %s,
+                               worker_id = null,
+                               claimed_at = null,
+                               lease_until = null,
+                               error_metadata = %s,
+                               updated_at = now()
+                         where id = %s
+                           and status = 'running'
+                           and worker_id = %s
+                        returning *
+                        """,
+                        (
+                            status,
+                            stage,
+                            Jsonb(to_json_compatible(error_metadata)),
+                            run_id,
+                            worker_id,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Evolution terminal write lost worker ownership"
+                        )
+                    return dict(row)
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution terminal persistence failed: {exc}"
+            ) from exc
+
+    async def release_worker_leases(
+        self,
+        *,
+        worker_id: str,
+    ) -> int:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.closed_learning_evolution_runs
+                           set status = 'queued',
+                               worker_id = null,
+                               claimed_at = null,
+                               lease_until = null,
+                               updated_at = now()
+                         where status = 'running'
+                           and worker_id = %s
+                        returning id
+                        """,
+                        (worker_id,),
+                    )
+                    return len(await cur.fetchall())
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution lease recovery failed: {exc}"
+            ) from exc

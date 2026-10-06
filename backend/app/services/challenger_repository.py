@@ -718,6 +718,58 @@ class PostgresChallengerRepository:
                 f"Challenger detail read failed: {exc}"
             ) from exc
 
+    async def list_strategy_versions(
+        self,
+        *,
+        lineage: str | None = None,
+        version: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+
+        clauses = ["true"]
+        params: list[Any] = []
+        if lineage:
+            clauses.append("lineage = %s")
+            params.append(lineage)
+        if version:
+            clauses.append("version = %s")
+            params.append(version)
+        params.append(limit)
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"""
+                        select
+                          id,
+                          lineage,
+                          version,
+                          strategy_type,
+                          parent_version_id,
+                          source_candidate_id,
+                          source_learning_analysis_run_id,
+                          config_snapshot,
+                          provenance,
+                          created_at
+                        from public.strategy_versions
+                        where {" and ".join(clauses)}
+                        order by created_at desc, id desc
+                        limit %s
+                        """,
+                        tuple(params),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ChallengerRepositoryError(
+                f"Strategy version listing failed: {exc}"
+            ) from exc
+
     async def list_champion_history(
         self,
         *,
