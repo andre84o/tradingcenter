@@ -191,11 +191,12 @@ async def process_projection_for_closed_learning_loop(
     projection_run_id: str,
     candidate_limit: int = 500,
     evolution_repository: Any | None = None,
+    queue_evolution: bool = False,
 ) -> dict[str, Any]:
     if candidate_limit < 1:
         raise ValueError("candidate_limit must be at least 1")
 
-    if evolution_repository is None:
+    if evolution_repository is None and queue_evolution:
         database_url = str(
             getattr(repository, "database_url", "") or ""
         ).strip()
