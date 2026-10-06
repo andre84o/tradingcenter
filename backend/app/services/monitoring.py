@@ -7,6 +7,9 @@ from typing import Any
 from app.ai.budget import AIBudgetBlockedError, AIBudgetGuard
 from app.config import Settings
 from app.services.colony_repository import ColonyRepositoryError
+from app.services.component_reachability_audit import (
+    build_component_reachability_audit,
+)
 from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.learning_repository import (
     LearningRepositoryError,
@@ -15,6 +18,9 @@ from app.services.learning_repository import (
 from app.services.repository_factory import (
     create_colony_repository,
     create_intelligence_repository,
+)
+from app.services.seed_genome_capability import (
+    build_seed_genome_capability_statuses,
 )
 from app.services.worker_health import get_core_worker_health
 
@@ -310,6 +316,18 @@ async def build_paper_monitoring_snapshot(
         latest_intelligence = None
         ai_agents = []
 
+    genome_capability_statuses: list[dict[str, Any]] = []
+    if latest_intelligence is not None:
+        reachability_audit = build_component_reachability_audit(
+            settings=settings,
+            intelligence_run=latest_intelligence,
+        )
+        genome_capability_statuses = (
+            build_seed_genome_capability_statuses(
+                reachability_audit
+            )
+        )
+
     shadow_summary: list[dict[str, Any]] = []
     if (
         settings.database_backend.strip().lower() == "postgres"
@@ -390,6 +408,9 @@ async def build_paper_monitoring_snapshot(
                 "openai_synthesis_enabled": settings.openai_synthesis_enabled,
             },
             "ai_agents": ai_agents,
+            "genome_capability_statuses": (
+                genome_capability_statuses
+            ),
             "shadow_summary": shadow_summary,
             "freshness": freshness,
             "worker_health": worker_health,

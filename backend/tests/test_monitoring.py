@@ -32,6 +32,14 @@ class FakeIntelligenceRepository:
         return {
             "id": "run-1",
             "completed_at": now - timedelta(minutes=5),
+            "quant_context": {
+                "BTC/USD": {
+                    "1": {"score": 0.1},
+                    "5": {"score": 0.2},
+                    "15": {"score": 0.3},
+                    "60": {"score": 0.4},
+                }
+            },
             "final_decisions": {
                 "decision_engine": "python_agent_strategy_v2",
             },
@@ -48,6 +56,7 @@ class FakeIntelligenceRepository:
                     "role": "macro",
                     "provider": "anthropic",
                     "model": "claude-sonnet-5",
+                    "output": {"macro_regime": "neutral"},
                     "reused_cache": True,
                     "estimated_cost_usd": Decimal("0"),
                     "created_at": now - timedelta(minutes=5),
@@ -277,6 +286,28 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
     assert agents["critic"]["provider"] == "python"
     assert agents["synthesis"]["provider"] == "openai"
     assert agents["synthesis"]["model"] == "gpt-5.6-terra"
+
+    capability = {
+        row["lineage"]: row
+        for row in snapshot["genome_capability_statuses"]
+    }
+    assert capability["momentum-day"]["status"] == "READY"
+    assert (
+        capability["balanced-day"]["status"]
+        == "CURRENTLY_UNREACHABLE"
+    )
+    assert (
+        capability["news-reactive-day"]["status"]
+        == "INCOMPATIBLE_WITH_RUNTIME"
+    )
+    assert (
+        capability["conservative-day"]["status"]
+        == "INCOMPATIBLE_WITH_RUNTIME"
+    )
+    assert (
+        capability["macro-swing"]["status"]
+        == "CURRENTLY_UNREACHABLE"
+    )
 
     shadow = snapshot["shadow_summary"][0]
     assert shadow["edge_vs_best_naive_pp"] == "5"
