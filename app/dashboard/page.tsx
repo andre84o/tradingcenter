@@ -291,13 +291,7 @@ export default async function DashboardPage({
         <DashboardViewShell
           initialView={initialView}
           research={<ResearchSection apiUrl={apiUrl ?? ""} />}
-          agents={
-            <AgentsSection
-              capabilityStatuses={
-                overview?.monitoring?.genome_capability_statuses ?? []
-              }
-            />
-          }
+          agents={<AgentsSection />}
           chart={<TradingChartSection apiUrl={apiUrl ?? ""} />}
           sidebar={
             <SystemSidebar
