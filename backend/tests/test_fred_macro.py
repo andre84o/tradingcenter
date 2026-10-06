@@ -202,3 +202,99 @@ def test_fred_client_reports_partial_series_failures(monkeypatch) -> None:
     assert context["partial"] is True
     assert context["series_count"] == 1
     assert context["errors"]["CPIAUCSL"] == "RuntimeError"
+
+
+def test_macro_cache_with_different_fred_as_of_date_is_not_reused() -> None:
+    class FakeFredClient:
+        async def fetch_context(self, *, as_of_date, series_ids):
+            return {
+                "schema_version": "fred-macro-pit-v1",
+                "provider": "fred",
+                "point_in_time": True,
+                "requested_as_of_date": as_of_date,
+                "vintage_date": as_of_date,
+                "available": True,
+                "partial": False,
+                "series_count": 0,
+                "series": {},
+                "errors": {},
+            }
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved_outputs = []
+            self.cached_saved = False
+
+        async def get_fresh_role_output(self, *, role, ttl_seconds):
+            return {
+                "provider": "anthropic",
+                "model": "claude-sonnet-5",
+                "output": {
+                    "macro_regime": "risk_on",
+                    "drivers": ["wrong vintage"],
+                    "deterministic_macro_context": {
+                        "fred": {
+                            "requested_as_of_date": "2020-03-31",
+                        }
+                    },
+                },
+            }
+
+        async def save_cached_role_output(self, **kwargs):
+            self.cached_saved = True
+
+        async def record_usage(self, *, run_id, result, purpose):
+            return None
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            self.saved_outputs.append(parsed_output)
+
+    class FakeProviders:
+        def __init__(self) -> None:
+            self.called = False
+
+        async def call(self, *, role, system, prompt, **kwargs):
+            self.called = True
+            return ProviderResult(
+                role="macro",
+                provider="anthropic",
+                model="claude-sonnet-5",
+                text=(
+                    '{"macro_regime":"neutral","drivers":["correct vintage"],'
+                    '"btc_sensitivity":"neutral","eth_sensitivity":"neutral",'
+                    '"uncertainties":[]}'
+                ),
+                input_tokens=100,
+                output_tokens=40,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="end_turn",
+            )
+
+    repository = FakeRepository()
+    providers = FakeProviders()
+    macro = asyncio.run(
+        _get_macro_context(
+            settings=Settings(
+                fred_macro_enabled=True,
+                fred_api_key="test-key",
+            ),
+            run_id=uuid4(),
+            news=neutral_news_context(),
+            quant_analysis={"symbols": {}},
+            providers=providers,
+            repository=repository,
+            as_of_date="2020-04-01",
+            fred_client=FakeFredClient(),
+        )
+    )
+
+    assert providers.called is True
+    assert repository.cached_saved is False
+    assert macro["drivers"] == ["correct vintage"]
+    assert (
+        macro["deterministic_macro_context"]["fred"]["requested_as_of_date"]
+        == "2020-04-01"
+    )
