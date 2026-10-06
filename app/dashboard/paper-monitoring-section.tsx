@@ -275,9 +275,9 @@ export function PaperMonitoringSection({
         )}
 
         <div className="border-t border-white/[0.05] pt-3 space-y-1">
-          <div className="mb-3">
-            <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t.paperMonitoring.agentsLabel}</p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t.paperMonitoring.agentsLabel}</p>
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
               <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]" />
                 DeepSeek
