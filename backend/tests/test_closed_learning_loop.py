@@ -157,6 +157,7 @@ class _FakeRepository:
         self.anchor = anchor
         self.prior = prior
         self.persisted_basis = None
+        self.persisted_relations: list[dict] = []
 
     async def get_projection_items(
         self,
@@ -168,6 +169,17 @@ class _FakeRepository:
 
     async def find_retrieval_candidates(self, **kwargs) -> list[dict]:
         return [self.prior]
+
+    async def persist_relation(self, **kwargs):
+        self.persisted_relations.append(kwargs)
+        return {
+            "relation_id": len(self.persisted_relations),
+            "relation_type": kwargs["relation_type"],
+            "relation_fingerprint": kwargs[
+                "relation_fingerprint"
+            ],
+            "reused": False,
+        }
 
     async def persist_contradiction(self, **kwargs):
         raise AssertionError("maturity upgrade is not a contradiction")
@@ -195,6 +207,8 @@ def test_projection_closed_loop_persists_trigger_with_synthesis() -> None:
     )
 
     assert result["knowledge_item_count"] == 1
+    assert result["relation_count"] == 1
+    assert result["persisted_relation_count"] == 1
     assert result["trigger_count"] == 1
     assert result["persisted_trigger_count"] == 1
     assert result["selected_hypothesis_count"] == 1

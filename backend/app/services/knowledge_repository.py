@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, AsyncIterator
 
 from psycopg import AsyncConnection
@@ -603,6 +604,118 @@ class PostgresKnowledgeRepository:
             ) from exc
 
 
+    async def persist_relation(
+        self,
+        *,
+        source_knowledge_id: str,
+        target_knowledge_id: str,
+        relation_type: str,
+        relation_fingerprint: str,
+        basis: dict[str, Any],
+    ) -> dict[str, Any]:
+        source_id = str(source_knowledge_id or "").strip()
+        target_id = str(target_knowledge_id or "").strip()
+        normalized_type = str(relation_type or "").strip().upper()
+        fingerprint = str(relation_fingerprint or "").strip()
+
+        if not source_id or not target_id:
+            raise ValueError("knowledge relation ids are required")
+        if source_id == target_id:
+            raise ValueError(
+                "knowledge relation requires distinct items"
+            )
+        if normalized_type not in {
+            "SUPPORTS",
+            "REPLICATES",
+            "REFINES",
+        }:
+            raise ValueError(
+                f"unsupported inferred relation type: {normalized_type}"
+            )
+        if len(fingerprint) != 64:
+            raise ValueError(
+                "relation_fingerprint must be a sha256 hex digest"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.knowledge_relations (
+                            source_knowledge_id,
+                            target_knowledge_id,
+                            relation_type,
+                            relation_fingerprint,
+                            basis
+                        )
+                        values (%s, %s, %s, %s, %s)
+                        on conflict (relation_fingerprint)
+                        do nothing
+                        returning
+                            id,
+                            source_knowledge_id,
+                            target_knowledge_id,
+                            relation_type,
+                            relation_fingerprint
+                        """,
+                        (
+                            source_id,
+                            target_id,
+                            normalized_type,
+                            fingerprint,
+                            Jsonb(to_json_compatible(basis)),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    reused = row is None
+
+                    if row is None:
+                        await cur.execute(
+                            """
+                            select
+                                id,
+                                source_knowledge_id,
+                                target_knowledge_id,
+                                relation_type,
+                                relation_fingerprint
+                              from public.knowledge_relations
+                             where relation_fingerprint = %s
+                             limit 1
+                            """,
+                            (fingerprint,),
+                        )
+                        row = await cur.fetchone()
+
+                    if row is None:
+                        raise KnowledgeRepositoryError(
+                            "Knowledge relation was not persisted"
+                        )
+
+                    if (
+                        str(row["source_knowledge_id"]) != source_id
+                        or str(row["target_knowledge_id"]) != target_id
+                        or str(row["relation_type"]) != normalized_type
+                    ):
+                        raise KnowledgeRepositoryError(
+                            "Knowledge relation fingerprint collision detected"
+                        )
+
+                    return {
+                        "relation_id": int(row["id"]),
+                        "relation_type": str(row["relation_type"]),
+                        "relation_fingerprint": str(
+                            row["relation_fingerprint"]
+                        ),
+                        "reused": reused,
+                    }
+        except KnowledgeRepositoryError:
+            raise
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge relation persistence failed: {exc}"
+            ) from exc
+
     async def persist_contradiction(
         self,
         *,
@@ -877,6 +990,151 @@ class PostgresKnowledgeRepository:
                 f"Knowledge re-evaluation retrieval failed: {exc}"
             ) from exc
 
+    async def get_last_completed_maintenance_run(
+        self,
+        *,
+        run_kind: str,
+    ) -> dict[str, Any] | None:
+        normalized_kind = str(run_kind or "").strip()
+        if not normalized_kind:
+            raise ValueError("run_kind is required")
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.knowledge_maintenance_runs
+                         where run_kind = %s
+                           and status = 'completed'
+                         order by window_end desc, id desc
+                         limit 1
+                        """,
+                        (normalized_kind,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge maintenance checkpoint lookup failed: {exc}"
+            ) from exc
+
+    async def record_maintenance_run(
+        self,
+        *,
+        run_key: str,
+        run_kind: str,
+        window_start: datetime | None,
+        window_end: datetime,
+        status: str,
+        item_count: int,
+        relation_count: int,
+        trigger_count: int,
+        summary: dict[str, Any],
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        normalized_key = str(run_key or "").strip()
+        normalized_kind = str(run_kind or "").strip()
+        normalized_status = str(status or "").strip().lower()
+
+        if len(normalized_key) != 64:
+            raise ValueError(
+                "run_key must be a sha256 hex digest"
+            )
+        if not normalized_kind:
+            raise ValueError("run_kind is required")
+        if normalized_status not in {"completed", "failed"}:
+            raise ValueError(
+                "maintenance status must be completed or failed"
+            )
+        if min(item_count, relation_count, trigger_count) < 0:
+            raise ValueError(
+                "maintenance counts cannot be negative"
+            )
+        if normalized_status == "failed" and not error:
+            raise ValueError(
+                "failed maintenance run requires error"
+            )
+        if normalized_status == "completed" and error is not None:
+            raise ValueError(
+                "completed maintenance run cannot contain error"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.knowledge_maintenance_runs (
+                            run_key,
+                            run_kind,
+                            window_start,
+                            window_end,
+                            status,
+                            item_count,
+                            relation_count,
+                            trigger_count,
+                            summary,
+                            error
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (run_key)
+                        do nothing
+                        returning *
+                        """,
+                        (
+                            normalized_key,
+                            normalized_kind,
+                            window_start,
+                            window_end,
+                            normalized_status,
+                            item_count,
+                            relation_count,
+                            trigger_count,
+                            Jsonb(to_json_compatible(summary)),
+                            error,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    reused = row is None
+
+                    if row is None:
+                        await cur.execute(
+                            """
+                            select *
+                              from public.knowledge_maintenance_runs
+                             where run_key = %s
+                             limit 1
+                            """,
+                            (normalized_key,),
+                        )
+                        row = await cur.fetchone()
+
+                    if row is None:
+                        raise KnowledgeRepositoryError(
+                            "Knowledge maintenance run was not persisted"
+                        )
+                    if (
+                        str(row["run_kind"]) != normalized_kind
+                        or str(row["status"]) != normalized_status
+                    ):
+                        raise KnowledgeRepositoryError(
+                            "Knowledge maintenance run-key collision detected"
+                        )
+
+                    result = dict(row)
+                    result["reused"] = reused
+                    return result
+        except KnowledgeRepositoryError:
+            raise
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge maintenance persistence failed: {exc}"
+            ) from exc
+
     async def list_items(
         self,
         *,
@@ -884,6 +1142,8 @@ class PostgresKnowledgeRepository:
         symbol: str | None = None,
         timeframe: str | None = None,
         regime: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
         limit: int = 100,
         include_superseded: bool = False,
     ) -> list[dict[str, Any]]:
@@ -913,6 +1173,12 @@ class PostgresKnowledgeRepository:
         if regime:
             clauses.append("%s = any(ki.regime_scope)")
             params.append(regime)
+        if created_after is not None:
+            clauses.append("ki.created_at > %s")
+            params.append(created_after)
+        if created_before is not None:
+            clauses.append("ki.created_at <= %s")
+            params.append(created_before)
 
         params.append(limit)
 
