@@ -52,6 +52,26 @@ create index if not exists agents_strategy_version_at_birth_idx
   on public.agents(strategy_version_id_at_birth)
   where strategy_version_id_at_birth is not null;
 
+create or replace function public.enforce_agent_birth_strategy_immutable()
+returns trigger
+language plpgsql
+as $
+begin
+  if NEW.strategy_version_id_at_birth
+     is distinct from OLD.strategy_version_id_at_birth then
+    raise exception
+      'agents.strategy_version_id_at_birth is immutable after birth';
+  end if;
+  return NEW;
+end;
+$;
+
+drop trigger if exists agents_birth_strategy_immutable
+  on public.agents;
+create trigger agents_birth_strategy_immutable
+before update of strategy_version_id_at_birth on public.agents
+for each row execute function public.enforce_agent_birth_strategy_immutable();
+
 -- Keep the exact existing two-argument function signature. PostgreSQL overloads
 -- functions by argument types; adding a third defaulted parameter would create
 -- a second function instead of replacing the runtime function used by Colony.
