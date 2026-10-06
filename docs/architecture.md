@@ -544,6 +544,25 @@ store rather than creating a parallel schema:
 - legacy directional JSON artifacts can be backfilled idempotently with
   `scripts/import_directional_swing_research_json.py`.
 
+Economic-room threshold research is executed as a bounded persisted sweep
+rather than by editing the frozen v1.1 policy between manual reruns:
+
+- `scripts/run_directional_swing_economic_room_sweep.py` prepares the
+  point-in-time historical feature set once per symbol/month and reuses that
+  immutable prepared dataset across all threshold variants;
+- the default effective room targets are 2.00, 2.25, 2.50, 2.75 and 3.00%;
+- each target derives only the minimum net-profit margin needed to keep
+  modeled fee/slippage from silently overriding the requested effective room
+  threshold;
+- the 3.00% target keeps the exact frozen v1.1 profile, so its experiment
+  fingerprint reuses the existing v1.1 baseline instead of manufacturing a
+  duplicate baseline;
+- every lower target is persisted as its own idempotent research experiment,
+  with the same risk sizing, structural stop, zone-lock, exit policy and
+  historical inputs;
+- sweep ranking is descriptive research output only and grants no automatic
+  promotion, PAPER, Risk Guard or LIVE authority.
+
 SHORT in this research runner is synthetic price-direction research only.
 Fees and slippage are modeled symmetrically, but borrow, funding, liquidation,
 margin and exchange-specific derivatives rules are intentionally excluded.
