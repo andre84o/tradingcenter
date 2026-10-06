@@ -62,6 +62,74 @@ builder/provider must verify:
 
 Any mismatch is fail-closed.
 
+## Feature-history fingerprint
+
+`feature_history_fingerprint` describes **the exact normalized candle history
+that a specific decision received**. It is separate from
+`history_requirement_fingerprint`, which describes what the Strategy Version
+requires.
+
+The fingerprint must be computed deterministically from the canonical
+`feature-history-schema-v1` payload after cutoff, ordering, continuity and
+required-bar validation have passed. The canonical fingerprint input must
+include, for every selected timeframe and candle, the fields that affect
+history evaluation plus enough provenance to identify the finalized source.
+At minimum this includes:
+
+- exchange/source identity;
+- symbol;
+- timeframe;
+- candle `open_time`;
+- canonical OHLC values;
+- any additional candle fields consumed by the history engine;
+- finalized/immutable provenance identity or version.
+
+The fingerprint must not depend on mutable database row IDs, worker timing,
+JSON insertion order or other operational metadata that does not change
+evaluation semantics.
+
+For the same Strategy Version, same finalized candle data, same Quant snapshot
+anchor and same runtime/schema/engine versions, the resulting
+`feature_history_fingerprint` must be identical in Historical Research and
+PAPER.
+
+A fingerprint mismatch during deterministic replay is an audit failure and
+must never be silently accepted as equivalent history.
+
+## PAPER decision audit and provenance
+
+Every PAPER decision that evaluates a history/stateful Strategy Version must
+persist enough metadata to reproduce and explain the exact history input
+without storing a duplicate copy of every candle in every decision.
+
+The decision audit must include at least:
+
+- `strategy_version_id`;
+- runtime contract version;
+- `feature_engine_version`;
+- `feature_history_schema_version`;
+- `history_requirement_fingerprint`;
+- `feature_history_fingerprint`;
+- `feature_history_start_at`;
+- `feature_history_end_at`;
+- `feature_history_candle_count`;
+- `feature_history_source`;
+- `feature_history_build_duration_ms`;
+- the Quant snapshot anchor(s) used to establish the cutoff.
+
+For multi-timeframe history, start/end/count and snapshot anchors may be stored
+per timeframe, provided the overall audit remains deterministic and
+unambiguous.
+
+The audit must reference immutable/finalized candle provenance rather than
+assuming that `market_candles` or `historical_candles` will remain unchanged
+forever. If the finalized source cannot reproduce the exact canonical
+`feature_history` and its fingerprint, the decision is not considered fully
+reproducible.
+
+The audit path is observational only. Audit persistence must not grant
+execution authority, change Risk Guard behavior or alter the strategy signal.
+
 ## Authority boundary
 
 History availability does not create execution authority.
@@ -86,11 +154,74 @@ audit path:
 - `feature_history_gap`
 - `insufficient_feature_history`
 - `feature_history_outside_snapshot_cutoff`
+- `feature_history_fingerprint_mismatch`
 - `strategy_version_mismatch`
 
 The current activation block
 `paper_feature_history_unavailable` stays in place until the shared builder,
 immutable provenance and PAPER provider are implemented and verified.
+
+## Required verification matrix
+
+Implementation is not complete merely because the provider can return candles.
+Focused tests must prove all of the following:
+
+1. the current/in-progress candle is never included;
+2. a candle after the Quant snapshot cutoff is never included;
+3. a gap inside the required window fails closed;
+4. too few required candles fail closed;
+5. out-of-order or duplicate candles fail closed;
+6. a requirement-fingerprint mismatch fails closed;
+7. a feature-history schema/version mismatch fails closed;
+8. an unreproducible or mutable-only source fails closed;
+9. a `feature_history_fingerprint` mismatch is detected;
+10. a non-current, non-ACTIVE or wrong `strategy_version_id` cannot receive
+    PAPER history authority;
+11. history is not built for strategies that do not require it;
+12. Historical Research and PAPER produce the same normalized
+    `feature_history` and fingerprint for the same Strategy Version, same
+    finalized candle data and same decision/snapshot anchor;
+13. existing Historical Research no-lookahead behavior remains unchanged after
+    moving history construction behind the shared builder.
+
+These tests must be focused and deterministic. They must not require a large
+walk-forward, expensive AI calls or changes to PAPER/LIVE configuration.
+
+## Stateful Champion PAPER E2E acceptance test
+
+The runtime change is not complete until a focused end-to-end test proves the
+full controlled path:
+
+```text
+source-derived stateful research_rule_spec_v1
+-> Historical Research validation using Shared Feature History Builder
+-> immutable Strategy Version
+-> Challenger
+-> Champion
+-> ACTIVE PAPER activation
+-> PAPER Feature History Provider
+-> strict Quant-snapshot cutoff
+-> complete finalized feature_history
+-> deterministic rule evaluation
+-> Activation Authority Gate
+-> existing Risk Guard
+-> PAPER BUY/SELL execution
+```
+
+The E2E must explicitly prove that:
+
+- the exact ACTIVE Champion `strategy_version_id` is used;
+- the same frozen history requirements and engine/schema versions are used;
+- the current or next candle never enters `feature_history`;
+- a relevant candle gap or missing bar blocks evaluation;
+- the persisted `feature_history_fingerprint` matches a deterministic replay;
+- no research-only candidate, Challenger or stale Champion gains authority;
+- Risk Guard semantics are unchanged;
+- LIVE remains unchanged and unauthorized.
+
+Passing this E2E is the acceptance criterion for removing
+`paper_feature_history_unavailable` from an otherwise compatible stateful
+Champion path.
 
 ## Next implementation boundary
 
@@ -98,3 +229,17 @@ The next step after this contract is a Shared Feature History Builder used by
 both Historical Research and PAPER. Existing backtest history slicing should
 move behind that shared implementation without changing historical
 no-lookahead semantics.
+
+The implementation order should therefore remain:
+
+1. Shared Feature History Builder;
+2. strict completeness/continuity validation;
+3. Historical Research migration to the shared builder;
+4. immutable/finalized candle provenance;
+5. PAPER Feature History Provider;
+6. PAPER decision audit/fingerprint persistence;
+7. focused verification matrix;
+8. Stateful Champion PAPER E2E.
+
+This contract does not change existing Risk Guard, Promotion Gate, current
+PAPER strategy behavior or LIVE authority.
