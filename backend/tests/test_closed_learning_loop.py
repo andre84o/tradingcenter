@@ -220,3 +220,63 @@ def test_projection_closed_loop_persists_trigger_with_synthesis() -> None:
     assert synthesis["selected_hypothesis"] is not None
     assert synthesis["automatic_test_plan_generation"] is False
     assert not any(synthesis["authority"].values())
+
+
+class _FakeEvolutionRepository:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def enqueue(self, **kwargs):
+        self.calls.append(dict(kwargs))
+        return {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "status": "queued",
+            "reused": False,
+        }
+
+
+def test_projection_queues_selected_hypothesis_for_evolution() -> None:
+    anchor, prior = _anchor_and_prior()
+    repository = _FakeRepository(anchor, prior)
+    evolution_repository = _FakeEvolutionRepository()
+
+    result = asyncio.run(
+        process_projection_for_closed_learning_loop(
+            repository=repository,
+            projection_run_id="projection-1",
+            evolution_repository=evolution_repository,
+        )
+    )
+
+    assert result["selected_hypothesis_count"] == 1
+    assert result["queued_evolution_count"] == 1
+    assert result["reused_evolution_count"] == 0
+    assert result["next_stage"] == "closed_learning_evolution_queue"
+    assert len(evolution_repository.calls) == 1
+
+    queued = evolution_repository.calls[0]
+    assert queued["trigger_id"] == 1
+    assert len(queued["trigger_fingerprint"]) == 64
+    assert len(queued["synthesis_fingerprint"]) == 64
+    assert len(queued["hypothesis_identity_fingerprint"]) == 64
+
+
+def test_projection_replay_does_not_auto_queue_evolution() -> None:
+    anchor, prior = _anchor_and_prior()
+    repository = _FakeRepository(anchor, prior)
+    repository.database_url = (
+        "postgresql://unused:unused@localhost/unused"
+    )
+
+    result = asyncio.run(
+        process_projection_for_closed_learning_loop(
+            repository=repository,
+            projection_run_id="projection-1",
+            queue_evolution=False,
+        )
+    )
+
+    assert result["selected_hypothesis_count"] == 1
+    assert result["queued_evolution_count"] == 0
+    assert result["reused_evolution_count"] == 0
+    assert result["next_stage"] == "test_plan_generation"
