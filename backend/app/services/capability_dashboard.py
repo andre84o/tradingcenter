@@ -5,21 +5,19 @@ from typing import Any
 
 
 _NOTICE_STATES = {
-    "attention",
+    "decision",
     "definition",
     "working",
+    "internal",
     "done",
-    "blocked",
-    "info",
 }
 
 _STATE_PRIORITY = {
-    "attention": 0,
+    "decision": 0,
     "definition": 1,
-    "blocked": 2,
+    "internal": 2,
     "working": 3,
-    "info": 4,
-    "done": 5,
+    "done": 4,
 }
 
 _FEATURE_LABELS_SV = {
@@ -210,7 +208,7 @@ def build_capability_dashboard_notice(
     if approval_status == "OPERATOR_REJECTED":
         return _notice(
             row=row,
-            state="blocked",
+            state="done",
             requires_operator_action=False,
             message_sv=(
                 f"Arbetet med {feature_sv} stoppades efter ditt beslut. "
@@ -245,8 +243,8 @@ def build_capability_dashboard_notice(
             state="definition",
             requires_operator_action=False,
             message_sv=(
-                f"Researchen använder {feature_sv}, men begreppet saknar "
-                "en exakt och testbar definition."
+                "Systemet saknar en exakt och testbar definition för hur "
+                "begreppet ska identifieras."
             ),
             message_en=(
                 f"Research uses {feature}, but the concept does not yet "
@@ -296,7 +294,7 @@ def build_capability_dashboard_notice(
             )
         return _notice(
             row=row,
-            state="attention",
+            state="decision",
             requires_operator_action=True,
             message_sv=sv,
             message_en=en,
@@ -305,11 +303,12 @@ def build_capability_dashboard_notice(
     if disposition == "INTERNAL_FIX" or gap_domain == "internal_defect":
         return _notice(
             row=row,
-            state="attention",
-            requires_operator_action=True,
+            state="internal",
+            requires_operator_action=False,
             message_sv=(
-                f"Systemet hittade ett internt fel kring {feature_sv}. "
-                "Koden behöver rättas innan idén kan testas."
+                "Systemet har hittat ett internt kodfel som blockerar "
+                "den här Research-funktionen. Koden behöver rättas innan "
+                "idén kan testas."
             ),
             message_en=(
                 f"The system found an internal problem around {feature}. "
@@ -368,11 +367,12 @@ def build_capability_dashboard_notice(
     if disposition == "CANNOT_BUILD":
         return _notice(
             row=row,
-            state="blocked",
+            state="decision",
             requires_operator_action=True,
             message_sv=(
-                f"Researchen behöver {feature_sv}, men systemet kan inte "
-                "bygga den säkert med informationen som finns nu."
+                "Systemet kan inte bygga den här Research-funktionen "
+                "säkert med informationen som finns nu. Ett beslut eller "
+                "tydligare underlag behövs innan arbetet kan fortsätta."
             ),
             message_en=(
                 f"Research needs {feature}, but the system cannot build "
@@ -382,11 +382,11 @@ def build_capability_dashboard_notice(
 
     return _notice(
         row=row,
-        state="info",
+        state="working",
         requires_operator_action=False,
         message_sv=(
-            f"Researchen behöver {feature_sv}. Systemet har registrerat "
-            "behovet och avgör nästa säkra steg."
+            "Systemet har registrerat behovet och avgör nästa säkra "
+            "Research-steg automatiskt."
         ),
         message_en=(
             f"Research needs {feature}. The system has recorded the need "
@@ -469,23 +469,22 @@ def build_capability_dashboard_summary(
 ) -> dict[str, int]:
     summary = {
         "total": len(notices),
-        "needs_attention": 0,
+        "needs_decision": 0,
         "needs_definition": 0,
         "system_working": 0,
+        "internal_error": 0,
         "done": 0,
-        "blocked": 0,
     }
     for notice in notices:
         state = _text(notice.get("state"))
-        if state == "definition":
+        if state == "decision":
+            summary["needs_decision"] += 1
+        elif state == "definition":
             summary["needs_definition"] += 1
-        elif bool(notice.get("requires_operator_action")):
-            summary["needs_attention"] += 1
-
-        if state == "working":
+        elif state == "working":
             summary["system_working"] += 1
+        elif state == "internal":
+            summary["internal_error"] += 1
         elif state == "done":
             summary["done"] += 1
-        elif state == "blocked":
-            summary["blocked"] += 1
     return summary
