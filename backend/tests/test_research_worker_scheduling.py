@@ -60,6 +60,7 @@ def test_validation_has_priority_over_feature_builder_backlog(
         "get_settings",
         lambda: Settings(
             research_learning_enabled=True,
+            research_isolated_runner_enabled=False,
             database_url=(
                 "postgresql://unused:unused@localhost/unused"
             ),
