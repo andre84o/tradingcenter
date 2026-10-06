@@ -41,6 +41,26 @@ def test_news_research_is_disabled_by_default() -> None:
     assert settings.critic_high_risk_size_multiplier == 0.50
 
 
+def test_market_event_freshness_window_defaults_to_24_hours() -> None:
+    settings = Settings()
+
+    assert settings.market_event_max_age_hours == 24
+
+
+def test_market_event_freshness_window_is_bounded() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="MARKET_EVENT_MAX_AGE_HOURS",
+    ):
+        Settings(market_event_max_age_hours=0)
+
+    with pytest.raises(
+        ValidationError,
+        match="MARKET_EVENT_MAX_AGE_HOURS",
+    ):
+        Settings(market_event_max_age_hours=169)
+
+
 def test_ai_kill_switches_default_on_and_map_by_role() -> None:
     settings = Settings()
 

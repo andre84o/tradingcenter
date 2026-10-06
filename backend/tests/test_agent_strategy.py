@@ -1,6 +1,10 @@
+from decimal import Decimal
+
 from app.domain.models import TradeAction
 from app.services.agent_strategy import (
+    NEWS_SCORE_VERSION,
     SEED_AGENT_GENOMES,
+    _news_score,
     evaluate_agent_signal,
 )
 
@@ -26,6 +30,7 @@ def _run(*, python_chief: bool = False):
                         {
                             "impact": "bearish",
                             "confidence": 1.0,
+                            "event_risk": 1.0,
                             "symbols": ["BTC/USD"],
                         }
                     ]
@@ -80,6 +85,7 @@ def _bullish_run() -> dict:
                 {
                     "impact": "bullish",
                     "confidence": 1.0,
+                    "event_risk": 1.0,
                     "symbols": ["BTC/USD"],
                 }
             ]
@@ -118,6 +124,93 @@ def _bullish_run() -> dict:
         }
     }
     return run
+
+
+def test_news_score_v2_uses_event_strength_not_confidence_normalization() -> None:
+    news = {
+        "events": [
+            {
+                "impact": "bearish",
+                "confidence": 0.95,
+                "event_risk": 0.18,
+                "symbols": ["BTC/USD"],
+            }
+        ]
+    }
+
+    assert _news_score(news, "BTC/USD") == Decimal("-0.18")
+
+
+def test_news_score_v2_ignores_neutral_and_observation_events() -> None:
+    news = {
+        "events": [
+            {
+                "impact": "bullish",
+                "event_risk": 0.22,
+                "symbols": ["BTC/USD"],
+            },
+            {
+                "impact": "neutral",
+                "event_risk": 0.90,
+                "symbols": ["BTC/USD"],
+            },
+            {
+                "impact": "bearish",
+                "event_risk": 0.80,
+                "is_observation": True,
+                "symbols": ["BTC/USD"],
+            },
+        ]
+    }
+
+    assert _news_score(news, "BTC/USD") == Decimal("0.22")
+
+
+def test_news_score_v2_accumulates_directional_evidence_and_caps() -> None:
+    news = {
+        "events": [
+            {
+                "impact": "bullish",
+                "event_risk": 0.40,
+                "symbols": ["BTC/USD"],
+            },
+            {
+                "impact": "bullish",
+                "event_risk": 0.35,
+                "symbols": ["BTC/USD"],
+            },
+            {
+                "impact": "bearish",
+                "event_risk": 0.10,
+                "symbols": ["BTC/USD"],
+            },
+        ]
+    }
+
+    assert _news_score(news, "BTC/USD") == Decimal("0.65")
+
+    news["events"].append(
+        {
+            "impact": "bullish",
+            "event_risk": 0.80,
+            "symbols": ["BTC/USD"],
+        }
+    )
+    assert _news_score(news, "BTC/USD") == Decimal("1")
+
+
+def test_news_score_v2_fails_closed_when_event_strength_missing() -> None:
+    news = {
+        "events": [
+            {
+                "impact": "bullish",
+                "confidence": 1.0,
+                "symbols": ["BTC/USD"],
+            }
+        ]
+    }
+
+    assert _news_score(news, "BTC/USD") == Decimal("0")
 
 
 def test_seed_genomes_have_staged_entry_cash_limits() -> None:
@@ -324,6 +417,7 @@ def test_strategy_snapshot_contains_shared_components() -> None:
     assert python_signal.snapshot["decision_engine"] == "python_weighted_v2"
     assert python_signal.snapshot["llm_synthesis_used_for_decision"] is False
     assert python_signal.snapshot["critic_risk_level"] == "low"
+    assert python_signal.snapshot["news_score_version"] == NEWS_SCORE_VERSION
 
 
 

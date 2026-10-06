@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -222,6 +222,8 @@ SEC_MARKET_RELEVANCE_TERMS = (
 )
 
 RISK_WIDE_CATEGORIES = {"macro", "geopolitics", "regulation"}
+EVENT_FUTURE_TOLERANCE = timedelta(minutes=5)
+GDELT_RETRY_DELAYS_SECONDS = (1.0, 3.0)
 
 
 def _clean_text(value: Any) -> str:
@@ -263,6 +265,48 @@ def _parse_event_time(value: Any) -> str | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).isoformat()
+
+
+
+def _event_time_datetime(value: Any) -> datetime | None:
+    normalized = _parse_event_time(value)
+    if normalized is None:
+        return None
+    return datetime.fromisoformat(normalized)
+
+
+def filter_fresh_market_events(
+    events: list[dict[str, Any]],
+    *,
+    max_age_hours: int,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    if max_age_hours <= 0:
+        raise ValueError("max_age_hours must be positive")
+
+    reference = (now or datetime.now(timezone.utc)).astimezone(
+        timezone.utc
+    )
+    cutoff = reference - timedelta(hours=max_age_hours)
+    future_limit = reference + EVENT_FUTURE_TOLERANCE
+
+    fresh: list[dict[str, Any]] = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+
+        if event.get("is_observation") is True:
+            fresh.append(event)
+            continue
+
+        event_time = _event_time_datetime(event.get("event_time"))
+        if event_time is None:
+            continue
+        if event_time < cutoff or event_time > future_limit:
+            continue
+        fresh.append(event)
+
+    return fresh
 
 
 def _symbol_scope(
@@ -452,17 +496,38 @@ class MarketEventFeedClient:
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         timeout: float = 20.0,
+        retry_statuses: set[int] | None = None,
+        retry_delays: tuple[float, ...] = (),
     ) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(
-                url,
-                params=params,
-                headers=headers,
-            )
+        statuses = retry_statuses or set()
+        attempts = (0.0, *retry_delays)
+        response: httpx.Response | None = None
 
-        if response.status_code >= 400:
+        for attempt, delay in enumerate(attempts):
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.get(
+                    url,
+                    params=params,
+                    headers=headers,
+                )
+
+            if response.status_code < 400:
+                break
+            if (
+                response.status_code in statuses
+                and attempt < len(attempts) - 1
+            ):
+                continue
             raise MarketEventFeedError(
                 f"HTTP {response.status_code} from market-event source"
+            )
+
+        if response is None:
+            raise MarketEventFeedError(
+                "Market-event source returned no response"
             )
 
         try:
@@ -625,6 +690,8 @@ class MarketEventFeedClient:
                 "timespan": "1h",
                 "maxrecords": "50",
             },
+            retry_statuses={429},
+            retry_delays=GDELT_RETRY_DELAYS_SECONDS,
         )
 
         events: list[dict[str, Any]] = []
@@ -872,15 +939,23 @@ class MarketEventFeedClient:
                 source_status[source] = {
                     "ok": False,
                     "events": 0,
+                    "raw_events": 0,
+                    "stale_events": 0,
                     "error": type(result).__name__,
                 }
                 continue
 
+            fresh_events = filter_fresh_market_events(
+                result,
+                max_age_hours=self.settings.market_event_max_age_hours,
+            )
             source_status[source] = {
                 "ok": True,
-                "events": len(result),
+                "events": len(fresh_events),
+                "raw_events": len(result),
+                "stale_events": len(result) - len(fresh_events),
             }
-            all_events.extend(result)
+            all_events.extend(fresh_events)
 
         events = deduplicate_events(all_events, limit=20)
         ok_sources = [

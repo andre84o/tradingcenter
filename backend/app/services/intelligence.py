@@ -61,7 +61,7 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return payload
 
 
-NEWS_SCHEMA_VERSION = "news-taxonomy-v2"
+NEWS_SCHEMA_VERSION = "news-taxonomy-v3"
 
 NEWS_CATEGORY_WEIGHTS = {
     "macro": 1.00,

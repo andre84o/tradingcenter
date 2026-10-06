@@ -99,6 +99,7 @@ class Settings(BaseSettings):
     market_event_feeds_enabled: bool = False
     news_research_enabled: bool = False
     news_cache_ttl_seconds: int = 3600
+    market_event_max_age_hours: int = 24
 
     colony_poll_seconds: int = 60
     agent_birth_capital_usd: Decimal = Decimal("1000")
@@ -532,6 +533,11 @@ class Settings(BaseSettings):
         if self.news_cache_ttl_seconds < self.intelligence_poll_seconds:
             raise ValueError(
                 "NEWS_CACHE_TTL_SECONDS must be >= INTELLIGENCE_POLL_SECONDS"
+            )
+
+        if not 1 <= self.market_event_max_age_hours <= 168:
+            raise ValueError(
+                "MARKET_EVENT_MAX_AGE_HOURS must be between 1 and 168"
             )
 
         if self.colony_poll_seconds < 10:
