@@ -68,9 +68,11 @@ body {
     sans-serif;
 }
 
-button,
-input {
-  font: inherit;
+@layer base {
+  button,
+  input {
+    font: inherit;
+  }
 }
 
 ::selection {
@@ -778,7 +780,7 @@ body.tauri-desktop .dashboard-outer {
   margin: 0;
 }
 body.tauri-desktop .tauri-content-row {
-  padding-bottom: 2rem;
+  padding-bottom: 0;
 }
 body.tauri-desktop .tauri-header-right {
   padding-right: 1.5rem;
@@ -787,6 +789,7 @@ body.tauri-desktop .tauri-header-right {
 /* Tauri desktop: header flush with top, full viewport width */
 body.tauri-desktop .tauri-header {
   margin-top: 0;
+  margin-bottom: 0;
   margin-left: 0;
   margin-right: 0;
   border-radius: 0 !important;

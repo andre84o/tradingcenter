@@ -70,7 +70,7 @@ function ShellInner({
   }
 
   return (
-    <>
+    <div className="flex min-h-screen flex-col">
       <header className="tauri-header glass-panel mb-1 sm:mb-6 overflow-hidden">
         {/* Top row: brand + nav + right */}
         <div className="relative flex items-center px-4 py-3 sm:gap-3 sm:px-5">
@@ -309,57 +309,64 @@ function ShellInner({
 
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
         {/* Left Research Sidebar — desktop only */}
-        <aside className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-52" : "w-0 sm:w-8"}`}>
+        <aside
+          className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-48" : "w-0 sm:w-8"}`}
+          style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
+        >
           {researchNavOpen ? (
-            /* Open: full panel with close button inside */
             <div className="flex w-full flex-col py-3">
-              <div className="flex items-center justify-between px-3 pb-2">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">{t.nav.research}</p>
+              <div className="flex items-center justify-between px-3 pb-3">
+                <p className="text-[8px] font-semibold uppercase tracking-[0.18em] text-slate-600">{t.nav.research}</p>
                 <button
                   type="button"
                   onClick={() => setResearchNavOpen(false)}
                   title={t.sidebar.closePanel}
-                  className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:text-white transition shadow-[0_0_8px_rgba(255,255,255,0.15)] hover:shadow-[0_0_14px_rgba(255,255,255,0.3)]"
+                  className="flex h-5 w-5 items-center justify-center rounded-md border border-white/[0.1] text-slate-500 hover:border-white/[0.2] hover:text-white transition-all"
                 >
-                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+                  <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none">
                     <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </button>
               </div>
-              <div className="space-y-0.5 px-2">
+              <div className="space-y-0.5 px-1.5">
                 {[
                   { id: "walk-forward", label: t.research.tabs.walkForward },
                   { id: "experiments", label: t.research.tabs.experiments },
                   { id: "challengers", label: t.research.tabs.challengers },
                   { id: "analysis", label: t.research.tabs.analysis },
                   { id: "learning", label: t.research.tabs.learning },
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateToResearchTab(item.id)}
-                    className={
-                      "w-full rounded-xl px-3 py-2 text-left text-xs font-medium transition " +
-                      (activeView === "research" && researchTab === item.id
-                        ? "bg-cyan-400/[0.10] text-cyan-100"
-                        : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-                    }
-                  >
-                    {item.label}
-                  </button>
-                ))}
+                ].map((item) => {
+                  const isActive = activeView === "research" && researchTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigateToResearchTab(item.id)}
+                      className={
+                        "group relative w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-light tracking-wide transition-all " +
+                        (isActive
+                          ? "bg-cyan-400/[0.08] text-cyan-300 shadow-[inset_0_0_0_1px_rgba(34,211,238,0.15)]"
+                          : "text-slate-300/50 hover:bg-white/[0.04] hover:text-slate-300")
+                      }
+                    >
+                      {isActive && (
+                        <span className="absolute left-0 top-1/2 h-3 w-0.5 -translate-y-1/2 rounded-full bg-cyan-400/70" />
+                      )}
+                      {item.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (
-            /* Closed: thin strip, open button centered */
             <div className="flex w-full flex-col items-center pt-3">
               <button
                 type="button"
                 onClick={() => setResearchNavOpen(true)}
                 title={t.nav.research}
-                className="flex h-8 w-6 items-center justify-center rounded text-slate-400 hover:text-white transition shadow-[0_0_8px_rgba(255,255,255,0.15)] hover:shadow-[0_0_14px_rgba(255,255,255,0.3)]"
+                className="flex h-7 w-6 items-center justify-center rounded-md border border-white/[0.1] text-slate-500 hover:border-white/[0.2] hover:text-white transition-all"
               >
-                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                   <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
@@ -384,7 +391,7 @@ function ShellInner({
         {sidebar}
       </div>
       {panels}
-    </>
+    </div>
   );
 }
 

@@ -70,9 +70,9 @@ function workerDot(status: string) {
 
 function freshnessAge(ageSeconds: number | null, noActivityLabel: string) {
   if (ageSeconds === null) return noActivityLabel;
-  if (ageSeconds < 60) return `${ageSeconds}s ago`;
-  if (ageSeconds < 3600) return `${Math.floor(ageSeconds / 60)}m ago`;
-  return `${Math.floor(ageSeconds / 3600)}h ago`;
+  if (ageSeconds < 60) return `${ageSeconds}s`;
+  if (ageSeconds < 3600) return `${Math.floor(ageSeconds / 60)}m`;
+  return `${Math.floor(ageSeconds / 3600)}h`;
 }
 
 function workerName(unit: string) {
@@ -198,11 +198,24 @@ function SectionLegendTip({ legend }: { legend: readonly (readonly [string, stri
 function Section({ title, children, legend }: { title: string; children: React.ReactNode; legend?: readonly (readonly [string, string])[] }) {
   return (
     <div>
-      <div className="mb-2 flex items-center gap-1.5">
-        <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">{title}</p>
+      <div className="mb-1.5 flex items-center gap-1.5 px-2">
+        <p className="text-[8px] font-semibold uppercase tracking-[0.16em] text-slate-600">{title}</p>
         {legend && <SectionLegendTip legend={legend} />}
       </div>
-      <div className="space-y-2">{children}</div>
+      <div className="space-y-0.5">{children}</div>
+    </div>
+  );
+}
+
+function SidebarRow({ dot, label, right, detail }: { dot: string; label: string; right?: string; detail?: string }) {
+  return (
+    <div className="group flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-white/[0.04]">
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[10px] text-slate-300 group-hover:text-white transition-colors">{label}</p>
+        {detail && <p className="truncate text-[9px] text-slate-600">{detail}</p>}
+      </div>
+      {right && <span className="shrink-0 text-[9px] tabular-nums text-slate-600">{right}</span>}
     </div>
   );
 }
@@ -241,20 +254,10 @@ export function SystemSidebar({
   const riskIndicator: Indicator = (() => {
     const risk = monitoring?.risk;
     if (!risk) {
-      return {
-        key: "risk",
-        label: "Risk guard",
-        detail: "Unknown — backend status unavailable",
-        dot: "slate",
-      };
+      return { key: "risk", label: "Risk guard", detail: "Unknown — backend status unavailable", dot: "slate" };
     }
     if (!risk.available) {
-      return {
-        key: "risk",
-        label: "Risk guard",
-        detail: "Unavailable — risk data error",
-        dot: "red",
-      };
+      return { key: "risk", label: "Risk guard", detail: "Unavailable — risk data error", dot: "red" };
     }
 
     const dailyLimit = Number(risk.daily_loss_limit_pct ?? 0);
@@ -265,138 +268,59 @@ export function SystemSidebar({
       dailyLimit > 0 ? `daily loss ${compactPct(dailyLimit)}` : null,
       exposureLimit > 0 ? `exposure ${compactPct(exposureLimit)}` : null,
     ].filter(Boolean);
-    const detail =
-      limits.length > 0
-        ? `Active — ${limits.join(" · ")}`
-        : "Disabled — no risk limits configured";
+    const detail = limits.length > 0 ? `Active — ${limits.join(" · ")}` : "Disabled — no risk limits configured";
     const maxUse = Math.max(
       Number.isFinite(dailyUse) ? dailyUse : 0,
       Number.isFinite(exposureUse) ? exposureUse : 0,
     );
-
     return {
-      key: "risk",
-      label: "Risk guard",
-      detail,
-      dot:
-        limits.length === 0
-          ? "violet"
-          : maxUse >= 100
-            ? "red"
-            : maxUse >= 80
-              ? "yellow"
-              : "green",
+      key: "risk", label: "Risk guard", detail,
+      dot: limits.length === 0 ? "violet" : maxUse >= 100 ? "red" : maxUse >= 80 ? "yellow" : "green",
     };
   })();
 
   const backtestIndicator: Indicator = (() => {
     if (!researchStatus.available) {
-      return {
-        key: "backtest",
-        label: "Backtest",
-        detail: "Unknown — research status unavailable",
-        dot: "slate",
-      };
+      return { key: "backtest", label: "Backtest", detail: "Unknown — research status unavailable", dot: "slate" };
     }
     if (researchStatus.experiment) {
       const experiment = researchStatus.experiment;
-      return {
-        key: "backtest",
-        label: "Backtest",
-        detail: `Running — ${experiment.symbol} ${experimentLabel(experiment.experiment_type)}`,
-        dot: "yellow",
-      };
+      return { key: "backtest", label: "Backtest", detail: `Running — ${experiment.symbol} ${experimentLabel(experiment.experiment_type)}`, dot: "yellow" };
     }
-    return {
-      key: "backtest",
-      label: "Backtest",
-      detail: "Ready — engine idle",
-      dot: "green",
-    };
+    return { key: "backtest", label: "Backtest", detail: "Ready — engine idle", dot: "green" };
   })();
 
   const paperIndicator: Indicator = (() => {
     if (!runtime) {
-      return {
-        key: "paper",
-        label: "Paper trading",
-        detail: "Unknown — runtime status unavailable",
-        dot: "slate",
-      };
+      return { key: "paper", label: "Paper trading", detail: "Unknown — runtime status unavailable", dot: "slate" };
     }
     if (runtime.execution_mode !== "paper") {
-      return {
-        key: "paper",
-        label: "Paper trading",
-        detail: `Inactive — ${runtime.execution_mode.toUpperCase()} mode selected`,
-        dot: "rose",
-      };
+      return { key: "paper", label: "Paper trading", detail: `Inactive — ${runtime.execution_mode.toUpperCase()} mode selected`, dot: "rose" };
     }
-
     const status = colonyWorker?.status;
     if (status === "healthy") {
-      return {
-        key: "paper",
-        label: "Paper trading",
-        detail: "Active — simulated capital · worker healthy",
-        dot: "green",
-      };
+      return { key: "paper", label: "Paper trading", detail: "Active — simulated capital · worker healthy", dot: "green" };
     }
     if (status === "recovering" || status === "degraded") {
-      return {
-        key: "paper",
-        label: "Paper trading",
-        detail: `Degraded — ${workerDetail(status)}`,
-        dot: "yellow",
-      };
+      return { key: "paper", label: "Paper trading", detail: `Degraded — ${workerDetail(status)}`, dot: "yellow" };
     }
-    return {
-      key: "paper",
-      label: "Paper trading",
-      detail: `Unavailable — ${workerDetail(status)}`,
-      dot: status === "failed" || status === "unavailable" ? "red" : "slate",
-    };
+    return { key: "paper", label: "Paper trading", detail: `Unavailable — ${workerDetail(status)}`, dot: status === "failed" || status === "unavailable" ? "red" : "slate" };
   })();
 
   const liveIndicator: Indicator = (() => {
     if (!runtime) {
-      return {
-        key: "live",
-        label: "Live trading",
-        detail: "Unknown — runtime status unavailable",
-        dot: "slate",
-      };
+      return { key: "live", label: "Live trading", detail: "Unknown — runtime status unavailable", dot: "slate" };
     }
     if (!runtime.live_execution_implemented) {
-      return {
-        key: "live",
-        label: "Live trading",
-        detail: "Locked — LIVE execution not implemented",
-        dot: "rose",
-      };
+      return { key: "live", label: "Live trading", detail: "Locked — LIVE execution not implemented", dot: "rose" };
     }
     if (!runtime.live_trading_enabled) {
-      return {
-        key: "live",
-        label: "Live trading",
-        detail: "Locked — backend authorization disabled",
-        dot: "rose",
-      };
+      return { key: "live", label: "Live trading", detail: "Locked — backend authorization disabled", dot: "rose" };
     }
     if (runtime.execution_mode === "live") {
-      return {
-        key: "live",
-        label: "Live trading",
-        detail: "Active — LIVE execution authorized",
-        dot: "green",
-      };
+      return { key: "live", label: "Live trading", detail: "Active — LIVE execution authorized", dot: "green" };
     }
-    return {
-      key: "live",
-      label: "Live trading",
-      detail: `Ready — ${runtime.execution_mode.toUpperCase()} mode currently selected`,
-      dot: "cyan",
-    };
+    return { key: "live", label: "Live trading", detail: `Ready — ${runtime.execution_mode.toUpperCase()} mode currently selected`, dot: "cyan" };
   })();
 
   const colonyIndicator: Indicator = {
@@ -408,12 +332,7 @@ export function SystemSidebar({
 
   const indicators: Indicator[] = [
     riskIndicator,
-    {
-      key: "intelligence",
-      label: "Intelligence",
-      detail: `${intelligenceStatus ?? "Unknown"} — last cycle`,
-      dot: intelligenceDot(intelligenceStatus),
-    },
+    { key: "intelligence", label: "Intelligence", detail: `${intelligenceStatus ?? "Unknown"} — last cycle`, dot: intelligenceDot(intelligenceStatus) },
     backtestIndicator,
     paperIndicator,
     liveIndicator,
@@ -423,29 +342,22 @@ export function SystemSidebar({
   const primaryIndicator = indicators.find((i) => i.dot !== "slate") ?? indicators[0];
 
   const expandedContent = (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-4 py-3">
       <Section title={t.sidebar.system} legend={t.sidebar.legends.system}>
         {indicators.map((ind) => (
-          <div key={ind.key} className="flex items-center gap-2">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[ind.dot]}`} />
-            <div className="min-w-0">
-              <p className="text-xs text-slate-300 truncate">{ind.label}</p>
-              <p className="text-[10px] text-slate-500 truncate">{ind.detail}</p>
-            </div>
-          </div>
+          <SidebarRow key={ind.key} dot={dotColor[ind.dot]} label={ind.label} detail={ind.detail} />
         ))}
       </Section>
 
       {freshness.length > 0 && (
         <Section title={t.sidebar.pipeline} legend={t.sidebar.legends.pipeline}>
           {freshness.map(([name, item]) => (
-            <div key={name} className="flex items-center gap-2">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${freshnessColor[item.status] ?? dotColor.slate}`} />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs text-slate-300 truncate capitalize">{name.replaceAll("_", " ")}</p>
-              </div>
-              <span className="text-[10px] shrink-0 text-slate-500">{freshnessAge(item.age_seconds, t.sidebar.noActivity)}</span>
-            </div>
+            <SidebarRow
+              key={name}
+              dot={freshnessColor[item.status] ?? dotColor.slate}
+              label={name.replaceAll("_", " ")}
+              right={freshnessAge(item.age_seconds, t.sidebar.noActivity)}
+            />
           ))}
         </Section>
       )}
@@ -453,13 +365,12 @@ export function SystemSidebar({
       {workers.length > 0 && (
         <Section title={t.sidebar.workers} legend={t.sidebar.legends.workers}>
           {workers.map((w) => (
-            <div key={w.unit} className="flex items-center gap-2">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${workerDot(w.status)}`} />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs text-slate-300 truncate capitalize">{workerName(w.unit)}</p>
-              </div>
-              <span className="text-[10px] shrink-0 text-slate-500">{w.restart_count ?? 0} {t.sidebar.restarts}</span>
-            </div>
+            <SidebarRow
+              key={w.unit}
+              dot={workerDot(w.status)}
+              label={workerName(w.unit)}
+              right={`${w.restart_count ?? 0}r`}
+            />
           ))}
         </Section>
       )}
@@ -467,10 +378,7 @@ export function SystemSidebar({
       {switches.length > 0 && (
         <Section title={t.sidebar.providers} legend={t.sidebar.legends.providers}>
           {switches.map(([name, enabled]) => (
-            <div key={name} className="flex items-center gap-2">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${enabled ? dotColor.green : dotColor.red}`} />
-              <p className="text-xs text-slate-300 truncate">{switchLabel(name)}</p>
-            </div>
+            <SidebarRow key={name} dot={enabled ? dotColor.green : dotColor.red} label={switchLabel(name)} />
           ))}
         </Section>
       )}
@@ -478,13 +386,7 @@ export function SystemSidebar({
       {modules.length > 0 && (
         <Section title={t.sidebar.modules} legend={t.sidebar.legends.modules}>
           {modules.map((m) => (
-            <div key={m.code} className="flex items-center gap-2">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor[moduleDot(m.status)]}`} />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs text-slate-300 truncate">{m.name}</p>
-              </div>
-              <span className="text-[9px] shrink-0 font-mono text-slate-600">{m.code}</span>
-            </div>
+            <SidebarRow key={m.code} dot={dotColor[moduleDot(m.status)]} label={m.name} right={m.code} />
           ))}
         </Section>
       )}
@@ -493,7 +395,6 @@ export function SystemSidebar({
 
   const mobileStrip = (
     <div className="flex items-center justify-center gap-2 px-4 py-1.5">
-      {/* 1 primary indicator lamp */}
       <button
         onClick={() => setMobileOpen(true)}
         title={`${primaryIndicator.label} — ${primaryIndicator.detail}`}
@@ -550,10 +451,9 @@ export function SystemSidebar({
 
   return (
     <>
-      {/* ── MOBILE: strip portalled into flow slot below header ── */}
       {portalTarget && createPortal(mobileStrip, portalTarget)}
 
-      {/* ── MOBILE: drawer overlay ── */}
+      {/* MOBILE drawer */}
       <div
         className={`sm:hidden fixed inset-0 z-50 transition-all duration-300 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"}`}
         onClick={() => setMobileOpen(false)}
@@ -564,7 +464,7 @@ export function SystemSidebar({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
-            <span className="text-xs font-semibold uppercase tracking-widest text-slate-500">{t.sidebar.systemPanel}</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">{t.sidebar.systemPanel}</span>
             <button
               onClick={() => setMobileOpen(false)}
               className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 hover:text-white transition shadow-[0_0_8px_rgba(255,255,255,0.12)] hover:shadow-[0_0_14px_rgba(255,255,255,0.25)]"
@@ -574,50 +474,53 @@ export function SystemSidebar({
               </svg>
             </button>
           </div>
-          <div className="px-4 py-4">{expandedContent}</div>
+          <div className="px-3 py-3">{expandedContent}</div>
         </div>
       </div>
 
-      {/* ── DESKTOP: original aside ── */}
-      <aside className={`hidden sm:sticky sm:top-0 sm:flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-56 2xl:w-64" : "w-10"}`}>
+      {/* DESKTOP aside */}
+      <aside
+        className={`hidden sm:sticky sm:top-0 sm:flex shrink-0 border-l border-white/[0.06] transition-all duration-200 ${open ? "w-52 2xl:w-60" : "w-10"}`}
+        style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
+      >
         {/* icon strip */}
-        <div className="flex w-10 shrink-0 flex-col items-center gap-3 py-4">
+        <div className="flex w-10 shrink-0 flex-col items-center gap-2.5 py-4">
           {!open && indicators.map((ind) => (
             <Tip key={ind.key} text={`${ind.label} — ${ind.detail}`}>
               <button
                 onClick={() => setOpen(true)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/[0.05] transition-colors"
+                className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-white/[0.06] transition-colors"
               >
-                <span className={`h-2 w-2 rounded-full ${dotColor[ind.dot]}`} />
+                <span className={`h-1.5 w-1.5 rounded-full ${dotColor[ind.dot]}`} />
               </button>
             </Tip>
           ))}
 
-          <div className="mt-2">
+          <div className="mt-1">
             <Tip text={open ? t.sidebar.closePanel : t.sidebar.systemPanel}>
               <button
                 onClick={() => setOpen((v) => !v)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.2] text-slate-200 shadow-[0_0_12px_rgba(255,255,255,0.22),0_0_4px_rgba(255,255,255,0.14)] hover:bg-white/[0.06] hover:text-white hover:shadow-[0_0_18px_rgba(255,255,255,0.32),0_0_6px_rgba(255,255,255,0.18)] transition-all"
+                className="flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.15] text-slate-400 shadow-[0_0_8px_rgba(255,255,255,0.14)] hover:border-white/[0.28] hover:text-white hover:shadow-[0_0_14px_rgba(255,255,255,0.24)] transition-all"
               >
-                <svg viewBox="0 0 16 16" className={`h-3 w-3 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
+                <svg viewBox="0 0 16 16" className={`h-2.5 w-2.5 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
                   <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
             </Tip>
           </div>
 
-          <div className="mx-2 my-1 border-t border-white/[0.06]" />
+          <div className="mx-2 my-0.5 border-t border-white/[0.05]" />
 
           <Tip text={t.sidebar.tipAccuracy}>
             <button
               onClick={() => openPanel("accuracy")}
-              className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
+              className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
                 activePanel === "accuracy"
-                  ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[inset_0_1px_0_rgba(103,232,249,0.35),0_0_14px_rgba(6,182,212,0.35)]"
-                  : "border-cyan-400/30 bg-cyan-500/10 text-cyan-400 shadow-[inset_0_1px_0_rgba(103,232,249,0.18),0_2px_6px_rgba(6,182,212,0.14)] hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-300"
+                  ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[inset_0_1px_0_rgba(103,232,249,0.3),0_0_10px_rgba(6,182,212,0.3)]"
+                  : "border-cyan-400/20 bg-cyan-500/[0.08] text-cyan-500 hover:border-cyan-400/40 hover:bg-cyan-500/15 hover:text-cyan-300"
               }`}
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                 <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
@@ -626,13 +529,13 @@ export function SystemSidebar({
           <Tip text={t.sidebar.tipQuant}>
             <button
               onClick={() => openPanel("quant")}
-              className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
+              className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
                 activePanel === "quant"
-                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[inset_0_1px_0_rgba(52,211,153,0.35),0_0_14px_rgba(16,185,129,0.35)]"
-                  : "border-emerald-400/30 bg-emerald-500/10 text-emerald-400 shadow-[inset_0_1px_0_rgba(52,211,153,0.18),0_2px_6px_rgba(16,185,129,0.14)] hover:border-emerald-400/50 hover:bg-emerald-500/20 hover:text-emerald-300"
+                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[inset_0_1px_0_rgba(52,211,153,0.3),0_0_10px_rgba(16,185,129,0.3)]"
+                  : "border-emerald-400/20 bg-emerald-500/[0.08] text-emerald-500 hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-300"
               }`}
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                 <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
                 <rect x="6.75" y="5" width="2.5" height="8" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
                 <rect x="11.5" y="3" width="2.5" height="10" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
@@ -643,13 +546,13 @@ export function SystemSidebar({
           <Tip text={t.sidebar.tipDecisions}>
             <button
               onClick={() => openPanel("decisions")}
-              className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-all duration-150 ${
+              className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
                 activePanel === "decisions"
-                  ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[inset_0_1px_0_rgba(167,139,250,0.35),0_0_14px_rgba(139,92,246,0.35)]"
-                  : "border-violet-400/30 bg-violet-500/10 text-violet-400 shadow-[inset_0_1px_0_rgba(167,139,250,0.18),0_2px_6px_rgba(139,92,246,0.14)] hover:border-violet-400/50 hover:bg-violet-500/20 hover:text-violet-300"
+                  ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[inset_0_1px_0_rgba(167,139,250,0.3),0_0_10px_rgba(139,92,246,0.3)]"
+                  : "border-violet-400/20 bg-violet-500/[0.08] text-violet-500 hover:border-violet-400/40 hover:bg-violet-500/15 hover:text-violet-300"
               }`}
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                 <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 <path d="M12 10l2 2-2 2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -659,7 +562,9 @@ export function SystemSidebar({
 
         {/* expanded panel */}
         {open && (
-          <div className="border-l border-white/[0.04] pr-3 py-4">{expandedContent}</div>
+          <div className="min-w-0 flex-1 overflow-y-auto border-l border-white/[0.04] pr-1">
+            {expandedContent}
+          </div>
         )}
       </aside>
     </>
