@@ -320,7 +320,7 @@ export function CapabilityCenterSection({
         </div>
 
         {/* Rows */}
-        <div className="overflow-y-auto max-h-[520px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
+        <div className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
           {loading && notices.length === 0 && (
             <div className="flex items-center justify-center py-10">
               <span className="text-[10px] text-slate-300">{ui.loading}</span>
@@ -349,7 +349,7 @@ export function CapabilityCenterSection({
             return (
               <div
                 key={notice.id}
-                className="w-full border-b border-white/[0.04] px-4 py-3 last:border-0"
+                className="w-full border-b border-white/[0.04] px-4 py-3 last:border-0 shadow-[0_4px_12px_rgba(0,0,0,0.1),0_1px_0_rgba(255,255,255,0.09)]"
               >
                 {/* Desktop row */}
                 <div className="hidden items-start gap-3 sm:flex">
