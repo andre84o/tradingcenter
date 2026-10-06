@@ -115,7 +115,6 @@ async def _apply_feature_builder(
         if raw_source_id
         else None
     )
-
     await repository.sync_feature_registry(
         entries=result["registry_entries"]
     )
@@ -293,15 +292,28 @@ async def _process_feature_builder_backlog(
                 if isinstance(item, dict)
             }
         )
-        if "reextract_required" in statuses:
-            completed_feature_reextracts = (
-                await repository.count_completed_schema_reextractions(
-                    source_id=source_id,
-                    target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
-                    reason=REEXTRACTION_REASON_FEATURE_SPEC,
-                )
+        completed_feature_reextracts = (
+            await repository.count_completed_schema_reextractions(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                reason=REEXTRACTION_REASON_FEATURE_SPEC,
             )
-            if has_terminal_post_reextract_source_evidence_gap(
+        )
+        unimplemented_source_gap = (
+            has_terminal_insufficient_source_evidence(
+                extraction_schema_version=updated.get(
+                    "extraction_schema_version"
+                ),
+                current_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                resolutions=result["resolutions"],
+            )
+        )
+        needs_forced_reextract = (
+            "reextract_required" in statuses
+            or unimplemented_source_gap
+        )
+        post_reextract_terminal = (
+            has_terminal_post_reextract_source_evidence_gap(
                 extraction_schema_version=updated.get(
                     "extraction_schema_version"
                 ),
@@ -310,95 +322,38 @@ async def _process_feature_builder_backlog(
                     completed_feature_reextracts
                 ),
                 resolutions=result["resolutions"],
-            ):
-                terminal_summary = {
-                    **summary,
-                    "post_reextract_terminal": {
-                        "reason": (
-                            "no_source_grounded_history_spec_"
-                            "after_forced_reextract"
-                        ),
-                        "completed_feature_reextract_attempts": (
-                            completed_feature_reextracts
-                        ),
-                    },
-                }
-                saved = (
-                    await repository.mark_candidate_insufficient_source_evidence(
-                        candidate_id=candidate_id,
-                        builder_summary=terminal_summary,
-                        extraction_schema_version=(
-                            RULE_FEATURE_SCHEMA_VERSION
-                        ),
-                    )
+            )
+        )
+        if post_reextract_terminal:
+            if "reextract_required" in statuses:
+                terminal_reason = (
+                    "no_source_grounded_history_spec_"
+                    "after_forced_reextract"
                 )
-                if saved:
-                    print(
-                        "[research] feature_builder_terminal "
-                        f"candidate_id={candidate_id} "
-                        f"reason={INSUFFICIENT_SOURCE_EVIDENCE_REASON} "
-                        f"schema={RULE_FEATURE_SCHEMA_VERSION} "
-                        "terminal_policy="
-                        "post_reextract_no_source_grounding "
-                        "post_reextract_attempts="
-                        f"{completed_feature_reextracts} "
-                        "automatic_reextract=false "
-                        "execution_authority=false",
-                        flush=True,
-                    )
+                terminal_policy = (
+                    "post_reextract_no_source_grounding"
+                )
             else:
-                reextract = await repository.queue_schema_reextraction(
-                    candidate_id=candidate_id,
-                    target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
-                    reason=REEXTRACTION_REASON_FEATURE_SPEC,
-                    max_attempts=settings.research_max_reextraction_attempts,
-                    allow_same_schema=True,
+                terminal_reason = (
+                    "no_deterministic_feature_spec_"
+                    "after_forced_reextract"
                 )
-                reextract_reason = str(
-                    reextract.get("reason") or "unknown"
+                terminal_policy = (
+                    "post_reextract_no_deterministic_spec"
                 )
-                if reextract.get("queued"):
-                    print(
-                        "[research] feature_builder_reextract "
-                        f"candidate_id={candidate_id} "
-                        "automatic_reextract=true "
-                        f"schema={RULE_FEATURE_SCHEMA_VERSION} "
-                        f"attempt={reextract.get('attempt_number')} "
-                        "max_attempts="
-                        f"{settings.research_max_reextraction_attempts}",
-                        flush=True,
-                    )
-                elif reextract_reason == "attempts_exhausted":
-                    print(
-                        "[research] feature_builder_terminal "
-                        f"candidate_id={candidate_id} "
-                        f"reason={INSUFFICIENT_SOURCE_EVIDENCE_REASON} "
-                        f"schema={RULE_FEATURE_SCHEMA_VERSION} "
-                        f"attempts={reextract.get('attempt_number')} "
-                        "automatic_reextract=false "
-                        "execution_authority=false",
-                        flush=True,
-                    )
-                else:
-                    print(
-                        "[research] feature_builder_reextract_skipped "
-                        f"candidate_id={candidate_id} "
-                        f"reason={reextract_reason} "
-                        f"schema={RULE_FEATURE_SCHEMA_VERSION} "
-                        "execution_authority=false",
-                        flush=True,
-                    )
-        elif has_terminal_insufficient_source_evidence(
-            extraction_schema_version=updated.get(
-                "extraction_schema_version"
-            ),
-            current_schema_version=RULE_FEATURE_SCHEMA_VERSION,
-            resolutions=result["resolutions"],
-        ):
+            terminal_summary = {
+                **summary,
+                "post_reextract_terminal": {
+                    "reason": terminal_reason,
+                    "completed_feature_reextract_attempts": (
+                        completed_feature_reextracts
+                    ),
+                },
+            }
             saved = (
                 await repository.mark_candidate_insufficient_source_evidence(
                     candidate_id=candidate_id,
-                    builder_summary=summary,
+                    builder_summary=terminal_summary,
                     extraction_schema_version=(
                         RULE_FEATURE_SCHEMA_VERSION
                     ),
@@ -410,11 +365,75 @@ async def _process_feature_builder_backlog(
                     f"candidate_id={candidate_id} "
                     f"reason={INSUFFICIENT_SOURCE_EVIDENCE_REASON} "
                     f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"terminal_policy={terminal_policy} "
+                    "post_reextract_attempts="
+                    f"{completed_feature_reextracts} "
                     "automatic_reextract=false "
                     "execution_authority=false",
                     flush=True,
                 )
+        elif needs_forced_reextract:
+            reextract = await repository.queue_schema_reextraction(
+                candidate_id=candidate_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                reason=REEXTRACTION_REASON_FEATURE_SPEC,
+                max_attempts=settings.research_max_reextraction_attempts,
+                allow_same_schema=True,
+            )
+            reextract_reason = str(
+                reextract.get("reason") or "unknown"
+            )
+            if reextract.get("queued"):
+                print(
+                    "[research] feature_builder_reextract "
+                    f"candidate_id={candidate_id} "
+                    "automatic_reextract=true "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"attempt={reextract.get('attempt_number')} "
+                    "max_attempts="
+                    f"{settings.research_max_reextraction_attempts}",
+                    flush=True,
+                )
+            elif reextract_reason == "attempts_exhausted":
+                print(
+                    "[research] feature_builder_terminal "
+                    f"candidate_id={candidate_id} "
+                    f"reason={INSUFFICIENT_SOURCE_EVIDENCE_REASON} "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    f"attempts={reextract.get('attempt_number')} "
+                    "automatic_reextract=false "
+                    "execution_authority=false",
+                    flush=True,
+                )
+            else:
+                print(
+                    "[research] feature_builder_reextract_skipped "
+                    f"candidate_id={candidate_id} "
+                    f"reason={reextract_reason} "
+                    f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                    "execution_authority=false",
+                    flush=True,
+                )
         else:
+            pending_summary = {
+                **summary,
+                "completed_feature_reextract_attempts_seen": (
+                    completed_feature_reextracts
+                ),
+            }
+            pending_evidence = (
+                updated.get("evidence")
+                if isinstance(updated.get("evidence"), dict)
+                else {}
+            )
+            await repository.save_feature_builder_resolution(
+                candidate_id=candidate_id,
+                genome=updated.get("genome") or {},
+                evidence={
+                    **pending_evidence,
+                    "feature_builder": pending_summary,
+                },
+            )
             print(
                 "[research] feature_builder_pending "
                 f"candidate_id={candidate_id} "

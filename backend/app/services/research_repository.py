@@ -2148,6 +2148,26 @@ class PostgresResearchRepository:
                                 #>> '{feature_builder,builder_version}',
                               ''
                             ) <> %s
+                            or (
+                              select count(*)
+                              from public.research_source_reextractions r
+                              where r.research_source_id =
+                                    c.research_source_id
+                                and r.target_extraction_schema_version =
+                                    coalesce(
+                                      c.extraction_schema_version,
+                                      ''
+                                    )
+                                and r.reason = 'feature_spec_reextract'
+                                and r.status = 'completed'
+                            ) > coalesce(
+                              nullif(
+                                c.evidence #>>
+                                  '{feature_builder,completed_feature_reextract_attempts_seen}',
+                                ''
+                              )::integer,
+                              0
+                            )
                           )
                         order by c.updated_at, c.created_at
                         limit 1

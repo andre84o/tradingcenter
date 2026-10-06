@@ -152,6 +152,36 @@ def test_post_reextract_groundless_history_gap_is_terminal() -> None:
     )
 
 
+def test_post_reextract_b7_spec_ready_gap_is_terminal_only_after_retry() -> None:
+    resolutions = [
+        {
+            "status": "spec_ready",
+            "reason": "deterministic_semantics_not_yet_verified",
+            "spec": {
+                "mode": "unimplemented_concept",
+                "history_spec": None,
+                "verification": {
+                    "auto_implementable": False,
+                },
+            },
+            "source_evidence": [{"segment_index": 1}],
+        }
+    ]
+
+    assert not has_terminal_post_reextract_source_evidence_gap(
+        extraction_schema_version=CURRENT_SCHEMA,
+        current_schema_version=CURRENT_SCHEMA,
+        completed_feature_reextract_attempts=0,
+        resolutions=resolutions,
+    )
+    assert has_terminal_post_reextract_source_evidence_gap(
+        extraction_schema_version=CURRENT_SCHEMA,
+        current_schema_version=CURRENT_SCHEMA,
+        completed_feature_reextract_attempts=1,
+        resolutions=resolutions,
+    )
+
+
 def test_post_reextract_policy_requires_completed_retry() -> None:
     assert not has_terminal_post_reextract_source_evidence_gap(
         extraction_schema_version=CURRENT_SCHEMA,
