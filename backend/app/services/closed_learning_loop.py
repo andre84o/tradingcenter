@@ -190,9 +190,25 @@ async def process_projection_for_closed_learning_loop(
     repository: Any,
     projection_run_id: str,
     candidate_limit: int = 500,
+    evolution_repository: Any | None = None,
 ) -> dict[str, Any]:
     if candidate_limit < 1:
         raise ValueError("candidate_limit must be at least 1")
+
+    if evolution_repository is None:
+        database_url = str(
+            getattr(repository, "database_url", "") or ""
+        ).strip()
+        if database_url:
+            from app.services.closed_learning_evolution_repository import (
+                PostgresClosedLearningEvolutionRepository,
+            )
+
+            evolution_repository = (
+                PostgresClosedLearningEvolutionRepository(
+                    database_url=database_url
+                )
+            )
 
     items = await repository.get_projection_items(
         projection_run_id=projection_run_id
@@ -224,17 +240,67 @@ async def process_projection_for_closed_learning_loop(
         for scan in scans
     )
     selected_hypothesis_count = 0
+    queued_evolution_count = 0
+    reused_evolution_count = 0
     for scan in scans:
         for evaluation in scan.get("evaluations") or []:
             if not isinstance(evaluation, dict):
                 continue
             synthesis = evaluation.get("hypothesis_synthesis")
+            selected = (
+                synthesis.get("selected_hypothesis")
+                if isinstance(synthesis, dict)
+                else None
+            )
+            if not isinstance(selected, dict):
+                continue
+
+            selected_hypothesis_count += 1
+            persistence = evaluation.get("persistence")
             if (
-                isinstance(synthesis, dict)
-                and synthesis.get("selected_hypothesis")
-                is not None
+                evolution_repository is None
+                or not isinstance(persistence, dict)
             ):
-                selected_hypothesis_count += 1
+                continue
+
+            seed = selected.get("hypothesis_seed")
+            seed = seed if isinstance(seed, dict) else {}
+            identity = str(
+                seed.get("hypothesis_identity_fingerprint") or ""
+            ).strip()
+            synthesis_fingerprint = str(
+                synthesis.get("synthesis_fingerprint") or ""
+            ).strip()
+            trigger_fingerprint = str(
+                evaluation.get("trigger_fingerprint") or ""
+            ).strip()
+            trigger_id = persistence.get("trigger_id")
+            if (
+                not identity
+                or not synthesis_fingerprint
+                or not trigger_fingerprint
+                or trigger_id is None
+            ):
+                raise ValueError(
+                    "Closed learning evolution queue requires complete "
+                    "persisted F4 provenance"
+                )
+
+            queued = await evolution_repository.enqueue(
+                trigger_id=int(trigger_id),
+                trigger_fingerprint=trigger_fingerprint,
+                synthesis_fingerprint=synthesis_fingerprint,
+                hypothesis_identity_fingerprint=identity,
+            )
+            evaluation["evolution_queue"] = {
+                "run_id": str(queued["id"]),
+                "status": str(queued["status"]),
+                "reused": bool(queued.get("reused")),
+            }
+            if queued.get("reused"):
+                reused_evolution_count += 1
+            else:
+                queued_evolution_count += 1
 
     result = {
         "synthesis_version": CLOSED_LOOP_SYNTHESIS_VERSION,
@@ -245,11 +311,20 @@ async def process_projection_for_closed_learning_loop(
         "persisted_trigger_count": persisted_count,
         "reused_trigger_count": reused_count,
         "selected_hypothesis_count": selected_hypothesis_count,
+        "queued_evolution_count": queued_evolution_count,
+        "reused_evolution_count": reused_evolution_count,
         "scans": scans,
         "next_stage": (
-            "test_plan_generation"
-            if selected_hypothesis_count > 0
-            else "stop"
+            "closed_learning_evolution_queue"
+            if (
+                selected_hypothesis_count > 0
+                and evolution_repository is not None
+            )
+            else (
+                "test_plan_generation"
+                if selected_hypothesis_count > 0
+                else "stop"
+            )
         ),
         "authority": _authority(),
     }
