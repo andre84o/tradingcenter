@@ -127,8 +127,20 @@ def test_many_finalized_candles_in_one_transaction_reuse_one_advisory_lock() -> 
                 cur.execute(
                     """
                     select public.record_finalized_candle_version(
-                      %s, %s, %s, %s, %s, %s,
-                      %s, %s, %s, %s, %s, %s, %s, %s
+                      %s::text,
+                      %s::text,
+                      %s::text,
+                      %s::text,
+                      %s::integer,
+                      %s::timestamptz,
+                      %s::numeric,
+                      %s::numeric,
+                      %s::numeric,
+                      %s::numeric,
+                      %s::numeric,
+                      %s::numeric,
+                      %s::integer,
+                      %s::timestamptz
                     )
                     """,
                     (
