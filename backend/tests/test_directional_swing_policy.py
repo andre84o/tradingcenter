@@ -12,17 +12,19 @@ def _snapshot(
     *,
     close: str = "100",
     support: str = "99",
-    resistance: str = "101",
+    resistance: str = "105",
     strength: str = "80",
+    support_distance: str = "1",
+    resistance_distance: str = "5",
 ) -> dict:
     return {
         "close_price": close,
         "nearest_support": support,
         "nearest_support_strength": strength,
-        "nearest_support_distance_pct": "1",
+        "nearest_support_distance_pct": support_distance,
         "nearest_resistance": resistance,
         "nearest_resistance_strength": strength,
-        "nearest_resistance_distance_pct": "1",
+        "nearest_resistance_distance_pct": resistance_distance,
         "atr_14": "1",
         "ema_200_warmup_complete": True,
         "ema_200_distance_pct": "2",
@@ -47,8 +49,10 @@ def _snapshot(
 def _short_snapshot() -> dict:
     row = _snapshot(
         close="100",
-        support="98",
+        support="95",
         resistance="101",
+        support_distance="5",
+        resistance_distance="1",
     )
     row.update(
         {
@@ -81,6 +85,10 @@ def test_directional_policy_has_no_minimum_hold_and_eight_day_cap() -> None:
     assert MAX_HOLD_MINUTES == 8 * 24 * 60
     assert profile["recovery_start_minutes"] == RECOVERY_START_MINUTES
     assert profile["directions"] == ["long", "short"]
+    assert profile["risk_per_trade_pct"] == "0.005"
+    assert profile["maximum_allocation_pct"] == "0.25"
+    assert profile["minimum_net_profit_pct"] == "2.00"
+    assert profile["minimum_gross_room_pct"] == "3.00"
     assert profile["execution_authority"] is False
 
 
@@ -100,7 +108,11 @@ def test_momentum_can_open_long_near_support() -> None:
     assert result["eligible"] is True
     assert result["direction"] == "long"
     assert Decimal(result["stop_loss_price_usd"]) < Decimal("100")
-    assert Decimal(result["allocation_pct"]) <= Decimal("0.25")
+    assert result["risk_per_trade_pct"] == "0.005"
+    assert result["maximum_allocation_pct"] == "0.25"
+    assert Decimal(
+        result["economic_room"]["distance_pct"]
+    ) >= Decimal("3")
 
 
 def test_momentum_can_open_short_near_resistance() -> None:
@@ -178,5 +190,75 @@ def test_news_profile_fails_closed_without_event_context() -> None:
     assert result == {
         "eligible": False,
         "reason": "historical_event_context_required",
-        "policy_version": "support-resistance-directional-swing-v1",
+        "policy_version": "support-resistance-directional-swing-v1.1",
     }
+
+
+
+def test_momentum_blocks_entry_without_three_percent_economic_room() -> None:
+    row = _snapshot(
+        resistance="102.5",
+        resistance_distance="2.5",
+    )
+    snapshots = {
+        15: dict(row),
+        60: dict(row),
+        240: dict(row),
+    }
+
+    result = evaluate_directional_swing_setup(
+        lineage="momentum-day",
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+        friction_pct_by_direction={
+            "long": Decimal("0.90"),
+            "short": Decimal("0.90"),
+        },
+    )
+
+    assert result["eligible"] is False
+    assert result["reason"] == "insufficient_economic_room"
+    assert (
+        "long:insufficient_economic_room"
+        in result["rejection_reasons"]
+    )
+
+
+def test_economic_room_includes_friction_plus_minimum_net_profit() -> None:
+    row = _snapshot(
+        resistance="103.2",
+        resistance_distance="3.2",
+    )
+    snapshots = {
+        15: dict(row),
+        60: dict(row),
+        240: dict(row),
+    }
+
+    allowed = evaluate_directional_swing_setup(
+        lineage="momentum-day",
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+        friction_pct_by_direction={
+            "long": Decimal("0.90"),
+            "short": Decimal("0.90"),
+        },
+    )
+    assert allowed["eligible"] is True
+    assert Decimal(
+        allowed["economic_room"][
+            "minimum_required_room_pct"
+        ]
+    ) == Decimal("3.00")
+
+    blocked = evaluate_directional_swing_setup(
+        lineage="momentum-day",
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+        friction_pct_by_direction={
+            "long": Decimal("1.50"),
+            "short": Decimal("1.50"),
+        },
+    )
+    assert blocked["eligible"] is False
+    assert blocked["reason"] == "insufficient_economic_room"
