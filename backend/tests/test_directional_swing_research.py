@@ -3,7 +3,14 @@ from decimal import Decimal
 
 from app.services.backtest import PreparedMultitimeframeBacktest
 from app.services.directional_swing_research import (
+    _build_zone_lock,
+    _risk_based_allocation_pct,
+    _update_zone_lock_departure,
+    _zone_reentry_decision,
     run_directional_swing_research,
+)
+from app.services.directional_swing_policy import (
+    get_directional_swing_profile,
 )
 
 
@@ -395,3 +402,208 @@ def test_entry_window_end_blocks_new_tail_entries() -> None:
 
     assert result["trade_count"] == 0
     assert result["entry_window_end"] == start.isoformat()
+
+
+
+def test_risk_based_sizing_reduces_allocation_for_wider_stop() -> None:
+    narrow = {
+        "direction": "long",
+        "stop_loss_price_usd": "99",
+        "risk_per_trade_pct": "0.005",
+        "maximum_allocation_pct": "0.25",
+    }
+    wide = {
+        **narrow,
+        "stop_loss_price_usd": "96",
+    }
+
+    narrow_sizing = _risk_based_allocation_pct(
+        setup=narrow,
+        market_price=Decimal("100"),
+        fee_bps=Decimal("40"),
+        slippage_bps=Decimal("5"),
+    )
+    wide_sizing = _risk_based_allocation_pct(
+        setup=wide,
+        market_price=Decimal("100"),
+        fee_bps=Decimal("40"),
+        slippage_bps=Decimal("5"),
+    )
+
+    assert (
+        Decimal("0")
+        < wide_sizing["allocation_pct"]
+        < narrow_sizing["allocation_pct"]
+        <= Decimal("0.25")
+    )
+    assert (
+        narrow_sizing["allocation_pct"]
+        * narrow_sizing["estimated_stop_loss_fraction"]
+        <= Decimal("0.005")
+    )
+    assert (
+        wide_sizing["allocation_pct"]
+        * wide_sizing["estimated_stop_loss_fraction"]
+        <= Decimal("0.005")
+    )
+
+
+def test_structural_stop_creates_same_zone_reentry_lock() -> None:
+    profile = get_directional_swing_profile("momentum-day")
+    trade = {
+        "direction": "long",
+        "exit_reason": "structural_stop_exit",
+        "closed_at": "2026-01-01T12:00:00+00:00",
+        "setup": {
+            "level": {
+                "price": "99",
+                "timeframe_minutes": 60,
+                "distance_pct": "0.20",
+            },
+            "structure_event_tokens": ["sweep:old"],
+        },
+    }
+    lock = _build_zone_lock(trade=trade)
+    assert lock is not None
+
+    zone_locks = {"long": lock}
+    same_setup = {
+        "direction": "long",
+        "level": {
+            "price": "99.1",
+            "timeframe_minutes": 60,
+            "distance_pct": "0.20",
+        },
+        "structure_event_tokens": ["sweep:old"],
+    }
+    blocked = _zone_reentry_decision(
+        setup=same_setup,
+        zone_locks=zone_locks,
+        profile=profile,
+    )
+    assert blocked["blocked"] is True
+
+
+def test_zone_lock_releases_on_new_structure_event() -> None:
+    profile = get_directional_swing_profile("momentum-day")
+    lock = {
+        "direction": "long",
+        "level_price_usd": "99",
+        "level_timeframe_minutes": 60,
+        "entry_structure_event_tokens": ["sweep:old"],
+        "exit_reason": "structural_stop_exit",
+        "locked_at": "2026-01-01T12:00:00+00:00",
+        "departed": False,
+    }
+    result = _zone_reentry_decision(
+        setup={
+            "direction": "long",
+            "level": {
+                "price": "99.1",
+                "timeframe_minutes": 60,
+                "distance_pct": "0.20",
+            },
+            "structure_event_tokens": [
+                "sweep:old",
+                "sweep:new",
+            ],
+        },
+        zone_locks={"long": lock},
+        profile=profile,
+    )
+    assert result["blocked"] is False
+    assert result["release_reason"] == "new_structure_event"
+
+
+def test_zone_lock_releases_only_after_departure_and_retest() -> None:
+    profile = get_directional_swing_profile("momentum-day")
+    lock = {
+        "direction": "long",
+        "level_price_usd": "99",
+        "level_timeframe_minutes": 60,
+        "entry_structure_event_tokens": [],
+        "exit_reason": "structural_stop_exit",
+        "locked_at": "2026-01-01T12:00:00+00:00",
+        "departed": False,
+    }
+    locks = {"long": lock}
+
+    _update_zone_lock_departure(
+        zone_locks=locks,
+        current_price=Decimal("101"),
+        profile=profile,
+    )
+    assert locks["long"]["departed"] is True
+
+    still_away = _zone_reentry_decision(
+        setup={
+            "direction": "long",
+            "level": {
+                "price": "99",
+                "timeframe_minutes": 60,
+                "distance_pct": "1.00",
+            },
+            "structure_event_tokens": [],
+        },
+        zone_locks=locks,
+        profile=profile,
+    )
+    assert still_away["blocked"] is True
+
+    retest = _zone_reentry_decision(
+        setup={
+            "direction": "long",
+            "level": {
+                "price": "99",
+                "timeframe_minutes": 60,
+                "distance_pct": "0.30",
+            },
+            "structure_event_tokens": [],
+        },
+        zone_locks=locks,
+        profile=profile,
+    )
+    assert retest["blocked"] is False
+    assert retest["release_reason"] == "departed_then_retested"
+
+
+def test_trade_audit_uses_risk_sizing_not_setup_score_allocation() -> None:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles = [
+        _candle(
+            start,
+            open_price="100",
+            high="100.2",
+            low="99.8",
+            close="100",
+        ),
+        _candle(
+            start + timedelta(minutes=1),
+            open_price="100",
+            high="106",
+            low="99.9",
+            close="105.5",
+        ),
+    ]
+    prepared = _prepared(
+        candles=candles,
+        first_snapshot=_long_snapshot(),
+        second_now=start + timedelta(minutes=2),
+    )
+
+    result = run_directional_swing_research(
+        prepared=prepared,
+        lineage="momentum-day",
+        initial_capital_usd=Decimal("1000"),
+        fee_bps=Decimal("40"),
+        slippage_bps=Decimal("5"),
+    )
+
+    trade = result["trades"][0]
+    sizing = trade["setup"]["sizing"]
+    assert sizing["method"] == "cost_aware_stop_risk_v1"
+    assert sizing["risk_per_trade_pct"] == "0.005"
+    assert Decimal(sizing["allocation_pct"]) <= Decimal("0.25")
+    assert Decimal(
+        sizing["estimated_stop_loss_usd"]
+    ) <= Decimal("5.00000001")
