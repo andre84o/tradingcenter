@@ -305,6 +305,8 @@ class PostgresLearningRepository:
                                d.market_snapshot,
                                d.strategy_score,
                                d.strategy_snapshot,
+                               d.strategy_version_id,
+                               d.genome_fingerprint,
                                d.intelligence_run_id,
                                d.created_at,
                                r.reason as risk_reason
@@ -415,7 +417,7 @@ class PostgresLearningRepository:
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s
+                            %s, %s, %s, %s, %s
                         )
                         on conflict (closing_trade_id)
                         do update set
@@ -508,6 +510,22 @@ class PostgresLearningRepository:
                                     "entry_genome"
                                 )
                                 or {}
+                            ),
+                            (
+                                UUID(
+                                    str(
+                                        outcome[
+                                            "entry_strategy_version_id"
+                                        ]
+                                    )
+                                )
+                                if outcome.get(
+                                    "entry_strategy_version_id"
+                                )
+                                else None
+                            ),
+                            outcome.get(
+                                "entry_genome_fingerprint"
                             ),
                             outcome["exit_reason"],
                             outcome["entry_ai_cost_usd"],
