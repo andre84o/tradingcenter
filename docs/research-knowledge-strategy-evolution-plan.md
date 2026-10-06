@@ -1020,6 +1020,8 @@ Child jämförs mot parent, benchmarks och andra relevanta baselines.
 ### F1. Failure → Knowledge
 Automatiskt skriva diagnostiska slutsatser tillbaka till Knowledge Bank.
 
+**Implementationsstatus: closed-loop wiring v1 implementerad, VPS-verifiering återstår.** När historical validation avslutar en candidate som `rejected` och den befintliga Failure Diagnosis v1 kan skapa en completed diagnosis, projiceras samma persistade diagnosis nu automatiskt till Knowledge Bank med den redan verifierade `failure-diagnosis:v1`-adaptern. Wiring använder exakt samma source fingerprint, run-key och idempotenta Knowledge Repository-kontrakt som den manuella backfillen, så en replay skapar inte en parallell kunskapstolkning. Detta gäller både vanliga Research-workern och den isolerade Research Runnern eftersom båda använder samma candidate-validation path. Knowledge-write sker först efter att diagnosen har sparats; ett projektionsfel får aldrig ändra candidate validation eller radera diagnosen utan loggas med den befintliga backfillen som repair path. F1 skapar inga nya hypoteser eller tester och ger ingen Risk Guard/PAPER/promotion/LIVE-authority. Historical diagnoses kan fortsatt backfillas separat.
+
 ### F2. Success → Knowledge
 Även positiva resultat lagras med scope och begränsningar.
 
