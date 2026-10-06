@@ -6,6 +6,9 @@ import json
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.closed_learning_loop import (
+    process_projection_for_closed_learning_loop,
+)
 from app.services.knowledge_failure_diagnosis import (
     PROJECTOR_NAME,
     PROJECTOR_VERSION,
@@ -63,6 +66,15 @@ async def run(args: argparse.Namespace) -> dict:
         source_fingerprint=source_fingerprint,
         items=items,
     )
+    closed_loop = None
+    closed_loop_error = None
+    try:
+        closed_loop = await process_projection_for_closed_learning_loop(
+            repository=knowledge_repository,
+            projection_run_id=str(persisted["projection_run_id"]),
+        )
+    except Exception as exc:
+        closed_loop_error = f"{type(exc).__name__}: {exc}"
 
     return {
         "projector": f"{PROJECTOR_NAME}:{PROJECTOR_VERSION}",
@@ -70,6 +82,8 @@ async def run(args: argparse.Namespace) -> dict:
         "candidate_id": str(candidate_id),
         "diagnosis_id": str(diagnosis["id"]),
         "knowledge_item_count": len(items),
+        "closed_learning_loop": closed_loop,
+        "closed_learning_loop_error": closed_loop_error,
         **persisted,
         "authority": {
             "paper_mutation_allowed": False,

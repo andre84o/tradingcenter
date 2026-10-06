@@ -19,6 +19,6 @@ def test_walk_forward_completion_projects_historical_knowledge() -> None:
     assert "experiment_result_preserved=true" in source
     assert "repair_path=" in source
     assert "backfill_knowledge_historical_validation" in source
-    assert "automatic_hypothesis_creation=false" in source
+    assert "automatic_candidate_creation=false" in source
     assert "automatic_test_start=false" in source
     assert "execution_authority=false" in source

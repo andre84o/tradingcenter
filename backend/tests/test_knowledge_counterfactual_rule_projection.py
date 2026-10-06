@@ -51,6 +51,16 @@ class _KnowledgeRepository:
             "reused": len(self.calls) > 1,
         }
 
+    async def get_projection_items(
+        self,
+        *,
+        projection_run_id: str,
+    ):
+        assert projection_run_id == (
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        )
+        return []
+
 
 def test_persisted_decision_projects_idempotently(
     monkeypatch,
@@ -110,6 +120,8 @@ def test_persisted_decision_projects_idempotently(
     assert first["knowledge_item_count"] == 3
     assert first["reused"] is False
     assert second["reused"] is True
+    assert first["closed_learning_loop_error"] is None
+    assert first["closed_learning_loop"]["knowledge_item_count"] == 0
     assert len(build_calls) == 2
     assert knowledge.calls[0]["source_id"] == str(CANDIDATE_ID)
     assert (

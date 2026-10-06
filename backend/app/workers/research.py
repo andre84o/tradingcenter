@@ -15,6 +15,9 @@ from app.services.capability_registry import (
 from app.services.capability_requirements import (
     build_capability_gap_observations,
 )
+from app.services.closed_learning_loop import (
+    process_projection_for_closed_learning_loop,
+)
 from app.services.knowledge_failure_diagnosis import (
     PROJECTOR_NAME as FAILURE_KNOWLEDGE_PROJECTOR_NAME,
     PROJECTOR_VERSION as FAILURE_KNOWLEDGE_PROJECTOR_VERSION,
@@ -274,10 +277,30 @@ async def _project_failure_diagnosis_knowledge(
         source_fingerprint=source_fingerprint,
         items=items,
     )
+    closed_loop = None
+    closed_loop_error = None
+    try:
+        closed_loop = await process_projection_for_closed_learning_loop(
+            repository=knowledge_repository,
+            projection_run_id=str(persisted["projection_run_id"]),
+        )
+    except Exception as exc:
+        closed_loop_error = f"{type(exc).__name__}: {exc}"
+        print(
+            "[research] candidate_failure_closed_loop_error "
+            f"candidate_id={candidate_id} "
+            f"diagnosis_id={diagnosis_id} "
+            f"error={closed_loop_error} "
+            "knowledge_projection_preserved=true "
+            "execution_authority=false",
+            flush=True,
+        )
     result = {
         "candidate_id": str(candidate_id),
         "diagnosis_id": str(diagnosis_id),
         "knowledge_item_count": len(items),
+        "closed_learning_loop": closed_loop,
+        "closed_learning_loop_error": closed_loop_error,
         **persisted,
     }
     print(
@@ -287,7 +310,7 @@ async def _project_failure_diagnosis_knowledge(
         f"items={len(items)} "
         f"projection_run_id={persisted['projection_run_id']} "
         f"reused={bool(persisted.get('reused'))} "
-        "automatic_hypothesis_creation=false "
+        "automatic_candidate_creation=false "
         "automatic_test_start=false "
         "execution_authority=false",
         flush=True,
