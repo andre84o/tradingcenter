@@ -215,11 +215,17 @@ export function CapabilityCenterSection({
               type="button"
               onClick={() => void load(false)}
               disabled={loading}
-              className="rounded-xl border border-white/[0.10] bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/[0.07] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              title={loading ? t.capabilityCenter.refreshing : t.capabilityCenter.refresh}
+              className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-500 transition-all hover:text-slate-300 disabled:opacity-40"
             >
-              {loading
-                ? t.capabilityCenter.refreshing
-                : t.capabilityCenter.refresh}
+              <svg
+                viewBox="0 0 16 16"
+                className={`h-3.5 w-3.5 transition-transform duration-500 ${loading ? "animate-spin" : ""}`}
+                fill="none"
+              >
+                <path d="M13.5 8A5.5 5.5 0 1 1 10 3.07" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <path d="M10 1v2.5H12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </button>
           </div>
         </div>
