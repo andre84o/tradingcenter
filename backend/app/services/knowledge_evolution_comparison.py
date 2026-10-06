@@ -304,6 +304,7 @@ async def project_evolution_comparison_knowledge(
     closed_loop = await process_projection_for_closed_learning_loop(
         repository=knowledge_repository,
         projection_run_id=str(persisted["projection_run_id"]),
+        queue_evolution=not bool(persisted.get("reused")),
     )
     return {
         **persisted,
