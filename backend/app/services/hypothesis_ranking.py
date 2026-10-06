@@ -437,6 +437,18 @@ def _candidate_row(
         "eligible": not blocks,
         "rank": None,
         "hypothesis_seed": seed,
+        "upstream": {
+            "combination_policy_version": str(
+                combination.get("policy_version") or ""
+            ),
+            "combination_fingerprint": combination_fingerprint,
+            "complexity_budget_version": str(
+                complexity.get("complexity_budget_version") or ""
+            ),
+            "complexity_fingerprint": str(
+                complexity.get("complexity_fingerprint") or ""
+            ),
+        },
         "evidence_quality_score": _metric(quality),
         "novelty": {
             "score": _metric(novelty),
@@ -480,6 +492,7 @@ def _candidate_row(
             "ranking_version": RANKING_VERSION,
             "ranking_policy_version": RANKING_POLICY_VERSION,
             "hypothesis_seed": seed,
+            "upstream": row["upstream"],
             "evidence_quality_score": row[
                 "evidence_quality_score"
             ],
