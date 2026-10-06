@@ -79,7 +79,11 @@ def test_capability_center_groups_and_uses_swedish_24h_time() -> None:
     assert "build_capability_dashboard_notices(rows)" in main
     assert "occurrence_count" in component
     assert "source_labels" in component
+    assert 'decision: 0' in component
     assert 'definition: 1' in component
+    assert 'internal: 2' in component
+    assert 'working: 3' in component
+    assert 'done: 4' in component
     assert 'timeZone: "Europe/Stockholm"' in component
     assert 'hourCycle: "h23"' in component
     assert 'part("year")' in component
@@ -88,3 +92,35 @@ def test_capability_center_groups_and_uses_swedish_24h_time() -> None:
     assert 'part("hour")' in component
     assert 'part("minute")' in component
     assert "translations.sv.capabilityCenter" in component
+
+
+def test_capability_center_matches_five_status_human_model() -> None:
+    component = (
+        _repo_root() / "app/dashboard/capability-center-section.tsx"
+    ).read_text(encoding="utf-8")
+    translations = (
+        _repo_root() / "app/i18n/translations.ts"
+    ).read_text(encoding="utf-8")
+    service = (
+        _repo_root() / "backend/app/services/capability_dashboard.py"
+    ).read_text(encoding="utf-8")
+
+    for label in (
+        "Behöver definition",
+        "Behöver ditt beslut",
+        "Systemet hanterar",
+        "Internt fel",
+        "Klart",
+    ):
+        assert label in translations
+
+    assert 'attention' not in component
+    assert 'blocked' not in component
+    assert '"info"' not in service
+    assert '"internal"' in service
+    assert '"decision"' in service
+    assert "capabilityTitle(notice)" in component
+    assert "ruleUsage(count)" in component
+    assert "ui.status" in component
+    assert "ui.source" in component
+    assert "ui.sources" in component
