@@ -1606,6 +1606,483 @@ def build_structure_risk_plan(
     return plan
 
 
+def build_breakout_retest_risk_plan(
+    *,
+    timeframe_minutes: int,
+    buffer_atr_multiple: Decimal = Decimal("0.25"),
+    take_profit_rr: Decimal = Decimal("2"),
+) -> EntryRiskPlan:
+    if timeframe_minutes <= 0:
+        raise ValueError("timeframe_minutes must be positive")
+    if buffer_atr_multiple < ZERO:
+        raise ValueError("buffer_atr_multiple cannot be negative")
+    if take_profit_rr <= ZERO:
+        raise ValueError("take_profit_rr must be positive")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        snapshot = _market_structure_snapshot(
+            context,
+            timeframe_minutes,
+        )
+        if snapshot.get("breakout_retest_confirmation") is not True:
+            return {
+                "approved": False,
+                "reason": "missing_breakout_retest_confirmation",
+            }
+        level = _optional_decimal(
+            snapshot.get("breakout_retest_level")
+        )
+        atr = _optional_decimal(snapshot.get("atr_14"))
+        if level is None or level <= ZERO or level >= entry_price:
+            return {
+                "approved": False,
+                "reason": "invalid_breakout_retest_level",
+            }
+        if buffer_atr_multiple > ZERO and (
+            atr is None or atr <= ZERO
+        ):
+            return {
+                "approved": False,
+                "reason": "missing_atr_for_breakout_buffer",
+            }
+
+        buffer_usd = (atr or ZERO) * buffer_atr_multiple
+        stop_loss_price = level - buffer_usd
+        risk = entry_price - stop_loss_price
+        if stop_loss_price <= ZERO or risk <= ZERO:
+            return {
+                "approved": False,
+                "reason": "invalid_breakout_structure_stop",
+            }
+
+        take_profit_price = entry_price + risk * take_profit_rr
+        return {
+            "approved": True,
+            "reason": "approved_breakout_retest_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": risk / entry_price,
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "breakout_retest_level": level,
+            "breakout_timeframe_minutes": timeframe_minutes,
+            "buffer_atr_14": atr,
+            "buffer_atr_multiple": buffer_atr_multiple,
+            "buffer_usd": buffer_usd,
+        }
+
+    return plan
+
+
+def build_liquidity_sweep_risk_plan(
+    *,
+    timeframe_minutes: int,
+    buffer_atr_multiple: Decimal = Decimal("0.10"),
+    take_profit_rr: Decimal = Decimal("2"),
+) -> EntryRiskPlan:
+    if timeframe_minutes <= 0:
+        raise ValueError("timeframe_minutes must be positive")
+    if buffer_atr_multiple < ZERO:
+        raise ValueError("buffer_atr_multiple cannot be negative")
+    if take_profit_rr <= ZERO:
+        raise ValueError("take_profit_rr must be positive")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        snapshot = _market_structure_snapshot(
+            context,
+            timeframe_minutes,
+        )
+        if snapshot.get("liquidity_sweep_reclaim") is not True:
+            return {
+                "approved": False,
+                "reason": "missing_liquidity_sweep_reclaim",
+            }
+        sweep_low = _optional_decimal(
+            snapshot.get("liquidity_sweep_low")
+        )
+        atr = _optional_decimal(snapshot.get("atr_14"))
+        if (
+            sweep_low is None
+            or sweep_low <= ZERO
+            or sweep_low >= entry_price
+        ):
+            return {
+                "approved": False,
+                "reason": "invalid_liquidity_sweep_low",
+            }
+        if buffer_atr_multiple > ZERO and (
+            atr is None or atr <= ZERO
+        ):
+            return {
+                "approved": False,
+                "reason": "missing_atr_for_sweep_buffer",
+            }
+
+        buffer_usd = (atr or ZERO) * buffer_atr_multiple
+        stop_loss_price = sweep_low - buffer_usd
+        risk = entry_price - stop_loss_price
+        if stop_loss_price <= ZERO or risk <= ZERO:
+            return {
+                "approved": False,
+                "reason": "invalid_liquidity_sweep_stop",
+            }
+
+        take_profit_price = entry_price + risk * take_profit_rr
+        return {
+            "approved": True,
+            "reason": "approved_liquidity_sweep_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": risk / entry_price,
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "liquidity_sweep_low": sweep_low,
+            "sweep_timeframe_minutes": timeframe_minutes,
+            "buffer_atr_14": atr,
+            "buffer_atr_multiple": buffer_atr_multiple,
+            "buffer_usd": buffer_usd,
+        }
+
+    return plan
+
+
+def build_atr_entry_risk_plan(
+    *,
+    timeframe_minutes: int,
+    atr_multiple: Decimal,
+    take_profit_rr: Decimal,
+) -> EntryRiskPlan:
+    if timeframe_minutes <= 0:
+        raise ValueError("timeframe_minutes must be positive")
+    if atr_multiple <= ZERO:
+        raise ValueError("atr_multiple must be positive")
+    if take_profit_rr <= ZERO:
+        raise ValueError("take_profit_rr must be positive")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        snapshot = _market_structure_snapshot(
+            context,
+            timeframe_minutes,
+        )
+        atr = _optional_decimal(snapshot.get("atr_14"))
+        if atr is None or atr <= ZERO:
+            return {
+                "approved": False,
+                "reason": "missing_atr_for_dynamic_stop",
+            }
+
+        risk = atr * atr_multiple
+        if risk <= ZERO or risk >= entry_price:
+            return {
+                "approved": False,
+                "reason": "invalid_atr_stop_distance",
+            }
+
+        stop_loss_price = entry_price - risk
+        take_profit_price = (
+            entry_price + risk * take_profit_rr
+        )
+        return {
+            "approved": True,
+            "reason": "approved_atr_entry_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": risk / entry_price,
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "atr_14": atr,
+            "atr_timeframe_minutes": timeframe_minutes,
+            "atr_multiple": atr_multiple,
+        }
+
+    return plan
+
+
+def build_support_invalidation_risk_plan(
+    *,
+    timeframes: tuple[int, ...],
+    min_support_strength: Decimal = Decimal("70"),
+    buffer_atr_multiple: Decimal = Decimal("0.25"),
+    take_profit_rr: Decimal = Decimal("2"),
+) -> EntryRiskPlan:
+    if not timeframes:
+        raise ValueError("Support invalidation plan requires timeframes")
+    if not ZERO <= min_support_strength <= ONE_HUNDRED:
+        raise ValueError(
+            "min_support_strength must be between 0 and 100"
+        )
+    if buffer_atr_multiple < ZERO:
+        raise ValueError("buffer_atr_multiple cannot be negative")
+    if take_profit_rr <= ZERO:
+        raise ValueError("take_profit_rr must be positive")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        candidates: list[
+            tuple[Decimal, int, Decimal, Decimal, Decimal]
+        ] = []
+        for interval in timeframes:
+            snapshot = _market_structure_snapshot(
+                context,
+                interval,
+            )
+            support = _optional_decimal(
+                snapshot.get("nearest_support")
+            )
+            strength = _optional_decimal(
+                snapshot.get("nearest_support_strength")
+            )
+            atr = _optional_decimal(snapshot.get("atr_14"))
+            if (
+                support is None
+                or strength is None
+                or support <= ZERO
+                or support >= entry_price
+                or strength < min_support_strength
+            ):
+                continue
+            if buffer_atr_multiple > ZERO and (
+                atr is None or atr <= ZERO
+            ):
+                continue
+            candidates.append(
+                (
+                    entry_price - support,
+                    interval,
+                    support,
+                    strength,
+                    atr or ZERO,
+                )
+            )
+
+        if not candidates:
+            return {
+                "approved": False,
+                "reason": "no_support_invalidation_reference",
+            }
+
+        _, interval, support, strength, atr = min(
+            candidates,
+            key=lambda item: item[0],
+        )
+        buffer_usd = atr * buffer_atr_multiple
+        stop_loss_price = support - buffer_usd
+        risk = entry_price - stop_loss_price
+        if stop_loss_price <= ZERO or risk <= ZERO:
+            return {
+                "approved": False,
+                "reason": "invalid_support_invalidation_stop",
+            }
+
+        take_profit_price = (
+            entry_price + risk * take_profit_rr
+        )
+        return {
+            "approved": True,
+            "reason": "approved_support_invalidation_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": risk / entry_price,
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "support_price_usd": support,
+            "support_strength": strength,
+            "support_timeframe_minutes": interval,
+            "buffer_atr_14": atr,
+            "buffer_atr_multiple": buffer_atr_multiple,
+            "buffer_usd": buffer_usd,
+        }
+
+    return plan
+
+
+def build_market_structure_shift_risk_plan(
+    *,
+    timeframe_minutes: int,
+    buffer_atr_multiple: Decimal = Decimal("0.25"),
+    take_profit_rr: Decimal = Decimal("2"),
+) -> EntryRiskPlan:
+    if timeframe_minutes <= 0:
+        raise ValueError("timeframe_minutes must be positive")
+    if buffer_atr_multiple < ZERO:
+        raise ValueError("buffer_atr_multiple cannot be negative")
+    if take_profit_rr <= ZERO:
+        raise ValueError("take_profit_rr must be positive")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        snapshot = _market_structure_snapshot(
+            context,
+            timeframe_minutes,
+        )
+        if snapshot.get("market_structure_shift_bullish") is not True:
+            return {
+                "approved": False,
+                "reason": "missing_bullish_market_structure_shift",
+            }
+        higher_low = _optional_decimal(
+            snapshot.get("market_structure_shift_higher_low")
+        )
+        atr = _optional_decimal(snapshot.get("atr_14"))
+        if (
+            higher_low is None
+            or higher_low <= ZERO
+            or higher_low >= entry_price
+        ):
+            return {
+                "approved": False,
+                "reason": "invalid_market_structure_shift_higher_low",
+            }
+        if buffer_atr_multiple > ZERO and (
+            atr is None or atr <= ZERO
+        ):
+            return {
+                "approved": False,
+                "reason": "missing_atr_for_market_structure_shift_buffer",
+            }
+
+        buffer_usd = (atr or ZERO) * buffer_atr_multiple
+        stop_loss_price = higher_low - buffer_usd
+        risk = entry_price - stop_loss_price
+        if stop_loss_price <= ZERO or risk <= ZERO:
+            return {
+                "approved": False,
+                "reason": "invalid_market_structure_shift_stop",
+            }
+
+        take_profit_price = entry_price + risk * take_profit_rr
+        return {
+            "approved": True,
+            "reason": "approved_market_structure_shift_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": risk / entry_price,
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "market_structure_shift_higher_low": higher_low,
+            "market_structure_shift_break_level": (
+                snapshot.get("market_structure_shift_break_level")
+            ),
+            "market_structure_shift_timeframe_minutes": (
+                timeframe_minutes
+            ),
+            "buffer_atr_14": atr,
+            "buffer_atr_multiple": buffer_atr_multiple,
+            "buffer_usd": buffer_usd,
+        }
+
+    return plan
+
+
+def build_higher_low_risk_plan(
+    *,
+    timeframes: tuple[int, ...],
+    buffer_atr_multiple: Decimal = Decimal("0.25"),
+    take_profit_rr: Decimal = Decimal("2"),
+) -> EntryRiskPlan:
+    if not timeframes:
+        raise ValueError("Higher-low risk plan requires timeframes")
+    if buffer_atr_multiple < ZERO:
+        raise ValueError("buffer_atr_multiple cannot be negative")
+    if take_profit_rr <= ZERO:
+        raise ValueError("take_profit_rr must be positive")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        entry_price = _optional_decimal(context.get("price"))
+        if entry_price is None or entry_price <= ZERO:
+            return {"approved": False, "reason": "invalid_entry_price"}
+
+        candidates: list[
+            tuple[Decimal, int, Decimal, Decimal]
+        ] = []
+        for interval in timeframes:
+            snapshot = _market_structure_snapshot(
+                context,
+                interval,
+            )
+            if snapshot.get("higher_low") is not True:
+                continue
+            swing_low = _optional_decimal(
+                snapshot.get("swing_low")
+            )
+            atr = _optional_decimal(snapshot.get("atr_14"))
+            if (
+                swing_low is None
+                or swing_low <= ZERO
+                or swing_low >= entry_price
+            ):
+                continue
+            if buffer_atr_multiple > ZERO and (
+                atr is None or atr <= ZERO
+            ):
+                continue
+            candidates.append(
+                (
+                    entry_price - swing_low,
+                    interval,
+                    swing_low,
+                    atr or ZERO,
+                )
+            )
+
+        if not candidates:
+            return {
+                "approved": False,
+                "reason": "no_confirmed_higher_low_reference",
+            }
+
+        _, interval, swing_low, atr = min(
+            candidates,
+            key=lambda item: item[0],
+        )
+        buffer_usd = atr * buffer_atr_multiple
+        stop_loss_price = swing_low - buffer_usd
+        risk = entry_price - stop_loss_price
+        if stop_loss_price <= ZERO or risk <= ZERO:
+            return {
+                "approved": False,
+                "reason": "invalid_higher_low_stop",
+            }
+
+        take_profit_price = (
+            entry_price + risk * take_profit_rr
+        )
+        return {
+            "approved": True,
+            "reason": "approved_higher_low_risk_plan",
+            "stop_loss_price_usd": stop_loss_price,
+            "take_profit_price_usd": take_profit_price,
+            "stop_loss_pct": risk / entry_price,
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "higher_low_price_usd": swing_low,
+            "higher_low_timeframe_minutes": interval,
+            "buffer_atr_14": atr,
+            "buffer_atr_multiple": buffer_atr_multiple,
+            "buffer_usd": buffer_usd,
+        }
+
+    return plan
+
+
 SUPPORT_ENTRY_CONFIRMATION_MODES = (
     "1m_momentum_positive",
     "5m_momentum_positive",

@@ -129,6 +129,9 @@ The Quant Engine calculates:
 
 - RSI 14;
 - MACD 12/26/9;
+- EMA 200 plus distance-to-EMA and explicit warm-up state;
+- Bollinger Bands 20/2, bandwidth and closed-candle breakout flags;
+- 20-candle relative volume ratio;
 - ATR 14;
 - rolling VWAP;
 - momentum;
@@ -136,6 +139,13 @@ The Quant Engine calculates:
 - support/resistance;
 - order-book imbalance;
 - a normalized score from -1 to 1.
+
+EMA200, Bollinger and relative-volume fields are deterministic research/context
+features in v1. They are persisted and available to Research Learning, but they
+are deliberately not added to the existing normalized Quant score or seed-agent
+PAPER decision weights without historical validation. EMA200 also exposes an
+explicit warm-up flag; research that depends on EMA200 must use at least 200
+closed candles and fail closed when that flag is false.
 
 Each genome applies its own trading weights to 1m/5m/15m/60m. The 4h/1d snapshots are kept outside those direct weights and provide broader support/resistance and breakout/breakdown context to shared Intelligence.
 
@@ -425,6 +435,36 @@ Each genome controls:
 - cooldown;
 - maximum event-risk threshold;
 - trading style.
+
+### Differentiated seed-agent research profiles v1
+
+The five seed lineages now also have frozen research-only strategy hypotheses.
+These profiles do not change seed genomes, normalized Quant scoring, Risk Guard
+or PAPER/LIVE execution authority until historical validation justifies a
+separate activation decision.
+
+- `momentum-day`: breakout/trend. Bollinger breakout or confirmed
+  breakout/retest, relative volume, RSI, MACD, EMA200, momentum, ATR and
+  order-book context. Stop research tests 1.5/2.0/2.5 x ATR and stops below a
+  confirmed breakout/retest structure.
+- `balanced-day`: mean reversion. Bullish RSI divergence near verified
+  support, VWAP/fair-value context, MACD, EMA200 and ATR. Stop research places
+  invalidation below support with optional ATR buffers.
+- `news-reactive-day`: event impulse -> retracement/retest. ATR expansion,
+  relative volume, VWAP, MACD, EMA200 and bullish fair-value-gap context.
+  Stop research tests 2.0/2.5/3.0 x ATR. Full historical entry research remains
+  fail-closed until point-in-time event context is available.
+- `conservative-day`: liquidity-sweep reversal. Confirmed sweep below a prior
+  swing/support reference followed by reclaim, relative volume, MACD, EMA200
+  and support context. Stop research is below the actual sweep low with
+  optional ATR buffer.
+- `macro-swing`: higher-timeframe market-structure shift. A lower-high break
+  followed by a confirmed higher low, with MACD, EMA200, ATR and
+  support/resistance context. Stop research is tied to the higher low belonging
+  to that validated structure-shift sequence.
+
+Full profile research uses at least 200 closed candles for EMA200 readiness and
+a 240-candle research history window. Runtime Quant history remains unchanged.
 
 Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude is not converted into trade direction: `block_entry=true` deterministically changes a candidate Python BUY to HOLD and remains a second hard check in Risk Guard. `risk_level=high` reduces approved BUY notional by the configured multiplier (default 0.50); exits are never blocked by the critic.
 

@@ -593,6 +593,79 @@ def test_entry_risk_plan_is_written_to_trade_audit() -> None:
     assert first["entry_risk_plan"]["reward_risk"] == "2"
 
 
+def test_dynamic_stop_distance_drives_risk_based_position_size() -> None:
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    candle_sets = {
+        1: _candles(count=1800, interval_minutes=1, end=end),
+    }
+    genome = {
+        **_genome(),
+        "weights": {
+            "quant": 1.0,
+            "news": 0.0,
+            "macro": 0.0,
+            "chief": 0.0,
+        },
+        "timeframe_weights": {"1": 1.0},
+        "entry_cash_pct": 1.0,
+        "max_position_pct": 1.0,
+        "risk_per_trade_pct": 0.01,
+    }
+
+    def risk_plan(stop_pct: Decimal):
+        def plan(context):
+            price = Decimal(str(context["price"]))
+            return {
+                "approved": True,
+                "reason": "dynamic_stop_test",
+                "stop_loss_price_usd": (
+                    price * (Decimal("1") - stop_pct)
+                ),
+                "take_profit_price_usd": (
+                    price * (Decimal("1") + stop_pct)
+                ),
+                "stop_loss_pct": stop_pct,
+                "take_profit_rr": Decimal("1"),
+                "reward_risk": Decimal("1"),
+            }
+        return plan
+
+    narrow = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        evaluation_interval_minutes=15,
+        mode=BacktestMode.RESEARCH,
+        entry_risk_plan=risk_plan(Decimal("0.01")),
+    )
+    wide = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        evaluation_interval_minutes=15,
+        mode=BacktestMode.RESEARCH,
+        entry_risk_plan=risk_plan(Decimal("0.04")),
+    )
+
+    assert narrow["trade_count"] >= 1
+    assert wide["trade_count"] >= 1
+    narrow_quantity = Decimal(
+        narrow["trade_audit"][0]["quantity"]
+    )
+    wide_quantity = Decimal(
+        wide["trade_audit"][0]["quantity"]
+    )
+    assert narrow_quantity > wide_quantity
+
+
 def test_intrabar_stop_uses_low_even_when_close_is_above_stop() -> None:
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     candles = [
