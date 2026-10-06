@@ -330,3 +330,68 @@ def test_long_recovers_to_cost_adjusted_break_even_after_day_six() -> None:
     assert Decimal(trade["holding_minutes"]) >= Decimal(
         str(6 * 24 * 60)
     )
+
+
+def test_entry_window_end_blocks_new_tail_entries() -> None:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    first = _candle(
+        start,
+        open_price="100",
+        high="100",
+        low="100",
+        close="100",
+    )
+    second = _candle(
+        start + timedelta(minutes=15),
+        open_price="100",
+        high="100",
+        low="100",
+        close="100",
+    )
+    snapshot = _long_snapshot()
+    prepared = PreparedMultitimeframeBacktest(
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        evaluation_interval_minutes=15,
+        history_candles=240,
+        min_candles=40,
+        ordered_sets={1: [first, second]},
+        evaluation_points=[
+            (
+                first,
+                start + timedelta(minutes=1),
+                {
+                    15: snapshot,
+                    60: snapshot,
+                    240: snapshot,
+                    1440: snapshot,
+                },
+            ),
+            (
+                second,
+                start + timedelta(minutes=16),
+                {
+                    15: snapshot,
+                    60: snapshot,
+                    240: snapshot,
+                    1440: snapshot,
+                },
+            ),
+        ],
+        quant_snapshot_computations=0,
+        vwap_estimated=False,
+        evaluation_start=start,
+        evaluation_end=start + timedelta(minutes=16),
+    )
+
+    result = run_directional_swing_research(
+        prepared=prepared,
+        lineage="momentum-day",
+        initial_capital_usd=Decimal("1000"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        entry_window_end=start,
+    )
+
+    assert result["trade_count"] == 0
+    assert result["entry_window_end"] == start.isoformat()
