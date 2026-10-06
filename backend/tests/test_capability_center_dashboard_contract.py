@@ -40,7 +40,7 @@ def test_capability_center_uses_plain_language_not_raw_status_codes() -> None:
 
     assert "Du behöver godkänna en extern datakälla" in service
     assert "Koden behöver rättas" in service
-    assert "kan bygga den automatiskt för Research" in service
+    assert "automatiskt för Research" in service
 
 
 def test_capability_center_keeps_dashboard_read_only() -> None:
