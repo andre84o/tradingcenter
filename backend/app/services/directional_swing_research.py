@@ -493,6 +493,256 @@ def _structure_reversal_exit(
     return False
 
 
+def _round_trip_friction_pct(
+    *,
+    direction: str,
+    market_price: Decimal,
+    fee_bps: Decimal,
+    slippage_bps: Decimal,
+) -> Decimal:
+    entry_fill = _entry_fill_price(
+        market_price=market_price,
+        direction=direction,
+        slippage_bps=slippage_bps,
+    )
+    break_even = _break_even_market_price(
+        entry_fill_price=entry_fill,
+        direction=direction,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+    )
+    return _gross_move_pct(
+        direction=direction,
+        entry_market_price=market_price,
+        market_price=break_even,
+    )
+
+
+def _risk_based_allocation_pct(
+    *,
+    setup: dict[str, Any],
+    market_price: Decimal,
+    fee_bps: Decimal,
+    slippage_bps: Decimal,
+) -> dict[str, Decimal]:
+    direction = str(setup["direction"])
+    stop_price = _d(setup["stop_loss_price_usd"])
+    risk_pct = _d(setup["risk_per_trade_pct"])
+    max_allocation = _d(setup["maximum_allocation_pct"])
+    if (
+        market_price <= ZERO
+        or stop_price <= ZERO
+        or risk_pct <= ZERO
+        or max_allocation <= ZERO
+    ):
+        return {
+            "allocation_pct": ZERO,
+            "estimated_stop_loss_fraction": ZERO,
+        }
+
+    entry_fill = _entry_fill_price(
+        market_price=market_price,
+        direction=direction,
+        slippage_bps=slippage_bps,
+    )
+    exit_fill = _exit_fill_price(
+        market_price=stop_price,
+        direction=direction,
+        slippage_bps=slippage_bps,
+    )
+    quantity_per_notional = ONE / entry_fill
+    entry_fee_fraction = fee_bps / BPS
+    exit_fee_fraction = (
+        quantity_per_notional
+        * exit_fill
+        * fee_bps
+        / BPS
+    )
+    if direction == "long":
+        adverse_move_fraction = max(
+            ZERO,
+            quantity_per_notional
+            * (entry_fill - exit_fill),
+        )
+    elif direction == "short":
+        adverse_move_fraction = max(
+            ZERO,
+            quantity_per_notional
+            * (exit_fill - entry_fill),
+        )
+    else:
+        raise ValueError("direction must be long or short")
+
+    stop_loss_fraction = (
+        adverse_move_fraction
+        + entry_fee_fraction
+        + exit_fee_fraction
+    )
+    if stop_loss_fraction <= ZERO:
+        return {
+            "allocation_pct": ZERO,
+            "estimated_stop_loss_fraction": ZERO,
+        }
+
+    allocation = min(
+        max_allocation,
+        risk_pct / stop_loss_fraction,
+    )
+    return {
+        "allocation_pct": allocation,
+        "estimated_stop_loss_fraction": stop_loss_fraction,
+    }
+
+
+def _zone_distance_pct(
+    *,
+    price: Decimal,
+    level_price: Decimal,
+) -> Decimal:
+    if price <= ZERO or level_price <= ZERO:
+        return Decimal("999")
+    return (
+        abs(price - level_price)
+        / level_price
+        * ONE_HUNDRED
+    )
+
+
+def _build_zone_lock(
+    *,
+    trade: dict[str, Any],
+) -> dict[str, Any] | None:
+    if trade.get("exit_reason") not in {
+        "structural_stop_exit",
+        "structure_reversal_exit",
+    }:
+        return None
+    setup = trade.get("setup")
+    if not isinstance(setup, dict):
+        return None
+    level = setup.get("level")
+    if not isinstance(level, dict):
+        return None
+    level_price = _d(level.get("price"))
+    if level_price <= ZERO:
+        return None
+    return {
+        "direction": str(trade.get("direction") or ""),
+        "level_price_usd": str(level_price),
+        "level_timeframe_minutes": level.get(
+            "timeframe_minutes"
+        ),
+        "entry_structure_event_tokens": list(
+            setup.get("structure_event_tokens") or []
+        ),
+        "exit_reason": trade.get("exit_reason"),
+        "locked_at": trade.get("closed_at"),
+        "departed": False,
+    }
+
+
+def _update_zone_lock_departure(
+    *,
+    zone_locks: dict[str, dict[str, Any]],
+    current_price: Decimal,
+    profile: dict[str, Any],
+) -> None:
+    threshold = _d(
+        profile["zone_reentry_departure_pct"]
+    )
+    for lock in zone_locks.values():
+        if lock.get("departed") is True:
+            continue
+        distance = _zone_distance_pct(
+            price=current_price,
+            level_price=_d(lock.get("level_price_usd")),
+        )
+        if distance >= threshold:
+            lock["departed"] = True
+            lock["departed_distance_pct"] = str(distance)
+
+
+def _zone_reentry_decision(
+    *,
+    setup: dict[str, Any],
+    zone_locks: dict[str, dict[str, Any]],
+    profile: dict[str, Any],
+) -> dict[str, Any]:
+    direction = str(setup["direction"])
+    lock = zone_locks.get(direction)
+    if lock is None:
+        return {"blocked": False, "release_reason": None}
+
+    current_level = _d(
+        (setup.get("level") or {}).get("price")
+    )
+    locked_level = _d(lock.get("level_price_usd"))
+    zone_delta = _zone_distance_pct(
+        price=current_level,
+        level_price=locked_level,
+    )
+    if zone_delta > _d(
+        profile["zone_reentry_same_zone_tolerance_pct"]
+    ):
+        return {
+            "blocked": False,
+            "release_reason": "new_zone",
+            "zone_delta_pct": str(zone_delta),
+        }
+
+    old_tokens = set(
+        str(value)
+        for value in (
+            lock.get("entry_structure_event_tokens")
+            or []
+        )
+    )
+    new_tokens = set(
+        str(value)
+        for value in (
+            setup.get("structure_event_tokens")
+            or []
+        )
+    )
+    if new_tokens.difference(old_tokens):
+        return {
+            "blocked": False,
+            "release_reason": "new_structure_event",
+            "new_event_tokens": sorted(
+                new_tokens.difference(old_tokens)
+            ),
+        }
+
+    current_level_distance = _d(
+        (setup.get("level") or {}).get("distance_pct"),
+        "999",
+    )
+    if (
+        lock.get("departed") is True
+        and current_level_distance
+        <= _d(
+            profile["zone_reentry_retest_distance_pct"]
+        )
+    ):
+        return {
+            "blocked": False,
+            "release_reason": "departed_then_retested",
+            "retest_distance_pct": str(
+                current_level_distance
+            ),
+        }
+
+    return {
+        "blocked": True,
+        "release_reason": None,
+        "zone_delta_pct": str(zone_delta),
+        "departed": bool(lock.get("departed")),
+        "current_level_distance_pct": str(
+            current_level_distance
+        ),
+    }
+
+
 def _open_position(
     *,
     setup: dict[str, Any],
@@ -504,7 +754,17 @@ def _open_position(
     slippage_bps: Decimal,
 ) -> tuple[Decimal, dict[str, Any]]:
     direction = str(setup["direction"])
-    allocation = _d(setup["allocation_pct"])
+    sizing = _risk_based_allocation_pct(
+        setup=setup,
+        market_price=market_price,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+    )
+    allocation = sizing["allocation_pct"]
+    if allocation <= ZERO:
+        raise ValueError(
+            "risk-based allocation must be positive"
+        )
     notional = capital * allocation
     fill_price = _entry_fill_price(
         market_price=market_price,
@@ -524,6 +784,34 @@ def _open_position(
         slippage_bps=slippage_bps,
     )
 
+    frozen_setup = {
+        **setup,
+        "allocation_pct": str(allocation),
+        "sizing": {
+            "method": "cost_aware_stop_risk_v1",
+            "risk_per_trade_pct": setup[
+                "risk_per_trade_pct"
+            ],
+            "maximum_allocation_pct": setup[
+                "maximum_allocation_pct"
+            ],
+            "allocation_pct": str(allocation),
+            "risk_budget_usd": _money(
+                capital
+                * _d(setup["risk_per_trade_pct"])
+            ),
+            "estimated_stop_loss_fraction": str(
+                sizing["estimated_stop_loss_fraction"]
+            ),
+            "estimated_stop_loss_usd": _money(
+                notional
+                * sizing[
+                    "estimated_stop_loss_fraction"
+                ]
+            ),
+        },
+    }
+
     position = {
         "lineage": lineage,
         "direction": direction,
@@ -542,7 +830,7 @@ def _open_position(
         ),
         "high_water_usd": _money(market_price),
         "low_water_usd": _money(market_price),
-        "setup": setup,
+        "setup": frozen_setup,
     }
     return capital_after_fee, position
 
@@ -584,7 +872,10 @@ def run_directional_swing_research(
     last_scan_at: datetime | None = None
     trades: list[dict[str, Any]] = []
     setup_rejections: Counter[str] = Counter()
+    setup_rejection_details: Counter[str] = Counter()
     direction_entries: Counter[str] = Counter()
+    zone_locks: dict[str, dict[str, Any]] = {}
+    zone_lock_events: list[dict[str, Any]] = []
     exit_reasons: Counter[str] = Counter()
     total_entry_fees = ZERO
     total_exit_fees = ZERO
@@ -593,6 +884,11 @@ def run_directional_swing_research(
     for current, now, snapshots in prepared.evaluation_points:
         price = _d(current.get("close"))
         exited_this_step = False
+        _update_zone_lock_departure(
+            zone_locks=zone_locks,
+            current_price=price,
+            profile=profile,
+        )
 
         if position is not None:
             scan_after = (
@@ -622,6 +918,15 @@ def run_directional_swing_research(
                 )
                 trades.append(trade)
                 exit_reasons[trade["exit_reason"]] += 1
+                lock = _build_zone_lock(trade=trade)
+                if lock is not None:
+                    zone_locks[trade["direction"]] = lock
+                    zone_lock_events.append(
+                        {
+                            "event": "locked",
+                            **lock,
+                        }
+                    )
                 total_exit_fees += _d(trade["exit_fee_usd"])
                 total_slippage += _d(
                     trade["exit_slippage_cost_usd"]
@@ -699,6 +1004,15 @@ def run_directional_swing_research(
                 )
                 trades.append(trade)
                 exit_reasons[trade["exit_reason"]] += 1
+                lock = _build_zone_lock(trade=trade)
+                if lock is not None:
+                    zone_locks[trade["direction"]] = lock
+                    zone_lock_events.append(
+                        {
+                            "event": "locked",
+                            **lock,
+                        }
+                    )
                 total_exit_fees += _d(trade["exit_fee_usd"])
                 total_slippage += _d(
                     trade["exit_slippage_cost_usd"]
@@ -721,13 +1035,57 @@ def run_directional_swing_research(
                 if event_context_provider is not None
                 else None
             )
+            friction_pct_by_direction = {
+                direction: _round_trip_friction_pct(
+                    direction=direction,
+                    market_price=price,
+                    fee_bps=fee_bps,
+                    slippage_bps=slippage_bps,
+                )
+                for direction in ("long", "short")
+            }
             setup = evaluate_directional_swing_setup(
                 lineage=lineage,
                 snapshots=snapshots,
                 current_price=price,
                 event_context=event_context,
+                friction_pct_by_direction=(
+                    friction_pct_by_direction
+                ),
             )
             if setup.get("eligible") is True:
+                reentry = _zone_reentry_decision(
+                    setup=setup,
+                    zone_locks=zone_locks,
+                    profile=profile,
+                )
+                if reentry["blocked"]:
+                    setup_rejections[
+                        "zone_reentry_locked"
+                    ] += 1
+                    setup_rejection_details[
+                        f"{setup['direction']}:zone_reentry_locked"
+                    ] += 1
+                    continue
+                release_reason = reentry.get(
+                    "release_reason"
+                )
+                if release_reason is not None:
+                    released = zone_locks.pop(
+                        str(setup["direction"]),
+                        None,
+                    )
+                    zone_lock_events.append(
+                        {
+                            "event": "released",
+                            "direction": setup[
+                                "direction"
+                            ],
+                            "reason": release_reason,
+                            "released_lock": released,
+                            "at": now.isoformat(),
+                        }
+                    )
                 capital, position = _open_position(
                     setup=setup,
                     lineage=lineage,
@@ -751,6 +1109,14 @@ def run_directional_swing_research(
                 setup_rejections[
                     str(setup.get("reason") or "unknown")
                 ] += 1
+                for reason in set(
+                    str(value)
+                    for value in (
+                        setup.get("rejection_reasons")
+                        or []
+                    )
+                ):
+                    setup_rejection_details[reason] += 1
 
         equity = capital
         if position is not None:
@@ -887,6 +1253,23 @@ def run_directional_swing_research(
         "setup_rejection_counts": dict(
             sorted(setup_rejections.items())
         ),
+        "setup_rejection_detail_counts": dict(
+            sorted(setup_rejection_details.items())
+        ),
+        "zone_lock_events": zone_lock_events,
+        "remaining_zone_locks": zone_locks,
+        "risk_per_trade_pct": profile[
+            "risk_per_trade_pct"
+        ],
+        "maximum_allocation_pct": profile[
+            "maximum_allocation_pct"
+        ],
+        "minimum_net_profit_pct": profile[
+            "minimum_net_profit_pct"
+        ],
+        "minimum_gross_room_pct": profile[
+            "minimum_gross_room_pct"
+        ],
         "total_entry_fees_usd": _money(total_entry_fees),
         "total_exit_fees_usd": _money(total_exit_fees),
         "total_slippage_cost_usd": _money(total_slippage),
