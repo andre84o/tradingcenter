@@ -454,6 +454,7 @@ async def _exercise_snapshot_subject_key_supersession() -> None:
         fingerprint: str,
         subject_key: str,
         trade_count: int,
+        projector_version: str,
     ) -> dict:
         subject = {"kind": "ci-paper-snapshot"}
         claim = {
@@ -497,7 +498,7 @@ async def _exercise_snapshot_subject_key_supersession() -> None:
                 }
             ),
             "projector_name": "ci-paper-forward",
-            "projector_version": "v1",
+            "projector_version": projector_version,
             "provenance": {"test": True},
         }
 
@@ -522,6 +523,7 @@ async def _exercise_snapshot_subject_key_supersession() -> None:
                 fingerprint=first_fingerprint,
                 subject_key=old_subject_key,
                 trade_count=1,
+                projector_version="v1",
             )
         ],
     )
@@ -539,6 +541,7 @@ async def _exercise_snapshot_subject_key_supersession() -> None:
                 fingerprint=second_fingerprint,
                 subject_key=new_subject_key,
                 trade_count=2,
+                projector_version="v2",
             )
         ],
     )
