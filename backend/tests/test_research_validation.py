@@ -832,7 +832,7 @@ def test_candidate_validation_runs_three_native_windows_in_parallel(
 
     results = [window_result(window) for window in windows]
     saved: list[int] = []
-    captured: dict[str, int] = {}
+    captured: dict[str, object] = {}
 
     class Checkpoints:
         async def prune_validation_checkpoints(self, **kwargs):
@@ -867,6 +867,9 @@ def test_candidate_validation_runs_three_native_windows_in_parallel(
 
     async def fake_execute(**kwargs):
         captured["workers"] = kwargs["workers"]
+        captured["execution_protocol"] = kwargs[
+            "execution_protocol"
+        ]
         completed = list(kwargs["initial_results"])
         for result in results:
             completed.append(result)
@@ -897,6 +900,9 @@ def test_candidate_validation_runs_three_native_windows_in_parallel(
     )
 
     assert captured["workers"] == 3
+    assert captured["execution_protocol"][
+        "base_interval_minutes"
+    ] == 15
     assert saved == [1, 2, 3]
     assert summary["per_symbol"]["BTC/USD"][
         "walk_forward_workers"
