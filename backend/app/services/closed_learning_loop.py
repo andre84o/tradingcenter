@@ -11,8 +11,8 @@ from app.services.hypothesis_complexity_budget import (
 )
 from app.services.hypothesis_ranking import rank_hypotheses
 from app.services.knowledge_bank import canonical_fingerprint
-from app.services.knowledge_reevaluation import (
-    scan_reevaluation_triggers_for_item,
+from app.services.knowledge_update import (
+    process_knowledge_item_update,
 )
 
 
@@ -215,9 +215,10 @@ async def process_projection_for_closed_learning_loop(
         projection_run_id=projection_run_id
     )
     scans: list[dict[str, Any]] = []
+    relation_scans: list[dict[str, Any]] = []
 
     for anchor in items:
-        scan = await scan_reevaluation_triggers_for_item(
+        update = await process_knowledge_item_update(
             repository=repository,
             anchor_item=anchor,
             candidate_limit=candidate_limit,
@@ -226,8 +227,21 @@ async def process_projection_for_closed_learning_loop(
                 build_trigger_hypothesis_synthesis
             ),
         )
-        scans.append(scan)
+        scans.append(dict(update["reevaluation"]))
+        relation_scans.append(dict(update["relations"]))
 
+    relation_count = sum(
+        int(scan.get("relation_count") or 0)
+        for scan in relation_scans
+    )
+    persisted_relation_count = sum(
+        int(scan.get("persisted_count") or 0)
+        for scan in relation_scans
+    )
+    reused_relation_count = sum(
+        int(scan.get("reused_count") or 0)
+        for scan in relation_scans
+    )
     trigger_count = sum(
         int(scan.get("trigger_count") or 0)
         for scan in scans
@@ -308,6 +322,11 @@ async def process_projection_for_closed_learning_loop(
         "projection_run_id": str(projection_run_id),
         "knowledge_item_count": len(items),
         "scan_count": len(scans),
+        "relation_scan_count": len(relation_scans),
+        "relation_count": relation_count,
+        "persisted_relation_count": persisted_relation_count,
+        "reused_relation_count": reused_relation_count,
+        "relation_scans": relation_scans,
         "trigger_count": trigger_count,
         "persisted_trigger_count": persisted_count,
         "reused_trigger_count": reused_count,
