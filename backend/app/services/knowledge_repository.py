@@ -7,6 +7,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.knowledge_bank import to_json_compatible
+
 
 class KnowledgeRepositoryError(RuntimeError):
     pass
@@ -152,9 +154,9 @@ class PostgresKnowledgeRepository:
                                 projection_run_id,
                                 item["knowledge_type"],
                                 item["subject_key"],
-                                Jsonb(item["subject"]),
-                                Jsonb(item["claim"]),
-                                Jsonb(item["scope"]),
+                                Jsonb(to_json_compatible(item["subject"])),
+                                Jsonb(to_json_compatible(item["claim"])),
+                                Jsonb(to_json_compatible(item["scope"])),
                                 item["symbol_scope"],
                                 item["timeframe_scope"],
                                 item["regime_scope"],
@@ -166,7 +168,7 @@ class PostgresKnowledgeRepository:
                                 item["effect_direction"],
                                 item["evidence_quality"],
                                 item["sample_size"],
-                                Jsonb(item["metrics"]),
+                                Jsonb(to_json_compatible(item["metrics"])),
                                 item.get("evidence_period_start"),
                                 item.get("evidence_period_end"),
                                 item["source_kind"],
@@ -175,7 +177,7 @@ class PostgresKnowledgeRepository:
                                 item["claim_fingerprint"],
                                 item["projector_name"],
                                 item["projector_version"],
-                                Jsonb(item["provenance"]),
+                                Jsonb(to_json_compatible(item["provenance"])),
                             ),
                         )
 

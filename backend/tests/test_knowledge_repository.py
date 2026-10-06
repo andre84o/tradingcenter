@@ -1,0 +1,144 @@
+import asyncio
+import os
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+
+from app.services.knowledge_bank import (
+    PROJECTOR_NAME,
+    PROJECTOR_VERSION,
+    SOURCE_KIND,
+    canonical_fingerprint,
+)
+from app.services.knowledge_repository import (
+    PostgresKnowledgeRepository,
+)
+
+
+DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+pytestmark = pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+
+
+def test_repository_accepts_decimal_metrics() -> None:
+    asyncio.run(_exercise_decimal_projection())
+
+
+async def _exercise_decimal_projection() -> None:
+    assert DATABASE_URL is not None
+
+    source_id = str(uuid4())
+    source_fingerprint = canonical_fingerprint(
+        {"source_id": source_id}
+    )
+    claim_fingerprint = canonical_fingerprint(
+        {
+            "subject": "feature:15m.test_decimal",
+            "symbol": "BTC/USD",
+        }
+    )
+    run_key = canonical_fingerprint(
+        {
+            "projector": PROJECTOR_NAME,
+            "version": PROJECTOR_VERSION,
+            "source_id": source_id,
+            "source_fingerprint": source_fingerprint,
+        }
+    )
+
+    repository = PostgresKnowledgeRepository(
+        database_url=DATABASE_URL
+    )
+    result = await repository.project_items(
+        run_key=run_key,
+        projector_name=PROJECTOR_NAME,
+        projector_version=PROJECTOR_VERSION,
+        source_kind=SOURCE_KIND,
+        source_id=source_id,
+        source_fingerprint=source_fingerprint,
+        items=[
+            {
+                "knowledge_type": "FEATURE_OUTCOME_ASSOCIATION",
+                "subject_key": "feature:15m.test_decimal",
+                "subject": {
+                    "kind": "feature",
+                    "feature_key": "15m.test_decimal",
+                    "dimension": "unspecified",
+                },
+                "claim": {
+                    "predicate": "outcome_association",
+                    "finding_status": "signal",
+                    "direction": "higher_in_wins",
+                },
+                "scope": {
+                    "symbols": ["BTC/USD"],
+                    "timeframes": ["15m"],
+                    "regimes": [],
+                    "lineage": "ci",
+                    "strategy_version": "ci-v1",
+                },
+                "symbol_scope": ["BTC/USD"],
+                "timeframe_scope": ["15m"],
+                "regime_scope": [],
+                "lineage": "ci",
+                "strategy_version": "ci-v1",
+                "strategy_version_id": None,
+                "evidence_state": "ASSOCIATION_ONLY",
+                "evidence_type": "association",
+                "effect_direction": "positive",
+                "evidence_quality": "weak",
+                "sample_size": 20,
+                "metrics": {
+                    "winner_mean": Decimal("0.35"),
+                    "loser_mean": Decimal("0.12"),
+                    "effect_size": Decimal("-0.80"),
+                },
+                "evidence_period_start": None,
+                "evidence_period_end": None,
+                "source_kind": SOURCE_KIND,
+                "source_id": source_id,
+                "source_fingerprint": source_fingerprint,
+                "claim_fingerprint": claim_fingerprint,
+                "projector_name": PROJECTOR_NAME,
+                "projector_version": PROJECTOR_VERSION,
+                "provenance": {
+                    "test_decimal": Decimal("1.25"),
+                },
+            }
+        ],
+    )
+
+    assert result["item_count"] == 1
+    assert result["reused"] is False
+
+    rows = await repository.list_items(
+        subject_key="feature:15m.test_decimal",
+        symbol="BTC/USD",
+        timeframe="15m",
+        limit=10,
+    )
+    row = next(
+        item
+        for item in rows
+        if item["source_id"] == source_id
+    )
+    assert row["metrics"]["winner_mean"] == 0.35
+    assert row["metrics"]["effect_size"] == -0.8
+    assert row["provenance"]["test_decimal"] == 1.25
+
+    reused = await repository.project_items(
+        run_key=run_key,
+        projector_name=PROJECTOR_NAME,
+        projector_version=PROJECTOR_VERSION,
+        source_kind=SOURCE_KIND,
+        source_id=source_id,
+        source_fingerprint=source_fingerprint,
+        items=[],
+    )
+    assert reused["projection_run_id"] == result["projection_run_id"]
+    assert reused["item_count"] == 1
+    assert reused["reused"] is True
