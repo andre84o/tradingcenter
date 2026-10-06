@@ -3,6 +3,7 @@
 import { useRef, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { PaperMonitoring } from "./paper-monitoring-section";
+import type { RuntimeStatus } from "./runtime-status";
 import { usePanels } from "./panels-context";
 import { useT } from "@/app/i18n/useT";
 
@@ -11,15 +12,6 @@ type Module = {
   description: string;
   status: string;
   code: string;
-};
-
-type RuntimeStatus = {
-  execution_mode: "backtest" | "paper" | "live";
-  exchange_provider: string;
-  live_trading_enabled: boolean;
-  live_execution_implemented: boolean;
-  day_max_hold_minutes: number;
-  swing_max_hold_minutes: number;
 };
 
 type RunningResearchExperiment = {
