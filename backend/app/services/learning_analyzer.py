@@ -9,7 +9,7 @@ from math import sqrt
 from statistics import mean, stdev
 from typing import Any, Iterable
 
-ANALYZER_VERSION = "learning-analyzer-v1"
+ANALYZER_VERSION = "learning-analyzer-v1.1"
 ANALYSIS_POLICY_VERSION = "descriptive-v1"
 FEATURE_REGISTRY_VERSION = "decision-features-v1"
 MULTIPLE_COMPARISONS_METHOD = "none_v1"
@@ -302,6 +302,37 @@ def _regime_summaries(
             for item in items
             if (value := _decimal(item.get("mae_pct"))) is not None
         ]
+        attributed = [
+            item
+            for item in items
+            if bool(item.get("return_attribution_available"))
+        ]
+        raw_returns = [
+            value
+            for item in attributed
+            if (
+                value := _decimal(item.get("raw_return_pct"))
+            )
+            is not None
+        ]
+        benchmark_returns = [
+            value
+            for item in attributed
+            if (
+                value := _decimal(
+                    item.get("benchmark_return_pct")
+                )
+            )
+            is not None
+        ]
+        excess_returns = [
+            value
+            for item in attributed
+            if (
+                value := _decimal(item.get("excess_return_pct"))
+            )
+            is not None
+        ]
         rows.append(
             {
                 "primary_regime": regime,
@@ -318,11 +349,117 @@ def _regime_summaries(
                     else None
                 ),
                 "mean_return_pct": _metric(_mean_decimal(returns)),
+                "mean_raw_return_pct": _metric(
+                    _mean_decimal(raw_returns)
+                ),
+                "mean_benchmark_return_pct": _metric(
+                    _mean_decimal(benchmark_returns)
+                ),
+                "mean_excess_return_pct": _metric(
+                    _mean_decimal(excess_returns)
+                ),
+                "return_attribution_samples": len(attributed),
                 "mean_mfe_pct": _metric(_mean_decimal(mfe)),
                 "mean_mae_pct": _metric(_mean_decimal(mae)),
             }
         )
     return rows
+
+
+def _return_attribution_summary(
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    attributed = [
+        item
+        for item in rows
+        if bool(item.get("return_attribution_available"))
+        and _decimal(item.get("benchmark_return_pct")) is not None
+        and _decimal(item.get("excess_return_pct")) is not None
+    ]
+    raw_returns = [
+        value
+        for item in attributed
+        if (
+            value := _decimal(item.get("raw_return_pct"))
+        )
+        is not None
+    ]
+    net_returns = [
+        value
+        for item in attributed
+        if (
+            value := _decimal(item.get("net_return_pct"))
+        )
+        is not None
+    ]
+    benchmark_returns = [
+        value
+        for item in attributed
+        if (
+            value := _decimal(item.get("benchmark_return_pct"))
+        )
+        is not None
+    ]
+    excess_returns = [
+        value
+        for item in attributed
+        if (
+            value := _decimal(item.get("excess_return_pct"))
+        )
+        is not None
+    ]
+    positive_excess = sum(
+        1 for value in excess_returns if value > 0
+    )
+    versions = sorted(
+        {
+            str(item.get("return_attribution_version"))
+            for item in attributed
+            if item.get("return_attribution_version")
+        }
+    )
+    return {
+        "descriptive_only": True,
+        "semantics": (
+            "raw=weighted_execution_price_return_before_explicit_fees;"
+            "benchmark=passive_market_return_over_observable_1m_episode_path;"
+            "excess=net_return_minus_benchmark"
+        ),
+        "sample_count": len(rows),
+        "available_count": len(attributed),
+        "coverage_pct": (
+            _metric(
+                Decimal(len(attributed))
+                / Decimal(len(rows))
+                * Decimal("100")
+            )
+            if rows
+            else None
+        ),
+        "mean_raw_return_pct": _metric(
+            _mean_decimal(raw_returns)
+        ),
+        "mean_net_return_pct": _metric(
+            _mean_decimal(net_returns)
+        ),
+        "mean_benchmark_return_pct": _metric(
+            _mean_decimal(benchmark_returns)
+        ),
+        "mean_excess_return_pct": _metric(
+            _mean_decimal(excess_returns)
+        ),
+        "positive_excess_count": positive_excess,
+        "positive_excess_rate_pct": (
+            _metric(
+                Decimal(positive_excess)
+                / Decimal(len(excess_returns))
+                * Decimal("100")
+            )
+            if excess_returns
+            else None
+        ),
+        "versions": versions,
+    }
 
 
 def analyze_learning_observations(
@@ -466,6 +603,7 @@ def analyze_learning_observations(
         "multiple_comparisons_warning": comparisons_performed > 1,
         "evidence_quality": evidence_quality,
         "feature_findings": findings,
+        "return_attribution": _return_attribution_summary(rows),
         "regime_summaries": regimes,
         "failure_modes": failure_modes,
         "positive_patterns": [],

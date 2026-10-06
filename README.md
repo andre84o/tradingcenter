@@ -47,7 +47,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro with optional point-in-time FRED grounding, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
 | PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
 | Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls |
-| Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes and AI-shadow outcomes |
+| Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes, deterministic raw/benchmark/excess-return attribution and AI-shadow outcomes |
 | Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |

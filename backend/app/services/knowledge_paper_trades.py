@@ -10,7 +10,7 @@ from app.services.knowledge_bank import (
 
 
 PROJECTOR_NAME = "paper-trade-forward"
-PROJECTOR_VERSION = "v2"
+PROJECTOR_VERSION = "v3"
 SOURCE_KIND = "paper_trade_snapshot"
 
 
@@ -100,6 +100,11 @@ def _stable_row(row: dict[str, Any]) -> dict[str, Any]:
             "holding_minutes",
             "net_trade_pnl_usd",
             "net_return_pct",
+            "raw_return_pct",
+            "benchmark_return_pct",
+            "excess_return_pct",
+            "return_attribution_available",
+            "return_attribution_version",
             "exchange_fee_usd",
             "slippage_cost_usd",
             "mfe_pct",
@@ -174,6 +179,35 @@ def _performance_metrics(
         for row in rows
         if (
             value := _decimal(row.get("net_trade_pnl_usd"))
+        )
+        is not None
+    ]
+    attributed_rows = [
+        row
+        for row in rows
+        if bool(row.get("return_attribution_available"))
+    ]
+    raw_returns = [
+        value
+        for row in attributed_rows
+        if (
+            value := _decimal(row.get("raw_return_pct"))
+        )
+        is not None
+    ]
+    benchmark_returns = [
+        value
+        for row in attributed_rows
+        if (
+            value := _decimal(row.get("benchmark_return_pct"))
+        )
+        is not None
+    ]
+    excess_returns = [
+        value
+        for row in attributed_rows
+        if (
+            value := _decimal(row.get("excess_return_pct"))
         )
         is not None
     ]
@@ -260,6 +294,38 @@ def _performance_metrics(
             _metric(sum(economic_pnls, Decimal("0")))
         ),
         "mean_net_return_pct": _metric(_mean(net_returns)),
+        "return_attribution_count": len(attributed_rows),
+        "return_attribution_coverage_pct": (
+            _metric(
+                Decimal(len(attributed_rows))
+                / Decimal(len(rows))
+                * Decimal("100")
+            )
+            if rows
+            else None
+        ),
+        "mean_raw_return_pct": _metric(_mean(raw_returns)),
+        "mean_benchmark_return_pct": _metric(
+            _mean(benchmark_returns)
+        ),
+        "mean_excess_return_pct": _metric(
+            _mean(excess_returns)
+        ),
+        "positive_excess_rate_pct": (
+            _metric(
+                Decimal(
+                    sum(
+                        1
+                        for value in excess_returns
+                        if value > 0
+                    )
+                )
+                / Decimal(len(excess_returns))
+                * Decimal("100")
+            )
+            if excess_returns
+            else None
+        ),
         "mean_mfe_pct": _metric(_mean(mfes)),
         "mean_mae_pct": _metric(_mean(maes)),
         "total_exchange_fee_usd": _metric(

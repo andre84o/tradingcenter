@@ -246,6 +246,17 @@ async def _exercise_learning_repository() -> None:
                 "exit_cash_in_usd": "109.56",
                 "net_trade_pnl_usd": "9.16",
                 "net_return_pct": "9.1235",
+                "raw_return_pct": "10",
+                "benchmark_return_pct": "8",
+                "excess_return_pct": "1.1235",
+                "benchmark_start_price_usd": "100",
+                "benchmark_end_price_usd": "108",
+                "benchmark_start_at": decision_at.isoformat(),
+                "benchmark_end_at": closed_at.isoformat(),
+                "return_attribution_available": True,
+                "return_attribution_version": (
+                    "trade-outcome-attribution-v1"
+                ),
                 "exchange_fee_usd": "0.84",
                 "slippage_cost_usd": "0.10",
                 "mfe_pct": "10",

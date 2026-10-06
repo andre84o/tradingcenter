@@ -48,6 +48,15 @@ def _paper_row(
         "holding_minutes": 60,
         "net_trade_pnl_usd": economic_pnl,
         "net_return_pct": "1.25" if outcome == "win" else "-0.50",
+        "raw_return_pct": "1.50" if outcome == "win" else "-0.25",
+        "benchmark_return_pct": (
+            "0.75" if outcome == "win" else "-0.10"
+        ),
+        "excess_return_pct": (
+            "0.50" if outcome == "win" else "-0.40"
+        ),
+        "return_attribution_available": True,
+        "return_attribution_version": "trade-outcome-attribution-v1",
         "exchange_fee_usd": "0.10",
         "slippage_cost_usd": "0.05",
         "mfe_pct": "2.0",
@@ -145,6 +154,16 @@ def test_paper_trade_snapshot_builds_aggregate_and_regime_items():
     assert overall["sample_size"] == 2
     assert overall["metrics"]["wins"] == 1
     assert overall["metrics"]["losses"] == 1
+    assert overall["metrics"]["return_attribution_count"] == 2
+    assert overall["metrics"][
+        "return_attribution_coverage_pct"
+    ] == "100.00000000"
+    assert overall["metrics"]["mean_raw_return_pct"] == "0.62500000"
+    assert overall["metrics"][
+        "mean_benchmark_return_pct"
+    ] == "0.32500000"
+    assert overall["metrics"]["mean_excess_return_pct"] == "0.05000000"
+    assert overall["metrics"]["positive_excess_rate_pct"] == "50.00000000"
     assert overall["metrics"][
         "total_economic_pnl_after_entry_ai_cost_usd"
     ] == "8.00000000"

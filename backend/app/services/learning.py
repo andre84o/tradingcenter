@@ -17,6 +17,7 @@ FORWARD_BARRIERS_PCT = (
     Decimal("1.0"),
     Decimal("2.0"),
 )
+RETURN_ATTRIBUTION_VERSION = "trade-outcome-attribution-v1"
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -49,6 +50,100 @@ def _candle_close_time(
     return _time(candle["open_time"]) + timedelta(
         minutes=interval_minutes
     )
+
+
+def _trade_return_attribution(
+    *,
+    entry_price: Decimal,
+    exit_price: Decimal,
+    net_return_pct: Decimal,
+    path_candles: list[dict[str, Any]],
+) -> dict[str, Any]:
+    raw_return: Decimal | None = None
+    if entry_price > ZERO and exit_price > ZERO:
+        raw_return = (
+            (exit_price / entry_price) - ONE
+        ) * ONE_HUNDRED
+
+    benchmark_points: list[tuple[datetime, Decimal]] = []
+    for candle in sorted(
+        path_candles,
+        key=lambda row: _time(row["open_time"]),
+    ):
+        close_price = _d(candle.get("close"))
+        if close_price <= ZERO:
+            continue
+        benchmark_points.append(
+            (_candle_close_time(candle, 1), close_price)
+        )
+
+    benchmark_return: Decimal | None = None
+    excess_return: Decimal | None = None
+    benchmark_start_price: Decimal | None = None
+    benchmark_end_price: Decimal | None = None
+    benchmark_start_at: datetime | None = None
+    benchmark_end_at: datetime | None = None
+
+    if len(benchmark_points) >= 2:
+        benchmark_start_at, benchmark_start_price = benchmark_points[0]
+        benchmark_end_at, benchmark_end_price = benchmark_points[-1]
+        if (
+            benchmark_end_at > benchmark_start_at
+            and benchmark_start_price > ZERO
+            and benchmark_end_price > ZERO
+        ):
+            benchmark_return = (
+                (benchmark_end_price / benchmark_start_price) - ONE
+            ) * ONE_HUNDRED
+            excess_return = net_return_pct - benchmark_return
+
+    return {
+        "raw_return_pct": (
+            _metric(raw_return)
+            if raw_return is not None
+            else None
+        ),
+        "benchmark_return_pct": (
+            _metric(benchmark_return)
+            if benchmark_return is not None
+            else None
+        ),
+        "excess_return_pct": (
+            _metric(excess_return)
+            if excess_return is not None
+            else None
+        ),
+        "benchmark_start_price_usd": (
+            _metric(benchmark_start_price)
+            if benchmark_return is not None
+            and benchmark_start_price is not None
+            else None
+        ),
+        "benchmark_end_price_usd": (
+            _metric(benchmark_end_price)
+            if benchmark_return is not None
+            and benchmark_end_price is not None
+            else None
+        ),
+        "benchmark_start_at": (
+            benchmark_start_at.isoformat()
+            if benchmark_return is not None
+            and benchmark_start_at is not None
+            else None
+        ),
+        "benchmark_end_at": (
+            benchmark_end_at.isoformat()
+            if benchmark_return is not None
+            and benchmark_end_at is not None
+            else None
+        ),
+        "return_attribution_available": (
+            benchmark_return is not None
+        ),
+        "return_attribution_version": (
+            RETURN_ATTRIBUTION_VERSION
+        ),
+    }
 
 
 def _barrier_outcomes(
@@ -598,6 +693,15 @@ def build_trade_learning_outcome(
         if entry_cash > ZERO
         else ZERO
     )
+    exit_price = _d(
+        episode.get("average_exit_price_usd")
+    )
+    attribution = _trade_return_attribution(
+        entry_price=entry_price,
+        exit_price=exit_price,
+        net_return_pct=net_return,
+        path_candles=eligible_path,
+    )
 
     if net_pnl > ZERO:
         outcome = "win"
@@ -615,6 +719,7 @@ def build_trade_learning_outcome(
     return {
         **episode,
         "net_return_pct": _metric(net_return),
+        **attribution,
         "mfe_pct": _metric(mfe),
         "mae_pct": _metric(mae),
         "path_data_available": bool(eligible_path),
