@@ -466,7 +466,7 @@ separate activation decision.
 Full profile research uses at least 200 closed candles for EMA200 readiness and
 a 240-candle research history window. Runtime Quant history remains unchanged.
 
-### Directional support/resistance swing research v1
+### Directional support/resistance swing research v1.1
 
 The next research hypothesis deliberately moves away from high-frequency
 breakout/scalp behavior and tests fewer, longer-lived entries around verified
@@ -490,8 +490,19 @@ Common policy:
 - from day 7 it may accept a very small loss (up to 0.25% of trade notional)
   rather than carry a stale position to the hard deadline;
 - one directional position is open at a time;
-- setup-quality allocation is research-bounded to 10/15/20/25% of account
-  capital with no leverage.
+- setup score is descriptive entry-quality evidence only and does not size
+  positions;
+- position size is cost-aware and stop-risk-based: the frozen research budget
+  is 0.5% of current account capital at the structural stop, including modeled
+  entry/exit fees and slippage, with an absolute 25% allocation cap and no
+  leverage;
+- an entry needs enough economic room to the next relevant opposing level:
+  required gross room is at least 3.0% and never less than modeled round-trip
+  friction plus a 2.0% desired net-profit margin;
+- after a structural-stop or structure-reversal exit, the same directional
+  support/resistance zone is locked against immediate re-entry. The lock is
+  released only by a materially different zone, a genuinely new sweep/MSS
+  event, or after price first departs the zone and later retests it.
 
 Lineage differences remain explicit:
 
@@ -505,6 +516,12 @@ Lineage differences remain explicit:
   support/resistance;
 - `news-reactive-day`: remains fail-closed for full historical entry research
   until point-in-time event context exists.
+
+The v1.1 changes were frozen after the first BTC/USD April 2026 v1 probe
+showed that setup score did not rank stop-loss quality reliably and that trading
+friction plus repeated same-zone entries dominated the result. The original v1
+probe remains a historical baseline; v1.1 is evaluated against the same period
+before any broader validation.
 
 SHORT in this research runner is synthetic price-direction research only.
 Fees and slippage are modeled symmetrically, but borrow, funding, liquidation,
