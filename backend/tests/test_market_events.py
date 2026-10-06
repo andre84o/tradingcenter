@@ -1,8 +1,12 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+
 from app.config import Settings
 from app.services.market_events import (
     MarketEventFeedClient,
     classify_market_event,
     deduplicate_events,
+    filter_fresh_market_events,
     infer_market_regime,
 )
 
@@ -102,3 +106,111 @@ def test_feed_client_keeps_credentials_in_settings_only() -> None:
     assert client.settings.bea_api_key == "bea-secret"
     assert client.settings.bls_api_key == "bls-secret"
     assert client.settings.alpha_vantage_api_key == "alpha-secret"
+
+
+
+def test_freshness_filter_drops_stale_and_untimed_directional_events() -> None:
+    now = datetime(2026, 10, 6, 12, 0, tzinfo=timezone.utc)
+    events = [
+        {
+            "headline": "Fresh",
+            "event_time": (now - timedelta(hours=2)).isoformat(),
+            "impact": "bullish",
+        },
+        {
+            "headline": "Stale",
+            "event_time": (now - timedelta(hours=30)).isoformat(),
+            "impact": "bearish",
+        },
+        {
+            "headline": "Untimed",
+            "event_time": None,
+            "impact": "bullish",
+        },
+        {
+            "headline": "Observation",
+            "event_time": None,
+            "impact": "neutral",
+            "is_observation": True,
+        },
+    ]
+
+    fresh = filter_fresh_market_events(
+        events,
+        max_age_hours=24,
+        now=now,
+    )
+
+    assert [item["headline"] for item in fresh] == [
+        "Fresh",
+        "Observation",
+    ]
+
+
+def test_freshness_filter_rejects_implausible_future_event() -> None:
+    now = datetime(2026, 10, 6, 12, 0, tzinfo=timezone.utc)
+
+    fresh = filter_fresh_market_events(
+        [
+            {
+                "headline": "Future",
+                "event_time": (now + timedelta(minutes=10)).isoformat(),
+                "impact": "bullish",
+            }
+        ],
+        max_age_hours=24,
+        now=now,
+    )
+
+    assert fresh == []
+
+
+def test_get_json_retries_bounded_429(monkeypatch) -> None:
+    statuses = [429, 429, 200]
+    calls = 0
+
+    class FakeResponse:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+
+        def json(self):
+            return {"articles": []}
+
+    class FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def get(self, url, *, params=None, headers=None):
+            nonlocal calls
+            calls += 1
+            return FakeResponse(statuses.pop(0))
+
+    async def no_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "app.services.market_events.httpx.AsyncClient",
+        FakeClient,
+    )
+    monkeypatch.setattr(
+        "app.services.market_events.asyncio.sleep",
+        no_sleep,
+    )
+
+    client = MarketEventFeedClient(Settings())
+    payload = asyncio.run(
+        client._get_json(
+            "https://example.test",
+            retry_statuses={429},
+            retry_delays=(1.0, 3.0),
+        )
+    )
+
+    assert payload == {"articles": []}
+    assert calls == 3
