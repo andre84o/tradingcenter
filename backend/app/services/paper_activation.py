@@ -11,7 +11,13 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.domain.models import TradeAction
-from app.services.research_feature_engine import HISTORY_FEATURE_MODES
+from app.services.feature_history_contract import (
+    FeatureHistoryContractError,
+    history_requirement_manifest,
+)
+from app.services.research_feature_engine import (
+    HISTORY_FEATURE_MODES,
+)
 from app.services.strategy_registry import (
     RESEARCH_RULE_SPEC_V1,
     get_strategy_definition,
@@ -159,14 +165,16 @@ def paper_runtime_compatibility(
         if required_features:
             reasons.append("unresolved_required_features")
 
-        # Historical validation/backtests can pass feature_history. The live
-        # PAPER agent path currently receives point-in-time Quant snapshots
-        # only, so any referenced history-mode adapter must fail closed until
-        # that runtime input is implemented. Inspect the declared adapter mode
-        # directly so an invalid history spec cannot accidentally look safe.
+        # PAPER feature_history runtime exists. Detect declared
+        # history/stateful adapters directly so an invalid history spec cannot
+        # disappear from the aggregate requirement helper and accidentally look
+        # runtime-safe.
         adapters = (
             rule_spec.get("feature_adapters")
-            if isinstance(rule_spec.get("feature_adapters"), dict)
+            if isinstance(
+                rule_spec.get("feature_adapters"),
+                dict,
+            )
             else {}
         )
         uses_history_mode = False
@@ -174,18 +182,26 @@ def paper_runtime_compatibility(
             for rule in rule_spec.get(side) or []:
                 if not isinstance(rule, dict):
                     continue
-                feature = str(rule.get("feature") or "").strip()
+                feature = str(
+                    rule.get("feature") or ""
+                ).strip()
                 raw_spec = adapters.get(feature)
                 if not isinstance(raw_spec, dict):
                     continue
-                mode = str(raw_spec.get("mode") or "").strip().lower()
+                mode = str(
+                    raw_spec.get("mode") or ""
+                ).strip().lower()
                 if mode in HISTORY_FEATURE_MODES:
                     uses_history_mode = True
                     break
             if uses_history_mode:
                 break
+
         if uses_history_mode:
-            reasons.append("paper_feature_history_unavailable")
+            try:
+                history_requirement_manifest(genome)
+            except FeatureHistoryContractError:
+                reasons.append("invalid_history_requirement")
 
     return not reasons, reasons
 

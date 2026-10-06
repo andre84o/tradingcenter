@@ -699,7 +699,7 @@ RESEARCH != PAPER != LIVE
 4. Keep blocked scale-in and staged-entry research read-only. Whole-population staged-entry replay tests 8%/10% remaining-cash initial sizing while freezing actual exits and excluding multi-BUY episodes from the primary comparison.
 5. Keep the current bounded `entry_cash_pct` PAPER sizing semantics for new seed genomes unchanged; legacy genomes without the field retain legacy sizing. Further staged-entry/scale-in changes stay research-only until separately validated.
 6. Profit Protection Research v1 plus the frozen `+1.0% activation / 0.5% trail` BTC/USD + ETH/USD historical comparison are complete. The result is `RULE_TESTED_NOT_BENEFICIAL`; no PAPER exit change follows and the same hypothesis is closed rather than retuned.
-7. Implement no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions before attempting stateful Champion PAPER execution.
+7. PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions is implemented with finalized provenance, deterministic audit, provider verification and a focused stateful Champion PAPER E2E. Continue collecting independent forward PAPER evidence without changing Risk Guard or LIVE authority.
 8. Keep the replay-derived take-profit historical branch parked unless explicitly selected for the next research cycle.
 9. Keep LLM outputs in observation/advisory roles and delay ML/meta-labeling until materially more forward labeled evidence exists.
 10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.

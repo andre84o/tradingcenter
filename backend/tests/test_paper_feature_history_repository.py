@@ -29,7 +29,7 @@ def test_feature_history_audit_repository_persists_full_contract() -> None:
             "history_requirement_fingerprint": "a" * 64,
             "feature_history_fingerprint": "b" * 64,
             "feature_history_source": (
-                "public.finalized_feature_history_candles"
+                "public.finalized_candle_versions"
             ),
             "feature_history_build_duration_ms": "1.250000",
             "timeframes": {

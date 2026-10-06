@@ -62,6 +62,14 @@ else
     -f "$BACKEND_DIR/postgres/migrations/045_paper_feature_history_runtime.sql"
 fi
 
+if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.finalized_candle_versions') is not null")" == "t" ]]; then
+  echo "[paper-shadow-setup] finalized candle provenance migration already applied"
+else
+  echo "[paper-shadow-setup] applying finalized candle provenance migration"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/045_finalized_candle_provenance.sql"
+fi
+
 echo "[paper-shadow-setup] configuring worker"
 set_env "PAPER_SHADOW_ENABLED" "true"
 set_env "PAPER_SHADOW_POLL_SECONDS" "60"

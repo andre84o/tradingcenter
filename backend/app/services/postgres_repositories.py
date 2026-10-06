@@ -1693,9 +1693,11 @@ class PostgresColonyRepository(_PostgresBase):
                         high,
                         low,
                         close,
+                        vwap,
                         volume_base,
                         trade_count,
                         'market_candles'::text as source_kind,
+                        ''::text as source_label,
                         2 as source_priority
                     from public.market_candles
                     where exchange = %s
@@ -1709,9 +1711,11 @@ class PostgresColonyRepository(_PostgresBase):
                         high,
                         low,
                         close,
+                        null::numeric as vwap,
                         volume_base,
                         trade_count,
                         'historical_candles'::text as source_kind,
+                        source::text as source_label,
                         1 as source_priority
                     from public.historical_candles
                     where exchange = %s
@@ -1726,9 +1730,11 @@ class PostgresColonyRepository(_PostgresBase):
                         high,
                         low,
                         close,
+                        vwap,
                         volume_base,
                         trade_count,
-                        source_kind
+                        source_kind,
+                        source_label
                     from candidates
                     order by open_time, source_priority desc
                 )
@@ -1761,40 +1767,25 @@ class PostgresColonyRepository(_PostgresBase):
         self,
         *,
         candles: list[dict[str, Any]],
-    ) -> None:
+    ) -> list[dict[str, Any]]:
         if not candles:
-            return
+            return []
+        finalized: list[dict[str, Any]] = []
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.executemany(
-                        """
-                        insert into
-                          public.finalized_feature_history_candles (
-                            candle_fingerprint,
-                            exchange,
-                            symbol,
-                            interval_minutes,
-                            open_time,
-                            open,
-                            high,
-                            low,
-                            close,
-                            volume_base,
-                            trade_count,
-                            source_kind,
-                            source_version
-                          )
-                        values (
-                            %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s
-                        )
-                        on conflict (candle_fingerprint)
-                        do nothing
-                        """,
-                        [
+                    for item in candles:
+                        await cur.execute(
+                            """
+                            select public.record_finalized_candle_version(
+                                %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s,
+                                %s, %s, %s, clock_timestamp()
+                            ) as finalized_candle_version_id
+                            """,
                             (
-                                item["candle_fingerprint"],
+                                item["source_kind"],
+                                item.get("source_label") or "",
                                 item["exchange"],
                                 item["symbol"],
                                 item["interval_minutes"],
@@ -1803,53 +1794,48 @@ class PostgresColonyRepository(_PostgresBase):
                                 item["high"],
                                 item["low"],
                                 item["close"],
-                                item["volume_base"],
-                                item["trade_count"],
-                                item["source_kind"],
-                                item["source_version"],
+                                item.get("vwap"),
+                                item.get("volume_base", 0),
+                                item.get("trade_count", 0),
+                            ),
+                        )
+                        version_row = await cur.fetchone()
+                        if (
+                            version_row is None
+                            or version_row.get(
+                                "finalized_candle_version_id"
                             )
-                            for item in candles
-                        ],
-                    )
+                            is None
+                        ):
+                            raise ColonyRepositoryError(
+                                "Finalized candle version id was not returned"
+                            )
+
+                        await cur.execute(
+                            """
+                            select *
+                            from public.finalized_candle_versions
+                            where id = %s
+                            limit 1
+                            """,
+                            (
+                                version_row[
+                                    "finalized_candle_version_id"
+                                ],
+                            ),
+                        )
+                        row = await cur.fetchone()
+                        if row is None:
+                            raise ColonyRepositoryError(
+                                "Finalized candle version was not found"
+                            )
+                        finalized.append(dict(row))
+            return finalized
+        except ColonyRepositoryError:
+            raise
         except Exception as exc:
             raise ColonyRepositoryError(
                 "Postgres feature-history finalization failed: "
-                f"{exc}"
-            ) from exc
-
-    async def get_finalized_feature_history_candles(
-        self,
-        *,
-        candle_fingerprints: list[str],
-    ) -> list[dict[str, Any]]:
-        if not candle_fingerprints:
-            return []
-        try:
-            return await self._fetchall(
-                """
-                select
-                    candle_fingerprint,
-                    exchange,
-                    symbol,
-                    interval_minutes,
-                    open_time,
-                    open,
-                    high,
-                    low,
-                    close,
-                    volume_base,
-                    trade_count,
-                    source_kind,
-                    source_version,
-                    finalized_at
-                from public.finalized_feature_history_candles
-                where candle_fingerprint = any(%s::text[])
-                """,
-                (candle_fingerprints,),
-            )
-        except Exception as exc:
-            raise ColonyRepositoryError(
-                "Postgres finalized feature-history read failed: "
                 f"{exc}"
             ) from exc
 

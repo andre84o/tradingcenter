@@ -157,9 +157,11 @@ audit path:
 - `feature_history_fingerprint_mismatch`
 - `strategy_version_mismatch`
 
-The current activation block
-`paper_feature_history_unavailable` stays in place until the shared builder,
-immutable provenance and PAPER provider are implemented and verified.
+The provider keeps `paper_feature_history_unavailable` as a runtime
+fail-closed reason when the requesting agent is not the exact current ACTIVE
+PAPER Champion. The former blanket activation incompatibility for every
+history/stateful adapter is removed only after the focused verification matrix
+and Stateful Champion PAPER E2E pass.
 
 ## Required verification matrix
 
@@ -223,43 +225,54 @@ Passing this E2E is the acceptance criterion for removing
 `paper_feature_history_unavailable` from an otherwise compatible stateful
 Champion path.
 
-## Shared builder status and next implementation boundary
+## Runtime implementation status
 
 The Shared Feature History Builder, strict completeness/continuity validation,
 Historical Research migration and deterministic
 `feature-history-fingerprint-v1` are implemented.
 
-Historical Research now consumes the shared builder using each prepared Quant
-snapshot's exact `source_candle_open_time`. The builder emits the exact
-required tail, never repairs or sorts malformed selected windows, and fails
-closed on missing cutoffs, insufficient bars, ordering errors, gaps,
-requirement-fingerprint mismatches and malformed candle values.
+Historical Research and PAPER use the same source-agnostic history fingerprint:
+the fingerprint describes the exact normalized OHLC history, cutoff and frozen
+history requirement. Provenance identity is audited separately, so the same
+Strategy Version, finalized candle content and snapshot anchor produce the same
+`feature_history_fingerprint` in Research and PAPER.
 
-Immutable/finalized candle provenance, the PAPER Feature History Provider,
-exact current ACTIVE Champion `strategy_version_id` binding and append-only
-per-decision audit persistence are now implemented behind the existing
-activation safety block.
+The canonical immutable provenance source is
+`public.finalized_candle_versions` with
+`finalized-candle-provenance-v1`. Selected source candles are materialized as
+append-only versions, and PAPER records both version IDs and content
+fingerprints in its decision audit. The earlier
+`public.finalized_feature_history_candles` table is retained only for
+migration/backward compatibility and is not the canonical runtime source.
 
-The provider snapshots the selected source candles into
-`public.finalized_feature_history_candles` using deterministic content
-fingerprints, reads the finalized records back, verifies their fingerprints and
-only then passes them to the Shared Feature History Builder. A later mutation in
-`market_candles` or `historical_candles` therefore creates different
-provenance instead of rewriting the historical input used by an old decision.
+The focused provider verification matrix covers future-candle exclusion,
+cutoff enforcement, gaps, insufficient/duplicate/out-of-order history,
+requirement/schema mismatch, provenance failure, fingerprint mismatch, exact
+ACTIVE Champion identity, non-history bypass and Research/PAPER fingerprint
+parity. Existing Historical Research no-lookahead tests remain in place.
 
-`public.paper_feature_history_audits` stores the exact Strategy Version,
-activation, runtime/schema/engine versions, requirement/history fingerprints,
-build duration, per-timeframe snapshot anchors and the finalized candle
-fingerprints. It does not duplicate the full OHLC payload per decision.
+The Stateful Champion PAPER E2E proves:
 
-The remaining implementation order is:
+```text
+source-grounded stateful research_rule_spec_v1
+-> Shared Feature History Builder
+-> immutable Strategy Version
+-> Challenger
+-> Champion
+-> ACTIVE PAPER activation
+-> finalized-candle PAPER provider
+-> deterministic stateful signal
+-> Activation Authority Gate
+-> existing Risk Guard
+-> PAPER fill
+-> persisted audit + deterministic replay
+```
 
-1. complete the focused verification matrix against the PAPER provider;
-2. Stateful Champion PAPER E2E;
-3. only after that E2E passes, remove the blanket
-   `paper_feature_history_unavailable` activation incompatibility for an
-   otherwise compatible exact ACTIVE Champion.
+Accordingly, the blanket activation incompatibility for every history/stateful
+adapter is removed. Only history specs that satisfy the frozen source-grounded
+runtime contract may become PAPER-compatible, and the runtime provider still
+fails closed unless the exact current ACTIVE Champion, snapshot cutoff,
+complete finalized history and matching Strategy Version are present.
 
-The current activation block therefore remains fail-closed in this change.
-Risk Guard, Promotion Gate, current PAPER strategy behavior and LIVE authority
-remain unchanged.
+Risk Guard semantics, Promotion Gate thresholds and LIVE authority remain
+unchanged.
