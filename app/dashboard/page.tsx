@@ -72,6 +72,7 @@ type Overview = {
   summary: {
     active_agents: number;
     dead_agents: number;
+    total_agents_created: number;
     generations: number;
     total_net_equity_usd: string;
     total_ai_cost_usd: string;
@@ -80,6 +81,7 @@ type Overview = {
   };
   agents: Array<{
     id: string;
+    agent_number: number;
     parent_id: string | null;
     generation: number;
     lineage: string;
@@ -92,6 +94,7 @@ type Overview = {
     trading_style: string;
     reproduction_count: number;
     cumulative_ai_cost_usd: string;
+    born_at: string;
     lifecycle_state?: string | null;
     lifecycle_policy_version?: string | null;
     risk_policy_version?: string | null;
@@ -267,6 +270,7 @@ export default async function DashboardPage({
   const summary = overview?.summary ?? {
     active_agents: 0,
     dead_agents: 0,
+    total_agents_created: 0,
     generations: 0,
     total_net_equity_usd: "0",
     total_ai_cost_usd: "0",
