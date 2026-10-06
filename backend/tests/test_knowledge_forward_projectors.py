@@ -21,6 +21,7 @@ from app.services.knowledge_paper_trades import (
 from app.services.knowledge_repository import (
     PostgresKnowledgeRepository,
 )
+from app.services.market_regime import classify_point_in_time_regime
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -32,6 +33,9 @@ def _paper_row(
     outcome: str,
     economic_pnl: str,
     regime: dict | None = None,
+    strategy_version_id: str | None = None,
+    strategy_version: str | None = None,
+    genome_fingerprint: str | None = None,
 ) -> dict:
     return {
         "id": row_id,
@@ -54,6 +58,9 @@ def _paper_row(
             "lineage": "momentum-day",
             "strategy_type": "weighted_signal_v1",
         },
+        "entry_strategy_version_id": strategy_version_id,
+        "entry_strategy_version": strategy_version,
+        "entry_genome_fingerprint": genome_fingerprint,
         "exit_reason": "test",
         "entry_ai_cost_usd": "0.02",
         "ai_cost_scope": "entry_cycles_only",
@@ -66,24 +73,52 @@ def _paper_row(
 
 
 def test_paper_trade_snapshot_builds_aggregate_and_regime_items():
+    runtime_regime = classify_point_in_time_regime(
+        {
+            15: {
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "1.20",
+                "momentum_10_pct": "1.0",
+            },
+            60: {
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.80",
+                "momentum_10_pct": "1.0",
+            },
+            240: {
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.20",
+                "momentum_10_pct": "1.0",
+            },
+            1440: {
+                "bias": "bullish",
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "0.10",
+                "momentum_10_pct": "1.0",
+            },
+        }
+    )
     rows = [
         _paper_row(
             row_id="1",
             outcome="win",
             economic_pnl="10",
-            regime={
-                "trend_regime": "bull",
-                "volatility_regime": "normal",
-            },
+            regime=runtime_regime,
+            genome_fingerprint="a" * 64,
         ),
         _paper_row(
             row_id="2",
             outcome="loss",
             economic_pnl="-2",
-            regime={
-                "trend_regime": "bull",
-                "volatility_regime": "normal",
-            },
+            regime=runtime_regime,
+            genome_fingerprint="a" * 64,
         ),
     ]
 
@@ -116,10 +151,53 @@ def test_paper_trade_snapshot_builds_aggregate_and_regime_items():
 
     regime = items[1]
     assert regime["regime_scope"] == [
-        "trend:bull",
-        "volatility:normal",
+        "trend:trend_up",
+        "volatility:expanded",
     ]
     assert regime["sample_size"] == 2
+
+
+def test_paper_trade_snapshot_separates_strategy_identities():
+    version_id = "11111111-1111-4111-8111-111111111111"
+    rows = [
+        _paper_row(
+            row_id="1",
+            outcome="win",
+            economic_pnl="2",
+            strategy_version_id=version_id,
+            strategy_version="v1",
+            genome_fingerprint="a" * 64,
+        ),
+        _paper_row(
+            row_id="2",
+            outcome="loss",
+            economic_pnl="-1",
+            genome_fingerprint="b" * 64,
+        ),
+    ]
+
+    _, _, _, items = build_paper_trade_items(
+        lineage="momentum-day",
+        symbol="BTC/USD",
+        rows=rows,
+    )
+
+    aggregates = [
+        item
+        for item in items
+        if item["knowledge_type"] == "PAPER_TRADE_FORWARD_SUMMARY"
+    ]
+    assert len(aggregates) == 2
+    assert {
+        item["strategy_version_id"]
+        for item in aggregates
+    } == {version_id, None}
+    assert len(
+        {
+            item["subject"]["strategy_identity_key"]
+            for item in aggregates
+        }
+    ) == 2
 
 
 def test_paper_snapshot_fingerprint_changes_when_trade_set_changes():
