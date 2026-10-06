@@ -310,31 +310,51 @@ function ShellInner({
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
         {/* Left Research Sidebar — desktop only */}
         <aside
-          className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-48" : "w-0 sm:w-8"}`}
+          className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-56" : "w-0 sm:w-10"}`}
           style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
         >
           {researchNavOpen ? (
-            <div className="flex w-full flex-col py-3">
-              <div className="flex items-center justify-between px-3 pb-3">
-                <p className="text-[8px] font-semibold uppercase tracking-[0.18em] text-slate-600">{t.nav.research}</p>
+            <div className="flex h-full w-full flex-col py-4">
+              <div className="flex items-center justify-between px-4 pb-2">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">{t.nav.research}</p>
                 <button
                   type="button"
                   onClick={() => setResearchNavOpen(false)}
                   title={t.sidebar.closePanel}
-                  className="flex h-5 w-5 items-center justify-center rounded-md border border-white/[0.1] text-slate-500 hover:border-white/[0.2] hover:text-white transition-all"
+                  className="flex h-5 w-5 items-center justify-center rounded-md text-slate-500 hover:text-slate-300 transition-colors"
                 >
-                  <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none">
+                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                     <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </button>
               </div>
-              <div className="space-y-0.5 px-1.5">
+              <nav className="space-y-0.5 px-2 pt-3">
                 {[
-                  { id: "walk-forward", label: t.research.tabs.walkForward },
-                  { id: "experiments", label: t.research.tabs.experiments },
-                  { id: "challengers", label: t.research.tabs.challengers },
-                  { id: "analysis", label: t.research.tabs.analysis },
-                  { id: "learning", label: t.research.tabs.learning },
+                  {
+                    id: "walk-forward",
+                    label: t.research.tabs.walkForward,
+                    icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M2 13l4-4 3 2.5 4.5-6 2 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.5 5.5l2.5-1v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+                  },
+                  {
+                    id: "experiments",
+                    label: t.research.tabs.experiments,
+                    icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M7 2v5.5L3.5 14a1 1 0 0 0 .87 1.5h9.26A1 1 0 0 0 14.5 14L11 7.5V2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.5 2h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>,
+                  },
+                  {
+                    id: "challengers",
+                    label: t.research.tabs.challengers,
+                    icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M9 2l1.5 4.5H15l-3.7 2.7 1.4 4.3L9 11l-3.7 2.5 1.4-4.3L3 6.5h4.5L9 2z" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+                  },
+                  {
+                    id: "analysis",
+                    label: t.research.tabs.analysis,
+                    icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><rect x="2" y="10" width="3.5" height="6" rx="1" stroke="currentColor" strokeWidth="1.4"/><rect x="7.25" y="6" width="3.5" height="10" rx="1" stroke="currentColor" strokeWidth="1.4"/><rect x="12.5" y="2" width="3.5" height="14" rx="1" stroke="currentColor" strokeWidth="1.4"/></svg>,
+                  },
+                  {
+                    id: "learning",
+                    label: t.research.tabs.learning,
+                    icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M3 13.5V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><path d="M3 13.5A1.5 1.5 0 0 0 4.5 15H15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><path d="M6.5 7h5M6.5 10h3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>,
+                  },
                 ].map((item) => {
                   const isActive = activeView === "research" && researchTab === item.id;
                   return (
@@ -343,30 +363,28 @@ function ShellInner({
                       type="button"
                       onClick={() => navigateToResearchTab(item.id)}
                       className={
-                        "group relative w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-light tracking-wide transition-all " +
+                        "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-all " +
                         (isActive
-                          ? "bg-cyan-400/[0.08] text-cyan-300 shadow-[inset_0_0_0_1px_rgba(34,211,238,0.15)]"
-                          : "text-slate-300/50 hover:bg-white/[0.04] hover:text-slate-300")
+                          ? "bg-white/[0.07] text-white"
+                          : "text-slate-300 hover:bg-white/[0.05] hover:text-white")
                       }
                     >
-                      {isActive && (
-                        <span className="absolute left-0 top-1/2 h-3 w-0.5 -translate-y-1/2 rounded-full bg-cyan-400/70" />
-                      )}
-                      {item.label}
+                      {item.icon}
+                      <span>{item.label}</span>
                     </button>
                   );
                 })}
-              </div>
+              </nav>
             </div>
           ) : (
-            <div className="flex w-full flex-col items-center pt-3">
+            <div className="flex w-full flex-col items-center gap-4 pt-4">
               <button
                 type="button"
                 onClick={() => setResearchNavOpen(true)}
                 title={t.nav.research}
-                className="flex h-7 w-6 items-center justify-center rounded-md border border-white/[0.1] text-slate-500 hover:border-white/[0.2] hover:text-white transition-all"
+                className="flex h-8 w-8 items-center justify-center rounded-xl text-white/50 hover:bg-white/[0.12] hover:text-white transition-all"
               >
-                <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                   <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
@@ -374,7 +392,7 @@ function ShellInner({
           )}
         </aside>
 
-        <div className="flex-1 min-w-0 pl-4 pb-12 sm:pb-6">
+        <div className="flex-1 min-w-0 px-4 pt-4 pb-12 sm:pb-6">
           {activeView === "overview" && (
             <div data-dashboard-view="overview">{children}</div>
           )}
