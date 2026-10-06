@@ -909,6 +909,8 @@ Maskinläsbart register över indicators, features, timeframes, data och runtime
 ### A3. Capability Gap Detector
 Automatisk jämförelse mellan ny hypotes och systemets faktiska verktyg.
 
+**Implementationsstatus: Observation v1 implementerad ovanpå Capability Registry v1.** Requirement Resolver härleder ett strikt Capability IR från typed feature specs och beräknar requirements mot Registry-API:t. Gap Detector separerar `EXTERNAL_GAP` från `INTERNAL_DEFECT`, sparar current projection i befintliga `research_feature_gaps` och append-only historik i `research_capability_gap_events`. Observation mode genererar inga operationalization proposals, bygger inga primitives och ger ingen PAPER/LIVE-authority. Exit-rapporten kräver minst 30 gaps, 5 sources, 3 concept families, <10% interna defekter, >=95% klassificering, stabil gap-taxonomi och separat human audit innan nästa fas får öppnas.
+
 **Detta är första byggblocket.**
 
 ---
