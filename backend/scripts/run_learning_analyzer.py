@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_json_output
 from app.services.historical_validation_adapter import (
     run_historical_validation_adapter,
 )
@@ -52,18 +53,6 @@ def _load_observations(path: str) -> list[dict[str, Any]]:
     return [dict(item) for item in rows if isinstance(item, dict)]
 
 
-def _write_output(
-    result: dict[str, Any],
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(result, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
-
-
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     settings = get_settings()
     repository = PostgresLearningAnalysisRepository(
@@ -91,7 +80,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             research_repository=research_repository,
             learning_repository=repository,
         )
-        _write_output(result, args.output)
+        write_json_output(result, args.output)
         return result
 
     if args.research_experiment_id:
@@ -149,7 +138,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             )
         )
 
-    _write_output(result, args.output)
+    write_json_output(result, args.output)
     return result
 
 
