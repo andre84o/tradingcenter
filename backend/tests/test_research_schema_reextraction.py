@@ -4,6 +4,7 @@ from app.services.research_schema_reextraction import (
     REEXTRACTION_REASON_FEATURE_SPEC,
     has_legacy_extraction_schema,
     has_terminal_insufficient_source_evidence,
+    has_terminal_post_reextract_source_evidence_gap,
     should_force_provider_reextraction,
 )
 
@@ -120,3 +121,99 @@ def test_only_feature_spec_retry_forces_provider_reextraction() -> None:
         {"reason": "legacy_schema_detected"}
     )
     assert not should_force_provider_reextraction(None)
+
+
+
+def test_post_reextract_groundless_history_gap_is_terminal() -> None:
+    assert has_terminal_post_reextract_source_evidence_gap(
+        extraction_schema_version=CURRENT_SCHEMA,
+        current_schema_version=CURRENT_SCHEMA,
+        completed_feature_reextract_attempts=1,
+        resolutions=[
+            {
+                "status": "reextract_required",
+                "reason": (
+                    "feature_engine_v2_requires_"
+                    "source_grounded_history_spec"
+                ),
+                "spec": {
+                    "mode": "pattern_geometry",
+                    "history_spec": None,
+                },
+                "source_evidence": [],
+            },
+            {
+                "status": "spec_ready",
+                "reason": "deterministic_semantics_not_yet_verified",
+                "spec": {"mode": "unimplemented_concept"},
+                "source_evidence": [],
+            },
+        ],
+    )
+
+
+def test_post_reextract_policy_requires_completed_retry() -> None:
+    assert not has_terminal_post_reextract_source_evidence_gap(
+        extraction_schema_version=CURRENT_SCHEMA,
+        current_schema_version=CURRENT_SCHEMA,
+        completed_feature_reextract_attempts=0,
+        resolutions=[
+            {
+                "status": "reextract_required",
+                "reason": (
+                    "feature_engine_v2_requires_"
+                    "source_grounded_history_spec"
+                ),
+                "spec": {
+                    "mode": "stateful_sequence",
+                    "history_spec": None,
+                },
+                "source_evidence": [],
+            }
+        ],
+    )
+
+
+def test_post_reextract_policy_preserves_new_grounding() -> None:
+    base = {
+        "status": "reextract_required",
+        "reason": (
+            "feature_engine_v2_requires_"
+            "source_grounded_history_spec"
+        ),
+        "spec": {
+            "mode": "contextual_boundary",
+            "history_spec": None,
+        },
+        "source_evidence": [],
+    }
+    with_evidence = {
+        **base,
+        "source_evidence": [{"segment_index": 2}],
+    }
+    assert not has_terminal_post_reextract_source_evidence_gap(
+        extraction_schema_version=CURRENT_SCHEMA,
+        current_schema_version=CURRENT_SCHEMA,
+        completed_feature_reextract_attempts=1,
+        resolutions=[with_evidence],
+    )
+
+    with_history = {
+        **base,
+        "spec": {
+            "mode": "contextual_boundary",
+            "history_spec": {
+                "lookback_bars": 20,
+                "parameter_provenance": {
+                    "source": "source_evidence",
+                    "segment_indexes": [2],
+                },
+            },
+        },
+    }
+    assert not has_terminal_post_reextract_source_evidence_gap(
+        extraction_schema_version=CURRENT_SCHEMA,
+        current_schema_version=CURRENT_SCHEMA,
+        completed_feature_reextract_attempts=1,
+        resolutions=[with_history],
+    )

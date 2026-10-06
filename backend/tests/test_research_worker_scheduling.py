@@ -157,6 +157,12 @@ def test_feature_builder_reextract_uses_bounded_same_schema_queue(
                 "extraction_schema_version": "price-action-v2",
             }
 
+        async def count_completed_schema_reextractions(
+            self,
+            **kwargs,
+        ):
+            return 0
+
         async def queue_schema_reextraction(self, **kwargs):
             self.queue_args = kwargs
             return {
@@ -215,3 +221,104 @@ def test_feature_builder_reextract_uses_bounded_same_schema_queue(
     output = capsys.readouterr().out
     assert "feature_builder_terminal" in output
     assert "reason=insufficient_source_evidence" in output
+
+
+
+def test_feature_builder_terminalizes_after_groundless_forced_retry(
+    monkeypatch,
+    capsys,
+) -> None:
+    candidate_id = "78669901-6154-5f6d-bd01-82d0854ceba8"
+    source_id = "d5b20ef2-6e28-4583-9b63-1b14227297bb"
+
+    class FakeRepository:
+        def __init__(self):
+            self.terminal_args = None
+
+        async def get_next_legacy_spec_ready_candidate(self, **kwargs):
+            return None
+
+        async def list_verified_feature_registry(self):
+            return []
+
+        async def get_next_needs_feature_candidate(self, **kwargs):
+            return {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            }
+
+        async def count_completed_schema_reextractions(self, **kwargs):
+            assert kwargs["reason"] == "feature_spec_reextract"
+            return 1
+
+        async def queue_schema_reextraction(self, **kwargs):
+            raise AssertionError(
+                "groundless completed retry must not queue attempt 2"
+            )
+
+        async def mark_candidate_insufficient_source_evidence(
+            self,
+            **kwargs,
+        ):
+            self.terminal_args = kwargs
+            return True
+
+    async def fake_apply_feature_builder(**kwargs):
+        return (
+            {
+                "id": candidate_id,
+                "research_source_id": source_id,
+                "status": "needs_feature",
+                "extraction_schema_version": "price-action-v2",
+            },
+            {
+                "ready_for_revalidation": False,
+                "summary": {"status": "needs_feature_support"},
+                "resolutions": [
+                    {
+                        "status": "reextract_required",
+                        "reason": (
+                            "feature_engine_v2_requires_"
+                            "source_grounded_history_spec"
+                        ),
+                        "spec": {
+                            "mode": "pattern_geometry",
+                            "history_spec": None,
+                        },
+                        "source_evidence": [],
+                    }
+                ],
+            },
+        )
+
+    repository = FakeRepository()
+    monkeypatch.setattr(
+        worker,
+        "_apply_feature_builder",
+        fake_apply_feature_builder,
+    )
+
+    result = asyncio.run(
+        worker._process_feature_builder_backlog(
+            repository=repository,
+            settings=Settings(
+                database_url=(
+                    "postgresql://unused:unused@localhost/unused"
+                ),
+                research_max_reextraction_attempts=3,
+            ),
+        )
+    )
+
+    assert result == 1
+    assert repository.terminal_args is not None
+    assert repository.terminal_args[
+        "builder_summary"
+    ]["post_reextract_terminal"][
+        "completed_feature_reextract_attempts"
+    ] == 1
+    output = capsys.readouterr().out
+    assert "terminal_policy=post_reextract_no_source_grounding" in output
+    assert "post_reextract_attempts=1" in output

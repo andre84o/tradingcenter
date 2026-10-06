@@ -1431,6 +1431,23 @@ async def _exercise_current_schema_feature_reextraction_is_bounded() -> None:
             )
             assert completed == 1
 
+        feature_attempts = (
+            await repository.count_completed_schema_reextractions(
+                source_id=source_id,
+                target_schema_version="price-action-v2",
+                reason="feature_spec_reextract",
+            )
+        )
+        legacy_attempts = (
+            await repository.count_completed_schema_reextractions(
+                source_id=source_id,
+                target_schema_version="price-action-v2",
+                reason="legacy_schema_detected",
+            )
+        )
+        assert feature_attempts == 2
+        assert legacy_attempts == 1
+
         await repository.update_strategy_candidate_validation(
             candidate_id=candidate_id,
             status="needs_feature",
@@ -1509,7 +1526,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
     try:
         candidate = _candidate(candidate_id, "Builder version requeue")
         candidate["evidence"]["feature_builder"] = {
-            "builder_version": "research-feature-builder-v1",
+            "builder_version": "research-feature-builder-v1.1",
             "registry_fingerprint": "same-registry",
         }
         await repository.save_strategy_candidates(
@@ -1524,7 +1541,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
 
         queued = await repository.get_next_needs_feature_candidate(
             registry_fingerprint="same-registry",
-            builder_version="research-feature-builder-v1.1",
+            builder_version="research-feature-builder-v1.2",
         )
         assert queued is not None
         assert queued["id"] == candidate_id
@@ -1535,7 +1552,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
             evidence={
                 **candidate["evidence"],
                 "feature_builder": {
-                    "builder_version": "research-feature-builder-v1.1",
+                    "builder_version": "research-feature-builder-v1.2",
                     "registry_fingerprint": "same-registry",
                 },
             },
@@ -1543,7 +1560,7 @@ async def _exercise_feature_builder_version_change_requeues_stale_candidate() ->
 
         no_longer_queued = await repository.get_next_needs_feature_candidate(
             registry_fingerprint="same-registry",
-            builder_version="research-feature-builder-v1.1",
+            builder_version="research-feature-builder-v1.2",
         )
         assert no_longer_queued is None
     finally:

@@ -2253,6 +2253,39 @@ class PostgresResearchRepository:
                 f"Queued schema re-extraction read failed: {exc}"
             ) from exc
 
+    async def count_completed_schema_reextractions(
+        self,
+        *,
+        source_id: UUID,
+        target_schema_version: str,
+        reason: str,
+    ) -> int:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select count(*) as attempts
+                        from public.research_source_reextractions
+                        where research_source_id = %s
+                          and target_extraction_schema_version = %s
+                          and reason = %s
+                          and status = 'completed'
+                        """,
+                        (
+                            source_id,
+                            target_schema_version,
+                            reason,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return int(row["attempts"] or 0)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Completed schema re-extraction count failed: "
+                f"{exc}"
+            ) from exc
+
     async def queue_schema_reextraction(
         self,
         *,
