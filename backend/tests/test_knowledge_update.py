@@ -123,6 +123,7 @@ def test_event_update_reuses_one_c2_lookup() -> None:
     )
 
     assert result["update_version"] == KNOWLEDGE_UPDATE_VERSION
+    assert result["retrieval"]["retrieval_complete"] is True
     assert repository.find_calls == 1
     assert result["relations"]["relation_count"] == 1
     assert result["reevaluation"]["trigger_count"] == 0
