@@ -64,6 +64,10 @@ from app.services.challenger_repository import (
 )
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
+from app.services.capability_dashboard import (
+    build_capability_dashboard_notice,
+    build_capability_dashboard_summary,
+)
 from app.services.equity import lifecycle_snapshot
 from app.services.evidence_policy_repository import (
     EvidencePolicyRepositoryError,
@@ -998,6 +1002,56 @@ def _require_research_repository():
             database_url=settings.database_url
         ),
     )
+
+
+@protected_api.get("/research/capability-notices")
+async def research_capability_notices(
+    limit: int = 100,
+    user=Depends(require_authenticated_user),
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+
+    settings = get_settings()
+    if not settings.research_learning_enabled:
+        return {
+            "enabled": False,
+            "notices": [],
+            "summary": {
+                "total": 0,
+                "needs_attention": 0,
+                "system_working": 0,
+                "done": 0,
+                "blocked": 0,
+            },
+        }
+
+    repository = PostgresResearchRepository(
+        database_url=settings.database_url
+    )
+    try:
+        rows = await repository.list_capability_dashboard_rows(
+            owner_user_id=UUID(str(user["id"])),
+            limit=limit,
+        )
+    except ResearchRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Capability status unavailable",
+        ) from exc
+
+    notices = [
+        build_capability_dashboard_notice(row)
+        for row in rows
+    ]
+    return {
+        "enabled": True,
+        "notices": notices,
+        "summary": build_capability_dashboard_summary(notices),
+    }
 
 
 @protected_api.get("/research/jobs")
