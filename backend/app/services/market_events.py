@@ -918,7 +918,6 @@ class MarketEventFeedClient:
         symbols: list[str],
     ) -> dict[str, Any]:
         fetchers = [
-            ("gdelt", self._fetch_gdelt(symbols=symbols)),
             (
                 "federal_reserve",
                 self._fetch_federal_reserve(symbols=symbols),
@@ -927,6 +926,14 @@ class MarketEventFeedClient:
             ("bls", self._fetch_bls(symbols=symbols)),
             ("bea", self._fetch_bea(symbols=symbols)),
         ]
+        if self.settings.gdelt_news_enabled:
+            fetchers.insert(
+                0,
+                (
+                    "gdelt",
+                    self._fetch_gdelt(symbols=symbols),
+                ),
+            )
         if self.settings.alpha_vantage_news_enabled:
             fetchers.insert(
                 0,
