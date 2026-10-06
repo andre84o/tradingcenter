@@ -17,6 +17,11 @@ def _trade(
     regime: str,
 ) -> dict:
     winner = float(pnl) > 0
+    exit_time = (
+        "2026-01-01T01:00:00+00:00"
+        if winner
+        else "2026-01-01T03:00:00+00:00"
+    )
     return {
         "entry_time": "2026-01-01T00:00:00+00:00",
         "entry_fill_price_usd": "100",
@@ -26,6 +31,7 @@ def _trade(
         "exchange_fee_usd": "0.10",
         "slippage_cost_usd": "0.05",
         "holding_minutes": 60 if winner else 180,
+        "exit_time": exit_time,
         "exit_reason": (
             "signal_exit"
             if winner
@@ -63,6 +69,26 @@ def _trade(
                 },
             ],
             "exit_rules": [],
+        },
+        "exit_strategy_snapshot": {
+            "strategy_type": "research_rule_spec_v1",
+            "entry_allowed": False,
+            "exit_triggered": winner,
+            "exit_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "macd_histogram",
+                    "operator": "lt",
+                    "expected": 0,
+                    "actual": "-0.20" if winner else "0.05",
+                    "passed": winner,
+                }
+            ],
+            "audit": {
+                "point_in_time": True,
+                "as_of": exit_time,
+                "source": "strategy_evaluation",
+            },
         },
         "path_metrics": {
             "mfe_pct": "1.5" if winner else "0.2",
@@ -258,6 +284,50 @@ def test_failure_diagnosis_builds_structured_recommendations() -> None:
     )
     assert trend["status"] == "insufficient_numeric_samples"
 
+    exit_analysis = summary["exit_analysis"]
+    assert exit_analysis[
+        "exit_rule_value_at_exit_available"
+    ] is True
+    assert exit_analysis[
+        "exit_strategy_snapshot_coverage"
+    ] == "1.00000000"
+    assert exit_analysis[
+        "point_in_time_exit_snapshot_coverage"
+    ] == "1.00000000"
+    assert exit_analysis[
+        "timestamp_aligned_exit_snapshot_coverage"
+    ] == "1.00000000"
+    assert exit_analysis[
+        "exact_exit_rule_value_coverage"
+    ] == "1.00000000"
+    assert exit_analysis[
+        "exit_rule_triggered_trade_count"
+    ] == 4
+
+    exit_rule = next(
+        item
+        for item in exit_analysis["rule_attribution"]
+        if item["feature"] == "macd_histogram"
+    )
+    assert exit_rule["observations"] == 8
+    assert exit_rule["passed_count"] == 4
+    assert exit_rule["winner_passed_rate"] == "1.00000000"
+    assert exit_rule["loser_passed_rate"] == "0.00000000"
+    assert exit_rule["causal_interpretation_allowed"] is False
+
+    avoidable = exit_analysis["avoidable_loss"]
+    assert avoidable["losing_trades"] == 4
+    assert avoidable["proven_count"] == 0
+    assert avoidable[
+        "counterfactual_required_count"
+    ] == 4
+    assert avoidable["not_supported_count"] == 0
+    assert avoidable["not_assessable_count"] == 0
+    assert all(
+        item["avoidable_loss_proven"] is False
+        for item in avoidable["assessments"]
+    )
+
     recommendations = result["recommendations"]
     assert recommendations
     assert [row["priority"] for row in recommendations] == list(
@@ -323,6 +393,95 @@ def test_failure_diagnosis_does_not_mutate_candidate() -> None:
     )
 
     assert candidate == original
+
+
+def test_failure_diagnosis_fails_closed_on_missing_exit_snapshot() -> None:
+    trades = [
+        _trade(
+            rsi="45",
+            macd="0.2",
+            pnl="2",
+            symbol="BTC/USD",
+            regime="trend_up",
+        ),
+        _trade(
+            rsi="62",
+            macd="0.03",
+            pnl="-4",
+            symbol="BTC/USD",
+            regime="range",
+        ),
+    ]
+    for trade in trades:
+        trade.pop("exit_strategy_snapshot")
+
+    result = build_research_candidate_failure_diagnosis(
+        candidate=_candidate(),
+        checkpoint_rows=[
+            _checkpoint(
+                symbol="BTC/USD",
+                window_index=1,
+                trades=trades,
+            )
+        ],
+    )
+    exit_analysis = result["summary"]["exit_analysis"]
+
+    assert exit_analysis[
+        "exit_rule_value_at_exit_available"
+    ] is False
+    assert exit_analysis[
+        "exact_exit_rule_value_coverage"
+    ] == "0.00000000"
+    assert exit_analysis["rule_attribution"] == []
+    avoidable = exit_analysis["avoidable_loss"]
+    assert avoidable["proven_count"] == 0
+    assert avoidable["not_assessable_count"] == 1
+    assert avoidable[
+        "counterfactual_required_count"
+    ] == 0
+
+
+def test_failure_diagnosis_rejects_misaligned_exit_snapshot() -> None:
+    trade = _trade(
+        rsi="62",
+        macd="0.03",
+        pnl="-4",
+        symbol="BTC/USD",
+        regime="range",
+    )
+    trade["exit_strategy_snapshot"]["audit"]["as_of"] = (
+        "2026-01-01T03:15:00+00:00"
+    )
+
+    result = build_research_candidate_failure_diagnosis(
+        candidate=_candidate(),
+        checkpoint_rows=[
+            _checkpoint(
+                symbol="BTC/USD",
+                window_index=1,
+                trades=[trade],
+            )
+        ],
+    )
+    exit_analysis = result["summary"]["exit_analysis"]
+
+    assert exit_analysis[
+        "exit_strategy_snapshot_coverage"
+    ] == "1.00000000"
+    assert exit_analysis[
+        "point_in_time_exit_snapshot_coverage"
+    ] == "1.00000000"
+    assert exit_analysis[
+        "timestamp_aligned_exit_snapshot_coverage"
+    ] == "0.00000000"
+    assert exit_analysis[
+        "exact_exit_rule_value_coverage"
+    ] == "0.00000000"
+    assert exit_analysis["rule_attribution"] == []
+    assert exit_analysis["avoidable_loss"][
+        "not_assessable_count"
+    ] == 1
 
 
 def test_failure_diagnosis_requires_saved_trade_audit() -> None:
