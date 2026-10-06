@@ -12,7 +12,7 @@ from app.services.fixed_entry_replay import (
     fingerprint_source_result,
     validate_frozen_friction,
 )
-from app.services.historical_validation_protocol import (
+from app.services.experiment_validation_protocol import (
     build_historical_validation_protocol,
 )
 from app.services.post_trade_experiment_policy import (
