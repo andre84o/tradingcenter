@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 from uuid import uuid4
 
 from app.domain.models import TradeAction
@@ -93,5 +94,53 @@ def test_feature_history_source_repository_anchors_cutoff_and_order() -> None:
         assert captured["params"][-1] == 2
         assert rows[0]["open_time"].endswith("00:00+00:00")
         assert rows[1]["open_time"].endswith("00:15:00+00:00")
+
+    asyncio.run(exercise())
+
+
+
+def test_decision_repository_persists_strategy_identity() -> None:
+    async def exercise():
+        repository = PostgresColonyRepository(
+            database_url="postgresql://unused"
+        )
+        captured = {}
+        decision_id = uuid4()
+        strategy_version_id = uuid4()
+
+        async def fake_fetchone(query, params=()):
+            captured["query"] = query
+            captured["params"] = params
+            return {"id": decision_id}
+
+        repository._fetchone = fake_fetchone
+
+        result = await repository.save_decision(
+            agent_id=uuid4(),
+            symbol="BTC/USD",
+            action=TradeAction.BUY,
+            confidence=Decimal("0.75"),
+            rationale="identity test",
+            strategy_score=Decimal("0.40"),
+            strategy_snapshot={
+                "agent_genome": {
+                    "lineage": "momentum-day",
+                },
+                "strategy_identity": {
+                    "strategy_version_id": str(
+                        strategy_version_id
+                    ),
+                    "genome_fingerprint": "a" * 64,
+                },
+            },
+            intelligence_run_id=None,
+            market_snapshot={"price_usd": "100"},
+        )
+
+        assert result == decision_id
+        assert "strategy_version_id" in captured["query"]
+        assert "genome_fingerprint" in captured["query"]
+        assert captured["params"][-2] == strategy_version_id
+        assert captured["params"][-1] == "a" * 64
 
     asyncio.run(exercise())

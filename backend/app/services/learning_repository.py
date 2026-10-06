@@ -305,6 +305,8 @@ class PostgresLearningRepository:
                                d.market_snapshot,
                                d.strategy_score,
                                d.strategy_snapshot,
+                               d.strategy_version_id,
+                               d.genome_fingerprint,
                                d.intelligence_run_id,
                                d.created_at,
                                r.reason as risk_reason
@@ -405,7 +407,10 @@ class PostgresLearningRepository:
                             path_data_available, outcome,
                             entry_market_regime,
                             entry_strategy_snapshot,
-                            entry_genome, exit_reason,
+                            entry_genome,
+                            entry_strategy_version_id,
+                            entry_genome_fingerprint,
+                            exit_reason,
                             entry_ai_cost_usd,
                             ai_cost_scope,
                             economic_pnl_after_entry_ai_cost_usd
@@ -415,7 +420,7 @@ class PostgresLearningRepository:
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s
+                            %s, %s, %s, %s, %s
                         )
                         on conflict (closing_trade_id)
                         do update set
@@ -434,6 +439,10 @@ class PostgresLearningRepository:
                                 excluded.entry_strategy_snapshot,
                             entry_genome =
                                 excluded.entry_genome,
+                            entry_strategy_version_id =
+                                excluded.entry_strategy_version_id,
+                            entry_genome_fingerprint =
+                                excluded.entry_genome_fingerprint,
                             exit_reason =
                                 excluded.exit_reason,
                             entry_ai_cost_usd =
@@ -508,6 +517,22 @@ class PostgresLearningRepository:
                                     "entry_genome"
                                 )
                                 or {}
+                            ),
+                            (
+                                UUID(
+                                    str(
+                                        outcome[
+                                            "entry_strategy_version_id"
+                                        ]
+                                    )
+                                )
+                                if outcome.get(
+                                    "entry_strategy_version_id"
+                                )
+                                else None
+                            ),
+                            outcome.get(
+                                "entry_genome_fingerprint"
                             ),
                             outcome["exit_reason"],
                             outcome["entry_ai_cost_usd"],

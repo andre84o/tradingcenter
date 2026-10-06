@@ -275,6 +275,8 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
     decisions = [
         {
             "id": entry_decision_id,
+            "strategy_version_id": "11111111-1111-4111-8111-111111111111",
+            "genome_fingerprint": "a" * 64,
             "strategy_snapshot": {
                 "deterministic_market_regime": {
                     "primary_regime": "trend_up",
@@ -321,6 +323,8 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
         "primary_regime"
     ] == "trend_up"
     assert outcome["entry_genome"]["lineage"] == "momentum-day"
+    assert outcome["entry_strategy_version_id"] == "11111111-1111-4111-8111-111111111111"
+    assert outcome["entry_genome_fingerprint"] == "a" * 64
     assert outcome["exit_reason"] == "take_profit_exit"
     assert outcome["entry_ai_cost_usd"] == "0.10000000"
     assert outcome[
@@ -328,3 +332,70 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
     ] == "28.10000000"
     assert Decimal(outcome["mfe_pct"]) > Decimal("19")
     assert Decimal(outcome["mae_pct"]) > Decimal("9")
+
+
+def test_trade_learning_rejects_mixed_entry_strategy_identity() -> None:
+    start = datetime(
+        2026,
+        9,
+        28,
+        10,
+        0,
+        tzinfo=timezone.utc,
+    )
+    first = str(uuid4())
+    second = str(uuid4())
+    episode = {
+        "agent_id": str(uuid4()),
+        "symbol": "BTC/USD",
+        "closing_trade_id": str(uuid4()),
+        "entry_trade_ids": [str(uuid4()), str(uuid4())],
+        "exit_trade_ids": [str(uuid4())],
+        "entry_decision_ids": [first, second],
+        "exit_decision_ids": [],
+        "opened_at": start.isoformat(),
+        "closed_at": (start + timedelta(minutes=30)).isoformat(),
+        "holding_minutes": 30,
+        "quantity_bought": "2",
+        "quantity_sold": "2",
+        "average_entry_price_usd": "100",
+        "average_exit_price_usd": "99",
+        "entry_cash_out_usd": "200",
+        "exit_cash_in_usd": "198",
+        "net_trade_pnl_usd": "-2",
+        "exchange_fee_usd": "0",
+        "slippage_cost_usd": "0",
+    }
+    decisions = [
+        {
+            "id": first,
+            "strategy_version_id": (
+                "11111111-1111-4111-8111-111111111111"
+            ),
+            "genome_fingerprint": "a" * 64,
+            "strategy_snapshot": {
+                "agent_genome": {"lineage": "momentum-day"}
+            },
+        },
+        {
+            "id": second,
+            "strategy_version_id": (
+                "22222222-2222-4222-8222-222222222222"
+            ),
+            "genome_fingerprint": "b" * 64,
+            "strategy_snapshot": {
+                "agent_genome": {"lineage": "momentum-day"}
+            },
+        },
+    ]
+
+    try:
+        build_trade_learning_outcome(
+            episode=episode,
+            decisions=decisions,
+            path_candles=[],
+        )
+    except ValueError as exc:
+        assert "multiple Strategy Versions" in str(exc)
+    else:
+        raise AssertionError("mixed entry strategy identity must fail closed")

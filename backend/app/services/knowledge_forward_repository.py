@@ -71,6 +71,9 @@ class PostgresKnowledgeForwardRepository:
                           tlo.outcome,
                           tlo.entry_market_regime,
                           tlo.entry_genome,
+                          tlo.entry_strategy_version_id,
+                          sv.version as entry_strategy_version,
+                          tlo.entry_genome_fingerprint,
                           tlo.exit_reason,
                           tlo.entry_ai_cost_usd,
                           tlo.ai_cost_scope,
@@ -83,6 +86,8 @@ class PostgresKnowledgeForwardRepository:
                         from public.trade_learning_outcomes tlo
                         join public.agents a
                           on a.id = tlo.agent_id
+                        left join public.strategy_versions sv
+                          on sv.id = tlo.entry_strategy_version_id
                         where coalesce(
                                 nullif(
                                   tlo.entry_genome->>'lineage',

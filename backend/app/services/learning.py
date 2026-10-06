@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.knowledge_bank import canonical_fingerprint
+
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -516,6 +518,38 @@ def build_trade_learning_outcome(
         if isinstance(strategy_snapshot, dict)
         else None
     )
+    strategy_version_ids = {
+        str(item["strategy_version_id"])
+        for item in entry_decisions
+        if item.get("strategy_version_id") is not None
+    }
+    if len(strategy_version_ids) > 1:
+        raise ValueError(
+            "Trade episode entry decisions span multiple Strategy Versions"
+        )
+    genome_fingerprints = {
+        str(item["genome_fingerprint"])
+        for item in entry_decisions
+        if item.get("genome_fingerprint")
+    }
+    if len(genome_fingerprints) > 1:
+        raise ValueError(
+            "Trade episode entry decisions span multiple genome identities"
+        )
+    entry_strategy_version_id = (
+        next(iter(strategy_version_ids))
+        if strategy_version_ids
+        else None
+    )
+    entry_genome_fingerprint = (
+        next(iter(genome_fingerprints))
+        if genome_fingerprints
+        else (
+            canonical_fingerprint(agent_genome)
+            if isinstance(agent_genome, dict) and agent_genome
+            else None
+        )
+    )
 
     opened_at = _time(episode["opened_at"])
     closed_at = _time(episode["closed_at"])
@@ -592,6 +626,8 @@ def build_trade_learning_outcome(
             if isinstance(agent_genome, dict)
             else {}
         ),
+        "entry_strategy_version_id": entry_strategy_version_id,
+        "entry_genome_fingerprint": entry_genome_fingerprint,
         "exit_reason": exit_reason,
         "entry_ai_cost_usd": _metric(
             entry_ai_cost_usd
