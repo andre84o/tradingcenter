@@ -11,7 +11,7 @@ from app.services.knowledge_bank import canonical_fingerprint
 
 
 AUTOMATIC_ROLLBACK_POLICY_VERSION = "automatic-champion-rollback-v1"
-ELIGIBLE_HALT_REASON = "DATA_INTEGRITY_FAILURE"
+AUTOMATIC_ROLLBACK_TRIGGER = "execution_halted=true"
 
 
 class AutomaticChampionRollbackError(RuntimeError):
@@ -34,7 +34,7 @@ def evaluate_automatic_rollback(
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "policy_version": AUTOMATIC_ROLLBACK_POLICY_VERSION,
-        "eligible_halt_reason": ELIGIBLE_HALT_REASON,
+        "trigger_condition": AUTOMATIC_ROLLBACK_TRIGGER,
         "decision": "NO_ACTION",
         "reason_code": "no_current_champion",
         "rollback_required": False,
@@ -109,8 +109,9 @@ def evaluate_automatic_rollback(
     halt_reason = str(
         snapshot.get("execution_halt_reason") or ""
     ).strip().upper()
-    if halt_reason != ELIGIBLE_HALT_REASON:
-        result["reason_code"] = "halt_reason_not_auto_rollback_eligible"
+    if not halt_reason:
+        result["decision"] = "BLOCKED"
+        result["reason_code"] = "execution_halt_reason_missing"
         return result
     if (
         snapshot.get("target_activation_id") is None
@@ -142,7 +143,7 @@ def evaluate_automatic_rollback(
     result.update(
         {
             "decision": "ROLLBACK_REQUIRED",
-            "reason_code": "active_champion_data_integrity_failure",
+            "reason_code": "active_champion_execution_halted",
             "rollback_required": True,
             "rollback_target_strategy_version_id": str(
                 snapshot["previous_champion_version_id"]
@@ -275,7 +276,16 @@ class PostgresAutomaticChampionRollbackRepository:
                         ],
                         "source_activation_id": snapshot["activation_id"],
                         "source_agent_id": str(snapshot["agent_id"]),
-                        "execution_halt_reason": ELIGIBLE_HALT_REASON,
+                        "trigger_agent_id": str(snapshot["agent_id"]),
+                        "execution_halt_reason": str(
+                            snapshot["execution_halt_reason"]
+                        ).strip().upper(),
+                        "failed_champion_strategy_version_id": str(
+                            snapshot["strategy_version_id"]
+                        ),
+                        "rollback_target_strategy_version_id": str(
+                            snapshot["previous_champion_version_id"]
+                        ),
                         "rollback_evidence_fingerprint": result[
                             "rollback_evidence_fingerprint"
                         ],
@@ -314,7 +324,7 @@ class PostgresAutomaticChampionRollbackRepository:
                             snapshot["previous_champion_version_id"],
                             snapshot["strategy_version_id"],
                             snapshot.get("challenger_id"),
-                            "automatic_data_integrity_failure",
+                            "automatic_execution_halted",
                             Jsonb(reason_details),
                             Jsonb(provenance),
                         ),

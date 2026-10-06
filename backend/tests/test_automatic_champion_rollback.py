@@ -38,15 +38,14 @@ def _snapshot(**overrides):
     return row
 
 
-def test_data_integrity_halt_requires_rollback() -> None:
+def test_execution_halt_requires_rollback() -> None:
     result = evaluate_automatic_rollback(_snapshot())
 
     assert result["policy_version"] == AUTOMATIC_ROLLBACK_POLICY_VERSION
+    assert result["trigger_condition"] == "execution_halted=true"
     assert result["decision"] == "ROLLBACK_REQUIRED"
     assert result["rollback_required"] is True
-    assert result["reason_code"] == (
-        "active_champion_data_integrity_failure"
-    )
+    assert result["reason_code"] == "active_champion_execution_halted"
     assert result["rollback_target_strategy_version_id"] == (
         "22222222-2222-4222-8222-222222222222"
     )
@@ -66,16 +65,29 @@ def test_seeded_target_is_eligible_without_prior_activation() -> None:
     assert result["rollback_required"] is True
 
 
-def test_manual_and_technical_halts_do_not_auto_rollback() -> None:
-    for reason in ("MANUAL_SAFETY_STOP", "TECHNICAL_FAILURE"):
+def test_all_execution_halt_reasons_require_rollback() -> None:
+    for reason in (
+        "TECHNICAL_FAILURE",
+        "DATA_INTEGRITY_FAILURE",
+        "MANUAL_SAFETY_STOP",
+    ):
         result = evaluate_automatic_rollback(
             _snapshot(execution_halt_reason=reason)
         )
-        assert result["decision"] == "NO_ACTION"
-        assert result["rollback_required"] is False
-        assert result["reason_code"] == (
-            "halt_reason_not_auto_rollback_eligible"
-        )
+        assert result["decision"] == "ROLLBACK_REQUIRED"
+        assert result["rollback_required"] is True
+        assert result["execution_halt_reason"] == reason
+        assert result["reason_code"] == "active_champion_execution_halted"
+
+
+def test_missing_halt_reason_fails_closed() -> None:
+    result = evaluate_automatic_rollback(
+        _snapshot(execution_halt_reason=None)
+    )
+
+    assert result["decision"] == "BLOCKED"
+    assert result["rollback_required"] is False
+    assert result["reason_code"] == "execution_halt_reason_missing"
 
 
 def test_non_active_or_non_promoted_champion_does_not_rollback() -> None:
