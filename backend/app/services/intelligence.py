@@ -11,6 +11,7 @@ from app.ai.budget import (
 from app.ai.catalog import get_model_spec
 from app.ai.providers import AIProviderClient, ProviderResult
 from app.config import Settings
+from app.services.fred_macro import FredMacroClient
 from app.services.repository_factory import create_intelligence_repository
 from app.services.market_events import MarketEventFeedClient
 from app.services.market_regime import classify_point_in_time_regime
@@ -551,6 +552,9 @@ async def _call_and_store(
     provider_budget_fallback: (
         Callable[[str], dict[str, Any]] | None
     ) = None,
+    parsed_output_transform: (
+        Callable[[dict[str, Any]], dict[str, Any]] | None
+    ) = None,
 ) -> tuple[ProviderResult | None, dict[str, Any]]:
     last_error: IntelligenceError | None = None
     current_prompt = prompt
@@ -580,6 +584,8 @@ async def _call_and_store(
             if provider_budget_fallback is None:
                 raise
             parsed = provider_budget_fallback(str(exc))
+            if parsed_output_transform is not None:
+                parsed = parsed_output_transform(parsed)
             parsed = await _save_budget_blocked_role_output(
                 run_id=run_id,
                 role=role,
@@ -617,6 +623,9 @@ async def _call_and_store(
                 current_prompt = _retry_prompt(prompt, role)
                 continue
             break
+
+        if parsed_output_transform is not None:
+            parsed = parsed_output_transform(parsed)
 
         await repository.save_output(
             run_id=run_id,
@@ -968,6 +977,50 @@ def critic_has_flags(
     return False
 
 
+async def _get_fred_macro_context(
+    *,
+    settings: Settings,
+    as_of_date: str,
+    fred_client: Any | None = None,
+) -> dict[str, Any]:
+    disabled = {
+        "schema_version": "fred-macro-pit-v1",
+        "provider": "fred",
+        "enabled": settings.fred_macro_enabled,
+        "point_in_time": True,
+        "requested_as_of_date": as_of_date,
+        "available": False,
+        "partial": False,
+        "series_count": 0,
+        "series": {},
+        "errors": {},
+    }
+    if not settings.fred_macro_enabled:
+        return disabled
+    if not settings.fred_api_key.strip():
+        return {
+            **disabled,
+            "error": "FRED_API_KEY is not configured",
+        }
+
+    client = fred_client or FredMacroClient(settings)
+    try:
+        context = await client.fetch_context(
+            as_of_date=as_of_date,
+            series_ids=settings.fred_macro_series_list,
+        )
+    except Exception as exc:
+        return {
+            **disabled,
+            "error": type(exc).__name__,
+        }
+
+    return {
+        **context,
+        "enabled": True,
+    }
+
+
 async def _get_macro_context(
     *,
     settings: Settings,
@@ -976,6 +1029,8 @@ async def _get_macro_context(
     quant_analysis: dict[str, Any],
     providers: AIProviderClient,
     repository: Any,
+    as_of_date: str | None = None,
+    fred_client: Any | None = None,
 ) -> dict[str, Any]:
     if not settings.claude_macro_enabled:
         reason = "Claude Macro disabled by CLAUDE_MACRO_ENABLED=false."
@@ -992,11 +1047,27 @@ async def _get_macro_context(
         role="macro",
         ttl_seconds=settings.macro_analysis_cache_seconds,
     )
+    cached_output = (
+        cached.get("output")
+        if cached is not None and isinstance(cached.get("output"), dict)
+        else None
+    )
+    cached_fred = (
+        (cached_output or {})
+        .get("deterministic_macro_context", {})
+        .get("fred")
+        if isinstance((cached_output or {}).get("deterministic_macro_context"), dict)
+        else None
+    )
     cache_matches_macro_agent = (
         cached is not None
         and str(cached.get("provider") or "") == macro_spec.provider
         and str(cached.get("model") or "") == macro_spec.model
-        and isinstance(cached.get("output"), dict)
+        and isinstance(cached_output, dict)
+        and (
+            not settings.fred_macro_enabled
+            or isinstance(cached_fred, dict)
+        )
     )
     if cache_matches_macro_agent:
         await repository.save_cached_role_output(
@@ -1022,6 +1093,16 @@ async def _get_macro_context(
             flush=True,
         )
 
+    macro_as_of_date = (
+        as_of_date
+        or datetime.now(timezone.utc).date().isoformat()
+    )
+    fred_context = await _get_fred_macro_context(
+        settings=settings,
+        as_of_date=macro_as_of_date,
+        fred_client=fred_client,
+    )
+
     _, macro = await _call_and_store(
         role="macro",
         run_id=run_id,
@@ -1033,9 +1114,17 @@ async def _get_macro_context(
                 + reason
             )
         ),
+        parsed_output_transform=lambda payload: {
+            **payload,
+            "deterministic_macro_context": {
+                "fred": fred_context,
+            },
+        },
         prompt=(
             "News context (Gemini research may be disabled):\n"
             f"{json.dumps(news, separators=(',', ':'))}\n"
+            "Deterministic point-in-time FRED macro context:\n"
+            f"{json.dumps(fred_context, separators=(',', ':'))}\n"
             "Deterministic quant interpretation:\n"
             f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"
             "You are the dedicated Macro Agent. Your job is macro regime and "
@@ -1186,6 +1275,7 @@ async def run_intelligence_cycle(
             quant_analysis=quant_analysis,
             providers=ai,
             repository=repo,
+            as_of_date=now[:10],
         )
 
         gate_inputs_enabled = (
