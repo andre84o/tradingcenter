@@ -138,6 +138,7 @@ export const translations = {
         challengers: "Utmanare-historik",
         analysis: "Inlärningsanalys",
         learning: "Inlärningskällor",
+        capabilities: "Systembehov",
       },
       list: {
         walkForwardTitle: "Walk-forward Runs",
@@ -222,6 +223,35 @@ export const translations = {
         },
       },
     },
+
+    capabilityCenter: {
+      eyebrow: "SYSTEMETS BEHOV",
+      title: "Systembehov",
+      description:
+        "Kortfattat vad Research saknar, vad systemet kan lösa själv och vad som behöver ditt beslut.",
+      loading: "Laddar systemets behov…",
+      loadError: "Kunde inte läsa systemets behov.",
+      apiMissing: "Trading API URL saknas.",
+      refresh: "Uppdatera",
+      refreshing: "Uppdaterar…",
+      from: "Från:",
+      emptyTitle: "Inga nya behov just nu",
+      emptyBody:
+        "Systemet har inte hittat något i dina Research-källor som kräver ny data, indikator, kod eller ditt beslut.",
+      states: {
+        attention: "Behöver dig",
+        working: "Systemet hanterar",
+        done: "Klart",
+        blocked: "Stoppat",
+        info: "Observerar",
+      },
+      summary: {
+        needsYou: "Behöver dig",
+        systemWorking: "Systemet hanterar",
+        done: "Klart",
+      },
+    },
+
 
     preflight: {
       eyebrow: "Adapter Preflight v1",
@@ -842,6 +872,7 @@ export const translations = {
         challengers: "Challenger history",
         analysis: "Learning analysis",
         learning: "Learning sources",
+        capabilities: "System needs",
       },
       list: {
         walkForwardTitle: "Walk-forward Runs",
@@ -926,6 +957,35 @@ export const translations = {
         },
       },
     },
+
+    capabilityCenter: {
+      eyebrow: "SYSTEM NEEDS",
+      title: "System needs",
+      description:
+        "A short explanation of what Research is missing, what the system can solve itself, and what needs your decision.",
+      loading: "Loading system needs…",
+      loadError: "Could not load system needs.",
+      apiMissing: "Trading API URL is not configured.",
+      refresh: "Refresh",
+      refreshing: "Refreshing…",
+      from: "From:",
+      emptyTitle: "No new needs right now",
+      emptyBody:
+        "The system has not found anything in your Research sources that requires new data, an indicator, code, or your decision.",
+      states: {
+        attention: "Needs you",
+        working: "System handling",
+        done: "Done",
+        blocked: "Stopped",
+        info: "Watching",
+      },
+      summary: {
+        needsYou: "Needs you",
+        systemWorking: "System handling",
+        done: "Done",
+      },
+    },
+
 
     preflight: {
       eyebrow: "Adapter Preflight v1",

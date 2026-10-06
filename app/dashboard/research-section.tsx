@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { ChallengerHistorySection } from "./challenger-history-section";
+import { CapabilityCenterSection } from "./capability-center-section";
 import { LearningAnalysisSection } from "./learning-analysis-section";
 import { ResearchLearningSection } from "./research-learning-section";
 
@@ -17,7 +18,8 @@ type ResearchArea =
   | "experiments"
   | "challengers"
   | "analysis"
-  | "learning";
+  | "learning"
+  | "capabilities";
 
 type DetailTab = "resultat" | "perioder" | "jämförelse";
 
@@ -814,7 +816,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
   ];
 
-  const validAreas: ResearchArea[] = ["walk-forward", "experiments", "challengers", "analysis", "learning"];
+  const validAreas: ResearchArea[] = ["walk-forward", "experiments", "challengers", "analysis", "learning", "capabilities"];
   const initialArea = (searchParams.get("tab") as ResearchArea | null);
   const resolvedInitialArea: ResearchArea =
     initialArea && validAreas.includes(initialArea) ? initialArea : "walk-forward";
@@ -941,6 +943,15 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       {visitedAreas.has("challengers") ? (
         <div className={area === "challengers" ? "" : "hidden"}>
           <ChallengerHistorySection apiUrl={apiUrl} />
+        </div>
+      ) : null}
+
+      {visitedAreas.has("capabilities") ? (
+        <div className={area === "capabilities" ? "" : "hidden"}>
+          <CapabilityCenterSection
+            apiUrl={apiUrl}
+            active={area === "capabilities"}
+          />
         </div>
       ) : null}
 

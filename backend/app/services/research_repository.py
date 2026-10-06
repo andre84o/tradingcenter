@@ -2744,6 +2744,128 @@ class PostgresResearchRepository:
                 f"{exc}"
             ) from exc
 
+    async def list_capability_dashboard_rows(
+        self,
+        *,
+        owner_user_id: UUID,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          g.candidate_id,
+                          sc.title as candidate_title,
+                          sc.status as candidate_status,
+                          coalesce(
+                            g.research_source_id,
+                            sc.research_source_id
+                          ) as research_source_id,
+                          rs.source_type,
+                          rs.title as source_title,
+                          rs.original_filename,
+                          rs.source_url,
+                          g.feature_key,
+                          g.normalized_feature_key,
+                          g.status as gap_status,
+                          g.gap_domain,
+                          g.gap_code,
+                          g.first_seen_at,
+                          g.last_seen_at,
+                          d.build_disposition,
+                          d.next_action,
+                          d.dependency_class,
+                          d.approval_class,
+                          d.auto_build_eligible,
+                          d.operator_required,
+                          d.created_at as decision_created_at,
+                          r.request_fingerprint,
+                          r.status as approval_status,
+                          r.approval_mode,
+                          r.requested_action,
+                          r.gate_reason,
+                          r.created_at as approval_created_at,
+                          gen.status as generation_status,
+                          gen.created_at as generation_created_at
+                        from public.research_feature_gaps g
+                        join public.strategy_candidates sc
+                          on sc.id = g.candidate_id
+                        join public.research_sources rs
+                          on rs.id = coalesce(
+                            g.research_source_id,
+                            sc.research_source_id
+                          )
+                        left join lateral (
+                          select
+                            d1.build_disposition,
+                            d1.next_action,
+                            d1.dependency_class,
+                            d1.approval_class,
+                            d1.auto_build_eligible,
+                            d1.operator_required,
+                            d1.created_at
+                          from public.research_capability_operationalization_decisions d1
+                          where d1.candidate_id = g.candidate_id
+                            and d1.normalized_feature_key =
+                                g.normalized_feature_key
+                          order by d1.created_at desc, d1.id desc
+                          limit 1
+                        ) d on true
+                        left join lateral (
+                          select
+                            r1.request_fingerprint,
+                            r1.status,
+                            r1.approval_mode,
+                            r1.requested_action,
+                            r1.gate_reason,
+                            r1.created_at
+                          from public.research_capability_approval_requests r1
+                          where r1.candidate_id = g.candidate_id
+                            and r1.normalized_feature_key =
+                                g.normalized_feature_key
+                          order by r1.created_at desc, r1.id desc
+                          limit 1
+                        ) r on true
+                        left join lateral (
+                          select
+                            gen1.status,
+                            gen1.created_at
+                          from public.research_capability_feature_generations gen1
+                          where gen1.candidate_id = g.candidate_id
+                            and gen1.feature_key =
+                                g.normalized_feature_key
+                          order by gen1.created_at desc, gen1.id desc
+                          limit 1
+                        ) gen on true
+                        where rs.owner_user_id = %s
+                          and g.capability_ir is not null
+                        order by coalesce(
+                          gen.created_at,
+                          r.created_at,
+                          d.created_at,
+                          g.last_seen_at
+                        ) desc
+                        limit %s
+                        """,
+                        (
+                            owner_user_id,
+                            limit,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability dashboard read failed: "
+                f"{exc}"
+            ) from exc
+
     async def list_generator_eligible_capability_approval_requests(
         self,
         *,

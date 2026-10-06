@@ -394,6 +394,11 @@ function ShellInner({
                     label: t.research.tabs.learning,
                     icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M3 13.5V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><path d="M3 13.5A1.5 1.5 0 0 0 4.5 15H15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><path d="M6.5 7h5M6.5 10h3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>,
                   },
+                  {
+                    id: "capabilities",
+                    label: t.research.tabs.capabilities,
+                    icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="9" cy="9" r="3.25" stroke="currentColor" strokeWidth="1.4"/><path d="M4.4 4.4l1.4 1.4M12.2 12.2l1.4 1.4M13.6 4.4l-1.4 1.4M5.8 12.2l-1.4 1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>,
+                  },
                 ].map((item) => {
                   const isActive = activeView === "research" && researchTab === item.id;
                   return (

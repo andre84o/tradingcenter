@@ -28,12 +28,15 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
   let analysis     = MenuItem::with_id(app, "research:analysis",     "Learning Analysis", true, None::<&str>)?;
   let learning     = MenuItem::with_id(app, "research:learning",     "Learning Sources", true, None::<&str>)?;
 
+  let capabilities = MenuItem::with_id(app, "research:capabilities", "System Needs", true, None::<&str>)?;
+
   let research = Submenu::with_items(app, "Research", true, &[
     &walk_forward,
     &experiments,
     &challengers,
     &analysis,
     &learning,
+    &capabilities,
   ])?;
 
   // Build "Analys" menu
@@ -93,6 +96,7 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
       "research:challengers"  => { let _ = win.emit("menu-navigate", "research:challengers"); }
       "research:analysis"     => { let _ = win.emit("menu-navigate", "research:analysis"); }
       "research:learning"     => { let _ = win.emit("menu-navigate", "research:learning"); }
+      "research:capabilities" => { let _ = win.emit("menu-navigate", "research:capabilities"); }
       "panel:accuracy"        => { let _ = win.emit("menu-panel", "accuracy"); }
       "panel:quant"           => { let _ = win.emit("menu-panel", "quant"); }
       "panel:decisions"       => { let _ = win.emit("menu-panel", "decisions"); }
