@@ -8,6 +8,7 @@ import { AgentsSection } from "./agents-section";
 import { TradingChartSection } from "./trading-chart-section";
 import { PaperMonitoringSection, type PaperMonitoring } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
+import type { RuntimeStatus } from "./runtime-status";
 import { QuantCard } from "./quant-card";
 import { DecisionsCard } from "./decisions-card";
 import { AccuracyCard } from "./accuracy-card";
@@ -166,15 +167,6 @@ type Overview = {
     day_max_hold_minutes: number;
     swing_max_hold_minutes: number;
   };
-};
-
-type RuntimeStatus = {
-  execution_mode: "backtest" | "paper" | "live";
-  exchange_provider: string;
-  live_trading_enabled: boolean;
-  live_execution_implemented: boolean;
-  day_max_hold_minutes: number;
-  swing_max_hold_minutes: number;
 };
 
 type RunningResearchExperiment = {

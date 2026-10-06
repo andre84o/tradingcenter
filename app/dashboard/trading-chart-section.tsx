@@ -20,6 +20,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 
 type EpisodeSummary = {
@@ -1123,19 +1124,9 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
   const [positionToolMode, setPositionToolMode] =
     useState<PositionToolMode>("off");
 
-  async function accessToken() {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session?.access_token) {
-      throw new Error("Authentication session is missing");
-    }
-    return session.access_token;
-  }
-
   async function apiFetch(path: string) {
     if (!apiUrl) throw new Error("Trading API URL is not configured");
-    const token = await accessToken();
+    const token = await requireAccessToken(supabase);
     const response = await fetch(`${apiUrl}${path}`, {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",

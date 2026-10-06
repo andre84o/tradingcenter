@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useT } from "@/app/i18n/useT";
 
 import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
 import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { ChallengerHistorySection } from "./challenger-history-section";
 import { LearningAnalysisSection } from "./learning-analysis-section";
@@ -577,18 +578,12 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  async function getToken() {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) throw new Error("Authentication session is missing");
-    return session.access_token;
-  }
-
   async function fetchPage(offset: number, silent = false) {
     if (loadingRef.current || !apiUrl) return;
     loadingRef.current = true;
     if (!silent) setListLoading(true);
     try {
-      const token = await getToken();
+      const token = await requireAccessToken(supabase);
       const res = await fetch(
         `${apiUrl}/v1/research/experiments?limit=${FETCH_LIMIT}&offset=${offset}`,
         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
@@ -648,7 +643,7 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
 
     setPopupLoading(true);
     try {
-      const token = await getToken();
+      const token = await requireAccessToken(supabase);
       const [detailRes, windowsRes] = await Promise.all([
         fetch(`${apiUrl}/v1/research/experiments/${id}`,         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
         fetch(`${apiUrl}/v1/research/experiments/${id}/windows`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
@@ -839,19 +834,13 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const experimentsLoadingRef = useRef(false);
   const experimentCacheRef = useRef(new Map<string, { detail: ResearchExperimentDetail; windows: ResearchWindow[]; loadedAt: number }>());
 
-  async function accessToken() {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) throw new Error("Authentication session is missing");
-    return session.access_token;
-  }
-
   async function loadExperiments(silent = false) {
     if (experimentsLoadingRef.current) return;
     if (!apiUrl) { setError("Trading API URL is not configured"); setLoading(false); return; }
     experimentsLoadingRef.current = true;
     if (!silent) setLoading(true);
     try {
-      const token = await accessToken();
+      const token = await requireAccessToken(supabase);
       const response = await fetch(`${apiUrl}/v1/research/experiments?limit=20`, {
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
       });
@@ -871,7 +860,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       setDetail(cached.detail); setWindows(cached.windows); setDetailLoading(false); return;
     }
     setDetailLoading(true);
-    const token = await accessToken();
+    const token = await requireAccessToken(supabase);
     const [detailRes, windowsRes] = await Promise.all([
       fetch(`${apiUrl}/v1/research/experiments/${experimentId}`,         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
       fetch(`${apiUrl}/v1/research/experiments/${experimentId}/windows`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
