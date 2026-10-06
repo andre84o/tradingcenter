@@ -927,6 +927,8 @@ Definiera exakt vad Research får skapa automatiskt.
 ### B2. Approval Gate
 Separera auto-build från operator-required förändringar.
 
+**Implementationsstatus: v1 implementerad som en fail-closed gate ovanpå B1.** Varje current operationalization decision får ett fingerprint-bundet approval-gate-record och append-only event. Endast ett giltigt B1-`AUTO_BUILDABLE`-kontrakt blir `AUTO_APPROVED` och `generator_eligible=true`; B2 bygger fortfarande ingenting själv. `NEEDS_APPROVAL` blir `PENDING_OPERATOR_APPROVAL` och kräver explicit review med exakt request-fingerprint och auditerbar operator-identitet. Ett manuellt godkännande öppnar endast den operator-krävda remediation-åtgärden och sätter **inte** generator eligibility; capabilityn måste därefter passera A3/B1 igen och bli `AUTO_BUILDABLE`. `CANNOT_BUILD` och `INTERNAL_FIX` blockeras, `NO_ACTION` förblir no-op. Gate:n fail-closed om ett B1-beslut oväntat bär downstream authority. Ingen capability byggs och ingen strategy/Risk Guard/PAPER/LIVE-authority ges. B3 Feature/Indicator generator återstår.
+
 ### B3. Feature/Indicator generator
 Skapa versionerade research-only implementationer för tydligt definierade concepts.
 

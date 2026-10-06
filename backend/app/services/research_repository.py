@@ -2572,6 +2572,323 @@ class PostgresResearchRepository:
                 f"{exc}"
             ) from exc
 
+    async def save_capability_approval_requests(
+        self,
+        *,
+        requests: list[dict[str, Any]],
+    ) -> None:
+        if not requests:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        insert into public.research_capability_approval_requests (
+                          request_fingerprint,
+                          request_version,
+                          gate_version,
+                          decision_fingerprint,
+                          candidate_id,
+                          research_source_id,
+                          normalized_feature_key,
+                          build_disposition,
+                          requested_action,
+                          approval_class,
+                          approval_mode,
+                          status,
+                          operator_required,
+                          next_stage_authorized,
+                          generator_eligible,
+                          gate_reason,
+                          decision_snapshot,
+                          authority
+                        )
+                        values (
+                          %(request_fingerprint)s,
+                          %(request_version)s,
+                          %(gate_version)s,
+                          %(decision_fingerprint)s,
+                          %(candidate_id)s,
+                          %(source_id)s,
+                          %(feature_key)s,
+                          %(build_disposition)s,
+                          %(requested_action)s,
+                          %(approval_class)s,
+                          %(approval_mode)s,
+                          %(status)s,
+                          %(operator_required)s,
+                          %(next_stage_authorized)s,
+                          %(generator_eligible)s,
+                          %(gate_reason)s,
+                          %(decision_snapshot)s,
+                          %(authority)s
+                        )
+                        on conflict (request_fingerprint)
+                        do nothing
+                        """,
+                        [
+                            {
+                                **request,
+                                "decision_snapshot": Jsonb(
+                                    request.get("decision_snapshot") or {}
+                                ),
+                                "authority": Jsonb(
+                                    request.get("authority") or {}
+                                ),
+                            }
+                            for request in requests
+                        ],
+                    )
+                    await cur.executemany(
+                        """
+                        insert into public.research_capability_approval_events (
+                          event_fingerprint,
+                          request_fingerprint,
+                          decision_fingerprint,
+                          candidate_id,
+                          normalized_feature_key,
+                          event_type,
+                          status,
+                          actor,
+                          reason,
+                          payload
+                        )
+                        values (
+                          %(event_fingerprint)s,
+                          %(request_fingerprint)s,
+                          %(decision_fingerprint)s,
+                          %(candidate_id)s,
+                          %(feature_key)s,
+                          %(event_type)s,
+                          %(status)s,
+                          %(actor)s,
+                          %(reason)s,
+                          %(payload)s
+                        )
+                        on conflict (event_fingerprint)
+                        do nothing
+                        """,
+                        [
+                            {
+                                **dict(request.get("initial_event") or {}),
+                                "payload": Jsonb(
+                                    (
+                                        request.get("initial_event")
+                                        or {}
+                                    ).get("payload")
+                                    or {}
+                                ),
+                            }
+                            for request in requests
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability approval request save failed: "
+                f"{exc}"
+            ) from exc
+
+    async def list_capability_approval_requests(
+        self,
+        *,
+        gate_version: str | None = None,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          *
+                        from public.research_capability_approval_requests
+                        where (%s is null or gate_version = %s)
+                        order by created_at, id
+                        """,
+                        (
+                            gate_version,
+                            gate_version,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability approval request read failed: "
+                f"{exc}"
+            ) from exc
+
+    async def get_capability_approval_request(
+        self,
+        *,
+        request_fingerprint: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          *
+                        from public.research_capability_approval_requests
+                        where request_fingerprint = %s
+                        """,
+                        (request_fingerprint,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability approval request lookup failed: "
+                f"{exc}"
+            ) from exc
+
+    async def apply_capability_approval_review(
+        self,
+        *,
+        reviewed: dict[str, Any],
+    ) -> dict[str, Any]:
+        request_fingerprint = str(
+            reviewed.get("request_fingerprint") or ""
+        )
+        target_status = str(reviewed.get("status") or "")
+        review = (
+            reviewed.get("review")
+            if isinstance(reviewed.get("review"), dict)
+            else {}
+        )
+        operator = str(review.get("operator") or "")
+        reason = str(review.get("reason") or "") or None
+        event = (
+            reviewed.get("review_event")
+            if isinstance(
+                reviewed.get("review_event"),
+                dict,
+            )
+            else {}
+        )
+        if not request_fingerprint or not event:
+            raise ValueError(
+                "Capability approval review is incomplete"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          *
+                        from public.research_capability_approval_requests
+                        where request_fingerprint = %s
+                        for update
+                        """,
+                        (request_fingerprint,),
+                    )
+                    current = await cur.fetchone()
+                    if current is None:
+                        raise ResearchRepositoryError(
+                            "Capability approval request does not exist"
+                        )
+                    current_row = dict(current)
+                    current_status = str(
+                        current_row.get("status") or ""
+                    )
+                    if current_status == target_status:
+                        return current_row
+                    if current_status != "PENDING_OPERATOR_APPROVAL":
+                        raise ResearchRepositoryError(
+                            "Capability approval request is not pending "
+                            "operator review"
+                        )
+
+                    await cur.execute(
+                        """
+                        update public.research_capability_approval_requests
+                           set status = %s,
+                               next_stage_authorized = %s,
+                               generator_eligible = %s,
+                               authority = %s,
+                               reviewed_by = %s,
+                               review_reason = %s,
+                               reviewed_at = now(),
+                               updated_at = now()
+                         where request_fingerprint = %s
+                        """,
+                        (
+                            target_status,
+                            bool(
+                                reviewed.get(
+                                    "next_stage_authorized"
+                                )
+                            ),
+                            bool(
+                                reviewed.get("generator_eligible")
+                            ),
+                            Jsonb(
+                                reviewed.get("authority") or {}
+                            ),
+                            operator,
+                            reason,
+                            request_fingerprint,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.research_capability_approval_events (
+                          event_fingerprint,
+                          request_fingerprint,
+                          decision_fingerprint,
+                          candidate_id,
+                          normalized_feature_key,
+                          event_type,
+                          status,
+                          actor,
+                          reason,
+                          payload
+                        )
+                        values (
+                          %(event_fingerprint)s,
+                          %(request_fingerprint)s,
+                          %(decision_fingerprint)s,
+                          %(candidate_id)s,
+                          %(feature_key)s,
+                          %(event_type)s,
+                          %(status)s,
+                          %(actor)s,
+                          %(reason)s,
+                          %(payload)s
+                        )
+                        on conflict (event_fingerprint)
+                        do nothing
+                        """,
+                        {
+                            **event,
+                            "payload": Jsonb(
+                                event.get("payload") or {}
+                            ),
+                        },
+                    )
+                    await cur.execute(
+                        """
+                        select
+                          *
+                        from public.research_capability_approval_requests
+                        where request_fingerprint = %s
+                        """,
+                        (request_fingerprint,),
+                    )
+                    updated = await cur.fetchone()
+                    return dict(updated)
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability approval review failed: "
+                f"{exc}"
+            ) from exc
+
     async def list_feature_gaps_for_capability_observation(
         self,
         *,
