@@ -1179,14 +1179,59 @@ def _research_entry_gate_overlay_signal(
             or bool(snapshot.get("resistance_levels"))
         ):
             absolute_level_data_available = True
-        for candidate in _level_candidates(
-            snapshot=snapshot,
-            current_price=current_price,
-            side="resistance",
+        raw_levels: list[dict[str, Any]] = []
+        for key in ("support_levels", "resistance_levels"):
+            values = snapshot.get(key)
+            if isinstance(values, list):
+                raw_levels.extend(
+                    dict(item)
+                    for item in values
+                    if isinstance(item, dict)
+                )
+        for prefix in (
+            "nearest_support",
+            "nearest_resistance",
         ):
+            level_price = snapshot.get(prefix)
+            if level_price is None:
+                continue
+            raw_levels.append(
+                {
+                    "price": level_price,
+                    "strength": snapshot.get(
+                        f"{prefix}_strength"
+                    ),
+                }
+            )
+
+        seen: set[tuple[Decimal, Decimal | None]] = set()
+        for raw in raw_levels:
+            level_price = _d(raw.get("price"))
+            if (
+                level_price <= current_price
+                or level_price <= ZERO
+            ):
+                continue
+            level_strength_raw = raw.get("strength")
+            level_strength = (
+                _d(level_strength_raw)
+                if level_strength_raw is not None
+                else None
+            )
+            dedupe_key = (
+                level_price,
+                level_strength,
+            )
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
             candidates.append(
                 {
-                    **candidate,
+                    "price": level_price,
+                    "strength": level_strength,
+                    "distance_pct": (
+                        (level_price / current_price) - ONE
+                    ) * ONE_HUNDRED,
                     "interval_minutes": interval,
                     "provenance": (
                         "absolute_zone_rebased_to_decision_price"
