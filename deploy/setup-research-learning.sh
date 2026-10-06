@@ -94,6 +94,10 @@ echo "[research-setup] applying Feature Builder migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/036_research_feature_builder.sql"
 
+echo "[research-setup] applying Capability Registry migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/049_capability_registry.sql"
+
 echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
@@ -226,6 +230,8 @@ where table_schema = 'public'
     'research_validation_checkpoints',
     'research_feature_registry',
     'research_feature_gaps',
+    'research_capability_registry',
+    'research_capability_registry_snapshots',
     'research_candidate_diagnoses',
     'research_counterfactual_recommendations',
     'research_entry_backfill_runs',

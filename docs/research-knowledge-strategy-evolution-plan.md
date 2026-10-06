@@ -904,6 +904,8 @@ Permanent strukturerad lagring av positiva, negativa och otillräckliga lärdoma
 ### A2. Capability Registry
 Maskinläsbart register över indicators, features, timeframes, data och runtime capabilities.
 
+**Implementationsstatus: v1 implementerad.** Registret bygger vidare på befintliga Research Feature Registry via deklarativa providers för native features, timeframes, historisk coverage, datafält, datakällor/API:er, analys och execution-capabilities. Det sparar provenance, separata definition/availability-fingerprints och append-only globala snapshots. Historical Research 30m registreras korrekt som deterministisk syntes från 15m i stället för att låtsas vara native Quant-runtime. Registry är endast deskriptivt och ger ingen PAPER/LIVE-authority.
+
 ### A3. Capability Gap Detector
 Automatisk jämförelse mellan ny hypotes och systemets faktiska verktyg.
 
