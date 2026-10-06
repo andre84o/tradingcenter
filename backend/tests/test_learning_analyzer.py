@@ -18,6 +18,15 @@ def _row(
         "outcome": outcome,
         "closed_at": f"{month}-15T12:00:00+00:00",
         "net_return_pct": "1.2" if outcome == "win" else "-0.8",
+        "raw_return_pct": "1.5" if outcome == "win" else "-0.5",
+        "benchmark_return_pct": (
+            "0.7" if outcome == "win" else "-0.2"
+        ),
+        "excess_return_pct": (
+            "0.5" if outcome == "win" else "-0.6"
+        ),
+        "return_attribution_available": True,
+        "return_attribution_version": "trade-outcome-attribution-v1",
         "mfe_pct": "2.0" if outcome == "win" else "0.4",
         "mae_pct": "0.3" if outcome == "win" else "1.3",
         "entry_strategy_score": strategy_score,
@@ -95,6 +104,7 @@ def test_learning_analyzer_keeps_feature_analysis_descriptive() -> None:
         symbol="BTC/USD",
     )
 
+    assert result["analyzer_version"] == "learning-analyzer-v1.1"
     assert result["sample_size"] == 4
     assert result["features_tested"] == len(FEATURE_REGISTRY)
     assert result["comparisons_performed"] > 0
@@ -104,6 +114,20 @@ def test_learning_analyzer_keeps_feature_analysis_descriptive() -> None:
     assert result["evidence_quality"] == "weak"
     assert result["windows_observed"] == 2
     assert set(result["regimes_observed"]) == {"range", "trend_up"}
+
+    attribution = result["return_attribution"]
+    assert attribution["descriptive_only"] is True
+    assert attribution["available_count"] == 4
+    assert attribution["coverage_pct"] == "100.00000000"
+    assert attribution["mean_raw_return_pct"] == "0.50000000"
+    assert attribution["mean_net_return_pct"] == "0.20000000"
+    assert attribution["mean_benchmark_return_pct"] == "0.25000000"
+    assert attribution["mean_excess_return_pct"] == "-0.05000000"
+    assert attribution["positive_excess_count"] == 2
+    assert attribution["positive_excess_rate_pct"] == "50.00000000"
+    assert attribution["versions"] == [
+        "trade-outcome-attribution-v1"
+    ]
 
     by_name = {
         item["feature"]: item
