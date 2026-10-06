@@ -369,6 +369,9 @@ export function OverviewContent({
                         {stateLabel}
                       </span>
                     )}
+                    {agent.last_updated_at && (
+                      <span className="absolute left-1/2 -translate-x-1/2 text-[9px] text-slate-400">{relativeTime(agent.last_updated_at)}</span>
+                    )}
                     <span className="text-[9px] font-mono text-slate-300">G{agent.generation}</span>
                   </div>
 
@@ -418,13 +421,6 @@ export function OverviewContent({
                     </div>
                   </div>
 
-                  {agent.last_updated_at && (
-                    <div className="relative border-t border-white/[0.06] pt-2">
-                      <p className="text-[8px] text-slate-400">
-                        Updated <span className="text-slate-300">{relativeTime(agent.last_updated_at)}</span>
-                      </p>
-                    </div>
-                  )}
 
                 </button>
               );
