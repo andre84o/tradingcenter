@@ -47,6 +47,12 @@ def test_alpha_vantage_news_is_disabled_by_default() -> None:
     assert settings.alpha_vantage_news_enabled is False
 
 
+def test_gdelt_news_is_disabled_by_default() -> None:
+    settings = Settings()
+
+    assert settings.gdelt_news_enabled is False
+
+
 def test_market_event_freshness_window_defaults_to_24_hours() -> None:
     settings = Settings()
 
