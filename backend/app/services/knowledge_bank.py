@@ -10,7 +10,7 @@ from uuid import UUID
 
 
 PROJECTOR_NAME = "learning-analysis"
-PROJECTOR_VERSION = "v1"
+PROJECTOR_VERSION = "v1.1"
 SOURCE_KIND = "learning_analysis"
 
 OBSERVED = "OBSERVED"
@@ -19,8 +19,8 @@ TESTED_SUPPORTED = "TESTED_SUPPORTED"
 TESTED_NOT_SUPPORTED = "TESTED_NOT_SUPPORTED"
 INSUFFICIENT = "INSUFFICIENT"
 
-_TIMEFRAME_PREFIX = re.compile(
-    r"^(1m|5m|15m|30m|60m|1h|3h|4h|1d)\."
+_TIMEFRAME_TOKEN = re.compile(
+    r"(?:^|[._-])(?P<value>\d+)(?P<unit>[mhd])(?=$|[._-])"
 )
 _SAFE_TOKEN = re.compile(r"[^a-z0-9._:-]+")
 
@@ -81,9 +81,36 @@ def normalize_feature_name(value: str) -> str:
     return normalized
 
 
+def _canonical_timeframe(value: str, unit: str) -> str:
+    amount = int(value)
+    if unit == "m":
+        minutes = amount
+    elif unit == "h":
+        minutes = amount * 60
+    elif unit == "d":
+        minutes = amount * 1440
+    else:
+        raise ValueError(f"unsupported timeframe unit: {unit}")
+    return f"{minutes}m"
+
+
+def infer_timeframes(feature_name: str) -> list[str]:
+    found = {
+        _canonical_timeframe(
+            match.group("value"),
+            match.group("unit"),
+        )
+        for match in _TIMEFRAME_TOKEN.finditer(feature_name)
+    }
+    return sorted(
+        found,
+        key=lambda item: int(item[:-1]),
+    )
+
+
 def infer_timeframe(feature_name: str) -> str | None:
-    match = _TIMEFRAME_PREFIX.match(feature_name)
-    return match.group(1) if match else None
+    timeframes = infer_timeframes(feature_name)
+    return timeframes[0] if timeframes else None
 
 
 def infer_dimension(feature_name: str) -> str:
@@ -157,6 +184,7 @@ def _sample_size(
     *,
     run: dict[str, Any],
     finding: dict[str, Any],
+    finding_status: str,
 ) -> int:
     try:
         winner_samples = int(finding.get("winner_samples") or 0)
@@ -168,6 +196,8 @@ def _sample_size(
     finding_sample = winner_samples + loser_samples
     if finding_sample > 0:
         return finding_sample
+    if finding_status == "no_data":
+        return 0
 
     try:
         return max(int(run.get("sample_size") or 0), 0)
@@ -178,11 +208,11 @@ def _sample_size(
 def _scope(
     *,
     run: dict[str, Any],
-    timeframe: str | None,
+    timeframes: list[str],
 ) -> dict[str, Any]:
     return {
         "symbols": _string_list(run.get("symbol")),
-        "timeframes": [timeframe] if timeframe else [],
+        "timeframes": timeframes,
         "regimes": _string_list(run.get("regime_scope")),
         "lineage": run.get("lineage"),
         "strategy_version": run.get("strategy_version"),
@@ -269,7 +299,7 @@ def build_learning_analysis_items(
         feature_name = normalize_feature_name(
             str(finding.get("feature_name") or "")
         )
-        timeframe = infer_timeframe(feature_name)
+        timeframes = infer_timeframes(feature_name)
         finding_status = str(
             finding.get("status") or ""
         ).strip().lower()
@@ -290,7 +320,7 @@ def build_learning_analysis_items(
         }
         scope = _scope(
             run=run,
-            timeframe=timeframe,
+            timeframes=timeframes,
         )
         claim_fingerprint = canonical_fingerprint(
             {
@@ -325,6 +355,7 @@ def build_learning_analysis_items(
                 "sample_size": _sample_size(
                     run=run,
                     finding=finding,
+                    finding_status=finding_status,
                 ),
                 "metrics": {
                     "winner_samples": finding.get("winner_samples"),

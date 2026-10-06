@@ -7,6 +7,7 @@ from app.services.knowledge_bank import (
     TESTED_NOT_SUPPORTED,
     build_learning_analysis_items,
     canonical_fingerprint,
+    infer_timeframes,
     to_json_compatible,
 )
 
@@ -110,14 +111,32 @@ def test_unscored_finding_is_insufficient_not_discarded() -> None:
             _finding(
                 feature_name="entry_confidence",
                 status="unscored",
-                winner_samples=0,
-                loser_samples=0,
+                winner_samples=8,
+                loser_samples=12,
             )
         ],
     )
 
     assert items[0]["evidence_state"] == INSUFFICIENT
     assert items[0]["sample_size"] == 20
+
+
+def test_no_data_uses_zero_feature_samples() -> None:
+    _, _, items = build_learning_analysis_items(
+        run=_run(sample_size=45),
+        findings=[
+            _finding(
+                feature_name="entry_confidence",
+                status="no_data",
+                winner_samples=0,
+                loser_samples=0,
+                direction=None,
+            )
+        ],
+    )
+
+    assert items[0]["evidence_state"] == INSUFFICIENT
+    assert items[0]["sample_size"] == 0
 
 
 def test_source_fingerprint_is_order_independent() -> None:
@@ -188,3 +207,16 @@ def test_decimal_and_json_number_share_fingerprint_identity() -> None:
     ) == canonical_fingerprint(
         {"effect_size": -0.8}
     )
+
+
+
+def test_timeframe_tokens_are_found_anywhere_and_canonicalized() -> None:
+    assert infer_timeframes("15m.nearest_resistance_distance_pct") == [
+        "15m"
+    ]
+    assert infer_timeframes("support_60m_distance_pct") == ["60m"]
+    assert infer_timeframes("trend_pullback_htf_240m") == ["240m"]
+    assert infer_timeframes("trend_pullback_htf_1440m") == ["1440m"]
+    assert infer_timeframes("4h.structure_score") == ["240m"]
+    assert infer_timeframes("1d.bias") == ["1440m"]
+    assert infer_timeframes("entry_confidence") == []
