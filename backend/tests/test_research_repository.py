@@ -1,5 +1,6 @@
 import asyncio
 import os
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -516,7 +517,14 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
                     "research-validation-checkpoint-v1"
                 ),
                 "window": {"index": 3},
-                "result": {"return_pct": "2.0"},
+                "result": {
+                    "return_pct": Decimal("2.0"),
+                    "diagnostics": {
+                        "benchmark_delta": Decimal(
+                            "-19.84296429"
+                        ),
+                    },
+                },
             },
         )
 
@@ -527,6 +535,9 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
         assert len(rows) == 1
         assert rows[0]["window_index"] == 3
         assert rows[0]["payload"]["result"]["return_pct"] == "2.0"
+        assert rows[0]["payload"]["result"]["diagnostics"][
+            "benchmark_delta"
+        ] == "-19.84296429"
 
         await repository.save_validation_checkpoint(
             candidate_id=candidate_id,
