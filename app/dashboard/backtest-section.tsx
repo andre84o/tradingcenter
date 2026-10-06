@@ -70,9 +70,11 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
         <p className="eyebrow">{t.backtest.eyebrow}</p>
         <h2 className="mt-0.5 inline-flex items-center gap-1 text-base font-semibold text-white">
           {t.backtest.title}<TitleTip tip={t.backtest.titleTip} />
+          <span className="ml-1 text-[10px] font-normal text-slate-500">({runs.length})</span>
         </h2>
       </div>
       <div className="overflow-hidden rounded-2xl border border-white/[0.07]">
+        <div className="max-h-[400px] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
 
         {/* ── Desktop: table ── */}
         <table className="hidden w-full text-left text-sm sm:table">
@@ -129,6 +131,7 @@ export function BacktestSection({ runs }: { runs: BacktestRun[] }) {
               </div>
             );
           })}
+        </div>
         </div>
       </div>
     </section>

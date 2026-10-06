@@ -72,7 +72,7 @@ export function AccuracyCard({ shadowRows }: { shadowRows: ShadowRow[] }) {
   const isOpen = active === "accuracy";
 
   return (
-    <SlideOverPanel isOpen={isOpen} onClose={close} size="wide">
+    <SlideOverPanel isOpen={isOpen} onClose={close} size="fullscreen">
 
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">

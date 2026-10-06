@@ -54,7 +54,7 @@ export function QuantCard({ quantRows }: { quantRows: QuantRow[] }) {
   const isOpen = active === "quant";
 
   return (
-    <SlideOverPanel isOpen={isOpen} onClose={close} size="compact">
+    <SlideOverPanel isOpen={isOpen} onClose={close} size="fullscreen">
 
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">

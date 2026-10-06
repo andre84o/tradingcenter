@@ -65,7 +65,7 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
   const isOpen = active === "decisions";
 
   return (
-    <SlideOverPanel isOpen={isOpen} onClose={close} size="wide">
+    <SlideOverPanel isOpen={isOpen} onClose={close} size="fullscreen">
 
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-6 py-4">
           <div>
@@ -83,7 +83,7 @@ export function DecisionsCard({ decisions }: { decisions: DecisionRow[] }) {
         </div>
 
 
-        <div className="flex-1 overflow-auto px-5 py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex-1 overflow-y-auto px-5 py-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
           {decisions.length === 0 ? (
             <p className="text-sm text-slate-400">No decisions available.</p>
           ) : (
