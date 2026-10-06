@@ -6,6 +6,7 @@ from app.config import Settings
 from app.services.research_validation import (
     _effective_walk_forward_workers,
     _aggregate_candles,
+    _challenger_rejection_details,
     _common_history_bounds,
     _load_candle_sets,
     _run_preflight_with_progress,
@@ -241,6 +242,36 @@ def test_challenger_gate_rejects_benchmark_underperformance() -> None:
     assert result["checks"][
         "beats_buy_and_hold_mean"
     ]["passed"] is False
+
+
+def test_challenger_rejection_details_exposes_failed_gates() -> None:
+    eligibility = {
+        "eligible": False,
+        "reason": "one_or_more_challenger_gates_failed",
+        "checks": {
+            "positive_mean_return": {"passed": False},
+            "minimum_trades": {"passed": True},
+            "drawdown_limit": {"passed": False},
+        },
+    }
+
+    assert _challenger_rejection_details(eligibility) == {
+        "rejection_reason": "one_or_more_challenger_gates_failed",
+        "failed_challenger_checks": [
+            "positive_mean_return",
+            "drawdown_limit",
+        ],
+    }
+
+
+def test_challenger_rejection_details_is_empty_when_eligible() -> None:
+    assert _challenger_rejection_details(
+        {
+            "eligible": True,
+            "reason": "all_challenger_gates_passed",
+            "checks": {},
+        }
+    ) == {}
 
 
 def test_candidate_validation_rejects_contradiction_before_data_access() -> None:

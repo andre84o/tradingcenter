@@ -423,6 +423,33 @@ def _compact_walk_forward(
     }
 
 
+def _challenger_rejection_details(
+    eligibility: dict[str, Any],
+) -> dict[str, Any]:
+    if eligibility.get("eligible") is True:
+        return {}
+
+    checks = (
+        eligibility.get("checks")
+        if isinstance(eligibility.get("checks"), dict)
+        else {}
+    )
+    failed_checks = [
+        name
+        for name, detail in checks.items()
+        if isinstance(detail, dict)
+        and detail.get("passed") is False
+    ]
+    reason = str(
+        eligibility.get("reason")
+        or "challenger_eligibility_failed"
+    )
+    return {
+        "rejection_reason": reason,
+        "failed_challenger_checks": failed_checks,
+    }
+
+
 def challenger_eligibility(
     *,
     per_symbol: dict[str, dict[str, Any]],
@@ -1492,6 +1519,7 @@ async def validate_strategy_candidate(
         **base_summary,
         "per_symbol": per_symbol,
         "challenger_eligibility": eligibility,
+        **_challenger_rejection_details(eligibility),
         "checkpointing": {
             "enabled": checkpoint_repository is not None,
             "version": CHECKPOINT_VERSION,
