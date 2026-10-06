@@ -158,6 +158,7 @@ class Settings(BaseSettings):
     paper_shadow_min_observations: int = 192
     paper_promotion_gate_enabled: bool = False
     paper_champion_activation_enabled: bool = False
+    paper_automatic_rollback_enabled: bool = False
     paper_champion_execution_enabled: bool = False
 
     cors_allowed_origins: str = "http://localhost:3000"
@@ -318,6 +319,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PAPER_CHAMPION_ACTIVATION_ENABLED requires "
                 "PAPER_PROMOTION_GATE_ENABLED=true"
+            )
+        if (
+            self.paper_automatic_rollback_enabled
+            and not self.paper_champion_activation_enabled
+        ):
+            raise ValueError(
+                "PAPER_AUTOMATIC_ROLLBACK_ENABLED requires "
+                "PAPER_CHAMPION_ACTIVATION_ENABLED=true"
             )
         if (
             self.paper_champion_execution_enabled

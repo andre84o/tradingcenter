@@ -1049,6 +1049,8 @@ Loopa tillbaka till synthesis.
 
 ## Fas G — Challenger / Shadow / Champion
 
+**Fasstatus: huvudkedjan är redan implementerad; Automatic Champion Rollback v1 är implementerad i repo, VPS-verifiering återstår.** Rollback v1 använder endast den befintliga hårda `DATA_INTEGRITY_FAILURE`-signalen från den exakt ACTIVE promoverade Champion-agenten. Den återställer föregående immutable Champion i registry och låter befintlig Activation Authority skapa endast PENDING rollback-activation. Rollback till den ursprungliga seeded incumbent stöds med immutable seed-provenance. Featureflaggen är default-off; ingen automatisk ACTIVE/PAPER-authority införs.
+
 Den befintliga säkerhetskedjan återanvänds:
 
 ```text
