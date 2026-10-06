@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.config import Settings
-from app.services.historical_validation_protocol import (
+from app.services.experiment_validation_protocol import (
     build_historical_validation_protocol,
 )
 
