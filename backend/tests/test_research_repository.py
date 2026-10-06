@@ -1340,6 +1340,221 @@ async def _exercise_insufficient_source_evidence() -> None:
 
 
 
+def test_operator_approved_capability_remediation_reopens_rejected_candidate() -> None:
+    asyncio.run(
+        _exercise_operator_approved_capability_remediation_reopens_rejected_candidate()
+    )
+
+
+async def _exercise_operator_approved_capability_remediation_reopens_rejected_candidate() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = uuid4()
+    owner_id = uuid4()
+    candidate_id = uuid4()
+    request_fingerprint = f"remediation-{uuid4().hex}"
+    decision_fingerprint = f"decision-{uuid4().hex}"
+
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=owner_id,
+        original_filename="operator-remediation.txt",
+        mime_type="text/plain",
+        source_type="text",
+        job_type="multimodal_learning",
+        manual_text="operator approved capability remediation test",
+    )
+    try:
+        candidate = _candidate(
+            candidate_id,
+            "Operator remediation candidate",
+        )
+        candidate["extraction_schema_version"] = "price-action-v2"
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[candidate],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="needs_feature",
+            validation_summary={"final_status": "needs_feature"},
+        )
+        saved = (
+            await repository.mark_candidate_insufficient_source_evidence(
+                candidate_id=candidate_id,
+                builder_summary={
+                    "status": "needs_feature_support",
+                },
+                extraction_schema_version="price-action-v2",
+            )
+        )
+        assert saved is True
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.research_capability_approval_requests (
+                      request_fingerprint,
+                      request_version,
+                      gate_version,
+                      decision_fingerprint,
+                      candidate_id,
+                      research_source_id,
+                      normalized_feature_key,
+                      build_disposition,
+                      requested_action,
+                      approval_class,
+                      approval_mode,
+                      status,
+                      operator_required,
+                      next_stage_authorized,
+                      generator_eligible,
+                      gate_reason,
+                      decision_snapshot,
+                      authority,
+                      reviewed_by,
+                      reviewed_at
+                    )
+                    values (
+                      %s,
+                      'capability-approval-request-v1',
+                      'capability-approval-gate-v1',
+                      %s,
+                      %s,
+                      %s,
+                      'higher_low',
+                      'NEEDS_APPROVAL',
+                      'REVIEW_FEATURE_SPEC',
+                      'OPERATOR_REQUIRED',
+                      'OPERATOR',
+                      'OPERATOR_APPROVED',
+                      true,
+                      true,
+                      false,
+                      'explicit_operator_approval_required',
+                      '{}'::jsonb,
+                      '{
+                        "capability_building": false,
+                        "strategy_mutation": false,
+                        "risk_guard_mutation": false,
+                        "paper": false,
+                        "live": false
+                      }'::jsonb,
+                      'andre',
+                      now()
+                    )
+                    """,
+                    (
+                        request_fingerprint,
+                        decision_fingerprint,
+                        candidate_id,
+                        source_id,
+                    ),
+                )
+
+        pending = (
+            await repository.get_next_operator_approved_capability_remediation()
+        )
+        assert pending is not None
+        assert pending["request_fingerprint"] == request_fingerprint
+        assert pending["candidate_status"] == "rejected"
+        assert pending["candidate_validation_summary"][
+            "rejection_reason"
+        ] == "insufficient_source_evidence"
+
+        queued = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version="price-action-v2",
+            reason="feature_spec_reextract",
+            max_attempts=3,
+            allow_same_schema=True,
+            capability_approval_request_fingerprint=request_fingerprint,
+        )
+        assert queued["queued"] is True
+        assert queued["lifecycle_reopened"] is True
+        assert queued[
+            "capability_approval_request_fingerprint"
+        ] == request_fingerprint
+
+        persisted = await repository.get_strategy_candidate(
+            candidate_id=candidate_id
+        )
+        assert persisted is not None
+        assert persisted["status"] == "draft"
+        assert persisted["validation_summary"][
+            "capability_remediation"
+        ]["request_fingerprint"] == request_fingerprint
+        assert persisted["validation_summary"][
+            "capability_remediation"
+        ]["previous_status"] == "rejected"
+        assert persisted["validation_summary"][
+            "paper_promotion_allowed"
+        ] is False
+
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select provenance
+                    from public.research_source_reextractions
+                    where research_source_id = %s
+                      and reason = 'feature_spec_reextract'
+                    order by id desc
+                    limit 1
+                    """,
+                    (source_id,),
+                )
+                reextraction = dict(await cur.fetchone())
+
+        assert reextraction["provenance"][
+            "capability_approval_request_fingerprint"
+        ] == request_fingerprint
+        assert reextraction["provenance"][
+            "operator_approved_remediation"
+        ] is True
+        assert reextraction["provenance"][
+            "execution_authority"
+        ] is False
+
+        duplicate = await repository.queue_schema_reextraction(
+            candidate_id=candidate_id,
+            target_schema_version="price-action-v2",
+            reason="feature_spec_reextract",
+            max_attempts=3,
+            allow_same_schema=True,
+            capability_approval_request_fingerprint=request_fingerprint,
+        )
+        assert duplicate["queued"] is False
+        assert duplicate["reason"] == "approval_already_consumed"
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_capability_approval_events
+                    where request_fingerprint = %s
+                    """,
+                    (request_fingerprint,),
+                )
+                await cur.execute(
+                    """
+                    delete from public.research_capability_approval_requests
+                    where request_fingerprint = %s
+                    """,
+                    (request_fingerprint,),
+                )
+                await cur.execute(
+                    """
+                    delete from public.research_sources
+                    where id = %s
+                    """,
+                    (source_id,),
+                )
+
+
 def test_current_schema_feature_reextraction_is_bounded() -> None:
     asyncio.run(_exercise_current_schema_feature_reextraction_is_bounded())
 
