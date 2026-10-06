@@ -2744,6 +2744,299 @@ class PostgresResearchRepository:
                 f"{exc}"
             ) from exc
 
+    async def list_generator_eligible_capability_approval_requests(
+        self,
+        *,
+        gate_version: str,
+    ) -> list[dict[str, Any]]:
+        if not str(gate_version or "").strip():
+            raise ValueError("gate_version is required")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          *
+                        from public.research_capability_approval_requests
+                        where gate_version = %s
+                          and status = 'AUTO_APPROVED'
+                          and approval_mode = 'AUTO_POLICY'
+                          and generator_eligible = true
+                          and next_stage_authorized = true
+                          and requested_action =
+                              'GENERATE_RESEARCH_FEATURE'
+                        order by created_at, id
+                        """,
+                        (gate_version,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Generator-eligible capability approval read failed: "
+                f"{exc}"
+            ) from exc
+
+    async def save_generated_research_features(
+        self,
+        *,
+        generations: list[dict[str, Any]],
+    ) -> None:
+        if not generations:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    for generation in generations:
+                        entry = (
+                            generation.get("registry_entry")
+                            if isinstance(
+                                generation.get("registry_entry"),
+                                dict,
+                            )
+                            else {}
+                        )
+                        feature_key = str(
+                            generation.get("feature_key") or ""
+                        )
+                        feature_version = str(
+                            generation.get("feature_version") or ""
+                        )
+                        expected_source = str(
+                            generation.get(
+                                "source_registry_fingerprint"
+                            )
+                            or ""
+                        )
+                        generated_fingerprint = str(
+                            generation.get(
+                                "generated_registry_fingerprint"
+                            )
+                            or ""
+                        )
+                        if (
+                            not feature_key
+                            or not feature_version
+                            or not expected_source
+                            or not generated_fingerprint
+                            or not entry
+                        ):
+                            raise ResearchRepositoryError(
+                                "Generated research feature is incomplete"
+                            )
+
+                        await cur.execute(
+                            """
+                            select
+                              feature_key,
+                              feature_version,
+                              status,
+                              fingerprint
+                            from public.research_feature_registry
+                            where feature_key = %s
+                              and feature_version = %s
+                            for update
+                            """,
+                            (
+                                feature_key,
+                                feature_version,
+                            ),
+                        )
+                        current = await cur.fetchone()
+                        if current is None:
+                            raise ResearchRepositoryError(
+                                "Generated research feature source registry "
+                                "entry is missing"
+                            )
+                        current_fingerprint = str(
+                            current.get("fingerprint") or ""
+                        )
+                        if current_fingerprint not in {
+                            expected_source,
+                            generated_fingerprint,
+                        }:
+                            raise ResearchRepositoryError(
+                                "Generated research feature has stale "
+                                "source registry fingerprint"
+                            )
+                        if (
+                            str(current.get("status") or "") == "verified"
+                            and current_fingerprint
+                            != generated_fingerprint
+                        ):
+                            raise ResearchRepositoryError(
+                                "Generated research feature conflicts with "
+                                "existing verified registry entry"
+                            )
+
+                        await cur.execute(
+                            """
+                            insert into
+                              public.research_capability_feature_generations (
+                                generation_fingerprint,
+                                generator_version,
+                                artifact_version,
+                                request_fingerprint,
+                                decision_fingerprint,
+                                candidate_id,
+                                research_source_id,
+                                feature_key,
+                                feature_version,
+                                feature_kind,
+                                status,
+                                source_registry_fingerprint,
+                                generated_registry_fingerprint,
+                                implementation_spec,
+                                verification,
+                                provenance,
+                                authority,
+                                research_only,
+                                execution_authority
+                              )
+                            values (
+                              %(generation_fingerprint)s,
+                              %(generator_version)s,
+                              %(artifact_version)s,
+                              %(request_fingerprint)s,
+                              %(decision_fingerprint)s,
+                              %(candidate_id)s,
+                              %(source_id)s,
+                              %(feature_key)s,
+                              %(feature_version)s,
+                              %(feature_kind)s,
+                              %(status)s,
+                              %(source_registry_fingerprint)s,
+                              %(generated_registry_fingerprint)s,
+                              %(implementation_spec)s,
+                              %(verification)s,
+                              %(provenance)s,
+                              %(authority)s,
+                              true,
+                              false
+                            )
+                            on conflict (generation_fingerprint)
+                            do nothing
+                            """,
+                            {
+                                **generation,
+                                "implementation_spec": Jsonb(
+                                    _json_safe(
+                                        generation.get(
+                                            "implementation_spec"
+                                        )
+                                        or {}
+                                    )
+                                ),
+                                "verification": Jsonb(
+                                    _json_safe(
+                                        generation.get("verification")
+                                        or {}
+                                    )
+                                ),
+                                "provenance": Jsonb(
+                                    _json_safe(
+                                        generation.get("provenance")
+                                        or {}
+                                    )
+                                ),
+                                "authority": Jsonb(
+                                    _json_safe(
+                                        generation.get("authority")
+                                        or {}
+                                    )
+                                ),
+                            },
+                        )
+
+                        await cur.execute(
+                            """
+                            insert into public.research_feature_registry (
+                              feature_key,
+                              feature_version,
+                              feature_kind,
+                              status,
+                              spec,
+                              verification,
+                              fingerprint,
+                              verified_at
+                            )
+                            values (
+                              %(feature_key)s,
+                              %(feature_version)s,
+                              %(feature_kind)s,
+                              %(status)s,
+                              %(spec)s,
+                              %(verification)s,
+                              %(fingerprint)s,
+                              now()
+                            )
+                            on conflict (
+                              feature_key,
+                              feature_version
+                            )
+                            do update
+                               set feature_kind = excluded.feature_kind,
+                                   status = excluded.status,
+                                   spec = excluded.spec,
+                                   verification = excluded.verification,
+                                   fingerprint = excluded.fingerprint,
+                                   verified_at = coalesce(
+                                     public.research_feature_registry.verified_at,
+                                     now()
+                                   ),
+                                   updated_at = now()
+                            """,
+                            {
+                                **entry,
+                                "spec": Jsonb(
+                                    _json_safe(
+                                        entry.get("spec") or {}
+                                    )
+                                ),
+                                "verification": Jsonb(
+                                    _json_safe(
+                                        entry.get("verification")
+                                        or {}
+                                    )
+                                ),
+                            },
+                        )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Generated research feature persistence failed: "
+                f"{exc}"
+            ) from exc
+
+    async def get_capability_feature_generation(
+        self,
+        *,
+        generation_fingerprint: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          *
+                        from public.research_capability_feature_generations
+                        where generation_fingerprint = %s
+                        """,
+                        (generation_fingerprint,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Generated research feature lookup failed: "
+                f"{exc}"
+            ) from exc
+
     async def get_capability_approval_request(
         self,
         *,

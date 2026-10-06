@@ -932,6 +932,8 @@ Separera auto-build från operator-required förändringar.
 ### B3. Feature/Indicator generator
 Skapa versionerade research-only implementationer för tydligt definierade concepts.
 
+**Implementationsstatus: v1 implementerad som en deklarativ research-only generator ovanpå B2 och befintliga Feature Engine v2.** B3 tar endast `AUTO_APPROVED` B2-records med `generator_eligible=true` och exakt `GENERATE_RESEARCH_FEATURE`. Generatorn re-verifierar alltid target-specen med aktuell `verify_feature_spec` i stället för att lita på historiska flags, kräver exakt en saknad target-feature, förbjuder arbitrary code och unresolved `required_context`, och fail-closed på B1/B2-version/authority/fingerprint-mismatch. En godkänd spec blir ett immutable, append-only generation-artifact samt en `verified`, `derived`, research-only entry i befintliga `research_feature_registry`; ingen ny runtime/codegen-motor införs eftersom den befintliga Feature DSL/Feature Engine redan exekverar dessa specs. Persistence låser registry-raden och kräver att dess fingerprint fortfarande matchar den B1 observerade proposed-versionen, så en gammal request inte kan skriva över en nyare spec. B3 muterar inte candidates/strategies, startar inte validation/backtests och ger ingen Risk Guard/PAPER/LIVE-authority. Automatisk closed-loop wiring hör till senare fas F.
+
 ### B4. Timeframe synthesis
 Stöd för säkra, deterministiska syntetiska timeframes.
 
