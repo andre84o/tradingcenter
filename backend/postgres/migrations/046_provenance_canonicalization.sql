@@ -70,7 +70,7 @@ execute function public.reject_strategy_history_mutation();
 
 do $$
 declare
-  legacy record;
+  legacy_row record;
   version_id bigint;
   expected_fingerprint text;
   actual_fingerprint text;
@@ -80,7 +80,7 @@ declare
   empty_legacy_audits bigint;
   unmapped_legacy_audit_fingerprints bigint;
 begin
-  for legacy in
+  for legacy_row in
     select
       candle_fingerprint,
       exchange,
@@ -103,51 +103,51 @@ begin
       select 1
       from public.legacy_feature_history_candle_mappings mapping
       where mapping.legacy_candle_fingerprint =
-        legacy.candle_fingerprint
+        legacy_row.candle_fingerprint
     ) then
       continue;
     end if;
 
     if (
-      legacy.open_time
-        + make_interval(mins => legacy.interval_minutes)
-        > legacy.finalized_at
+      legacy_row.open_time
+        + make_interval(mins => legacy_row.interval_minutes)
+        > legacy_row.finalized_at
     ) then
       raise exception
         'legacy finalized candle % predates candle close',
-        legacy.candle_fingerprint;
+        legacy_row.candle_fingerprint;
     end if;
 
     source_label :=
-      'legacy-feature-history:' || btrim(legacy.source_version);
+      'legacy-feature-history:' || btrim(legacy_row.source_version);
 
     expected_fingerprint :=
       public.finalized_candle_content_fingerprint(
-        legacy.source_kind,
+        legacy_row.source_kind,
         source_label,
-        legacy.exchange,
-        legacy.symbol,
-        legacy.interval_minutes,
-        legacy.open_time,
-        legacy.open,
-        legacy.high,
-        legacy.low,
-        legacy.close,
+        legacy_row.exchange,
+        legacy_row.symbol,
+        legacy_row.interval_minutes,
+        legacy_row.open_time,
+        legacy_row.open,
+        legacy_row.high,
+        legacy_row.low,
+        legacy_row.close,
         null,
-        legacy.volume_base,
-        legacy.trade_count
+        legacy_row.volume_base,
+        legacy_row.trade_count
       );
 
     select canonical.id
       into version_id
       from public.finalized_candle_versions canonical
-     where canonical.source_table = btrim(legacy.source_kind)
+     where canonical.source_table = btrim(legacy_row.source_kind)
        and canonical.source_label = source_label
-       and canonical.exchange = lower(btrim(legacy.exchange))
-       and canonical.symbol = upper(btrim(legacy.symbol))
-       and canonical.interval_minutes = legacy.interval_minutes
-       and canonical.open_time = legacy.open_time
-       and canonical.source_observed_at = legacy.finalized_at
+       and canonical.exchange = lower(btrim(legacy_row.exchange))
+       and canonical.symbol = upper(btrim(legacy_row.symbol))
+       and canonical.interval_minutes = legacy_row.interval_minutes
+       and canonical.open_time = legacy_row.open_time
+       and canonical.source_observed_at = legacy_row.finalized_at
        and canonical.content_fingerprint = expected_fingerprint
      order by canonical.id
      limit 1;
@@ -155,20 +155,20 @@ begin
     if version_id is null then
       version_id :=
         public.record_finalized_candle_version(
-          legacy.source_kind,
+          legacy_row.source_kind,
           source_label,
-          legacy.exchange,
-          legacy.symbol,
-          legacy.interval_minutes,
-          legacy.open_time,
-          legacy.open,
-          legacy.high,
-          legacy.low,
-          legacy.close,
+          legacy_row.exchange,
+          legacy_row.symbol,
+          legacy_row.interval_minutes,
+          legacy_row.open_time,
+          legacy_row.open,
+          legacy_row.high,
+          legacy_row.low,
+          legacy_row.close,
           null,
-          legacy.volume_base,
-          legacy.trade_count,
-          legacy.finalized_at
+          legacy_row.volume_base,
+          legacy_row.trade_count,
+          legacy_row.finalized_at
         );
     end if;
 
@@ -180,7 +180,7 @@ begin
     if actual_fingerprint is distinct from expected_fingerprint then
       raise exception
         'canonical fingerprint mismatch for legacy candle %',
-        legacy.candle_fingerprint;
+        legacy_row.candle_fingerprint;
     end if;
 
     insert into public.legacy_feature_history_candle_mappings (
@@ -191,11 +191,11 @@ begin
       legacy_source_version
     )
     values (
-      legacy.candle_fingerprint,
+      legacy_row.candle_fingerprint,
       version_id,
       expected_fingerprint,
-      legacy.source_kind,
-      legacy.source_version
+      legacy_row.source_kind,
+      legacy_row.source_version
     );
   end loop;
 
@@ -204,7 +204,7 @@ begin
     from public.finalized_feature_history_candles legacy
     left join public.legacy_feature_history_candle_mappings mapping
       on mapping.legacy_candle_fingerprint =
-        legacy.candle_fingerprint
+        legacy_row.candle_fingerprint
    where mapping.legacy_candle_fingerprint is null;
 
   if missing_legacy_mappings <> 0 then

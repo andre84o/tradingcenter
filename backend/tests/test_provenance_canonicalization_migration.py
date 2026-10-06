@@ -108,3 +108,13 @@ def test_paper_shadow_setup_uses_runtime_and_canonical_guards() -> None:
     assert canonical_guard < canonical_migration
     assert bridge_guard < bridge_migration
     assert canonical_migration < bridge_migration
+
+
+def test_plpgsql_record_name_does_not_collide_with_sql_alias() -> None:
+    migration = _migration()
+
+    assert "legacy record;" not in migration
+    assert "legacy_row record;" in migration
+    assert "for legacy_row in" in migration
+    assert "from public.finalized_feature_history_candles legacy_candle" in migration
+    assert "legacy_candle.candle_fingerprint" in migration
