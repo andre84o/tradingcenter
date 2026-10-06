@@ -23,10 +23,16 @@ from app.services.lifecycle_v2 import (
 )
 from app.services.paper import execute_paper_order
 from app.services.paper_activation import paper_action_authorized
+from app.services.paper_feature_history import (
+    build_paper_feature_history,
+)
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
 )
 from app.services.risk import RiskContext, evaluate_risk
+from app.services.research_feature_engine import (
+    genome_uses_history_engine,
+)
 
 
 def _d(value: Any, default: str = "0") -> Decimal:
@@ -757,16 +763,86 @@ async def run_once() -> None:
                 activation_status = str(
                     agent.get("paper_activation_status") or ""
                 ).upper()
-                signal = evaluate_agent_signal(
-                    genome=agent.get("genome") or {},
-                    symbol=symbol,
-                    intelligence_run=intelligence_run,
-                    paper_execution_authorized=(
-                        execution_role == "champion"
-                        and activation_status
-                        in {"ACTIVE", "DRAINING", "SUSPENDED"}
-                    ),
+                genome = agent.get("genome") or {}
+                paper_execution_authorized = (
+                    execution_role == "champion"
+                    and activation_status
+                    in {"ACTIVE", "DRAINING", "SUSPENDED"}
                 )
+                history_runtime = None
+                if (
+                    execution_role == "champion"
+                    and genome_uses_history_engine(genome)
+                ):
+                    history_runtime = (
+                        await build_paper_feature_history(
+                            repository=colony,
+                            agent=agent,
+                            symbol=symbol,
+                            exchange=exchange,
+                            intelligence_run=intelligence_run,
+                        )
+                    )
+
+                if (
+                    history_runtime is not None
+                    and not history_runtime["ok"]
+                ):
+                    signal = AgentSignal(
+                        action=TradeAction.HOLD,
+                        confidence=Decimal("0"),
+                        score=Decimal("0"),
+                        rationale=(
+                            "PAPER feature_history "
+                            f"blocked={history_runtime['reason']}"
+                        ),
+                        snapshot={
+                            "strategy_type": genome.get(
+                                "strategy_type"
+                            ),
+                            "research_only": True,
+                            "paper_execution_authorized": (
+                                paper_execution_authorized
+                            ),
+                            "paper_entry_allowed": False,
+                            "paper_feature_history": (
+                                history_runtime["audit"]
+                            ),
+                        },
+                    )
+                else:
+                    signal = evaluate_agent_signal(
+                        genome=genome,
+                        symbol=symbol,
+                        intelligence_run=intelligence_run,
+                        paper_execution_authorized=(
+                            paper_execution_authorized
+                        ),
+                        feature_history=(
+                            history_runtime[
+                                "feature_history"
+                            ]
+                            if history_runtime is not None
+                            else None
+                        ),
+                    )
+                    if (
+                        history_runtime is not None
+                        and history_runtime.get("audit")
+                        is not None
+                    ):
+                        signal = AgentSignal(
+                            action=signal.action,
+                            confidence=signal.confidence,
+                            score=signal.score,
+                            rationale=signal.rationale,
+                            snapshot={
+                                **signal.snapshot,
+                                "paper_feature_history": (
+                                    history_runtime["audit"]
+                                ),
+                            },
+                        )
                 signal = _apply_champion_activation_gate(
                     agent=agent,
                     signal=signal,
@@ -829,6 +905,18 @@ async def run_once() -> None:
                         ),
                     },
                 )
+                history_audit = signal.snapshot.get(
+                    "paper_feature_history"
+                )
+                if (
+                    isinstance(history_audit, dict)
+                    and history_audit.get("status") == "ready"
+                ):
+                    await colony.save_feature_history_audit(
+                        decision_id=decision_id,
+                        audit=history_audit,
+                    )
+
                 await colony.save_risk_evaluation(
                     decision_id=decision_id,
                     agent_id=agent["id"],
