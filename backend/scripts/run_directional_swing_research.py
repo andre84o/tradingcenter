@@ -8,16 +8,24 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from app.config import get_settings
 from app.services.backtest import prepare_multitimeframe_backtest
+from app.services.directional_swing_experiment import (
+    build_directional_swing_experiment_plan,
+    directional_swing_summary,
+)
 from app.services.directional_swing_policy import (
     get_directional_swing_profile,
 )
 from app.services.directional_swing_research import (
     run_directional_swing_research,
 )
-from app.services.repository_factory import create_backtest_repository
+from app.services.repository_factory import (
+    create_backtest_repository,
+    create_research_results_repository,
+)
 
 
 DEFAULT_SYMBOLS = ("BTC/USD", "ETH/USD")
@@ -194,6 +202,9 @@ async def main() -> None:
 
     settings = get_settings()
     repository = create_backtest_repository(settings)
+    results_repository = create_research_results_repository(
+        settings
+    )
     exchange = settings.market_data_provider.lower()
     symbols = [
         value.upper()
@@ -215,21 +226,82 @@ async def main() -> None:
 
     results: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    database_runs: list[dict[str, Any]] = []
 
     for symbol in symbols:
         for month in months:
             start, end = _month_window(month)
+            exit_tail_end = end + timedelta(
+                days=8,
+                minutes=2,
+            )
+            plan = build_directional_swing_experiment_plan(
+                exchange=exchange,
+                symbol=symbol,
+                lineage=args.lineage,
+                profile=profile,
+                initial_capital_usd=args.initial_capital,
+                fee_bps=settings.paper_fee_bps,
+                slippage_bps=settings.paper_slippage_bps,
+                evaluation_start=start,
+                entry_window_end=end,
+                exit_tail_end=exit_tail_end,
+                base_interval_minutes=1,
+                evaluation_interval_minutes=15,
+                history_candles=HISTORY_CANDLES,
+                warmup_required=WARMUP_REQUIRED,
+                timeframes=TIMEFRAMES,
+            )
+            experiment, created = (
+                await results_repository.create_idempotent_experiment(
+                    plan=plan
+                )
+            )
+            experiment_id = UUID(str(experiment["id"]))
+            await results_repository.mark_experiment_status(
+                experiment_id=experiment_id,
+                status="running",
+                summary={},
+                error_metadata={},
+            )
+            database_runs.append(
+                {
+                    "symbol": symbol,
+                    "month": month,
+                    "experiment_id": str(experiment_id),
+                    "created": created,
+                    "experiment_fingerprint": plan[
+                        "experiment_fingerprint"
+                    ],
+                }
+            )
             print(
                 f"\n=== {symbol} {month} PREPARE ===",
                 flush=True,
             )
-            candle_sets = await _load_window(
-                repository=repository,
-                exchange=exchange,
-                symbol=symbol,
-                evaluation_start=start,
-                evaluation_end=end,
+            print(
+                "research_experiment_id="
+                f"{experiment_id} created={created}",
+                flush=True,
             )
+            try:
+                candle_sets = await _load_window(
+                    repository=repository,
+                    exchange=exchange,
+                    symbol=symbol,
+                    evaluation_start=start,
+                    evaluation_end=end,
+                )
+            except Exception as exc:
+                await results_repository.mark_experiment_status(
+                    experiment_id=experiment_id,
+                    status="failed",
+                    error_metadata={
+                        "reason": "historical_data_load_failed",
+                        "error": str(exc),
+                    },
+                )
+                raise
             counts = _warmup_counts(
                 candle_sets=candle_sets,
                 evaluation_start=start,
@@ -240,13 +312,27 @@ async def main() -> None:
                 if count < WARMUP_REQUIRED
             }
             if missing:
-                skipped.append(
-                    {
-                        "symbol": symbol,
-                        "month": month,
-                        "reason": "insufficient_ema200_warmup",
-                        "warmup_counts": counts,
-                    }
+                skipped_result = {
+                    "symbol": symbol,
+                    "month": month,
+                    "reason": "insufficient_ema200_warmup",
+                    "warmup_counts": counts,
+                    "research_experiment_id": str(
+                        experiment_id
+                    ),
+                }
+                skipped.append(skipped_result)
+                await results_repository.mark_experiment_status(
+                    experiment_id=experiment_id,
+                    status="completed",
+                    summary={
+                        "research_kind": "directional_swing",
+                        "policy_version": profile[
+                            "policy_version"
+                        ],
+                        "skipped": True,
+                        **skipped_result,
+                    },
                 )
                 print(
                     f"skip insufficient warmup: {missing}",
@@ -254,10 +340,6 @@ async def main() -> None:
                 )
                 continue
 
-            exit_tail_end = end + timedelta(
-                days=8,
-                minutes=2,
-            )
             try:
                 prepared = prepare_multitimeframe_backtest(
                     candle_sets=candle_sets,
@@ -272,28 +354,73 @@ async def main() -> None:
                     progress_every=500,
                 )
             except ValueError as exc:
-                skipped.append(
-                    {
-                        "symbol": symbol,
-                        "month": month,
-                        "reason": "prepare_failed",
-                        "error": str(exc),
-                    }
+                failed_result = {
+                    "symbol": symbol,
+                    "month": month,
+                    "reason": "prepare_failed",
+                    "error": str(exc),
+                    "research_experiment_id": str(
+                        experiment_id
+                    ),
+                }
+                skipped.append(failed_result)
+                await results_repository.mark_experiment_status(
+                    experiment_id=experiment_id,
+                    status="failed",
+                    error_metadata=failed_result,
                 )
                 print(f"skip prepare failed: {exc}", flush=True)
                 continue
 
-            result = run_directional_swing_research(
-                prepared=prepared,
-                lineage=args.lineage,
-                initial_capital_usd=args.initial_capital,
-                fee_bps=settings.paper_fee_bps,
-                slippage_bps=settings.paper_slippage_bps,
-                entry_window_end=end,
-            )
-            result["symbol"] = symbol
-            result["month"] = month
+            try:
+                result = run_directional_swing_research(
+                    prepared=prepared,
+                    lineage=args.lineage,
+                    initial_capital_usd=args.initial_capital,
+                    fee_bps=settings.paper_fee_bps,
+                    slippage_bps=settings.paper_slippage_bps,
+                    entry_window_end=end,
+                )
+                result["symbol"] = symbol
+                result["month"] = month
+                result["research_experiment_id"] = str(
+                    experiment_id
+                )
+                await (
+                    results_repository.upsert_directional_swing_window(
+                        experiment_id=experiment_id,
+                        result=result,
+                        evaluation_start=start,
+                        entry_window_end=end,
+                        exit_tail_end=exit_tail_end,
+                    )
+                )
+                await results_repository.mark_experiment_status(
+                    experiment_id=experiment_id,
+                    status="completed",
+                    summary=directional_swing_summary(result),
+                    error_metadata={},
+                )
+            except Exception as exc:
+                try:
+                    await results_repository.mark_experiment_status(
+                        experiment_id=experiment_id,
+                        status="failed",
+                        error_metadata={
+                            "reason": (
+                                "directional_swing_run_or_persistence_failed"
+                            ),
+                            "error": str(exc),
+                        },
+                    )
+                finally:
+                    raise
+
             results.append(result)
+            print(
+                f"db_persisted=true experiment_id={experiment_id}",
+                flush=True,
+            )
 
             print(
                 f"return={result['return_pct']}% "
@@ -371,6 +498,10 @@ async def main() -> None:
             "wins": wins,
             "losses": losses,
             "mean_return_pct": str(mean_return),
+        },
+        "database_persistence": {
+            "enabled": True,
+            "experiments": database_runs,
         },
         "windows": results,
         "skipped": skipped,
