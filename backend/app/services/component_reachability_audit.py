@@ -4,7 +4,10 @@ from decimal import Decimal
 from typing import Any
 
 from app.config import Settings
-from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.agent_strategy import (
+    SEED_AGENT_GENOMES,
+    evaluate_agent_signal,
+)
 
 AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.1"
 
@@ -199,106 +202,6 @@ def _component_availability(
     }
 
 
-def _signed_label(value: Any) -> Decimal:
-    normalized = str(value or "").strip().lower()
-    if normalized in {"bullish", "risk_on", "buy"}:
-        return ONE
-    if normalized in {"bearish", "risk_off", "sell"}:
-        return -ONE
-    return ZERO
-
-
-def _news_score(
-    news: dict[str, Any],
-    symbol: str,
-) -> Decimal:
-    weighted = ZERO
-    total_weight = ZERO
-    for event in news.get("events") or []:
-        if not isinstance(event, dict):
-            continue
-        event_symbols = {
-            str(item).upper()
-            for item in (event.get("symbols") or [])
-        }
-        if event_symbols and symbol.upper() not in event_symbols:
-            continue
-        confidence = max(
-            ZERO,
-            min(ONE, _d(event.get("confidence"), "0.5")),
-        )
-        weighted += _signed_label(event.get("impact")) * confidence
-        total_weight += confidence
-
-    if total_weight <= ZERO:
-        return ZERO
-    return max(-ONE, min(ONE, weighted / total_weight))
-
-
-def _chief_score(
-    final_decisions: dict[str, Any],
-    symbol: str,
-) -> Decimal:
-    for item in final_decisions.get("decisions") or []:
-        if not isinstance(item, dict):
-            continue
-        if str(item.get("symbol") or "").upper() != symbol.upper():
-            continue
-        confidence = max(
-            ZERO,
-            min(ONE, _d(item.get("confidence"), "0")),
-        )
-        return _signed_label(item.get("action")) * confidence
-    return ZERO
-
-
-def _quant_score(
-    *,
-    intelligence_run: dict[str, Any] | None,
-    genome: dict[str, Any],
-    symbol: str,
-) -> Decimal:
-    if not isinstance(intelligence_run, dict):
-        return ZERO
-    quant_context = intelligence_run.get("quant_context") or {}
-    symbol_context = (
-        quant_context.get(symbol) or {}
-        if isinstance(quant_context, dict)
-        else {}
-    )
-    timeframe_weights = genome.get("timeframe_weights") or {}
-    weighted = ZERO
-    total_weight = ZERO
-
-    if not isinstance(symbol_context, dict):
-        return ZERO
-
-    for interval, snapshot in symbol_context.items():
-        if not isinstance(snapshot, dict):
-            continue
-        weight = _d(timeframe_weights.get(str(interval)), "0")
-        if weight <= ZERO:
-            continue
-        score = max(
-            -ONE,
-            min(ONE, _d(snapshot.get("score"), "0")),
-        )
-        weighted += score * weight
-        total_weight += weight
-
-    if total_weight <= ZERO:
-        return ZERO
-    return max(-ONE, min(ONE, weighted / total_weight))
-
-
-def _macro_regime(
-    intelligence_run: dict[str, Any] | None,
-) -> str:
-    outputs = _outputs_by_role(intelligence_run)
-    return str(
-        outputs.get("macro", {}).get("macro_regime") or "neutral"
-    ).strip().lower()
-
 
 def _required_macro_state(
     *,
@@ -366,40 +269,23 @@ def _current_state_by_symbol(
     if not isinstance(quant_context, dict):
         return {}
 
-    outputs = _outputs_by_role(intelligence_run)
-    news_output = outputs.get("news", {})
-    macro_score = (
-        _signed_label(_macro_regime(intelligence_run))
-        if components["macro"]["contribution_available"]
-        else ZERO
-    )
-    final_decisions = intelligence_run.get("final_decisions") or {}
-
     result: dict[str, dict[str, Any]] = {}
     for symbol in sorted(
         str(item)
         for item in quant_context.keys()
         if str(item).strip()
     ):
-        quant_score = (
-            _quant_score(
-                intelligence_run=intelligence_run,
-                genome=genome,
-                symbol=symbol,
-            )
-            if components["quant"]["contribution_available"]
-            else ZERO
+        signal = evaluate_agent_signal(
+            genome=genome,
+            symbol=symbol,
+            intelligence_run=intelligence_run,
         )
-        news_score = (
-            _news_score(news_output, symbol)
-            if components["news"]["contribution_available"]
-            else ZERO
-        )
-        chief_score = (
-            _chief_score(final_decisions, symbol)
-            if components["chief"]["contribution_available"]
-            else ZERO
-        )
+        signal_components = signal.snapshot.get("components") or {}
+
+        quant_score = _d(signal_components.get("quant"), "0")
+        news_score = _d(signal_components.get("news"), "0")
+        macro_score = _d(signal_components.get("macro"), "0")
+        chief_score = _d(signal_components.get("chief"), "0")
 
         w_quant = normalized_weights["quant"]
         w_news = normalized_weights["news"]
@@ -411,9 +297,6 @@ def _current_state_by_symbol(
             + macro_score * w_macro
             + chief_score * w_chief
         )
-        current_score = (
-            quant_score * w_quant + fixed_without_quant
-        ) / denominator
         quant_max = (
             ONE
             if components["quant"]["contribution_available"]
@@ -443,9 +326,7 @@ def _current_state_by_symbol(
 
         result[symbol] = {
             "status": status,
-            "current_score": float(
-                max(-ONE, min(ONE, current_score))
-            ),
+            "current_score": float(signal.score),
             "current_quant_score": float(quant_score),
             "current_news_score": float(news_score),
             "current_macro_score": float(macro_score),
@@ -473,7 +354,6 @@ def _current_state_by_symbol(
         }
 
     return result
-
 
 def _uniform_current_value(
     rows: dict[str, dict[str, Any]],
