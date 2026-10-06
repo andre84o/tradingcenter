@@ -517,3 +517,96 @@ async def _exercise_pending_registration() -> None:
     assert still_pending is not None
     assert still_pending["execution_authority_status"] == PENDING
     assert still_pending["agent_id"] is None
+
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+def test_seeded_incumbent_can_receive_pending_rollback_activation() -> None:
+    asyncio.run(_exercise_seeded_incumbent_rollback_activation())
+
+
+async def _exercise_seeded_incumbent_rollback_activation() -> None:
+    assert DATABASE_URL is not None
+    suffix = uuid4().hex[:10]
+    registry = PostgresChallengerRepository(database_url=DATABASE_URL)
+    activation_repository = PostgresPaperActivationRepository(
+        database_url=DATABASE_URL
+    )
+
+    seed = await registry.create_strategy_version(
+        lineage=f"ci-rollback-seed-{suffix}",
+        version=f"v1-{suffix}",
+        strategy_type="weighted_signal_v1",
+        config_snapshot={
+            "lineage": f"ci-rollback-seed-{suffix}",
+            "trading_style": "day",
+            "entry_threshold": 0.5,
+            "exit_threshold": 0.5,
+        },
+        provenance={"test": True},
+    )
+    failed = await registry.create_strategy_version(
+        lineage=f"ci-rollback-failed-{suffix}",
+        version=f"v2-{suffix}",
+        strategy_type="weighted_signal_v1",
+        config_snapshot={
+            "lineage": f"ci-rollback-failed-{suffix}",
+            "trading_style": "day",
+            "entry_threshold": 0.4,
+            "exit_threshold": 0.5,
+        },
+        provenance={"test": True},
+    )
+
+    seeded_history = await registry.record_champion_transition(
+        strategy_version_id=seed["id"],
+        action="seeded",
+        reason_code="ci_seed",
+        reason_details={
+            "source_agent_id": str(uuid4()),
+        },
+        provenance={
+            "test": True,
+            "source_agent_id": str(uuid4()),
+            "execution_authority": False,
+        },
+    )
+    rollback_history = await registry.record_champion_transition(
+        strategy_version_id=seed["id"],
+        previous_champion_version_id=failed["id"],
+        action="rollback",
+        reason_code="ci_rollback",
+        provenance={
+            "test": True,
+            "automatic_activation": False,
+            "execution_authority": False,
+        },
+    )
+
+    activation = (
+        await activation_repository.ensure_pending_for_current_champion()
+    )
+
+    assert activation is not None
+    assert activation["created"] is True
+    assert activation["champion_history_id"] == rollback_history["id"]
+    assert activation["strategy_version_id"] == seed["id"]
+    assert activation["activation_reason"] == "ROLLBACK"
+    assert activation["source_activation_id"] is None
+    assert (
+        activation["source_seed_champion_history_id"]
+        == seeded_history["id"]
+    )
+    assert activation["execution_authority_status"] == PENDING
+    assert activation["agent_id"] is None
+    assert len(activation["activation_evidence_fingerprint"]) == 64
+
+    duplicate = (
+        await activation_repository.ensure_pending_for_current_champion()
+    )
+    assert duplicate is not None
+    assert duplicate["created"] is False
+    assert duplicate["activation_id"] == activation["activation_id"]

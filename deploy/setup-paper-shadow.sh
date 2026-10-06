@@ -54,6 +54,14 @@ else
     -f "$BACKEND_DIR/postgres/migrations/041_champion_paper_activation.sql"
 fi
 
+if [[ "$(psql "$DATABASE_URL" -Atc "select exists (select 1 from information_schema.columns where table_schema='public' and table_name='paper_strategy_activations' and column_name='source_seed_champion_history_id')")" == "t" ]]; then
+  echo "[paper-shadow-setup] automatic rollback migration already applied"
+else
+  echo "[paper-shadow-setup] applying automatic rollback migration 057"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/057_automatic_champion_rollback.sql"
+fi
+
 if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.paper_feature_history_audits') is not null")" == "t" ]]; then
   echo "[paper-shadow-setup] PAPER feature-history runtime migration already applied"
 else
@@ -85,6 +93,9 @@ set_env "PAPER_SHADOW_FORWARD_HORIZON_MINUTES" "240"
 set_env "PAPER_SHADOW_MIN_OBSERVATIONS" "192"
 set_env "PAPER_PROMOTION_GATE_ENABLED" "true"
 set_env "PAPER_CHAMPION_ACTIVATION_ENABLED" "true"
+# Capability installed, authority still opt-in. v1 rollback may only append
+# Champion provenance and materialize a PENDING rollback activation.
+set_env "PAPER_AUTOMATIC_ROLLBACK_ENABLED" "false"
 # Hard safety boundary: registration may create PENDING activations, but
 # no Champion can become ACTIVE until no-lookahead verification is approved
 # and this switch is explicitly changed later.

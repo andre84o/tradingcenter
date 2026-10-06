@@ -15,6 +15,7 @@ from app.services.feature_history_contract import (
     FeatureHistoryContractError,
     history_requirement_manifest,
 )
+from app.services.knowledge_bank import canonical_fingerprint
 from app.services.research_feature_engine import (
     HISTORY_FEATURE_MODES,
 )
@@ -297,6 +298,7 @@ class PostgresPaperActivationRepository:
 
                     promotion_gate_decision_id: int | None = None
                     source_activation_id: int | None = None
+                    source_seed_champion_history_id: int | None = None
 
                     if action == "promoted":
                         reason_details = (
@@ -411,26 +413,85 @@ class PostgresPaperActivationRepository:
                             (champion["strategy_version_id"],),
                         )
                         source = await cur.fetchone()
-                        if source is None:
-                            raise PaperActivationError(
-                                "Rollback target has no prior activation "
-                                "whose evidence can be inherited"
+                        source_seed_agent_id: str | None = None
+                        if source is not None:
+                            source = dict(source)
+                            source_activation_id = int(source["id"])
+                            promotion_gate_decision_id = (
+                                int(source["promotion_gate_decision_id"])
+                                if source.get("promotion_gate_decision_id")
+                                is not None
+                                else None
                             )
-                        source = dict(source)
-                        source_activation_id = int(source["id"])
-                        promotion_gate_decision_id = (
-                            int(source["promotion_gate_decision_id"])
-                            if source.get("promotion_gate_decision_id")
-                            is not None
-                            else None
-                        )
-                        evidence_fingerprint = str(
-                            source["activation_evidence_fingerprint"]
-                        )
+                            evidence_fingerprint = str(
+                                source["activation_evidence_fingerprint"]
+                            )
+                            rollback_source_mode = "prior_activation"
+                        else:
+                            await cur.execute(
+                                """
+                                select *
+                                from public.champion_history
+                                where strategy_version_id = %s
+                                  and action = 'seeded'
+                                order by created_at desc, id desc
+                                limit 1
+                                """,
+                                (champion["strategy_version_id"],),
+                            )
+                            seed = await cur.fetchone()
+                            if seed is None:
+                                raise PaperActivationError(
+                                    "Rollback target has neither prior "
+                                    "activation nor seeded Champion "
+                                    "provenance"
+                                )
+                            seed = dict(seed)
+                            source_seed_champion_history_id = int(seed["id"])
+                            seed_reason = (
+                                seed.get("reason_details")
+                                if isinstance(seed.get("reason_details"), dict)
+                                else {}
+                            )
+                            seed_provenance = (
+                                seed.get("provenance")
+                                if isinstance(seed.get("provenance"), dict)
+                                else {}
+                            )
+                            source_seed_agent_id = str(
+                                seed_reason.get("source_agent_id")
+                                or seed_provenance.get("source_agent_id")
+                                or ""
+                            ).strip() or None
+                            evidence_fingerprint = canonical_fingerprint(
+                                {
+                                    "source_kind": "seeded_champion_rollback",
+                                    "seed_champion_history_id": (
+                                        source_seed_champion_history_id
+                                    ),
+                                    "strategy_version_id": str(
+                                        champion["strategy_version_id"]
+                                    ),
+                                    "config_snapshot": champion[
+                                        "config_snapshot"
+                                    ],
+                                    "seed_reason_details": seed_reason,
+                                    "seed_provenance": seed_provenance,
+                                }
+                            )
+                            rollback_source_mode = (
+                                "seeded_champion_history"
+                            )
+
                         activation_reason = "ROLLBACK"
                         pending_reason = "ROLLBACK_REGISTERED"
                         event_evidence = {
                             "source_activation_id": source_activation_id,
+                            "source_seed_champion_history_id": (
+                                source_seed_champion_history_id
+                            ),
+                            "source_seed_agent_id": source_seed_agent_id,
+                            "rollback_source_mode": rollback_source_mode,
                             "activation_evidence_fingerprint": (
                                 evidence_fingerprint
                             ),
@@ -451,11 +512,12 @@ class PostgresPaperActivationRepository:
                           promotion_gate_decision_id,
                           strategy_version_id,
                           source_activation_id,
+                          source_seed_champion_history_id,
                           activation_reason,
                           activation_evidence_fingerprint,
                           provenance
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
                         returning *
                         """,
                         (
@@ -463,6 +525,7 @@ class PostgresPaperActivationRepository:
                             promotion_gate_decision_id,
                             champion["strategy_version_id"],
                             source_activation_id,
+                            source_seed_champion_history_id,
                             activation_reason,
                             evidence_fingerprint,
                             Jsonb(
