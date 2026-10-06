@@ -60,7 +60,8 @@ type Agent = {
   execution_halt_reason?: string | null;
   stalled?: boolean;
   latest_lifecycle_reason?: string | null;
-  last_updated_at?: string | null;
+  last_trade_at?: string | null;
+  last_trade_side?: string | null;
   lifecycle_history?: LifecycleDecision[];
 };
 
@@ -386,9 +387,19 @@ export function OverviewContent({
                         {stateLabel}
                       </span>
                     )}
-                    {agent.last_updated_at && (
-                      <span className="absolute left-1/2 -translate-x-1/2 text-[9px] text-slate-400"><RelativeTime value={agent.last_updated_at} /></span>
-                    )}
+                    <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[9px] text-slate-400">
+                      {agent.last_trade_at ? (
+                        <>
+                          <span className={agent.last_trade_side === "BUY" ? "text-emerald-300" : "text-rose-300"}>
+                            {agent.last_trade_side ?? "TRADE"}
+                          </span>
+                          {" · "}
+                          <RelativeTime value={agent.last_trade_at} />
+                        </>
+                      ) : (
+                        "NO TRADES"
+                      )}
+                    </span>
                     <span className="text-[9px] font-mono text-slate-300">G{agent.generation}</span>
                   </div>
 
