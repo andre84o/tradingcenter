@@ -14,6 +14,8 @@ from app.services.strategy_registry import (
 ZERO = Decimal("0")
 ONE = Decimal("1")
 
+HIGHER_TIMEFRAME_ENTRY_FILTER_V1 = "higher-timeframe-entry-filter-v1"
+
 
 SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
@@ -36,6 +38,15 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "lineage": "balanced-day",
         "trading_style": "day",
         "timeframe_weights": {"1": 0.25, "5": 0.30, "15": 0.30, "60": 0.15},
+        "higher_timeframe_entry_filter": {
+            "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
+            "rules": [
+                {
+                    "timeframe_minutes": 240,
+                    "allowed_biases": ["bullish", "neutral"],
+                }
+            ],
+        },
         "weights": {"quant": 1.0, "news": 0.9, "macro": 0.7, "chief": 1.1},
         "entry_threshold": 0.34,
         "exit_threshold": 0.30,
@@ -68,6 +79,15 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "lineage": "conservative-day",
         "trading_style": "day",
         "timeframe_weights": {"1": 0.15, "5": 0.25, "15": 0.35, "60": 0.25},
+        "higher_timeframe_entry_filter": {
+            "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
+            "rules": [
+                {
+                    "timeframe_minutes": 240,
+                    "allowed_biases": ["bullish"],
+                }
+            ],
+        },
         "weights": {"quant": 1.0, "news": 0.5, "macro": 0.5, "chief": 1.4},
         "entry_threshold": 0.48,
         "exit_threshold": 0.40,
@@ -83,7 +103,20 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "macro-swing",
         "trading_style": "swing",
-        "timeframe_weights": {"1": 0.05, "5": 0.10, "15": 0.35, "60": 0.50},
+        "timeframe_weights": {"15": 0.40, "60": 0.60},
+        "higher_timeframe_entry_filter": {
+            "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
+            "rules": [
+                {
+                    "timeframe_minutes": 240,
+                    "allowed_biases": ["bullish"],
+                },
+                {
+                    "timeframe_minutes": 1440,
+                    "allowed_biases": ["bullish", "neutral"],
+                },
+            ],
+        },
         "weights": {"quant": 0.6, "news": 0.8, "macro": 1.7, "chief": 0.9},
         "entry_threshold": 0.30,
         "exit_threshold": 0.27,
@@ -113,6 +146,149 @@ def _d(value: Any, default: str = "0") -> Decimal:
         return Decimal(str(value))
     except Exception:
         return Decimal(default)
+
+
+def _snapshot_for_interval(
+    snapshots: dict[Any, dict[str, Any]],
+    interval_minutes: int,
+) -> dict[str, Any]:
+    snapshot = snapshots.get(interval_minutes)
+    if snapshot is None:
+        snapshot = snapshots.get(str(interval_minutes))
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def _higher_timeframe_entry_filter(
+    *,
+    genome: dict[str, Any],
+    symbol_snapshots: dict[Any, dict[str, Any]],
+) -> dict[str, Any]:
+    config = genome.get("higher_timeframe_entry_filter")
+    if not isinstance(config, dict):
+        return {
+            "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
+            "enabled": False,
+            "passed": True,
+            "reason": "not_configured",
+            "decision_effect": "entry_filter_only",
+            "rules": [],
+            "context": {},
+        }
+
+    version = str(config.get("version") or "").strip()
+    rules = config.get("rules")
+    if (
+        version != HIGHER_TIMEFRAME_ENTRY_FILTER_V1
+        or not isinstance(rules, list)
+        or not rules
+    ):
+        return {
+            "version": version or None,
+            "enabled": True,
+            "passed": False,
+            "reason": "invalid_filter_configuration",
+            "decision_effect": "entry_filter_only",
+            "rules": [],
+            "context": {},
+        }
+
+    evaluated_rules: list[dict[str, Any]] = []
+    context: dict[str, dict[str, Any]] = {}
+    first_failure: str | None = None
+
+    for raw_rule in rules:
+        if not isinstance(raw_rule, dict):
+            first_failure = first_failure or "invalid_filter_rule"
+            continue
+
+        try:
+            interval = int(raw_rule.get("timeframe_minutes"))
+        except (TypeError, ValueError):
+            first_failure = first_failure or "invalid_filter_rule"
+            continue
+
+        allowed_biases = {
+            str(value).strip().lower()
+            for value in (raw_rule.get("allowed_biases") or [])
+            if str(value).strip().lower()
+            in {"bullish", "neutral", "bearish"}
+        }
+        if interval <= 0 or not allowed_biases:
+            first_failure = first_failure or "invalid_filter_rule"
+            continue
+
+        snapshot = _snapshot_for_interval(
+            symbol_snapshots,
+            interval,
+        )
+        if not snapshot:
+            evaluated_rules.append(
+                {
+                    "timeframe_minutes": interval,
+                    "available": False,
+                    "allowed_biases": sorted(allowed_biases),
+                    "passed": False,
+                }
+            )
+            first_failure = (
+                first_failure or "missing_required_timeframe"
+            )
+            continue
+
+        bias = str(snapshot.get("bias") or "").strip().lower()
+        bias_valid = bias in {"bullish", "neutral", "bearish"}
+        passed = bias_valid and bias in allowed_biases
+        context[str(interval)] = {
+            "bias": bias if bias_valid else None,
+            "score": snapshot.get("score"),
+            "market_structure_version": snapshot.get(
+                "market_structure_version"
+            ),
+            "nearest_support": snapshot.get("nearest_support"),
+            "nearest_support_strength": snapshot.get(
+                "nearest_support_strength"
+            ),
+            "nearest_support_distance_pct": snapshot.get(
+                "nearest_support_distance_pct"
+            ),
+            "nearest_resistance": snapshot.get(
+                "nearest_resistance"
+            ),
+            "nearest_resistance_strength": snapshot.get(
+                "nearest_resistance_strength"
+            ),
+            "nearest_resistance_distance_pct": snapshot.get(
+                "nearest_resistance_distance_pct"
+            ),
+        }
+        evaluated_rules.append(
+            {
+                "timeframe_minutes": interval,
+                "available": True,
+                "bias": bias if bias_valid else None,
+                "allowed_biases": sorted(allowed_biases),
+                "passed": passed,
+            }
+        )
+        if not bias_valid:
+            first_failure = first_failure or "invalid_context_bias"
+        elif not passed:
+            first_failure = first_failure or "bias_not_allowed"
+
+    passed = (
+        first_failure is None
+        and len(evaluated_rules) == len(rules)
+        and all(bool(rule.get("passed")) for rule in evaluated_rules)
+    )
+    return {
+        "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
+        "enabled": True,
+        "passed": passed,
+        "reason": "passed" if passed else first_failure,
+        "decision_effect": "entry_filter_only",
+        "rules": evaluated_rules,
+        "context": context,
+    }
 
 
 def _signed_label(value: str) -> Decimal:
@@ -408,6 +584,23 @@ def evaluate_agent_signal(
         action = TradeAction.HOLD
         critic_veto_applied = True
 
+    higher_timeframe_filter = _higher_timeframe_entry_filter(
+        genome=genome,
+        symbol_snapshots=(
+            symbol_snapshots
+            if isinstance(symbol_snapshots, dict)
+            else {}
+        ),
+    )
+    higher_timeframe_veto_applied = False
+    if (
+        action == TradeAction.BUY
+        and higher_timeframe_filter["enabled"]
+        and not higher_timeframe_filter["passed"]
+    ):
+        action = TradeAction.HOLD
+        higher_timeframe_veto_applied = True
+
     components = {
         "quant": float(quant),
         "news": float(news),
@@ -439,6 +632,10 @@ def evaluate_agent_signal(
         "critic_block_entry": critic_block_entry,
         "critic_warning": critic_warning,
         "critic_veto_applied": critic_veto_applied,
+        "higher_timeframe_entry_filter": higher_timeframe_filter,
+        "higher_timeframe_veto_applied": (
+            higher_timeframe_veto_applied
+        ),
         "entry_threshold": float(entry_threshold),
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,
@@ -460,6 +657,17 @@ def evaluate_agent_signal(
         )
     else:
         rationale += f"; chief={chief:.3f}"
+
+    if higher_timeframe_filter["enabled"]:
+        rationale += (
+            "; htf_entry_filter="
+            + (
+                "pass"
+                if higher_timeframe_filter["passed"]
+                else "block"
+            )
+            + f":{higher_timeframe_filter['reason']}"
+        )
 
     return AgentSignal(
         action=action,
