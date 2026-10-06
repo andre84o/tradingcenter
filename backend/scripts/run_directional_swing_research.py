@@ -254,6 +254,10 @@ async def main() -> None:
                 )
                 continue
 
+            exit_tail_end = end + timedelta(
+                days=8,
+                minutes=2,
+            )
             try:
                 prepared = prepare_multitimeframe_backtest(
                     candle_sets=candle_sets,
@@ -263,7 +267,7 @@ async def main() -> None:
                     history_candles=HISTORY_CANDLES,
                     min_candles=40,
                     evaluation_start=start,
-                    evaluation_end=end,
+                    evaluation_end=exit_tail_end,
                     progress_callback=_progress,
                     progress_every=500,
                 )
@@ -285,6 +289,7 @@ async def main() -> None:
                 initial_capital_usd=args.initial_capital,
                 fee_bps=settings.paper_fee_bps,
                 slippage_bps=settings.paper_slippage_bps,
+                entry_window_end=end,
             )
             result["symbol"] = symbol
             result["month"] = month
