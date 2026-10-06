@@ -287,6 +287,7 @@ async def _project_failure_diagnosis_knowledge(
         closed_loop = await process_projection_for_closed_learning_loop(
             repository=knowledge_repository,
             projection_run_id=str(persisted["projection_run_id"]),
+            queue_evolution=not bool(persisted.get("reused")),
         )
     except Exception as exc:
         closed_loop_error = f"{type(exc).__name__}: {exc}"
