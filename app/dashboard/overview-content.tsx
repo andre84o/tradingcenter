@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
@@ -189,7 +191,7 @@ export function HeaderRight() {
 export function HeaderLeft() {
   const t = useT();
   return (
-    <>
+    <Link href="/dashboard" className="flex items-center gap-2.5 transition-opacity hover:opacity-80">
       <div className="brand-mark brand-mark-small shrink-0" aria-hidden="true">
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
           <path d="M3 14.5 7.2 10l3.1 3 5.2-7 5.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -200,7 +202,7 @@ export function HeaderLeft() {
         <p className="truncate text-sm font-semibold tracking-tight text-white">TradingCenter</p>
         <p className="hidden text-[11px] text-slate-300 sm:block">{t.overview.subtitle}</p>
       </div>
-    </>
+    </Link>
   );
 }
 
@@ -218,7 +220,15 @@ export function OverviewContent({
   hasOverview: boolean;
 }) {
   const t = useT();
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    router.refresh();
+    setTimeout(() => setRefreshing(false), 600);
+  }, [router]);
   const agentNumberById = new Map(
     agents.map((agent) => [agent.id, agent.agent_number]),
   );
@@ -273,6 +283,20 @@ export function OverviewContent({
           <div className="flex items-center gap-3 mb-3">
             <p className="eyebrow">{t.overview.evolutionPolicy}</p>
             <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+            <button
+              onClick={handleRefresh}
+              title="Refresh"
+              className="ml-auto flex h-6 w-6 items-center justify-center rounded-lg text-slate-500 transition-all hover:text-slate-300"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                className={`h-3.5 w-3.5 transition-transform duration-500 ${refreshing ? "animate-spin" : ""}`}
+                fill="none"
+              >
+                <path d="M13.5 8A5.5 5.5 0 1 1 10 3.07" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <path d="M10 1v2.5H12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
           </div>
           <div>
               <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
