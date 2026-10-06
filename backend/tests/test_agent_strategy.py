@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from app.domain.models import TradeAction
 from app.services.agent_strategy import (
     NEWS_SCORE_VERSION,
@@ -136,7 +138,7 @@ def test_news_score_v2_uses_event_strength_not_confidence_normalization() -> Non
         ]
     }
 
-    assert _news_score(news, "BTC/USD") == -0.18
+    assert _news_score(news, "BTC/USD") == Decimal("-0.18")
 
 
 def test_news_score_v2_ignores_neutral_and_observation_events() -> None:
@@ -161,7 +163,7 @@ def test_news_score_v2_ignores_neutral_and_observation_events() -> None:
         ]
     }
 
-    assert _news_score(news, "BTC/USD") == 0.22
+    assert _news_score(news, "BTC/USD") == Decimal("0.22")
 
 
 def test_news_score_v2_accumulates_directional_evidence_and_caps() -> None:
@@ -185,7 +187,7 @@ def test_news_score_v2_accumulates_directional_evidence_and_caps() -> None:
         ]
     }
 
-    assert _news_score(news, "BTC/USD") == 0.65
+    assert _news_score(news, "BTC/USD") == Decimal("0.65")
 
     news["events"].append(
         {
@@ -194,7 +196,7 @@ def test_news_score_v2_accumulates_directional_evidence_and_caps() -> None:
             "symbols": ["BTC/USD"],
         }
     )
-    assert _news_score(news, "BTC/USD") == 1
+    assert _news_score(news, "BTC/USD") == Decimal("1")
 
 
 def test_news_score_v2_fails_closed_when_event_strength_missing() -> None:
@@ -208,7 +210,7 @@ def test_news_score_v2_fails_closed_when_event_strength_missing() -> None:
         ]
     }
 
-    assert _news_score(news, "BTC/USD") == 0
+    assert _news_score(news, "BTC/USD") == Decimal("0")
 
 
 def test_seed_genomes_have_staged_entry_cash_limits() -> None:
