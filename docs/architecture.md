@@ -455,7 +455,7 @@ net_equity =
 Lifecycle thresholds:
 
 ~~~text
-death        <= 50% of birth capital
+death        <= 25% of birth capital
 reproduction >= 300% of birth capital
 ~~~
 

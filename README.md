@@ -1042,7 +1042,7 @@ The **default runtime assignment** still uses the legacy lifecycle rules below. 
 
 Current legacy runtime rules are enforced by the colony worker after every newly processed intelligence run:
 
-- an agent dies when net equity is at or below 50% of birth capital;
+- an agent dies when net equity is at or below 25% of birth capital;
 - open positions are force-closed before a dead agent is retired;
 - an agent may reproduce when net equity reaches at least 300% of birth capital and enough free paper cash exists to fund a child;
 - the child's birth capital is transferred from the parent instead of being created from nothing;
