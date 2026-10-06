@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 
 type ChallengerSummary = {
@@ -180,19 +181,9 @@ export function ChallengerHistorySection({
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function accessToken() {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session?.access_token) {
-      throw new Error("Authentication session unavailable");
-    }
-    return session.access_token;
-  }
-
   async function loadDetail(id: string) {
     setDetailLoading(true);
-    const token = await accessToken();
+    const token = await requireAccessToken(supabase, "Authentication session unavailable");
     const response = await fetch(
       apiUrl + "/v1/research/challengers/" + id,
       {
@@ -216,7 +207,7 @@ export function ChallengerHistorySection({
       }
       const silent = !!challengerCache;
       if (!silent) setLoading(true);
-      const token = await accessToken();
+      const token = await requireAccessToken(supabase, "Authentication session unavailable");
       const [challengersResponse, historyResponse] = await Promise.all([
         fetch(apiUrl + "/v1/research/challengers?limit=100", {
           headers: { Authorization: "Bearer " + token },
