@@ -1,0 +1,25 @@
+[Unit]
+Description=TradingCenter Isolated Research Runner
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.research_runner --task candidate-validation
+Restart=always
+RestartSec=10
+Nice=10
+CPUAccounting=true
+CPUQuota=200%
+MemoryAccounting=true
+MemoryMax=3G
+IOAccounting=true
+IOWeight=10
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

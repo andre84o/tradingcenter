@@ -7,6 +7,7 @@ ENV_FILE="/etc/tradingcenter/.env"
 DATA_DIR="/opt/tradingcenter/data/research"
 API_SERVICE="tradingcenter-api.service"
 RESEARCH_SERVICE="tradingcenter-research.service"
+RESEARCH_RUNNER_SERVICE="tradingcenter-research-runner.service"
 RESEARCH_REVIEW_SERVICE="tradingcenter-research-review.service"
 FRONTEND_ORIGINS="https://one.tradingcenter.intenzze.com,https://tradingcenter-seven.vercel.app,http://localhost:3000"
 
@@ -134,6 +135,9 @@ set_env "RESEARCH_MAX_UPLOAD_BYTES" "8589934592"
 set_env "RESEARCH_MAX_IMAGE_UPLOAD_BYTES" "20971520"
 set_env "RESEARCH_MAX_SOURCE_TEXT_CHARS" "12000"
 set_env "RESEARCH_WORKER_POLL_SECONDS" "10"
+set_env "RESEARCH_ISOLATED_RUNNER_ENABLED" "true"
+set_env "RESEARCH_RUNNER_POLL_SECONDS" "10"
+set_env "RESEARCH_WALK_FORWARD_WORKERS" "3"
 set_env "RESEARCH_WORKER_LEASE_MINUTES" "360"
 set_env "RESEARCH_FAILED_RETENTION_HOURS" "24"
 set_env "RESEARCH_TRANSCRIPTION_MODEL" "whisper-1"
@@ -173,12 +177,17 @@ sudo install -m 0644 \
   "$APP_ROOT/deploy/systemd/tradingcenter-research.service" \
   "/etc/systemd/system/$RESEARCH_SERVICE"
 sudo install -m 0644 \
+  "$APP_ROOT/deploy/systemd/tradingcenter-research-runner.service" \
+  "/etc/systemd/system/$RESEARCH_RUNNER_SERVICE"
+sudo install -m 0644 \
   "$APP_ROOT/deploy/systemd/tradingcenter-research-review.service" \
   "/etc/systemd/system/$RESEARCH_REVIEW_SERVICE"
 sudo systemctl daemon-reload
 sudo systemctl enable "$RESEARCH_SERVICE"
+sudo systemctl enable "$RESEARCH_RUNNER_SERVICE"
 sudo systemctl enable "$RESEARCH_REVIEW_SERVICE"
 sudo systemctl restart "$RESEARCH_SERVICE"
+sudo systemctl restart "$RESEARCH_RUNNER_SERVICE"
 sudo systemctl restart "$RESEARCH_REVIEW_SERVICE"
 
 echo "[research-setup] restarting API for new endpoints/config"
@@ -187,6 +196,7 @@ sudo systemctl restart "$API_SERVICE"
 echo "[research-setup] verification"
 systemctl is-active "$API_SERVICE"
 systemctl is-active "$RESEARCH_SERVICE"
+systemctl is-active "$RESEARCH_RUNNER_SERVICE"
 systemctl is-active "$RESEARCH_REVIEW_SERVICE"
 
 HEALTH_OK=false

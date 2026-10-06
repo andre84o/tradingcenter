@@ -25,6 +25,7 @@ from app.services.walk_forward import (
     evaluate_walk_forward_window,
     summarize_walk_forward,
 )
+from app.services.walk_forward_runner import execute_walk_forward
 
 ZERO = Decimal("0")
 
@@ -44,6 +45,26 @@ ValidationProgressCallback = Callable[
 
 class ResearchValidationError(RuntimeError):
     pass
+
+
+def _effective_walk_forward_workers(
+    *,
+    settings: Settings,
+    validation_timeframes: set[int],
+    pending_window_count: int,
+) -> int:
+    if pending_window_count <= 1:
+        return 1
+    requested = int(settings.research_walk_forward_workers)
+    if requested <= 1:
+        return 1
+    has_synthetic_timeframe = any(
+        _validation_source_interval(interval) != interval
+        for interval in validation_timeframes
+    )
+    if has_synthetic_timeframe:
+        return 1
+    return min(requested, pending_window_count)
 
 
 async def _run_preflight_with_progress(
@@ -1173,10 +1194,14 @@ async def validate_strategy_candidate(
             )
 
         window_results: list[dict[str, Any]] = []
+        pending_windows: list[tuple[int, Any]] = []
+        windows_by_index: dict[int, Any] = {}
+
         for window_index, window in enumerate(
             windows,
             start=1,
         ):
+            windows_by_index[int(window.index)] = window
             window_payload = window.as_dict()
             checkpoint_key = (
                 symbol,
@@ -1210,83 +1235,199 @@ async def validate_strategy_candidate(
                         + reused_windows
                     ),
                 )
-                continue
+            else:
+                pending_windows.append(
+                    (window_index, window)
+                )
 
+        effective_workers = _effective_walk_forward_workers(
+            settings=settings,
+            validation_timeframes=validation_timeframes,
+            pending_window_count=len(pending_windows),
+        )
+
+        if pending_windows and effective_workers > 1:
             await emit_progress(
                 phase="walk_forward",
                 fraction=completed_units / total_units,
                 symbol=symbol,
                 symbol_index=symbol_index,
                 symbol_total=symbol_total,
-                window_index=window_index,
+                window_index=pending_windows[0][0],
                 window_total=len(windows),
-                window_status="running",
+                window_status=(
+                    f"parallel:{effective_workers}"
+                ),
             )
 
-            candle_sets = await _load_candle_sets(
-                repository=backtest_repository,
-                exchange=exchange,
-                symbol=symbol,
-                timeframes=validation_timeframes,
-                start=window.test_start,
-                end=window.test_end,
+            async def persist_parallel_result(
+                result: dict[str, Any],
+                _results: list[dict[str, Any]],
+            ) -> None:
+                nonlocal saved_windows
+                nonlocal completed_units
+
+                result_window = result.get("window") or {}
+                window_index = int(
+                    result_window.get("index") or 0
+                )
+                window = windows_by_index.get(
+                    window_index
+                )
+                if window is None:
+                    raise ResearchValidationError(
+                        "Parallel walk-forward returned "
+                        f"unknown window index {window_index}"
+                    )
+
+                if checkpoint_repository is not None:
+                    await checkpoint_repository.save_validation_checkpoint(
+                        candidate_id=candidate_id,
+                        validation_fingerprint=checkpoint_fingerprint,
+                        symbol=symbol,
+                        checkpoint_kind="walk_forward",
+                        window_index=window_index,
+                        payload={
+                            "checkpoint_version": CHECKPOINT_VERSION,
+                            "window": window.as_dict(),
+                            "result": result,
+                        },
+                    )
+                    saved_windows += 1
+
+                completed_units += 1
+                await emit_progress(
+                    phase="walk_forward",
+                    fraction=completed_units / total_units,
+                    symbol=symbol,
+                    symbol_index=symbol_index,
+                    symbol_total=symbol_total,
+                    window_index=window_index,
+                    window_total=len(windows),
+                    window_status="completed",
+                )
+
+            report = await execute_walk_forward(
                 settings=settings,
-                benchmark_interval=benchmark_interval,
-            )
-            window_result = await asyncio.to_thread(
-                evaluate_walk_forward_window,
-                window=window,
-                candle_sets=candle_sets,
-                genome=genome,
                 symbol=symbol,
-                base_interval_minutes=base_interval,
-                initial_capital_usd=Decimal("100"),
-                fee_bps=settings.paper_fee_bps,
-                slippage_bps=settings.paper_slippage_bps,
-                mode=BacktestMode.RESEARCH,
-                evaluation_interval_minutes=max(
-                    1,
-                    settings.intelligence_poll_seconds
-                    // 60,
+                lineage=str(
+                    candidate.get("lineage")
+                    or candidate_id
                 ),
-                history_candles=(
-                    settings.quant_history_candles
+                genome=genome,
+                evaluation_start=history_start,
+                evaluation_end=history_end,
+                train_days=(
+                    settings.research_walk_forward_train_days
                 ),
-                min_candles=(
-                    settings.quant_min_candles
+                test_days=(
+                    settings.research_walk_forward_test_days
+                ),
+                purge_minutes=(
+                    settings.research_walk_forward_purge_minutes
+                ),
+                embargo_days=(
+                    settings.research_walk_forward_embargo_days
                 ),
                 benchmark_interval_minutes=(
                     benchmark_interval
                 ),
                 benchmark_sma_lookback=20,
+                structure_cache_mode="off",
+                backtest_mode=BacktestMode.RESEARCH,
+                workers=effective_workers,
+                initial_results=window_results,
+                on_result=persist_parallel_result,
             )
-            window_results.append(window_result)
-            if checkpoint_repository is not None:
-                await checkpoint_repository.save_validation_checkpoint(
-                    candidate_id=candidate_id,
-                    validation_fingerprint=checkpoint_fingerprint,
-                    symbol=symbol,
-                    checkpoint_kind="walk_forward",
-                    window_index=window_index,
-                    payload={
-                        "checkpoint_version": CHECKPOINT_VERSION,
-                        "window": window_payload,
-                        "result": window_result,
-                    },
+            window_results = [
+                dict(item)
+                for item in (
+                    report.get("summary", {}).get(
+                        "windows",
+                        [],
+                    )
+                    or []
                 )
-                saved_windows += 1
+                if isinstance(item, dict)
+            ]
+        else:
+            for window_index, window in pending_windows:
+                window_payload = window.as_dict()
+                await emit_progress(
+                    phase="walk_forward",
+                    fraction=completed_units / total_units,
+                    symbol=symbol,
+                    symbol_index=symbol_index,
+                    symbol_total=symbol_total,
+                    window_index=window_index,
+                    window_total=len(windows),
+                    window_status="running",
+                )
 
-            completed_units += 1
-            await emit_progress(
-                phase="walk_forward",
-                fraction=completed_units / total_units,
-                symbol=symbol,
-                symbol_index=symbol_index,
-                symbol_total=symbol_total,
-                window_index=window_index,
-                window_total=len(windows),
-                window_status="completed",
-            )
+                candle_sets = await _load_candle_sets(
+                    repository=backtest_repository,
+                    exchange=exchange,
+                    symbol=symbol,
+                    timeframes=validation_timeframes,
+                    start=window.test_start,
+                    end=window.test_end,
+                    settings=settings,
+                    benchmark_interval=benchmark_interval,
+                )
+                window_result = await asyncio.to_thread(
+                    evaluate_walk_forward_window,
+                    window=window,
+                    candle_sets=candle_sets,
+                    genome=genome,
+                    symbol=symbol,
+                    base_interval_minutes=base_interval,
+                    initial_capital_usd=Decimal("100"),
+                    fee_bps=settings.paper_fee_bps,
+                    slippage_bps=settings.paper_slippage_bps,
+                    mode=BacktestMode.RESEARCH,
+                    evaluation_interval_minutes=max(
+                        1,
+                        settings.intelligence_poll_seconds
+                        // 60,
+                    ),
+                    history_candles=(
+                        settings.quant_history_candles
+                    ),
+                    min_candles=(
+                        settings.quant_min_candles
+                    ),
+                    benchmark_interval_minutes=(
+                        benchmark_interval
+                    ),
+                    benchmark_sma_lookback=20,
+                )
+                window_results.append(window_result)
+                if checkpoint_repository is not None:
+                    await checkpoint_repository.save_validation_checkpoint(
+                        candidate_id=candidate_id,
+                        validation_fingerprint=checkpoint_fingerprint,
+                        symbol=symbol,
+                        checkpoint_kind="walk_forward",
+                        window_index=window_index,
+                        payload={
+                            "checkpoint_version": CHECKPOINT_VERSION,
+                            "window": window_payload,
+                            "result": window_result,
+                        },
+                    )
+                    saved_windows += 1
+
+                completed_units += 1
+                await emit_progress(
+                    phase="walk_forward",
+                    fraction=completed_units / total_units,
+                    symbol=symbol,
+                    symbol_index=symbol_index,
+                    symbol_total=symbol_total,
+                    window_index=window_index,
+                    window_total=len(windows),
+                    window_status="completed",
+                )
 
         per_symbol[symbol] = {
             "status": (
@@ -1309,6 +1450,7 @@ async def validate_strategy_candidate(
                     "windows": [],
                 }
             ),
+            "walk_forward_workers": effective_workers,
         }
 
         await emit_progress(
@@ -1347,6 +1489,9 @@ async def validate_strategy_candidate(
             "reused_windows": reused_windows,
             "saved_preflights": saved_preflights,
             "saved_windows": saved_windows,
+            "walk_forward_workers_requested": int(
+                settings.research_walk_forward_workers
+            ),
         },
         "final_status": status,
     }

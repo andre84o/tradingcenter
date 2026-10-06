@@ -233,3 +233,20 @@ def test_champion_paper_execution_requires_paper_mode() -> None:
             paper_champion_activation_enabled=True,
             paper_champion_execution_enabled=True,
         )
+
+
+
+def test_isolated_research_runner_defaults_are_safe() -> None:
+    settings = Settings()
+
+    assert settings.research_isolated_runner_enabled is False
+    assert settings.research_runner_poll_seconds == 10
+    assert settings.research_walk_forward_workers == 1
+
+
+def test_research_walk_forward_workers_are_hard_capped_at_three() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="RESEARCH_WALK_FORWARD_WORKERS",
+    ):
+        Settings(research_walk_forward_workers=4)
