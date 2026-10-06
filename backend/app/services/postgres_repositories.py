@@ -571,7 +571,7 @@ class PostgresBacktestRepository(_PostgresBase):
                     result["exchange_fee_usd"],
                     result["slippage_cost_usd"],
                     result["ai_cost_usd"],
-                    _json(result),
+                    _json(_json_safe(result)),
                 ),
             )
             if row is None:
