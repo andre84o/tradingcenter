@@ -236,16 +236,19 @@ function scoreText(value: number | null | undefined) {
 
 function CapabilityStatusLight({
   capability,
+  size = "sm",
 }: {
   capability: GenomeCapabilityStatus | undefined;
+  size?: "sm" | "lg";
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const dotClass = size === "lg" ? "h-2.5 w-2.5" : "h-2 w-2";
 
   if (!capability) {
     return (
       <span
-        className="h-2 w-2 rounded-full bg-slate-500"
+        className={`${dotClass} rounded-full bg-slate-500`}
         title="Runtime capability status unavailable"
       />
     );
@@ -271,16 +274,13 @@ function CapabilityStatusLight({
       aria-label={label + ". " + capability.reason}
     >
       <span
-        className={
-          "h-2 w-2 rounded-full " +
-          capabilityDotClass(capability.status)
-        }
+        className={`${dotClass} rounded-full ${capabilityDotClass(capability.status)}`}
         aria-hidden="true"
       />
       {pos && (
         <span
           className="pointer-events-none fixed z-[9999] w-64 -translate-x-1/2 rounded-xl border border-white/10 bg-slate-950/95 px-3 py-2.5 text-left shadow-2xl backdrop-blur-xl"
-          style={{ left: pos.x, top: pos.y }}
+          style={{ left: `max(14rem, min(${pos.x}px, calc(100vw - 8rem)))`, top: pos.y }}
         >
           <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white">
             {label}
@@ -514,12 +514,9 @@ export function OverviewContent({
 
                   <div className="relative flex items-center justify-between gap-2">
                     {state === "ACTIVE" ? (
-                      <span className="flex items-center gap-1.5">
-                        <CapabilityStatusLight
-                          capability={capabilityByLineage.get(agent.lineage)}
-                        />
-                        <span className="text-[9px] font-semibold text-emerald-300">{stateLabel}</span>
-                      </span>
+                      <CapabilityStatusLight
+                        capability={capabilityByLineage.get(agent.lineage)}
+                      />
                     ) : (
                       <span className={`status-pill px-2 py-0.5 text-[9px] ${stateStyle}`}>
                         {stateLabel}
@@ -653,7 +650,10 @@ export function OverviewContent({
                       <div>
                         <div className="flex flex-wrap items-center gap-2.5">
                           {state === "ACTIVE" && (
-                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_4px_rgba(52,211,153,0.6)]" />
+                            <CapabilityStatusLight
+                              capability={capabilityByLineage.get(selectedAgent.lineage)}
+                              size="lg"
+                            />
                           )}
                           <h3 className="text-xl font-bold tracking-tight text-white">{selectedAgent.lineage}</h3>
                           <span className="rounded-full border border-cyan-300/20 bg-cyan-400/[0.08] px-2.5 py-0.5 text-[10px] font-semibold text-cyan-100">#{selectedAgent.agent_number}</span>
