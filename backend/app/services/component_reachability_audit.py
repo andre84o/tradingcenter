@@ -4,9 +4,12 @@ from decimal import Decimal
 from typing import Any
 
 from app.config import Settings
-from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.agent_strategy import (
+    SEED_AGENT_GENOMES,
+    evaluate_agent_signal,
+)
 
-AUDIT_VERSION = "component-availability-genome-reachability-audit-v1"
+AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.1"
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -199,10 +202,194 @@ def _component_availability(
     }
 
 
+
+def _required_macro_state(
+    *,
+    entry_threshold: Decimal,
+    denominator: Decimal,
+    w_quant: Decimal,
+    w_news: Decimal,
+    w_macro: Decimal,
+    w_chief: Decimal,
+    news_score: Decimal,
+    chief_score: Decimal,
+    components: dict[str, dict[str, Any]],
+    current_macro_score: Decimal,
+) -> str:
+    if not components["macro"]["contribution_available"]:
+        return "unavailable"
+    if w_macro == ZERO:
+        return "not_weighted"
+
+    quant_max = (
+        ONE
+        if components["quant"]["contribution_available"]
+        else ZERO
+    )
+    current_max = (
+        quant_max * w_quant
+        + news_score * w_news
+        + current_macro_score * w_macro
+        + chief_score * w_chief
+    ) / denominator
+    if current_max >= entry_threshold:
+        return "current"
+
+    for macro_score, label in (
+        (-ONE, "bearish_or_risk_off"),
+        (ZERO, "neutral"),
+        (ONE, "bullish_or_risk_on"),
+    ):
+        candidate = (
+            quant_max * w_quant
+            + news_score * w_news
+            + macro_score * w_macro
+            + chief_score * w_chief
+        ) / denominator
+        if candidate >= entry_threshold:
+            return label
+
+    return "insufficient_even_bullish"
+
+
+def _current_state_by_symbol(
+    *,
+    genome: dict[str, Any],
+    components: dict[str, dict[str, Any]],
+    intelligence_run: dict[str, Any] | None,
+    normalized_weights: dict[str, Decimal],
+    denominator: Decimal,
+    entry_threshold: Decimal,
+    structural_buy_reachable: bool,
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(intelligence_run, dict):
+        return {}
+
+    quant_context = intelligence_run.get("quant_context") or {}
+    if not isinstance(quant_context, dict):
+        return {}
+
+    result: dict[str, dict[str, Any]] = {}
+    for symbol in sorted(
+        str(item)
+        for item in quant_context.keys()
+        if str(item).strip()
+    ):
+        signal = evaluate_agent_signal(
+            genome=genome,
+            symbol=symbol,
+            intelligence_run=intelligence_run,
+        )
+        signal_components = signal.snapshot.get("components") or {}
+
+        quant_score = _d(signal_components.get("quant"), "0")
+        news_score = _d(signal_components.get("news"), "0")
+        macro_score = _d(signal_components.get("macro"), "0")
+        chief_score = _d(signal_components.get("chief"), "0")
+
+        w_quant = normalized_weights["quant"]
+        w_news = normalized_weights["news"]
+        w_macro = normalized_weights["macro"]
+        w_chief = normalized_weights["chief"]
+
+        fixed_without_quant = (
+            news_score * w_news
+            + macro_score * w_macro
+            + chief_score * w_chief
+        )
+        quant_max = (
+            ONE
+            if components["quant"]["contribution_available"]
+            else ZERO
+        )
+        current_state_max = (
+            quant_max * w_quant + fixed_without_quant
+        ) / denominator
+
+        if (
+            components["quant"]["contribution_available"]
+            and w_quant != ZERO
+        ):
+            required_quant = (
+                entry_threshold * denominator
+                - fixed_without_quant
+            ) / w_quant
+        else:
+            required_quant = None
+
+        if not structural_buy_reachable:
+            status = "STRUCTURALLY_UNREACHABLE"
+        elif current_state_max >= entry_threshold:
+            status = "CURRENTLY_REACHABLE"
+        else:
+            status = "CURRENTLY_UNREACHABLE"
+
+        result[symbol] = {
+            "status": status,
+            "current_score": float(signal.score),
+            "current_quant_score": float(quant_score),
+            "current_news_score": float(news_score),
+            "current_macro_score": float(macro_score),
+            "current_chief_score": float(chief_score),
+            "current_state_max_score": float(
+                max(-ONE, min(ONE, current_state_max))
+            ),
+            "required_quant_score": (
+                float(required_quant)
+                if required_quant is not None
+                else None
+            ),
+            "required_macro_state": _required_macro_state(
+                entry_threshold=entry_threshold,
+                denominator=denominator,
+                w_quant=w_quant,
+                w_news=w_news,
+                w_macro=w_macro,
+                w_chief=w_chief,
+                news_score=news_score,
+                chief_score=chief_score,
+                components=components,
+                current_macro_score=macro_score,
+            ),
+        }
+
+    return result
+
+def _uniform_current_value(
+    rows: dict[str, dict[str, Any]],
+    key: str,
+) -> Any:
+    values = [
+        row.get(key)
+        for row in rows.values()
+    ]
+    if not values:
+        return None
+    first = values[0]
+    if all(value == first for value in values[1:]):
+        return first
+    return None
+
+
+def _current_values_vary(
+    rows: dict[str, dict[str, Any]],
+    key: str,
+) -> bool:
+    values = [
+        row.get(key)
+        for row in rows.values()
+    ]
+    if len(values) <= 1:
+        return False
+    first = values[0]
+    return any(value != first for value in values[1:])
+
+
 def _genome_reachability(
     *,
     genome: dict[str, Any],
     components: dict[str, dict[str, Any]],
+    intelligence_run: dict[str, Any] | None,
 ) -> dict[str, Any]:
     weights = genome.get("weights") or {}
     normalized_weights = {
@@ -248,6 +435,16 @@ def _genome_reachability(
     max_buy_score = contributing_weight / denominator
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     threshold_margin = max_buy_score - entry_threshold
+    structural_buy_reachable = max_buy_score >= entry_threshold
+    current_state = _current_state_by_symbol(
+        genome=genome,
+        components=components,
+        intelligence_run=intelligence_run,
+        normalized_weights=normalized_weights,
+        denominator=denominator,
+        entry_threshold=entry_threshold,
+        structural_buy_reachable=structural_buy_reachable,
+    )
 
     return {
         "lineage": str(genome.get("lineage") or ""),
@@ -258,12 +455,48 @@ def _genome_reachability(
         "neutral_reserve_weight": float(reserve_weight),
         "max_reachable_buy_score": float(max_buy_score),
         "threshold_margin": float(threshold_margin),
-        "buy_reachable": max_buy_score >= entry_threshold,
+        "buy_reachable": structural_buy_reachable,
+        "reachability_status": _uniform_current_value(
+            current_state,
+            "status",
+        ),
+        "current_state_max_score": _uniform_current_value(
+            current_state,
+            "current_state_max_score",
+        ),
+        "required_quant_score": _uniform_current_value(
+            current_state,
+            "required_quant_score",
+        ),
+        "required_macro_state": _uniform_current_value(
+            current_state,
+            "required_macro_state",
+        ),
+        "current_state_varies_by_symbol": any(
+            _current_values_vary(current_state, key)
+            for key in (
+                "status",
+                "current_state_max_score",
+                "required_quant_score",
+                "required_macro_state",
+            )
+        ),
+        "current_state_by_symbol": current_state,
         "weights": {
             role: float(weight)
             for role, weight in normalized_weights.items()
         },
         "blocked_components": [
+            role
+            for role in _COMPONENTS
+            if (
+                not components[role]["contribution_available"]
+                and components[role]["availability"]
+                != "neutral_reserve"
+                and normalized_weights[role] != ZERO
+            )
+        ],
+        "blocking_components": [
             role
             for role in _COMPONENTS
             if (
@@ -293,6 +526,7 @@ def build_component_reachability_audit(
         _genome_reachability(
             genome=genome,
             components=components,
+            intelligence_run=intelligence_run,
         )
         for genome in selected_genomes
     ]
@@ -321,6 +555,12 @@ def build_component_reachability_audit(
             "disabled_or_missing_weights_retained": True,
             "python_chief_neutral_reserve_retained": True,
             "score_behavior_changed": False,
+            "reachability_scope": (
+                "pre_critic_pre_higher_timeframe_score_gate"
+            ),
+            "structural_max_assumption": (
+                "each contribution_available component may reach +1"
+            ),
         },
         "components": components,
         "genomes": reachability,
