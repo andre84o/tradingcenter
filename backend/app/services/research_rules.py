@@ -284,10 +284,149 @@ def build_evidence_bundle(
     return "\n".join(parts)
 
 
+def build_reextraction_focus(
+    candidate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a compact, evidence-preserving focus for feature re-extraction."""
+
+    if not isinstance(candidate, dict):
+        return {}
+
+    genome = (
+        candidate.get("genome")
+        if isinstance(candidate.get("genome"), dict)
+        else {}
+    )
+    rule_spec = (
+        genome.get("rule_spec")
+        if isinstance(genome.get("rule_spec"), dict)
+        else {}
+    )
+    evidence = (
+        candidate.get("evidence")
+        if isinstance(candidate.get("evidence"), dict)
+        else {}
+    )
+    validation_summary = (
+        candidate.get("validation_summary")
+        if isinstance(candidate.get("validation_summary"), dict)
+        else {}
+    )
+    feature_builder = (
+        evidence.get("feature_builder")
+        if isinstance(evidence.get("feature_builder"), dict)
+        else validation_summary.get("feature_builder")
+        if isinstance(validation_summary.get("feature_builder"), dict)
+        else {}
+    )
+
+    def feature_key(value: Any) -> str:
+        return re.sub(
+            r"[^a-z0-9_]+",
+            "_",
+            str(value or "")
+            .strip()
+            .lower()
+            .replace("-", "_"),
+        ).strip("_")
+
+    resolutions = {
+        feature_key(item.get("feature_key")): item
+        for item in (feature_builder.get("resolutions") or [])
+        if isinstance(item, dict)
+        and feature_key(item.get("feature_key"))
+    }
+    unresolved = (
+        rule_spec.get("unresolved_rules")
+        if isinstance(rule_spec.get("unresolved_rules"), dict)
+        else {}
+    )
+    rules_by_feature: dict[str, list[dict[str, Any]]] = {}
+    for side in ("entry_rules", "exit_rules"):
+        for rule in unresolved.get(side) or []:
+            if not isinstance(rule, dict):
+                continue
+            key = feature_key(rule.get("feature"))
+            if not key:
+                continue
+            rules_by_feature.setdefault(key, []).append(
+                {
+                    "side": side,
+                    "timeframe_minutes": rule.get("timeframe_minutes"),
+                    "operator": rule.get("operator"),
+                    "value": rule.get("value"),
+                    "rationale": str(rule.get("rationale") or "")[:1000],
+                }
+            )
+
+    features: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in rule_spec.get("required_features") or []:
+        key = feature_key(raw)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        resolution = resolutions.get(key) or {}
+        spec = (
+            resolution.get("spec")
+            if isinstance(resolution.get("spec"), dict)
+            else {}
+        )
+        source_indexes: set[int] = set()
+        for item in resolution.get("source_evidence") or []:
+            if not isinstance(item, dict):
+                continue
+            for raw_index in item.get("segment_indexes") or []:
+                if isinstance(raw_index, int) and raw_index >= 0:
+                    source_indexes.add(raw_index)
+
+        features.append(
+            {
+                "feature_key": str(raw)[:200],
+                "canonical_feature": str(
+                    resolution.get("canonical_feature") or key
+                )[:200],
+                "prior_status": str(
+                    resolution.get("status") or ""
+                )[:100],
+                "prior_reason": str(
+                    resolution.get("reason") or ""
+                )[:300],
+                "prior_mode": str(spec.get("mode") or "")[:100],
+                "required_context": [
+                    str(value)[:300]
+                    for value in (spec.get("required_context") or [])
+                    if str(value).strip()
+                ][:20],
+                "source_evidence_segment_indexes": sorted(source_indexes),
+                "unresolved_rules": rules_by_feature.get(key, [])[:20],
+            }
+        )
+        if len(features) >= 30:
+            break
+
+    if not features:
+        return {}
+
+    return {
+        "candidate_id": str(candidate.get("id") or ""),
+        "title": str(candidate.get("title") or "")[:200],
+        "hypothesis": str(candidate.get("hypothesis") or "")[:3000],
+        "direction": str(rule_spec.get("direction") or "")[:50],
+        "trading_style": str(
+            rule_spec.get("trading_style")
+            or genome.get("trading_style")
+            or ""
+        )[:50],
+        "features": features,
+    }
+
+
 def extraction_prompt(
     *,
     evidence_bundle: str,
     max_candidates: int,
+    reextraction_focus: dict[str, Any] | None = None,
 ) -> str:
     schema = {
         "source_summary": (
@@ -470,6 +609,34 @@ def extraction_prompt(
         ensure_ascii=False,
         indent=2,
     )
+    focus_block = ""
+    if (
+        isinstance(reextraction_focus, dict)
+        and reextraction_focus.get("features")
+    ):
+        focus_json = json.dumps(
+            reextraction_focus,
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+        focus_block = f"""
+BOUNDED FEATURE-SPEC RE-EXTRACTION:
+The prior candidate below was blocked because exact feature semantics were not
+compiled. Re-examine the SOURCE EVIDENCE specifically for these feature keys
+and unresolved rules. Preserve the same feature_key when the source meaning is
+the same; do not rename a feature merely to escape an unsupported status.
+
+If the source explicitly supplies enough deterministic semantics, emit a
+feature_specs entry with exact source-grounded history_spec parameters and
+parameter_provenance.segment_indexes. If any required numeric/history parameter
+is absent, keep the feature unresolved and omit history_spec. Do not manufacture
+lookbacks, pivot counts, tolerances, confirmation bars, line-fit rules or other
+defaults. The re-extraction is evidence recovery, not strategy improvement.
+
+REEXTRACTION_FOCUS:
+{focus_json}
+""".strip()
 
     return f"""
 Available deterministic features:
@@ -485,6 +652,8 @@ Supported comparison operators:
 {sorted(SUPPORTED_OPERATORS)}
 
 Extract at most {max_candidates} distinct strategy hypotheses.
+
+{focus_block}
 
 Return JSON matching this shape:
 {schema_json}
@@ -529,6 +698,18 @@ pattern_geometry/contextual_boundary use history_spec.expression and omit
 history_spec.sequence. If the source does not define enough deterministic
 history semantics, omit history_spec and list the missing context instead of
 inventing it.
+
+Symmetrical-triangle rules are history-dependent and MUST fail closed when
+their geometry is ambiguous. For symmetrical_triangle_pattern,
+symmetrical_triangle_upper_boundary, symmetrical_triangle_lower_boundary or
+symmetrical_triangle_midline, emit history_spec only when the source explicitly
+defines every numeric history parameter needed by the chosen supported method.
+The history engine can represent source-stated rolling min/max/mean, slope and
+safe arithmetic such as midpoint. It MUST NOT invent a pivot span, minimum pivot
+count, line-fit policy, breakout tolerance, confirmation window or lookback.
+If the source describes pivot/trendline geometry without those source-grounded
+parameters, preserve the concept as unresolved. A midline may only be encoded
+from two source-grounded boundary expressions, never from assumed boundaries.
 
 Bear/bull trap rules are stateful and MUST fail closed when their historical
 boundary is ambiguous. A bear_trap_reversal may be encoded only when the source
@@ -1666,6 +1847,7 @@ async def extract_rules_with_deepseek(
     evidence_bundle: str,
     valid_segment_indexes: set[int],
     max_candidates: int,
+    reextraction_focus: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], ProviderResult]:
     result = await providers.call(
         role="research_rules",
@@ -1673,6 +1855,7 @@ async def extract_rules_with_deepseek(
         prompt=extraction_prompt(
             evidence_bundle=evidence_bundle,
             max_candidates=max_candidates,
+            reextraction_focus=reextraction_focus,
         ),
         reasoning_effort_override="low",
         max_output_tokens_override=16000,
