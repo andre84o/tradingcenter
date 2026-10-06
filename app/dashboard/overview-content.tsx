@@ -504,6 +504,10 @@ export function OverviewContent({
               const birth = Number(selectedAgent.birth_capital_usd);
               const net = Number(selectedAgent.net_equity_usd);
               const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
+              const directChildNumbers = agents
+                .filter((agent) => agent.parent_id === selectedAgent.id)
+                .map((agent) => agent.agent_number)
+                .sort((a, b) => a - b);
 
               const stripeColor = state === "ACTIVE"
                 ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
@@ -551,6 +555,11 @@ export function OverviewContent({
                             {selectedAgent.parent_id
                               ? `${t.overview.childOf} #${agentNumberById.get(selectedAgent.parent_id) ?? "?"}`
                               : t.overview.seedAgent}
+                          </span>
+                          <span>
+                            {t.overview.children}: {directChildNumbers.length
+                              ? directChildNumbers.map((number) => `#${number}`).join(", ")
+                              : "0"}
                           </span>
                         </div>
                       </div>
