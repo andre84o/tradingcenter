@@ -44,8 +44,8 @@ def test_legacy_backfill_does_not_invent_vwap() -> None:
         "legacy feature-history candles did not persist vwap"
         in migration
     )
-    assert "legacy.close,\n        null," in migration
-    assert "legacy.close,\n          null," in migration
+    assert "legacy_row.close,\n        null," in migration
+    assert "legacy_row.close,\n          null," in migration
 
 
 def test_migration_fails_closed_when_legacy_audit_cannot_be_mapped() -> None:
