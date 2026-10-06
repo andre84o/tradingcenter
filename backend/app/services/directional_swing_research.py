@@ -555,6 +555,7 @@ def run_directional_swing_research(
     fee_bps: Decimal,
     slippage_bps: Decimal,
     event_context_provider: EventContextProvider | None = None,
+    entry_window_end: datetime | None = None,
 ) -> dict[str, Any]:
     if initial_capital_usd <= ZERO:
         raise ValueError("initial_capital_usd must be positive")
@@ -562,6 +563,11 @@ def run_directional_swing_research(
         raise ValueError("fee/slippage must be non-negative")
     if prepared.base_interval_minutes <= 0:
         raise ValueError("prepared base interval must be positive")
+    normalized_entry_window_end = (
+        _time(entry_window_end)
+        if entry_window_end is not None
+        else None
+    )
 
     profile = get_directional_swing_profile(lineage)
     base_interval = prepared.base_interval_minutes
@@ -701,7 +707,15 @@ def run_directional_swing_research(
                 last_scan_at = None
                 exited_this_step = True
 
-        if position is None and not exited_this_step:
+        entry_window_open = (
+            normalized_entry_window_end is None
+            or now <= normalized_entry_window_end
+        )
+        if (
+            position is None
+            and not exited_this_step
+            and entry_window_open
+        ):
             event_context = (
                 event_context_provider(now)
                 if event_context_provider is not None
@@ -849,6 +863,11 @@ def run_directional_swing_research(
         "recovery_start_minutes": profile[
             "recovery_start_minutes"
         ],
+        "entry_window_end": (
+            normalized_entry_window_end.isoformat()
+            if normalized_entry_window_end is not None
+            else None
+        ),
         "initial_capital_usd": _money(initial_capital_usd),
         "final_capital_usd": _money(capital),
         "return_pct": _pct(return_pct),
