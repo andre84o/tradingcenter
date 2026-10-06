@@ -269,7 +269,7 @@ def _verify_experiment_identity(
         )
 
 
-async def _build_persisted_executor(
+def _build_persisted_executor(
     *,
     evolution_run: dict[str, Any],
     test_plan: dict[str, Any],
@@ -484,7 +484,7 @@ async def run_closed_learning_evolution(
         lease_minutes=lease_minutes,
     )
 
-    persisted_executor = await _build_persisted_executor(
+    persisted_executor = _build_persisted_executor(
         evolution_run=evolution_run,
         test_plan=test_plan,
         parent_binding=parent_binding,
@@ -581,7 +581,7 @@ async def process_closed_learning_evolution_once(
         execute_walk_forward
     ),
 ) -> int:
-    if not settings.database_url.strip():
+    if not str(settings.database_url or "").strip():
         return 0
 
     evolution_repository = (
