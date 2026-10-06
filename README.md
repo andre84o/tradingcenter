@@ -203,11 +203,17 @@ Failure Diagnosis v1.1 consumes the frozen `exit_strategy_snapshot`. Exact exit-
 
 The dedicated rejected-candidate diagnostic API/dashboard is **not implemented yet**.
 
+Manual Research Candidate Design v1 is implemented for the frozen global `resistance_room_gate` evidence path. It accepts only a rejected source candidate whose persisted Counterfactual Rule Decision is `ELIGIBLE_FOR_RESEARCH_CANDIDATE`, replicated beneficial on BTC/USD + ETH/USD and `ALL_EVALUABLE_WINDOWS_BENEFICIAL`. The design freezes the source genome, counterfactual decision fingerprint and the exact 0.10% gate semantics across 5m/15m/60m.
+
+The candidate uses research-only `research_entry_gate_overlay_v1`, which preserves the frozen base strategy and its exits while applying the evidence-backed entry gate. The overlay mirrors the counterfactual resistance selection policy: closest resistance above the decision price across 5m/15m/60m, rebased from absolute levels, with persisted-distance fallback only when absolute level data is unavailable, and no-resistance treated as pass.
+
+Candidate creation is deliberately two-step. Running `backend/scripts/run_manual_research_candidate_design.py --candidate-id <id>` only persists a proposal. A new `origin_type=manual`, `status=draft` candidate can be created only by rerunning with the exact displayed `--approve-design-fingerprint <fingerprint>`. Creation is idempotent, the one-shot creation authority is consumed after the write, and no validation, PAPER mutation, promotion or LIVE action starts automatically.
+
 Remaining order for this diagnostic track:
 
-1. When counterfactual evidence is eligible, perform explicit manual research-candidate design; automatic candidate creation remains forbidden.
-2. Run the resulting candidate through BTC + ETH historical validation / walk-forward.
-3. Expose persisted diagnosis data through a protected read-only API.
+1. For an actually eligible counterfactual decision, explicitly approve the frozen design fingerprint and create the draft candidate. Rejected/deferred hypotheses remain closed and create nothing.
+2. Run an approved draft candidate through BTC + ETH historical validation / walk-forward.
+3. Expose persisted diagnosis/design data through a protected read-only API.
 4. Build the diagnostic dashboard last.
 
 ## Feature-history / no-lookahead boundary
