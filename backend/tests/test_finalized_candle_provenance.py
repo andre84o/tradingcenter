@@ -1,3 +1,10 @@
+import os
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from psycopg import connect
+
 from pathlib import Path
 
 
@@ -78,6 +85,8 @@ def test_consecutive_duplicate_content_is_deduped_but_reversions_are_preserved()
     migration = _migration()
 
     assert "pg_advisory_xact_lock" in migration
+    assert "'finalized-candle-provenance-v1-write'" in migration
+    assert "concat_ws(" not in migration
     assert "latest_fingerprint" in migration
     assert "if latest_fingerprint = fingerprint then" in migration
     assert "order by source_observed_at desc, id desc" in migration
@@ -96,3 +105,58 @@ def test_nullable_historical_vwap_does_not_null_the_fingerprint_function() -> No
 
     assert "\nstrict\n" not in fingerprint_function
     assert "when p_vwap is null then null" in fingerprint_function
+
+
+DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+def test_many_finalized_candles_in_one_transaction_reuse_one_advisory_lock() -> None:
+    assert DATABASE_URL is not None
+    symbol = f"LOCK/{uuid4().hex[:12]}"
+    start = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    observed_at = start + timedelta(days=2)
+
+    with connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            for offset in range(200):
+                open_time = start + timedelta(minutes=offset)
+                cur.execute(
+                    """
+                    select public.record_finalized_candle_version(
+                      %s, %s, %s, %s, %s, %s,
+                      %s, %s, %s, %s, %s, %s, %s, %s
+                    )
+                    """,
+                    (
+                        "market_candles",
+                        "",
+                        "kraken",
+                        symbol,
+                        1,
+                        open_time,
+                        "100",
+                        "101",
+                        "99",
+                        "100.5",
+                        "100.2",
+                        "10",
+                        5,
+                        observed_at,
+                    ),
+                )
+
+            cur.execute(
+                """
+                select count(*)
+                from public.finalized_candle_versions
+                where exchange = %s
+                  and symbol = %s
+                  and interval_minutes = 1
+                """,
+                ("kraken", symbol.upper()),
+            )
+            assert cur.fetchone()[0] == 200
