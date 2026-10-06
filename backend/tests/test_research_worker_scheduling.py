@@ -1,4 +1,5 @@
 import asyncio
+from uuid import UUID
 
 import pytest
 
@@ -153,6 +154,188 @@ def test_rejected_candidate_diagnosis_skips_without_checkpoint(
     assert "validation_result_preserved=true" in output
 
 
+
+
+def test_rejected_candidate_diagnosis_projects_knowledge(
+    monkeypatch,
+    capsys,
+) -> None:
+    diagnosis_id = "11111111-2222-3333-4444-555555555555"
+    projected: dict = {}
+
+    class FakeRepository:
+        async def get_validation_checkpoints(self, **kwargs):
+            return []
+
+        async def save_candidate_failure_diagnosis(self, **kwargs):
+            return UUID(diagnosis_id)
+
+        async def get_candidate_failure_diagnosis(self, **kwargs):
+            return {
+                "id": diagnosis_id,
+                "candidate_id": (
+                    "8a12d96c-7e15-5b0b-a822-22f838d2d053"
+                ),
+                "diagnosis_version": "failure-diagnosis-v1",
+                "validation_fingerprint": "a" * 64,
+                "status": "completed",
+                "summary": {"diagnosis_version": "failure-diagnosis-v1"},
+            }
+
+    class FakeKnowledgeRepository:
+        async def project_items(self, **kwargs):
+            projected.update(kwargs)
+            return {
+                "projection_run_id": (
+                    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+                ),
+                "item_count": 1,
+                "reused": False,
+            }
+
+    monkeypatch.setattr(
+        worker,
+        "build_research_candidate_failure_diagnosis",
+        lambda **kwargs: {
+            "summary": {
+                "diagnosis_version": "failure-diagnosis-v1",
+            },
+            "recommendations": [],
+        },
+    )
+    monkeypatch.setattr(
+        worker,
+        "build_failure_diagnosis_items",
+        lambda **kwargs: (
+            "b" * 64,
+            "c" * 64,
+            [
+                {
+                    "knowledge_type": (
+                        "CANDIDATE_FAILURE_DIAGNOSIS"
+                    )
+                }
+            ],
+        ),
+    )
+
+    result = asyncio.run(
+        worker._persist_rejected_candidate_diagnosis(
+            repository=FakeRepository(),
+            knowledge_repository=FakeKnowledgeRepository(),
+            candidate={
+                "id": "8a12d96c-7e15-5b0b-a822-22f838d2d053",
+                "status": "queued_backtest",
+            },
+            validation_summary={
+                "checkpointing": {
+                    "fingerprint": "a" * 64,
+                },
+                "rejection_reason": "test_rejection",
+            },
+        )
+    )
+
+    assert result is True
+    assert projected["projector_name"] == (
+        worker.FAILURE_KNOWLEDGE_PROJECTOR_NAME
+    )
+    assert projected["projector_version"] == (
+        worker.FAILURE_KNOWLEDGE_PROJECTOR_VERSION
+    )
+    assert projected["source_kind"] == (
+        worker.FAILURE_KNOWLEDGE_SOURCE_KIND
+    )
+    assert projected["source_id"] == diagnosis_id
+    assert projected["source_fingerprint"] == "b" * 64
+    assert projected["run_key"] == "c" * 64
+    output = capsys.readouterr().out
+    assert "candidate_failure_knowledge_projected" in output
+    assert "automatic_test_start=false" in output
+    assert "execution_authority=false" in output
+
+
+def test_failure_knowledge_error_preserves_diagnosis(
+    monkeypatch,
+    capsys,
+) -> None:
+    diagnosis_id = "11111111-2222-3333-4444-555555555555"
+    saved = {"value": False}
+
+    class FakeRepository:
+        async def get_validation_checkpoints(self, **kwargs):
+            return []
+
+        async def save_candidate_failure_diagnosis(self, **kwargs):
+            saved["value"] = True
+            return UUID(diagnosis_id)
+
+        async def get_candidate_failure_diagnosis(self, **kwargs):
+            return {
+                "id": diagnosis_id,
+                "candidate_id": (
+                    "8a12d96c-7e15-5b0b-a822-22f838d2d053"
+                ),
+                "diagnosis_version": "failure-diagnosis-v1",
+                "validation_fingerprint": "a" * 64,
+                "status": "completed",
+                "summary": {"diagnosis_version": "failure-diagnosis-v1"},
+            }
+
+    class FailingKnowledgeRepository:
+        async def project_items(self, **kwargs):
+            raise RuntimeError("simulated knowledge write failure")
+
+    monkeypatch.setattr(
+        worker,
+        "build_research_candidate_failure_diagnosis",
+        lambda **kwargs: {
+            "summary": {
+                "diagnosis_version": "failure-diagnosis-v1",
+            },
+            "recommendations": [],
+        },
+    )
+    monkeypatch.setattr(
+        worker,
+        "build_failure_diagnosis_items",
+        lambda **kwargs: (
+            "b" * 64,
+            "c" * 64,
+            [
+                {
+                    "knowledge_type": (
+                        "CANDIDATE_FAILURE_DIAGNOSIS"
+                    )
+                }
+            ],
+        ),
+    )
+
+    result = asyncio.run(
+        worker._persist_rejected_candidate_diagnosis(
+            repository=FakeRepository(),
+            knowledge_repository=FailingKnowledgeRepository(),
+            candidate={
+                "id": "8a12d96c-7e15-5b0b-a822-22f838d2d053",
+                "status": "queued_backtest",
+            },
+            validation_summary={
+                "checkpointing": {
+                    "fingerprint": "a" * 64,
+                },
+                "rejection_reason": "test_rejection",
+            },
+        )
+    )
+
+    assert result is True
+    assert saved["value"] is True
+    output = capsys.readouterr().out
+    assert "candidate_failure_knowledge_error" in output
+    assert "diagnosis_preserved=true" in output
+    assert "validation_result_preserved=true" in output
+    assert "repair_path=backfill_knowledge_failure_diagnosis" in output
 
 
 def test_feature_builder_reextract_uses_bounded_same_schema_queue(
