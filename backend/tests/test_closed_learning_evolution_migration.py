@@ -6,7 +6,7 @@ def test_closed_learning_evolution_migration_has_idempotent_queue() -> None:
         Path(__file__).resolve().parents[1]
         / "postgres"
         / "migrations"
-        / "058_closed_learning_evolution_runs.sql"
+        / "059_closed_learning_evolution_runs.sql"
     ).read_text(encoding="utf-8").lower()
 
     assert "closed_learning_evolution_runs" in migration
