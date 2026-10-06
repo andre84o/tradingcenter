@@ -17,9 +17,9 @@ RESEARCH_ISOLATED_RUNNER_ENABLED=true
 service ownership is split deliberately:
 
 - `tradingcenter-research.service` owns the normal Research Learning pipeline: ingestion, transcription, media/vision analysis, rule extraction, Feature Builder/re-extraction work, orchestration and other non-isolated research stages.
-- `tradingcenter-research-runner.service` owns heavy candidate validation through the `candidate-validation` task.
+- `tradingcenter-research-runner.service` owns heavy candidate validation through the `candidate-validation` task. When that queue is idle, the same isolated runner may claim one persisted `closed_learning_evolution_runs` job and execute the bounded D4 → E1–E4 research-only chain. Candidate validation always has priority.
 
-When isolation is enabled, the normal research worker MUST NOT claim candidate-validation jobs. Do not move validation back into the normal research worker and do not start a second manual validation process for the same job.
+When isolation is enabled, the normal research worker MUST NOT claim candidate-validation jobs or heavy closed-learning evolution jobs. Do not move validation/evolution back into the normal research worker and do not start a second manual process for the same job.
 
 ## Walk-forward execution
 
