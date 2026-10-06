@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.domain.models import BacktestMode
+from app.domain.models import BacktestMode, TradeAction
 from app.services.backtest import (
     _detect_intrabar_protective_exit,
     _post_exit_metrics,
@@ -18,6 +18,7 @@ from app.services.backtest import (
 )
 from app.services.strategy_registry import (
     TREND_PULLBACK_RESEARCH_GENOME,
+    StrategySignal,
 )
 
 
@@ -1203,7 +1204,13 @@ def test_history_feature_context_contains_only_closed_candles(
         observed_histories.append(
             deepcopy(feature_history or {})
         )
-        return None
+        return StrategySignal(
+            action=TradeAction.HOLD,
+            confidence=Decimal("0"),
+            score=Decimal("0"),
+            rationale="test-only neutral strategy signal",
+            snapshot={},
+        )
 
     monkeypatch.setattr(
         backtest_module,
