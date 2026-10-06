@@ -22,6 +22,10 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
             "confirmation, conditioned on higher-timeframe trend context"
         ),
         "entry_runtime_status": "research_testable",
+        "directional_swing_policy_version": (
+            "support-resistance-directional-swing-v1"
+        ),
+        "directional_swing_status": "research_testable",
         "stop_loss_research": {
             "primary_model": "atr_or_breakout_structure",
             "atr_multiples": [1.5, 2.0, 2.5],
@@ -49,6 +53,10 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
             "support toward VWAP/fair value"
         ),
         "entry_runtime_status": "research_testable",
+        "directional_swing_policy_version": (
+            "support-resistance-directional-swing-v1"
+        ),
+        "directional_swing_status": "research_testable",
         "stop_loss_research": {
             "primary_model": "support_invalidation",
             "structure_timeframes": [5, 15, 60],
@@ -80,6 +88,12 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
         },
         "required_new_features": [],
         "entry_runtime_status": "blocked_historical_event_context",
+        "directional_swing_policy_version": (
+            "support-resistance-directional-swing-v1"
+        ),
+        "directional_swing_status": (
+            "blocked_historical_event_context"
+        ),
     },
     "conservative-day": {
         "strategy_family": "liquidity_sweep_reversal",
@@ -99,6 +113,10 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
             "by a closed-candle reclaim and bullish confirmation"
         ),
         "entry_runtime_status": "research_testable",
+        "directional_swing_policy_version": (
+            "support-resistance-directional-swing-v1"
+        ),
+        "directional_swing_status": "research_testable",
         "stop_loss_research": {
             "primary_model": "below_liquidity_sweep_low",
             "structure_timeframes": [15, 60],
@@ -130,6 +148,10 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
             "high followed by a higher-low/retest confirmation"
         ),
         "entry_runtime_status": "research_testable",
+        "directional_swing_policy_version": (
+            "support-resistance-directional-swing-v1"
+        ),
+        "directional_swing_status": "research_testable",
         "stop_loss_research": {
             "primary_model": "market_structure_shift_higher_low",
             "structure_timeframes": [60, 240, 1440],

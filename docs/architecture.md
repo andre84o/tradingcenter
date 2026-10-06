@@ -466,6 +466,53 @@ separate activation decision.
 Full profile research uses at least 200 closed candles for EMA200 readiness and
 a 240-candle research history window. Runtime Quant history remains unchanged.
 
+### Directional support/resistance swing research v1
+
+The next research hypothesis deliberately moves away from high-frequency
+breakout/scalp behavior and tests fewer, longer-lived entries around verified
+support/resistance. It is research-only and does not replace current PAPER
+authority.
+
+Common policy:
+
+- directions: LONG and synthetic SHORT;
+- entry location: strong support for LONG, strong resistance for SHORT;
+- confirmation: deterministic momentum/structure evidence appropriate to the
+  lineage;
+- no minimum holding time: a trade may close minutes after entry when a rapid
+  favorable move occurs;
+- hard maximum holding time: 8 days;
+- structural invalidation remains active immediately and can close before day 8;
+- profit protection arms after a 2% favorable move, tightens after 3%, and a
+  5% favorable move is captured;
+- from day 6 the research simulator exits if price revisits a cost-adjusted
+  break-even level;
+- from day 7 it may accept a very small loss (up to 0.25% of trade notional)
+  rather than carry a stale position to the hard deadline;
+- one directional position is open at a time;
+- setup-quality allocation is research-bounded to 10/15/20/25% of account
+  capital with no leverage.
+
+Lineage differences remain explicit:
+
+- `momentum-day`: buys pullbacks to 1h/4h support in an aligned trend and
+  shorts rallies into 1h/4h resistance in an aligned downtrend;
+- `balanced-day`: mean-reversion around 15m/1h support/resistance with
+  RSI/VWAP context;
+- `conservative-day`: requires a directional liquidity sweep/reclaim or
+  sweep/rejection around stronger 1h/4h levels;
+- `macro-swing`: requires a higher-timeframe structure shift around 4h/1d
+  support/resistance;
+- `news-reactive-day`: remains fail-closed for full historical entry research
+  until point-in-time event context exists.
+
+SHORT in this research runner is synthetic price-direction research only.
+Fees and slippage are modeled symmetrically, but borrow, funding, liquidation,
+margin and exchange-specific derivatives rules are intentionally excluded.
+Therefore a positive synthetic SHORT result is evidence about directional edge,
+not executable Kraken Spot authority. Real SHORT/COVER execution requires a
+separate explicit capability and Risk Guard decision.
+
 Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude is not converted into trade direction: `block_entry=true` deterministically changes a candidate Python BUY to HOLD and remains a second hard check in Risk Guard. `risk_level=high` reduces approved BUY notional by the configured multiplier (default 0.50); exits are never blocked by the critic.
 
 ## Risk and execution
