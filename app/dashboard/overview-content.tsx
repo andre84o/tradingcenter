@@ -402,35 +402,37 @@ export function OverviewContent({
                         {stateLabel}
                       </span>
                     )}
-                    <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[9px] text-slate-400">
-                      {agent.last_trade_at ? (
-                        <>
-                          <span className={agent.last_trade_side === "BUY" ? "text-emerald-300" : "text-rose-300"}>
-                            {agent.last_trade_side ?? "TRADE"}
-                          </span>
-                          {" · "}
-                          <RelativeTime value={agent.last_trade_at} />
-                        </>
-                      ) : (
-                        "NO TRADES"
-                      )}
-                    </span>
                     <span className="text-[9px] font-mono text-slate-300">#{agent.agent_number} · G{agent.generation}</span>
                   </div>
 
                   <div className="relative">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-[11px] font-semibold text-white">{agent.lineage}</p>
-                      {agent.execution_halted && (
-                        <span className="rounded-full border border-rose-300/30 bg-rose-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-rose-100">
-                          HALT
-                        </span>
-                      )}
-                      {agent.stalled && (
-                        <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-amber-100">
-                          STALLED
-                        </span>
-                      )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <p className="truncate text-[11px] font-semibold text-white">{agent.lineage}</p>
+                        {agent.execution_halted && (
+                          <span className="rounded-full border border-rose-300/30 bg-rose-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-rose-100">
+                            HALT
+                          </span>
+                        )}
+                        {agent.stalled && (
+                          <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-amber-100">
+                            STALLED
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap text-[9px] text-slate-400">
+                        {agent.last_trade_at ? (
+                          <>
+                            <span className={agent.last_trade_side === "BUY" ? "text-emerald-300" : "text-rose-300"}>
+                              {agent.last_trade_side ?? "TRADE"}
+                            </span>
+                            {" · "}
+                            <RelativeTime value={agent.last_trade_at} />
+                          </>
+                        ) : (
+                          "NO TRADES"
+                        )}
+                      </span>
                     </div>
                     {agent.parent_id && (
                       <p className="mt-0.5 text-[9px] text-slate-400">
