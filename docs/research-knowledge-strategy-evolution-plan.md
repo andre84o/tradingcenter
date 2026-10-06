@@ -944,6 +944,8 @@ Stöd för säkra, deterministiska syntetiska timeframes.
 ### C1. Knowledge Normalization
 Gör video/text/trade/backtest-evidens jämförbar.
 
+**Implementationsstatus: v1 implementerad.** Alla knowledge-typer som i dag persisteras av Learning Analysis, Historical Validation, Failure Diagnosis, Counterfactual Rule Decision, PAPER Forward och PAPER Shadow normaliseras deterministiskt till ett gemensamt, read-only Knowledge IR. IR:t separerar feature/rule/strategy-concept från evidence och beskriver direction, operator, threshold/range, canonical timeframe, symbol/regime scope, entry/exit/risk/strategy-dimension, evidence type/state/effect, confidence/sample size och immutable provenance. Historical- och PAPER-evidens för samma lineage får samma strategy-concept key, medan source-specifika claims och provenance förblir oförändrade. Scope-konflikter, okända knowledge-typer och okända evidenssemantiker fail-closed i stället för att normaliseraren gissar. C1 muterar inga knowledge-items och ger ingen candidate/PAPER/promotion/LIVE-authority. C2 Knowledge Retrieval återstår.
+
 ### C2. Knowledge Retrieval
 Hämta relevanta gamla lärdomar när en ny idé analyseras.
 
