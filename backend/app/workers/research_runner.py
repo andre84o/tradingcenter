@@ -5,6 +5,12 @@ import asyncio
 import socket
 
 from app.config import get_settings
+from app.services.closed_learning_evolution import (
+    process_closed_learning_evolution_once,
+)
+from app.services.closed_learning_evolution_repository import (
+    PostgresClosedLearningEvolutionRepository,
+)
 from app.services.research_repository import PostgresResearchRepository
 from app.workers.research import _process_candidate_validation
 
@@ -25,8 +31,15 @@ async def run_task_once(task: str) -> int:
         database_url=settings.database_url
     )
     worker_id = f"{socket.gethostname()}-research-runner"
-    return await _process_candidate_validation(
+    processed = await _process_candidate_validation(
         repository=repository,
+        settings=settings,
+        worker_id=worker_id,
+    )
+    if processed > 0:
+        return processed
+
+    return await process_closed_learning_evolution_once(
         settings=settings,
         worker_id=worker_id,
     )
@@ -45,6 +58,16 @@ async def run_forever(task: str) -> None:
         )
         recovered_on_start = (
             await repository.release_worker_leases(
+                worker_id=worker_id
+            )
+        )
+        evolution_repository = (
+            PostgresClosedLearningEvolutionRepository(
+                database_url=settings.database_url
+            )
+        )
+        recovered_on_start += (
+            await evolution_repository.release_worker_leases(
                 worker_id=worker_id
             )
         )
