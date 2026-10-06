@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from app.config import Settings
-from app.services.historical_validation_protocol import (
+from app.services.experiment_validation_protocol import (
     build_historical_validation_protocol,
 )
 from app.services.post_trade_parameter_policy import (
