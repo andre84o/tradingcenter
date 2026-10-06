@@ -1,0 +1,329 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import { useLang } from "@/app/i18n/context";
+import { useT } from "@/app/i18n/useT";
+import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
+
+type CapabilityNoticeState =
+  | "attention"
+  | "working"
+  | "done"
+  | "blocked"
+  | "info";
+
+type CapabilityNotice = {
+  id: string;
+  candidate_id?: string | null;
+  feature_key: string;
+  feature_name: string;
+  source_id?: string | null;
+  source_label?: string | null;
+  state: CapabilityNoticeState;
+  requires_operator_action: boolean;
+  message_sv: string;
+  message_en: string;
+  updated_at?: string | null;
+};
+
+type CapabilitySummary = {
+  total: number;
+  needs_attention: number;
+  system_working: number;
+  done: number;
+  blocked: number;
+};
+
+type CapabilityPayload = {
+  enabled: boolean;
+  notices: CapabilityNotice[];
+  summary: CapabilitySummary;
+};
+
+let capabilityCache: CapabilityPayload | null = null;
+
+function stateClasses(state: CapabilityNoticeState) {
+  if (state === "attention") {
+    return {
+      dot: "bg-amber-300 shadow-[0_0_7px_rgba(252,211,77,0.55)]",
+      border: "border-amber-300/20",
+      bg: "bg-amber-300/[0.045]",
+      label: "text-amber-200",
+    };
+  }
+  if (state === "working") {
+    return {
+      dot: "bg-cyan-300 shadow-[0_0_7px_rgba(103,232,249,0.5)]",
+      border: "border-cyan-300/20",
+      bg: "bg-cyan-300/[0.045]",
+      label: "text-cyan-200",
+    };
+  }
+  if (state === "done") {
+    return {
+      dot: "bg-emerald-300 shadow-[0_0_7px_rgba(110,231,183,0.5)]",
+      border: "border-emerald-300/20",
+      bg: "bg-emerald-300/[0.045]",
+      label: "text-emerald-200",
+    };
+  }
+  if (state === "blocked") {
+    return {
+      dot: "bg-rose-400 shadow-[0_0_7px_rgba(251,113,133,0.45)]",
+      border: "border-rose-300/20",
+      bg: "bg-rose-300/[0.045]",
+      label: "text-rose-200",
+    };
+  }
+  return {
+    dot: "bg-slate-400",
+    border: "border-white/[0.08]",
+    bg: "bg-white/[0.025]",
+    label: "text-slate-300",
+  };
+}
+
+export function CapabilityCenterSection({
+  apiUrl,
+  active = true,
+}: {
+  apiUrl: string;
+  active?: boolean;
+}) {
+  const t = useT();
+  const { lang } = useLang();
+  const supabase = useMemo(() => createClient(), []);
+  const [payload, setPayload] = useState<CapabilityPayload | null>(
+    capabilityCache,
+  );
+  const [loading, setLoading] = useState(!capabilityCache);
+  const [error, setError] = useState("");
+
+  async function load(silent = false) {
+    if (!apiUrl) {
+      setError(t.capabilityCenter.apiMissing);
+      setLoading(false);
+      return;
+    }
+    if (!silent) setLoading(true);
+    try {
+      const token = await requireAccessToken(supabase);
+      const response = await fetch(
+        `${apiUrl}/v1/research/capability-notices?limit=100`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        },
+      );
+      if (!response.ok) {
+        throw new Error(t.capabilityCenter.loadError);
+      }
+      const next = (await response.json()) as CapabilityPayload;
+      capabilityCache = next;
+      setPayload(next);
+      setError("");
+    } catch (exc) {
+      setError(
+        exc instanceof Error
+          ? exc.message
+          : t.capabilityCenter.loadError,
+      );
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!active) return;
+    void load(Boolean(capabilityCache));
+    const timer = window.setInterval(() => {
+      void load(true);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [active, apiUrl]);
+
+  const notices = useMemo(() => {
+    const rows = payload?.notices ?? [];
+    const priority: Record<CapabilityNoticeState, number> = {
+      attention: 0,
+      blocked: 1,
+      working: 2,
+      info: 3,
+      done: 4,
+    };
+    return [...rows].sort((a, b) => {
+      const byState = priority[a.state] - priority[b.state];
+      if (byState !== 0) return byState;
+      const aTime = a.updated_at
+        ? new Date(a.updated_at).getTime()
+        : 0;
+      const bTime = b.updated_at
+        ? new Date(b.updated_at).getTime()
+        : 0;
+      return bTime - aTime;
+    });
+  }, [payload]);
+
+  const summary = payload?.summary ?? {
+    total: 0,
+    needs_attention: 0,
+    system_working: 0,
+    done: 0,
+    blocked: 0,
+  };
+
+  function stateLabel(state: CapabilityNoticeState) {
+    if (state === "attention") return t.capabilityCenter.states.attention;
+    if (state === "working") return t.capabilityCenter.states.working;
+    if (state === "done") return t.capabilityCenter.states.done;
+    if (state === "blocked") return t.capabilityCenter.states.blocked;
+    return t.capabilityCenter.states.info;
+  }
+
+  function formattedTime(value?: string | null) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return new Intl.DateTimeFormat(
+      lang === "sv" ? "sv-SE" : "en-GB",
+      {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      },
+    ).format(date);
+  }
+
+  return (
+    <section className="space-y-5">
+      <div className="glass-panel overflow-hidden">
+        <div className="border-b border-white/[0.07] px-5 py-4 sm:px-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="max-w-2xl">
+              <p className="eyebrow">{t.capabilityCenter.eyebrow}</p>
+              <h2 className="mt-1 text-xl font-bold tracking-tight text-white">
+                {t.capabilityCenter.title}
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-slate-300">
+                {t.capabilityCenter.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void load(false)}
+              disabled={loading}
+              className="rounded-xl border border-white/[0.10] bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/[0.07] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loading
+                ? t.capabilityCenter.refreshing
+                : t.capabilityCenter.refresh}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-2 p-4 sm:grid-cols-3 sm:p-5">
+          <div className="rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] px-4 py-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-200/70">
+              {t.capabilityCenter.summary.needsYou}
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-amber-100">
+              {summary.needs_attention}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-cyan-300/15 bg-cyan-300/[0.04] px-4 py-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-200/70">
+              {t.capabilityCenter.summary.systemWorking}
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-cyan-100">
+              {summary.system_working}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-emerald-300/15 bg-emerald-300/[0.04] px-4 py-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-200/70">
+              {t.capabilityCenter.summary.done}
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-100">
+              {summary.done}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {error ? (
+        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+          {error}
+        </div>
+      ) : null}
+
+      {loading && !payload ? (
+        <div className="glass-panel flex min-h-52 items-center justify-center p-8 text-center">
+          <p className="text-sm text-slate-400">
+            {t.capabilityCenter.loading}
+          </p>
+        </div>
+      ) : notices.length === 0 ? (
+        <div className="glass-panel flex min-h-52 items-center justify-center p-8 text-center">
+          <div className="max-w-lg">
+            <p className="text-sm font-semibold text-white">
+              {t.capabilityCenter.emptyTitle}
+            </p>
+            <p className="mt-2 text-sm leading-6 text-slate-300">
+              {t.capabilityCenter.emptyBody}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {notices.map((notice) => {
+            const style = stateClasses(notice.state);
+            const message =
+              lang === "sv"
+                ? notice.message_sv
+                : notice.message_en;
+            return (
+              <article
+                key={notice.id}
+                className={`rounded-2xl border px-4 py-4 sm:px-5 ${style.border} ${style.bg}`}
+              >
+                <div className="flex items-start gap-3">
+                  <span
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${style.dot}`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span
+                        className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${style.label}`}
+                      >
+                        {stateLabel(notice.state)}
+                      </span>
+                      {notice.source_label ? (
+                        <span className="truncate text-[10px] text-slate-500">
+                          {t.capabilityCenter.from} {notice.source_label}
+                        </span>
+                      ) : null}
+                      {notice.updated_at ? (
+                        <span
+                          suppressHydrationWarning
+                          className="ml-auto text-[10px] text-slate-600"
+                        >
+                          {formattedTime(notice.updated_at)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-1.5 text-sm leading-6 text-slate-100">
+                      {message}
+                    </p>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
