@@ -171,6 +171,18 @@ Research experiment history is persisted in PostgreSQL as an observability-only 
 
 The Research dashboard separates Walk-forward Runs, Strategy Experiments, Challenger History and the existing Research Learning source pipeline. Walk-forward details provide Overview, Windows, Regimes and Benchmarks without presenting research controls as execution controls.
 
+Walk-forward execution supports process-based `--workers N` parallelism. Completed windows are returned to one parent process, sorted by window index, checkpointed atomically and persisted into the same Research Experiment. On the current 4-vCPU / 8-GB VPS, `--workers 3` is the verified operational default for heavy runs: the three child processes each consume roughly one CPU core while the parent remains lightweight, leaving one vCPU available for PostgreSQL/API/other services. The current ETH validation observed roughly 450–470 MB RSS per worker. A low CPU percentage on the parent PID is expected and is not evidence that the run is idle.
+
+Completed Research Results can be passed directly into Learning Analyzer through the Historical Validation Adapter:
+
+~~~bash
+/opt/tradingcenter/app/backend/.venv/bin/python \
+  scripts/run_learning_analyzer.py \
+  --source historical_validation \
+  --research-experiment-id <experiment-uuid> \
+  --output /tmp/historical-validation-analysis.json
+~~~
+
 The authority boundary remains explicit:
 
 ~~~text
@@ -253,6 +265,14 @@ Protected observability:
 
 ~~~text
 GET /v1/learning/analyses/{run_id}/evidence-policy
+~~~
+
+Run an immutable evaluation with:
+
+~~~bash
+python scripts/run_evidence_policy.py \
+  --learning-analysis-run-id <learning-analysis-run-uuid> \
+  --output /tmp/evidence-policy.json
 ~~~
 
 ## Challenger Registry, PAPER Shadow and Promotion Gate v2
@@ -436,7 +456,42 @@ day   = 18 hours
 swing = 72 hours
 ~~~
 
-The current PAPER broker models long spot positions only.
+The current PAPER broker models long spot positions only:
+
+- BUY opens or increases a long position;
+- SELL reduces an existing long position;
+- CLOSE closes the full long position;
+- HOLD performs no trade.
+
+Short selling, leverage, futures and derivatives must be implemented as explicit exchange capabilities rather than being faked into the current spot model.
+
+## PAPER cost control
+
+Shared Intelligence and caching reduce duplicate AI cost. A deterministic global AI spend guard is backed by `public.ai_usage`:
+
+- configurable hourly and daily USD limits;
+- a pre-call budget check for provider requests;
+- automatic refusal of new provider calls after a configured cap is reached;
+- fail-closed behavior when an enabled budget cannot be verified.
+
+Provider-specific spend guards add a second layer:
+
+- DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi have independent hourly/daily soft and hard limits;
+- Anthropic spend combines Claude Macro + Claude Critic because they share the same provider;
+- soft-limit crossings are warnings/observability only and do not alter provider priority, role selection, BUY/SELL/HOLD, Risk Guard or execution;
+- hard-limit crossings reject only new calls to the affected provider;
+- PAPER Intelligence persists an auditable local `python/budget-guard-v1` fallback for blocked calls while optional synthesis is skipped and legacy AI-chief mode falls back to HOLD.
+
+Role-scoped provider kill switches:
+
+~~~env
+DEEPSEEK_QUANT_ENABLED=true
+CLAUDE_MACRO_ENABLED=true
+CLAUDE_CRITIC_ENABLED=true
+OPENAI_SYNTHESIS_ENABLED=true
+~~~
+
+A disabled paid role is replaced by an auditable local `python/kill-switch-v1` output with zero provider cost. DeepSeek Quant falls back to deterministic Quant snapshots. Disabled Macro is neutral. Disabled Critic is low-risk/non-vetoing. OpenAI synthesis is simply omitted as it has no decision authority. Existing deterministic protective exits remain independent of all AI provider calls.
 
 ## Accounting
 
@@ -551,8 +606,10 @@ A separate `public.historical_market_structure` cache stores deterministic absol
 
 Kraken OHLCVT archives do not contain historical order books or VWAP. Historical research therefore:
 
-- explicitly reports that historical order-book data is unavailable;
-- derives a marked VWAP proxy from OHLC data;
+- uses order-book imbalance = 0 when historical order-book state is unavailable;
+- uses the marked OHLC-derived VWAP proxy;
+- does not reconstruct old News/Macro/Chief outputs;
+- uses the imported 1m history for short-horizon confirmation and protective-exit/path replay; no synthetic candles are inserted for Kraken intervals with no recorded 1m candle;
 - never pretends unavailable historical AI context existed.
 
 ## Current status
@@ -633,6 +690,30 @@ The authority boundary remains:
 ~~~text
 RESEARCH != PAPER != LIVE
 ~~~
+
+### Current learning/research sequence
+
+1. Keep completed BTC/ETH experiments immutable and keep Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent evidence exists.
+2. Preserve Loss/Path, Fixed-Entry Replay, Entry Failure Analyzer v1.1, Entry Counterfactual Research and Entry Baseline Exclusion Audit as frozen diagnostic evidence.
+3. Treat Learning Decision Layer v1 as the end of that controlled diagnostic loop, not as permission to change PAPER.
+4. Keep blocked scale-in and staged-entry research read-only. Whole-population staged-entry replay tests 8%/10% remaining-cash initial sizing while freezing actual exits and excluding multi-BUY episodes from the primary comparison.
+5. Keep the current bounded `entry_cash_pct` PAPER sizing semantics for new seed genomes unchanged; legacy genomes without the field retain legacy sizing. Further staged-entry/scale-in changes stay research-only until separately validated.
+6. Profit Protection Research v1 plus the frozen `+1.0% activation / 0.5% trail` BTC/USD + ETH/USD historical comparison are complete. The result is `RULE_TESTED_NOT_BENEFICIAL`; no PAPER exit change follows and the same hypothesis is closed rather than retuned.
+7. Implement no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions before attempting stateful Champion PAPER execution.
+8. Keep the replay-derived take-profit historical branch parked unless explicitly selected for the next research cycle.
+9. Keep LLM outputs in observation/advisory roles and delay ML/meta-labeling until materially more forward labeled evidence exists.
+10. LIVE remains blocked until PAPER strategy/risk behavior, exchange reconciliation, emergency controls and small-capital rollout procedures are production-ready.
+
+#### Deferred research backlog
+
+- Add a separate point-in-time signal replay for `LATE_ENTRY`, using only closed candles plus frozen historical strategy/genome inputs and failing closed when signal history cannot be reproduced.
+- Only in a later research cycle, rerank the remaining entry-failure families and design one new frozen single-rule counterfactual. Do not automatically reopen the rejected global `resistance_room_gate` hypothesis.
+- Keep Replay Take-Profit Historical Adapter v1 parked unless explicitly selected as the next frozen hypothesis.
+- Keep additional staged-entry/scale-in behavior changes research-only and separately versioned from the current bounded `entry_cash_pct` PAPER sizing policy.
+- Keep regime-controlled Champion activation for a later separately versioned policy.
+- Delay local ML/meta-labeling until materially more forward labeled data exists.
+
+No deferred item grants PAPER, Challenger, Champion, promotion or LIVE authority.
 
 ## Roadmap
 
