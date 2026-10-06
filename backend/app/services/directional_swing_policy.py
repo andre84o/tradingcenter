@@ -6,7 +6,7 @@ from typing import Any
 
 
 DIRECTIONAL_SWING_POLICY_VERSION = (
-    "support-resistance-directional-swing-v1"
+    "support-resistance-directional-swing-v1.1"
 )
 MAX_HOLD_MINUTES = 8 * 24 * 60
 RECOVERY_START_MINUTES = 6 * 24 * 60
@@ -106,13 +106,14 @@ def get_directional_swing_profile(
             "structural_stop_atr_buffer": "0.50",
             "minimum_stop_distance_pct": "1.00",
             "maximum_stop_distance_pct": "8.00",
-            "allocation_by_setup_score": {
-                "3": "0.10",
-                "4": "0.15",
-                "5": "0.20",
-                "6": "0.25",
-            },
+            "risk_per_trade_pct": "0.005",
             "maximum_allocation_pct": "0.25",
+            "minimum_net_profit_pct": "2.00",
+            "minimum_gross_room_pct": "3.00",
+            "minimum_opposing_level_strength": "70",
+            "zone_reentry_same_zone_tolerance_pct": "0.50",
+            "zone_reentry_departure_pct": "1.50",
+            "zone_reentry_retest_distance_pct": "0.50",
             "leverage": "1.0",
             "synthetic_short": True,
             "short_funding_model": "excluded_research_only",
@@ -301,23 +302,151 @@ def _mean_reversion_context(
     return close >= vwap and rsi >= Decimal("52")
 
 
-def _allocation_for_score(
-    profile: dict[str, Any],
-    score: int,
-) -> Decimal:
-    grid = profile["allocation_by_setup_score"]
-    if score >= 6:
-        value = grid["6"]
-    elif score == 5:
-        value = grid["5"]
-    elif score == 4:
-        value = grid["4"]
-    else:
-        value = grid["3"]
-    return min(
-        _d(value),
-        _d(profile["maximum_allocation_pct"]),
+def _opposing_room(
+    *,
+    snapshots: dict[Any, dict[str, Any]],
+    timeframes: list[int],
+    direction: str,
+    current_price: Decimal,
+    minimum_strength: Decimal,
+) -> dict[str, Any] | None:
+    if direction not in {"long", "short"}:
+        raise ValueError("direction must be long or short")
+    if current_price <= 0:
+        return None
+
+    levels_key = (
+        "resistance_levels"
+        if direction == "long"
+        else "support_levels"
     )
+    nearest_prefix = (
+        "nearest_resistance"
+        if direction == "long"
+        else "nearest_support"
+    )
+    candidates: list[dict[str, Any]] = []
+
+    for interval in timeframes:
+        snapshot = _snapshot(snapshots, interval)
+        raw_levels = snapshot.get(levels_key)
+        if isinstance(raw_levels, list):
+            for raw in raw_levels:
+                if not isinstance(raw, dict):
+                    continue
+                price = _d(raw.get("price"))
+                strength = _d(raw.get("strength"))
+                if price <= 0 or strength < minimum_strength:
+                    continue
+                if (
+                    direction == "long"
+                    and price <= current_price
+                ) or (
+                    direction == "short"
+                    and price >= current_price
+                ):
+                    continue
+                distance = (
+                    abs(price - current_price)
+                    / current_price
+                    * Decimal("100")
+                )
+                candidates.append(
+                    {
+                        "timeframe_minutes": interval,
+                        "price": price,
+                        "strength": strength,
+                        "distance_pct": distance,
+                        "source": "level_list",
+                    }
+                )
+
+        price = _d(snapshot.get(nearest_prefix))
+        strength = _d(
+            snapshot.get(f"{nearest_prefix}_strength")
+        )
+        distance = _d(
+            snapshot.get(f"{nearest_prefix}_distance_pct"),
+            "999",
+        )
+        if (
+            price > 0
+            and strength >= minimum_strength
+            and distance >= 0
+            and (
+                (
+                    direction == "long"
+                    and price > current_price
+                )
+                or (
+                    direction == "short"
+                    and price < current_price
+                )
+            )
+        ):
+            candidates.append(
+                {
+                    "timeframe_minutes": interval,
+                    "price": price,
+                    "strength": strength,
+                    "distance_pct": distance,
+                    "source": "nearest_level",
+                }
+            )
+
+    if not candidates:
+        return None
+    return min(
+        candidates,
+        key=lambda item: (
+            item["distance_pct"],
+            -item["strength"],
+            -item["timeframe_minutes"],
+        ),
+    )
+
+
+def _structure_event_tokens(
+    *,
+    snapshots: dict[Any, dict[str, Any]],
+    timeframes: list[int],
+    direction: str,
+) -> list[str]:
+    if direction == "long":
+        fields = (
+            ("liquidity_sweep_reclaim", "liquidity_sweep_low"),
+            (
+                "market_structure_shift_bullish",
+                "market_structure_shift_higher_low",
+            ),
+        )
+    elif direction == "short":
+        fields = (
+            ("liquidity_sweep_rejection", "liquidity_sweep_high"),
+            (
+                "market_structure_shift_bearish",
+                "market_structure_shift_lower_high",
+            ),
+        )
+    else:
+        raise ValueError("direction must be long or short")
+
+    tokens: list[str] = []
+    for interval in timeframes:
+        snapshot = _snapshot(snapshots, interval)
+        source_time = str(
+            snapshot.get("source_candle_open_time")
+            or snapshot.get("calculated_at")
+            or "unknown"
+        )
+        for flag_field, reference_field in fields:
+            if snapshot.get(flag_field) is not True:
+                continue
+            reference = snapshot.get(reference_field)
+            tokens.append(
+                f"{flag_field}:{interval}:{source_time}:{reference}"
+            )
+    return sorted(set(tokens))
 
 
 def _structural_reference(
@@ -370,6 +499,7 @@ def evaluate_directional_swing_setup(
     snapshots: dict[Any, dict[str, Any]],
     current_price: Decimal,
     event_context: dict[str, Any] | None = None,
+    friction_pct_by_direction: dict[str, Decimal] | None = None,
 ) -> dict[str, Any]:
     profile = get_directional_swing_profile(lineage)
     if current_price <= 0:
@@ -393,7 +523,12 @@ def evaluate_directional_swing_setup(
 
     min_strength = _d(profile["min_level_strength"])
     max_distance = _d(profile["max_level_distance_pct"])
+    opposing_min_strength = _d(
+        profile["minimum_opposing_level_strength"]
+    )
+    friction = friction_pct_by_direction or {}
     candidates: list[dict[str, Any]] = []
+    rejection_reasons: list[str] = []
 
     for direction in ("long", "short"):
         level = _best_level(
@@ -404,6 +539,38 @@ def evaluate_directional_swing_setup(
             max_distance_pct=max_distance,
         )
         if level is None:
+            rejection_reasons.append(
+                f"{direction}:missing_entry_level"
+            )
+            continue
+
+        opposing_room = _opposing_room(
+            snapshots=snapshots,
+            timeframes=profile["level_timeframes"],
+            direction=direction,
+            current_price=current_price,
+            minimum_strength=opposing_min_strength,
+        )
+        if opposing_room is None:
+            rejection_reasons.append(
+                f"{direction}:missing_opposing_level"
+            )
+            continue
+        direction_friction_pct = _d(
+            friction.get(direction)
+        )
+        minimum_required_room_pct = max(
+            _d(profile["minimum_gross_room_pct"]),
+            direction_friction_pct
+            + _d(profile["minimum_net_profit_pct"]),
+        )
+        if (
+            opposing_room["distance_pct"]
+            < minimum_required_room_pct
+        ):
+            rejection_reasons.append(
+                f"{direction}:insufficient_economic_room"
+            )
             continue
 
         flags = _confirmation_flags(
@@ -414,19 +581,31 @@ def evaluate_directional_swing_setup(
         confirmations = sum(1 for value in flags.values() if value)
 
         if confirmations < int(profile["min_confirmations"]):
+            rejection_reasons.append(
+                f"{direction}:insufficient_confirmations"
+            )
             continue
         if profile["require_trend_alignment"] and not _trend_aligned(
             snapshots=snapshots,
             timeframe=int(profile["trend_timeframe"]),
             direction=direction,
         ):
+            rejection_reasons.append(
+                f"{direction}:trend_not_aligned"
+            )
             continue
         if profile["require_sweep"] and not flags["liquidity_sweep"]:
+            rejection_reasons.append(
+                f"{direction}:required_sweep_missing"
+            )
             continue
         if (
             profile["require_structure_shift"]
             and not flags["market_structure_shift"]
         ):
+            rejection_reasons.append(
+                f"{direction}:required_structure_shift_missing"
+            )
             continue
         if (
             lineage == "balanced-day"
@@ -436,16 +615,21 @@ def evaluate_directional_swing_setup(
                 direction=direction,
             )
         ):
+            rejection_reasons.append(
+                f"{direction}:mean_reversion_context_missing"
+            )
             continue
         if lineage == "news-reactive-day":
             event_snapshot = _snapshot(snapshots, 5)
             if event_snapshot.get("atr_expansion") is not True:
+                rejection_reasons.append(
+                    f"{direction}:atr_expansion_missing"
+                )
                 continue
 
         score = 2 + confirmations
         if level["strength"] >= Decimal("85"):
             score += 1
-        allocation = _allocation_for_score(profile, score)
 
         reference, reference_kind = _structural_reference(
             snapshots=snapshots,
@@ -497,6 +681,9 @@ def evaluate_directional_swing_setup(
             or stop_distance_pct
             > _d(profile["maximum_stop_distance_pct"])
         ):
+            rejection_reasons.append(
+                f"{direction}:invalid_structural_stop"
+            )
             continue
 
         candidates.append(
@@ -504,7 +691,12 @@ def evaluate_directional_swing_setup(
                 "eligible": True,
                 "direction": direction,
                 "setup_score": score,
-                "allocation_pct": str(allocation),
+                "risk_per_trade_pct": profile[
+                    "risk_per_trade_pct"
+                ],
+                "maximum_allocation_pct": profile[
+                    "maximum_allocation_pct"
+                ],
                 "level": {
                     **level,
                     "price": str(level["price"]),
@@ -514,6 +706,37 @@ def evaluate_directional_swing_setup(
                 },
                 "confirmations": flags,
                 "confirmation_count": confirmations,
+                "economic_room": {
+                    "distance_pct": str(
+                        opposing_room["distance_pct"]
+                    ),
+                    "price": str(opposing_room["price"]),
+                    "strength": str(
+                        opposing_room["strength"]
+                    ),
+                    "timeframe_minutes": opposing_room[
+                        "timeframe_minutes"
+                    ],
+                    "source": opposing_room["source"],
+                    "friction_pct": str(
+                        direction_friction_pct
+                    ),
+                    "minimum_net_profit_pct": profile[
+                        "minimum_net_profit_pct"
+                    ],
+                    "minimum_required_room_pct": str(
+                        minimum_required_room_pct
+                    ),
+                },
+                "structure_event_tokens": (
+                    _structure_event_tokens(
+                        snapshots=snapshots,
+                        timeframes=profile[
+                            "confirmation_timeframes"
+                        ],
+                        direction=direction,
+                    )
+                ),
                 "stop_loss_price_usd": str(stop),
                 "stop_distance_pct": str(stop_distance_pct),
                 "structural_reference_price_usd": str(reference),
@@ -527,7 +750,15 @@ def evaluate_directional_swing_setup(
     if not candidates:
         return {
             "eligible": False,
-            "reason": "no_directional_setup",
+            "reason": (
+                "insufficient_economic_room"
+                if any(
+                    "insufficient_economic_room" in value
+                    for value in rejection_reasons
+                )
+                else "no_directional_setup"
+            ),
+            "rejection_reasons": rejection_reasons,
             "policy_version": profile["policy_version"],
         }
 
