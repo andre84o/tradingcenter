@@ -984,6 +984,8 @@ Varje hypotes måste ha explicit historiskt test och success criteria.
 ### E1. Parent strategy selection
 Välj vilken agent/Champion som hypotesen försöker förbättra.
 
+**Implementationsstatus: v1 implementerad som ett deterministiskt, fail-closed binding-lager ovanpå D4.** E1 accepterar endast en aktuell, fingerprint-intakt D4-plan i `READY_FOR_PARENT_SELECTION` utan downstream authority. Om D4 redan har explicit `strategy_version`-scope måste den resolve:a till exakt en immutable `strategy_versions`-rad; annars krävs explicit lineage och den senaste append-only Champion-transitionen för den lineagen. E1 verifierar strategy/version ↔ genome-identitet, registrerad strategy type och eventuella explicit deklarerade symbol/timeframe/regime-scope. Den fryser parent strategy-version-ID, immutable parent genome, genome fingerprint, strategy-version-row fingerprint, D4 `plan_fingerprint` och baseline provenance i ett deterministiskt `parent_binding_fingerprint`. E1 muterar inte parent, väljer ingen parameter/threshold, skapar inget child, startar inget historiskt test och ger ingen Risk Guard/PAPER/promotion/LIVE-authority. Godkänd binding går endast vidare till E2 `immutable_child_candidate`.
+
 ### E2. Immutable child candidate
 Skapa `parent → child` provenance.
 
