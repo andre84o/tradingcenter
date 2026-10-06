@@ -8,6 +8,7 @@ import pytest
 
 from app.services.research_results_repository import (
     PostgresResearchResultsRepository,
+    directional_swing_window_record,
     window_record_from_result,
 )
 
@@ -186,6 +187,179 @@ async def _exercise_experiment_persistence() -> None:
             row["id"] == experiment_id
             for row in listed
         )
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    delete from public.research_experiments
+                    where id = %s
+                    """,
+                    (experiment_id,),
+                )
+
+
+
+def test_directional_swing_window_record_preserves_full_audit() -> None:
+    start = datetime(2026, 4, 1, tzinfo=timezone.utc)
+    entry_end = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    exit_tail_end = datetime(
+        2026,
+        5,
+        9,
+        0,
+        2,
+        tzinfo=timezone.utc,
+    )
+    result = {
+        "policy_version": (
+            "support-resistance-directional-swing-v1.1"
+        ),
+        "symbol": "BTC/USD",
+        "month": "2026-04",
+        "synthetic_short": True,
+        "return_pct": "1.25",
+        "max_drawdown_pct": "0.75",
+        "trade_count": 2,
+        "wins": 1,
+        "losses": 1,
+        "win_rate_pct": "50",
+        "trades": [
+            {"net_pnl_usd": "6"},
+            {"net_pnl_usd": "-2"},
+        ],
+        "setup_rejection_counts": {
+            "insufficient_economic_room": 10
+        },
+    }
+
+    row = directional_swing_window_record(
+        result=result,
+        evaluation_start=start,
+        entry_window_end=entry_end,
+        exit_tail_end=exit_tail_end,
+    )
+
+    assert row["window_index"] == 1
+    assert row["train_start"] == start
+    assert row["train_end"] == start
+    assert row["test_start"] == start
+    assert row["test_end"] == exit_tail_end
+    assert row["embargo_end"] == exit_tail_end
+    assert str(row["strategy_return_pct"]) == "1.25"
+    assert str(row["max_drawdown_pct"]) == "0.75"
+    assert str(row["win_rate_pct"]) == "50"
+    assert str(row["profit_factor"]) == "3"
+    assert row["regime_metadata"]["no_training_window"] is True
+    assert row["regime_metadata"]["synthetic_short"] is True
+    assert row["result"]["setup_rejection_counts"][
+        "insufficient_economic_room"
+    ] == 10
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+def test_directional_swing_window_persists_in_existing_research_tables() -> None:
+    asyncio.run(_exercise_directional_swing_persistence())
+
+
+async def _exercise_directional_swing_persistence() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresResearchResultsRepository(
+        database_url=DATABASE_URL
+    )
+    start = datetime(2026, 4, 1, tzinfo=timezone.utc)
+    entry_end = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    exit_tail_end = datetime(
+        2026,
+        5,
+        9,
+        0,
+        2,
+        tzinfo=timezone.utc,
+    )
+    experiment = await repository.create_experiment(
+        name="pytest directional swing persistence",
+        experiment_type="strategy_experiment",
+        symbol="BTC/USD",
+        lineage="momentum-day",
+        strategy_type="directional_swing",
+        mode="research",
+        evaluation_start=start,
+        evaluation_end=exit_tail_end,
+        strategy_version=(
+            "support-resistance-directional-swing-v1.1"
+        ),
+        config_snapshot={
+            "pytest": True,
+            "research_kind": "directional_swing",
+        },
+    )
+    experiment_id = UUID(str(experiment["id"]))
+
+    try:
+        result = {
+            "policy_version": (
+                "support-resistance-directional-swing-v1.1"
+            ),
+            "symbol": "BTC/USD",
+            "month": "2026-04",
+            "synthetic_short": True,
+            "return_pct": "0.50",
+            "max_drawdown_pct": "0.25",
+            "trade_count": 1,
+            "wins": 1,
+            "losses": 0,
+            "win_rate_pct": "100",
+            "trades": [
+                {
+                    "direction": "long",
+                    "net_pnl_usd": "5",
+                    "exit_reason": (
+                        "profit_protection_exit"
+                    ),
+                }
+            ],
+            "setup_rejection_counts": {
+                "insufficient_economic_room": 3
+            },
+        }
+        first = await (
+            repository.upsert_directional_swing_window(
+                experiment_id=experiment_id,
+                result=result,
+                evaluation_start=start,
+                entry_window_end=entry_end,
+                exit_tail_end=exit_tail_end,
+            )
+        )
+        result["return_pct"] = "0.75"
+        second = await (
+            repository.upsert_directional_swing_window(
+                experiment_id=experiment_id,
+                result=result,
+                evaluation_start=start,
+                entry_window_end=entry_end,
+                exit_tail_end=exit_tail_end,
+            )
+        )
+
+        assert first["id"] == second["id"]
+        windows = await repository.get_experiment_windows(
+            experiment_id=experiment_id
+        )
+        assert len(windows) == 1
+        assert str(windows[0]["strategy_return_pct"]) == (
+            "0.7500000000"
+        )
+        assert windows[0]["result"]["trades"][0][
+            "direction"
+        ] == "long"
+        assert windows[0]["result"][
+            "setup_rejection_counts"
+        ]["insufficient_economic_room"] == 3
     finally:
         async with repository._connection() as conn:
             async with conn.cursor() as cur:

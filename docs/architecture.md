@@ -523,6 +523,27 @@ friction plus repeated same-zone entries dominated the result. The original v1
 probe remains a historical baseline; v1.1 is evaluated against the same period
 before any broader validation.
 
+Directional swing research persistence reuses the canonical Research Results
+store rather than creating a parallel schema:
+
+- every symbol/month run is an idempotent `strategy_experiment` row in
+  `public.research_experiments`;
+- the immutable experiment fingerprint includes policy/profile, symbol,
+  entry-window boundaries, 8-day exit tail, starting capital, modeled
+  fee/slippage and execution protocol;
+- the directional result is upserted as window 1 in
+  `public.research_experiment_windows`, including the full trade audit,
+  sizing, economic-room diagnostics, zone-lock events, rejection counts and
+  friction totals in the JSON `result`;
+- rerunning the identical experiment reuses the same experiment identity and
+  window instead of creating duplicate evidence;
+- PostgreSQL persistence is fail-closed for the runner: a research run is not
+  reported as successfully persisted if its database write fails;
+- JSON output remains an export/debug artifact, while PostgreSQL is the durable
+  research record;
+- legacy directional JSON artifacts can be backfilled idempotently with
+  `scripts/import_directional_swing_research_json.py`.
+
 SHORT in this research runner is synthetic price-direction research only.
 Fees and slippage are modeled symmetrically, but borrow, funding, liquidation,
 margin and exchange-specific derivatives rules are intentionally excluded.
