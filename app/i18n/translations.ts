@@ -240,6 +240,7 @@ export const translations = {
         "Systemet har inte hittat något i dina Research-källor som kräver ny data, indikator, kod eller ditt beslut.",
       states: {
         attention: "Behöver dig",
+        definition: "Behöver definition",
         working: "Systemet hanterar",
         done: "Klart",
         blocked: "Stoppat",
@@ -247,6 +248,7 @@ export const translations = {
       },
       summary: {
         needsYou: "Behöver dig",
+        needsDefinition: "Behöver definition",
         systemWorking: "Systemet hanterar",
         done: "Klart",
       },
@@ -974,6 +976,7 @@ export const translations = {
         "The system has not found anything in your Research sources that requires new data, an indicator, code, or your decision.",
       states: {
         attention: "Needs you",
+        definition: "Needs definition",
         working: "System handling",
         done: "Done",
         blocked: "Stopped",
@@ -981,6 +984,7 @@ export const translations = {
       },
       summary: {
         needsYou: "Needs you",
+        needsDefinition: "Needs definition",
         systemWorking: "System handling",
         done: "Done",
       },

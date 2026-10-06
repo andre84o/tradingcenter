@@ -65,7 +65,7 @@ from app.services.challenger_repository import (
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.capability_dashboard import (
-    build_capability_dashboard_notice,
+    build_capability_dashboard_notices,
     build_capability_dashboard_summary,
 )
 from app.services.equity import lifecycle_snapshot
@@ -1023,6 +1023,7 @@ async def research_capability_notices(
             "summary": {
                 "total": 0,
                 "needs_attention": 0,
+                "needs_definition": 0,
                 "system_working": 0,
                 "done": 0,
                 "blocked": 0,
@@ -1043,10 +1044,7 @@ async def research_capability_notices(
             detail="Capability status unavailable",
         ) from exc
 
-    notices = [
-        build_capability_dashboard_notice(row)
-        for row in rows
-    ]
+    notices = build_capability_dashboard_notices(rows)
     return {
         "enabled": True,
         "notices": notices,

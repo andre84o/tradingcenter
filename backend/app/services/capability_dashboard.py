@@ -1,14 +1,54 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 
 _NOTICE_STATES = {
     "attention",
+    "definition",
     "working",
     "done",
     "blocked",
     "info",
+}
+
+_STATE_PRIORITY = {
+    "attention": 0,
+    "definition": 1,
+    "blocked": 2,
+    "working": 3,
+    "info": 4,
+    "done": 5,
+}
+
+_FEATURE_LABELS_SV = {
+    "price settles beyond pattern": "pris stänger utanför mönstret",
+    "flag origin stop level": "stoppnivå vid flaggans start",
+    "resistance retest as support": "återtest av motstånd som stöd",
+    "head and shoulders pattern": "huvud-och-axlar-mönster",
+    "confirmed symmetrical triangle breakout": (
+        "bekräftat utbrott ur symmetrisk triangel"
+    ),
+    "major multi year resistance level": (
+        "större flerårig motståndsnivå"
+    ),
+    "repeated resistance rejection history": (
+        "upprepade avvisningar vid motstånd"
+    ),
+    "neckline retest rejection": "avvisning vid återtest av neckline",
+    "bull trap reversal confirmation": (
+        "bekräftelse av vändning efter bull trap"
+    ),
+    "major resistance zone upper": (
+        "övre gräns i större motståndszon"
+    ),
+    "major resistance level": "större motståndsnivå",
+    "price at major resistance": "pris vid större motstånd",
+    "measured move target reached": "uppmätt kursmål nått",
+    "handle breakout": "utbrott ur handtaget",
+    "new support level": "ny stödnivå",
+    "price at resistance": "pris vid motstånd",
 }
 
 
@@ -45,6 +85,12 @@ def _feature_name(value: Any) -> str:
     return " ".join(formatted) or raw
 
 
+def _feature_name_sv(value: Any) -> str:
+    base = _feature_name(value)
+    translated = _FEATURE_LABELS_SV.get(base.lower())
+    return translated or base
+
+
 def _source_label(row: dict[str, Any]) -> str | None:
     for key in (
         "source_title",
@@ -60,6 +106,30 @@ def _source_label(row: dict[str, Any]) -> str | None:
     if source_type:
         return "Research-källa"
     return None
+
+
+def _updated_at(row: dict[str, Any]) -> Any:
+    return (
+        row.get("generation_created_at")
+        or row.get("approval_created_at")
+        or row.get("decision_created_at")
+        or row.get("last_seen_at")
+        or row.get("first_seen_at")
+    )
+
+
+def _timestamp(value: Any) -> float:
+    if isinstance(value, datetime):
+        return value.timestamp()
+    text = _text(value)
+    if not text:
+        return 0.0
+    try:
+        return datetime.fromisoformat(
+            text.replace("Z", "+00:00")
+        ).timestamp()
+    except ValueError:
+        return 0.0
 
 
 def _notice(
@@ -78,28 +148,25 @@ def _notice(
         row.get("normalized_feature_key")
         or row.get("feature_key")
     )
-    updated_at = (
-        row.get("generation_created_at")
-        or row.get("approval_created_at")
-        or row.get("decision_created_at")
-        or row.get("last_seen_at")
-        or row.get("first_seen_at")
-    )
+    source_label = _source_label(row)
 
     return {
         "id": f"{candidate_id}:{feature_key}",
         "candidate_id": candidate_id or None,
         "feature_key": feature_key,
         "feature_name": _feature_name(feature_key),
+        "feature_name_sv": _feature_name_sv(feature_key),
         "source_id": (
             _text(row.get("research_source_id")) or None
         ),
-        "source_label": _source_label(row),
+        "source_label": source_label,
+        "source_labels": [source_label] if source_label else [],
+        "occurrence_count": 1,
         "state": state,
         "requires_operator_action": requires_operator_action,
         "message_sv": message_sv,
         "message_en": message_en,
-        "updated_at": updated_at,
+        "updated_at": _updated_at(row),
     }
 
 
@@ -107,6 +174,10 @@ def build_capability_dashboard_notice(
     row: dict[str, Any],
 ) -> dict[str, Any]:
     feature = _feature_name(
+        row.get("normalized_feature_key")
+        or row.get("feature_key")
+    )
+    feature_sv = _feature_name_sv(
         row.get("normalized_feature_key")
         or row.get("feature_key")
     )
@@ -127,12 +198,12 @@ def build_capability_dashboard_notice(
             state="done",
             requires_operator_action=False,
             message_sv=(
-                f"Systemet saknade {feature} och har byggt och "
-                "verifierat den för Research. Du behöver inte göra något."
+                f"Systemet saknade {feature_sv} och har byggt och "
+                "verifierat funktionen för Research."
             ),
             message_en=(
                 f"The system was missing {feature} and has built and "
-                "verified it for Research. No action is needed from you."
+                "verified it for Research."
             ),
         )
 
@@ -142,7 +213,7 @@ def build_capability_dashboard_notice(
             state="blocked",
             requires_operator_action=False,
             message_sv=(
-                f"Arbetet med {feature} stoppades efter ditt beslut. "
+                f"Arbetet med {feature_sv} stoppades efter ditt beslut. "
                 "Researchen går inte vidare med den delen."
             ),
             message_en=(
@@ -157,57 +228,71 @@ def build_capability_dashboard_notice(
             state="working",
             requires_operator_action=False,
             message_sv=(
-                f"Du har godkänt åtgärden för {feature}. Systemet "
+                f"Åtgärden för {feature_sv} är godkänd. Systemet "
                 "hanterar nästa Research-steg."
             ),
             message_en=(
-                f"You approved the action for {feature}. The system is "
+                f"The action for {feature} is approved. The system is "
                 "handling the next Research step."
+            ),
+        )
+
+    if gap_code == "PATTERN_DEFINITION_MISSING" or (
+        next_action == "DEFINE_DETERMINISTIC_CONCEPT"
+    ):
+        return _notice(
+            row=row,
+            state="definition",
+            requires_operator_action=False,
+            message_sv=(
+                f"Researchen använder {feature_sv}, men begreppet saknar "
+                "en exakt och testbar definition."
+            ),
+            message_en=(
+                f"Research uses {feature}, but the concept does not yet "
+                "have an exact, testable definition."
             ),
         )
 
     if approval_status == "PENDING_OPERATOR_APPROVAL":
         if next_action == "CONNECT_EXTERNAL_DATA":
             sv = (
-                f"Idén kräver {feature}, men den datan finns inte i "
-                "systemet. Du behöver godkänna en extern datakälla innan "
-                "Research kan fortsätta."
+                f"Researchen kräver {feature_sv}, men datan finns inte i "
+                "systemet. Du behöver godkänna en extern datakälla."
             )
             en = (
-                f"The idea requires {feature}, but that data is not "
+                f"Research requires {feature}, but that data is not "
                 "available in the system. You need to approve an external "
-                "data source before Research can continue."
+                "data source."
             )
         elif next_action == "DESIGN_NEW_PRIMITIVE":
             sv = (
-                f"Idén kräver {feature}, men systemet saknar en "
-                "grundfunktion som behövs för att bygga den. Det kräver "
-                "ditt godkännande."
+                f"Researchen kräver {feature_sv}, men systemet saknar en "
+                "grundfunktion som behövs för att bygga den. Ditt beslut "
+                "behövs innan arbetet går vidare."
             )
             en = (
-                f"The idea requires {feature}, but the system is missing "
-                "a core building block needed to create it. Your approval "
-                "is required."
+                f"Research requires {feature}, but the system is missing "
+                "a core building block. Your decision is required before "
+                "work can continue."
             )
         elif next_action == "REVIEW_FEATURE_SPEC":
             sv = (
-                f"Idén använder {feature}, men beskrivningen är inte "
-                "tillräckligt säker för automatisk byggning. Den behöver "
-                "granskas innan Research kan fortsätta."
+                f"Beskrivningen av {feature_sv} är inte tillräckligt "
+                "säker för automatisk byggning och behöver granskas."
             )
             en = (
-                f"The idea uses {feature}, but the description is not "
-                "safe enough for automatic generation. It needs review "
-                "before Research can continue."
+                f"The description of {feature} is not safe enough for "
+                "automatic generation and needs review."
             )
         else:
             sv = (
-                f"Systemet behöver ett beslut från dig om {feature} "
-                "innan Research kan fortsätta."
+                f"Systemet behöver ditt beslut om {feature_sv} innan "
+                "Research kan fortsätta."
             )
             en = (
-                f"The system needs a decision from you about {feature} "
-                "before Research can continue."
+                f"The system needs your decision about {feature} before "
+                "Research can continue."
             )
         return _notice(
             row=row,
@@ -223,12 +308,12 @@ def build_capability_dashboard_notice(
             state="attention",
             requires_operator_action=True,
             message_sv=(
-                f"Systemet hittade ett internt fel kring {feature}. "
-                "Koden behöver rättas innan den här idén kan testas."
+                f"Systemet hittade ett internt fel kring {feature_sv}. "
+                "Koden behöver rättas innan idén kan testas."
             ),
             message_en=(
                 f"The system found an internal problem around {feature}. "
-                "The code needs to be fixed before this idea can be tested."
+                "The code needs to be fixed before the idea can be tested."
             ),
         )
 
@@ -238,32 +323,12 @@ def build_capability_dashboard_notice(
             state="working",
             requires_operator_action=False,
             message_sv=(
-                f"Källan nämner {feature}, men saknar tillräckliga "
-                "parametrar. Systemet behöver läsa om källan innan den "
-                "kan testas."
+                f"Källan nämner {feature_sv}, men saknar tillräckliga "
+                "parametrar. Systemet behöver läsa om källan."
             ),
             message_en=(
                 f"The source mentions {feature}, but does not provide "
-                "enough parameters. The system needs to re-read the "
-                "source before it can be tested."
-            ),
-        )
-
-    if (
-        gap_code == "PATTERN_DEFINITION_MISSING"
-        or next_action == "DEFINE_DETERMINISTIC_CONCEPT"
-    ):
-        return _notice(
-            row=row,
-            state="attention",
-            requires_operator_action=True,
-            message_sv=(
-                f"Källan använder {feature}, men regeln är för otydligt "
-                "definierad. En exakt definition behövs innan den kan testas."
-            ),
-            message_en=(
-                f"The source uses {feature}, but the rule is too vague. "
-                "An exact definition is needed before it can be tested."
+                "enough parameters. The system needs to re-read the source."
             ),
         )
 
@@ -273,12 +338,12 @@ def build_capability_dashboard_notice(
             state="working",
             requires_operator_action=False,
             message_sv=(
-                f"Systemet saknar {feature}, men kan bygga den "
-                "automatiskt för Research. Du behöver inte göra något."
+                f"Systemet saknar {feature_sv}, men kan bygga funktionen "
+                "automatiskt för Research."
             ),
             message_en=(
                 f"The system is missing {feature}, but can build it "
-                "automatically for Research. No action is needed from you."
+                "automatically for Research."
             ),
         )
 
@@ -292,7 +357,8 @@ def build_capability_dashboard_notice(
             state="done",
             requires_operator_action=False,
             message_sv=(
-                f"Behovet av {feature} är löst och Research kan använda den."
+                f"Behovet av {feature_sv} är löst och Research kan "
+                "använda funktionen."
             ),
             message_en=(
                 f"The need for {feature} is resolved and Research can use it."
@@ -305,7 +371,7 @@ def build_capability_dashboard_notice(
             state="blocked",
             requires_operator_action=True,
             message_sv=(
-                f"Researchen behöver {feature}, men systemet kan inte "
+                f"Researchen behöver {feature_sv}, men systemet kan inte "
                 "bygga den säkert med informationen som finns nu."
             ),
             message_en=(
@@ -319,12 +385,81 @@ def build_capability_dashboard_notice(
         state="info",
         requires_operator_action=False,
         message_sv=(
-            f"Researchen behöver {feature}. Systemet har registrerat "
+            f"Researchen behöver {feature_sv}. Systemet har registrerat "
             "behovet och avgör nästa säkra steg."
         ),
         message_en=(
             f"Research needs {feature}. The system has recorded the need "
             "and is determining the next safe step."
+        ),
+    )
+
+
+def build_capability_dashboard_notices(
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+
+    for row in rows:
+        notice = build_capability_dashboard_notice(row)
+        key = _text(notice.get("feature_key"))
+        if not key:
+            key = _text(notice.get("id"))
+
+        existing = grouped.get(key)
+        if existing is None:
+            grouped[key] = {
+                **notice,
+                "id": f"feature:{key}",
+            }
+            continue
+
+        existing["occurrence_count"] = int(
+            existing.get("occurrence_count") or 1
+        ) + 1
+
+        labels = list(existing.get("source_labels") or [])
+        for label in notice.get("source_labels") or []:
+            if label not in labels:
+                labels.append(label)
+        existing["source_labels"] = labels
+        existing["source_label"] = labels[0] if labels else None
+
+        current_state = _text(existing.get("state"))
+        incoming_state = _text(notice.get("state"))
+        current_rank = _STATE_PRIORITY.get(current_state, 99)
+        incoming_rank = _STATE_PRIORITY.get(incoming_state, 99)
+        replace = incoming_rank < current_rank
+        if incoming_rank == current_rank:
+            replace = _timestamp(notice.get("updated_at")) > _timestamp(
+                existing.get("updated_at")
+            )
+
+        if replace:
+            preserved_count = existing["occurrence_count"]
+            preserved_labels = existing["source_labels"]
+            grouped[key] = {
+                **notice,
+                "id": f"feature:{key}",
+                "occurrence_count": preserved_count,
+                "source_labels": preserved_labels,
+                "source_label": (
+                    preserved_labels[0]
+                    if preserved_labels
+                    else None
+                ),
+            }
+        elif _timestamp(notice.get("updated_at")) > _timestamp(
+            existing.get("updated_at")
+        ):
+            existing["updated_at"] = notice.get("updated_at")
+
+    return sorted(
+        grouped.values(),
+        key=lambda notice: (
+            _STATE_PRIORITY.get(_text(notice.get("state")), 99),
+            -_timestamp(notice.get("updated_at")),
+            _text(notice.get("feature_name_sv")).lower(),
         ),
     )
 
@@ -335,14 +470,18 @@ def build_capability_dashboard_summary(
     summary = {
         "total": len(notices),
         "needs_attention": 0,
+        "needs_definition": 0,
         "system_working": 0,
         "done": 0,
         "blocked": 0,
     }
     for notice in notices:
         state = _text(notice.get("state"))
-        if bool(notice.get("requires_operator_action")):
+        if state == "definition":
+            summary["needs_definition"] += 1
+        elif bool(notice.get("requires_operator_action")):
             summary["needs_attention"] += 1
+
         if state == "working":
             summary["system_working"] += 1
         elif state == "done":
