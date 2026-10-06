@@ -21,6 +21,7 @@ from app.services.lifecycle_v2 import (
     evaluate_lifecycle_v1,
     reproduction_eligible_v1,
 )
+from app.services.knowledge_bank import canonical_fingerprint
 from app.services.paper import execute_paper_order
 from app.services.paper_activation import paper_action_authorized
 from app.services.paper_feature_history import (
@@ -425,6 +426,18 @@ async def _close_all_positions_for_lifecycle(
             strategy_score=Decimal("0"),
             strategy_snapshot={
                 "forced_exit": forced_exit_reason,
+                "agent_genome": agent.get("genome") or {},
+                "strategy_identity": {
+                    "strategy_version_id": (
+                        str(agent["strategy_version_id"])
+                        if agent.get("strategy_version_id")
+                        is not None
+                        else None
+                    ),
+                    "genome_fingerprint": canonical_fingerprint(
+                        agent.get("genome") or {}
+                    ),
+                },
             },
             intelligence_run_id=None,
             market_snapshot={
@@ -905,6 +918,17 @@ async def run_once() -> None:
                     strategy_snapshot={
                         **signal.snapshot,
                         "agent_genome": agent.get("genome") or {},
+                        "strategy_identity": {
+                            "strategy_version_id": (
+                                str(agent["strategy_version_id"])
+                                if agent.get("strategy_version_id")
+                                is not None
+                                else None
+                            ),
+                            "genome_fingerprint": canonical_fingerprint(
+                                agent.get("genome") or {}
+                            ),
+                        },
                     },
                     intelligence_run_id=run_id,
                     market_snapshot={

@@ -10,7 +10,7 @@ from app.services.knowledge_bank import (
 
 
 PROJECTOR_NAME = "paper-trade-forward"
-PROJECTOR_VERSION = "v1"
+PROJECTOR_VERSION = "v2"
 SOURCE_KIND = "paper_trade_snapshot"
 
 
@@ -47,7 +47,8 @@ def _regime_labels(
         or "unknown"
     ).strip().lower() or "unknown"
     volatility = str(
-        regime.get("volatility_regime")
+        regime.get("volatility_state")
+        or regime.get("volatility_regime")
         or "unknown"
     ).strip().lower() or "unknown"
     scope: list[str] = []
@@ -106,6 +107,9 @@ def _stable_row(row: dict[str, Any]) -> dict[str, Any]:
             "outcome",
             "entry_market_regime",
             "entry_genome",
+            "entry_strategy_version_id",
+            "entry_strategy_version",
+            "entry_genome_fingerprint",
             "exit_reason",
             "entry_ai_cost_usd",
             "ai_cost_scope",
@@ -297,6 +301,43 @@ def _effect_direction(
     return "neutral"
 
 
+def _strategy_identity(row: dict[str, Any]) -> dict[str, str | None]:
+    strategy_version_id = str(
+        row.get("entry_strategy_version_id") or ""
+    ).strip() or None
+    strategy_version = str(
+        row.get("entry_strategy_version") or ""
+    ).strip() or None
+    genome_fingerprint = str(
+        row.get("entry_genome_fingerprint") or ""
+    ).strip() or None
+
+    if strategy_version_id is not None:
+        key = f"strategy-version:{strategy_version_id}"
+        scope_version = (
+            strategy_version
+            or f"strategy-version-id:{strategy_version_id}"
+        )
+        kind = "strategy_version"
+    elif genome_fingerprint is not None:
+        key = f"genome:{genome_fingerprint}"
+        scope_version = key
+        kind = "genome"
+    else:
+        key = "legacy"
+        scope_version = "legacy"
+        kind = "legacy"
+
+    return {
+        "key": key,
+        "kind": kind,
+        "strategy_version_id": strategy_version_id,
+        "strategy_version": strategy_version,
+        "genome_fingerprint": genome_fingerprint,
+        "scope_version": scope_version,
+    }
+
+
 def _base_item(
     *,
     lineage: str,
@@ -308,6 +349,7 @@ def _base_item(
     knowledge_type: str,
     claim: dict[str, Any],
     regime_scope: list[str],
+    strategy_identity: dict[str, str | None],
 ) -> dict[str, Any]:
     metrics = _performance_metrics(rows)
     timeframes = _timeframes(rows)
@@ -315,13 +357,17 @@ def _base_item(
         "kind": "paper_strategy_lineage",
         "lineage": lineage,
         "symbol": symbol,
+        "strategy_identity_key": strategy_identity["key"],
+        "genome_fingerprint": strategy_identity[
+            "genome_fingerprint"
+        ],
     }
     scope = {
         "symbols": [symbol],
         "timeframes": timeframes,
         "regimes": regime_scope,
         "lineage": lineage,
-        "strategy_version": None,
+        "strategy_version": strategy_identity["scope_version"],
     }
     claim_fingerprint = canonical_fingerprint(
         {
@@ -351,8 +397,10 @@ def _base_item(
         "timeframe_scope": timeframes,
         "regime_scope": regime_scope,
         "lineage": lineage,
-        "strategy_version": None,
-        "strategy_version_id": None,
+        "strategy_version": strategy_identity["scope_version"],
+        "strategy_version_id": strategy_identity[
+            "strategy_version_id"
+        ],
         "evidence_state": OBSERVED,
         "evidence_type": "paper_forward",
         "effect_direction": _effect_direction(rows),
@@ -374,6 +422,7 @@ def _base_item(
         "provenance": {
             "source_table": "trade_learning_outcomes",
             "raw_trade_rows_duplicated": False,
+            "strategy_identity": strategy_identity,
             "outcome_ids": [
                 str(row.get("id") or "")
                 for row in rows
@@ -417,77 +466,107 @@ def build_paper_trade_items(
             raise ValueError("PAPER trade symbol mismatch")
 
     source_id = f"paper-trades:{lineage}:{symbol}"
-    source_fingerprint = paper_trade_source_fingerprint(
-        ordered
-    )
+    source_fingerprint = paper_trade_source_fingerprint(ordered)
     run_key = projection_run_key(
         source_id=source_id,
         source_fingerprint=source_fingerprint,
     )
-    aggregate_subject_key = (
-        f"paper_trade_summary:{lineage}:{symbol}"
-    )
-    items = [
-        _base_item(
-            lineage=lineage,
-            symbol=symbol,
-            source_id=source_id,
-            source_fingerprint=source_fingerprint,
-            rows=ordered,
-            subject_key=aggregate_subject_key,
-            knowledge_type="PAPER_TRADE_FORWARD_SUMMARY",
-            claim={
-                "predicate": "paper_trade_forward_performance",
-                "scope_kind": "aggregate",
-                "descriptive_only": True,
-            },
-            regime_scope=[],
-        )
-    ]
 
-    groups: dict[
-        tuple[str, str],
-        tuple[list[str], list[dict[str, Any]]],
-    ] = {}
+    identity_groups: dict[str, list[dict[str, Any]]] = {}
     for row in ordered:
-        trend, volatility, regime_scope = _regime_labels(row)
-        if not regime_scope:
-            continue
-        key = (trend, volatility)
-        if key not in groups:
-            groups[key] = (regime_scope, [])
-        groups[key][1].append(row)
+        identity = _strategy_identity(row)
+        identity_groups.setdefault(
+            str(identity["key"]),
+            [],
+        ).append(row)
 
-    for (trend, volatility), (
-        regime_scope,
-        regime_rows,
-    ) in sorted(groups.items()):
-        regime_key = "|".join(regime_scope)
+    items: list[dict[str, Any]] = []
+    for identity_key, identity_rows in sorted(
+        identity_groups.items()
+    ):
+        strategy_identity = _strategy_identity(identity_rows[0])
+        for row in identity_rows[1:]:
+            candidate_identity = _strategy_identity(row)
+            if (
+                candidate_identity["key"] != identity_key
+                or candidate_identity["strategy_version_id"]
+                != strategy_identity["strategy_version_id"]
+                or candidate_identity["genome_fingerprint"]
+                != strategy_identity["genome_fingerprint"]
+            ):
+                raise ValueError(
+                    "PAPER trade strategy identity grouping mismatch"
+                )
+
         items.append(
             _base_item(
                 lineage=lineage,
                 symbol=symbol,
                 source_id=source_id,
                 source_fingerprint=source_fingerprint,
-                rows=regime_rows,
+                rows=identity_rows,
                 subject_key=(
-                    f"paper_trade_regime:{lineage}:{symbol}:"
-                    f"{regime_key}"
+                    f"paper_trade_summary:{lineage}:{symbol}:"
+                    f"{identity_key}"
                 ),
-                knowledge_type=(
-                    "PAPER_TRADE_REGIME_FORWARD_SUMMARY"
-                ),
+                knowledge_type="PAPER_TRADE_FORWARD_SUMMARY",
                 claim={
-                    "predicate": (
-                        "paper_trade_regime_forward_performance"
-                    ),
-                    "scope_kind": "regime",
-                    "trend_regime": trend,
-                    "volatility_regime": volatility,
+                    "predicate": "paper_trade_forward_performance",
+                    "scope_kind": "aggregate",
+                    "strategy_identity_key": identity_key,
                     "descriptive_only": True,
                 },
-                regime_scope=regime_scope,
+                regime_scope=[],
+                strategy_identity=strategy_identity,
             )
         )
 
+        regime_groups: dict[
+            tuple[str, str],
+            tuple[list[str], list[dict[str, Any]]],
+        ] = {}
+        for row in identity_rows:
+            trend, volatility, regime_scope = _regime_labels(row)
+            if not regime_scope:
+                continue
+            key = (trend, volatility)
+            if key not in regime_groups:
+                regime_groups[key] = (regime_scope, [])
+            regime_groups[key][1].append(row)
+
+        for (trend, volatility), (
+            regime_scope,
+            regime_rows,
+        ) in sorted(regime_groups.items()):
+            regime_key = "|".join(regime_scope)
+            items.append(
+                _base_item(
+                    lineage=lineage,
+                    symbol=symbol,
+                    source_id=source_id,
+                    source_fingerprint=source_fingerprint,
+                    rows=regime_rows,
+                    subject_key=(
+                        f"paper_trade_regime:{lineage}:{symbol}:"
+                        f"{identity_key}:{regime_key}"
+                    ),
+                    knowledge_type=(
+                        "PAPER_TRADE_REGIME_FORWARD_SUMMARY"
+                    ),
+                    claim={
+                        "predicate": (
+                            "paper_trade_regime_forward_performance"
+                        ),
+                        "scope_kind": "regime",
+                        "trend_regime": trend,
+                        "volatility_regime": volatility,
+                        "strategy_identity_key": identity_key,
+                        "descriptive_only": True,
+                    },
+                    regime_scope=regime_scope,
+                    strategy_identity=strategy_identity,
+                )
+            )
+
     return source_id, source_fingerprint, run_key, items
+

@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.domain.models import PaperOrderRequest, TradeAction
+from app.services.knowledge_bank import canonical_fingerprint
 from app.services.paper import execute_paper_order
 from app.services.risk import RiskContext, evaluate_risk
 
@@ -164,6 +165,17 @@ async def execute_paper_protective_exit(
         strategy_snapshot={
             "forced_exit": reason,
             "execution_path": source,
+            "agent_genome": agent.get("genome") or {},
+            "strategy_identity": {
+                "strategy_version_id": (
+                    str(agent["strategy_version_id"])
+                    if agent.get("strategy_version_id") is not None
+                    else None
+                ),
+                "genome_fingerprint": canonical_fingerprint(
+                    agent.get("genome") or {}
+                ),
+            },
         },
         intelligence_run_id=None,
         market_snapshot={
