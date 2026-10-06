@@ -2417,6 +2417,7 @@ class PostgresResearchRepository:
                           capability_ir,
                           capability_registry_fingerprint,
                           capability_classifier_version,
+                          capability_observation_fingerprint,
                           first_seen_at,
                           last_seen_at
                         from public.research_feature_gaps
@@ -2432,6 +2433,143 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Capability gap observation read failed: {exc}"
+            ) from exc
+
+    async def save_capability_operationalization_decisions(
+        self,
+        *,
+        decisions: list[dict[str, Any]],
+    ) -> None:
+        if not decisions:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        insert into public.research_capability_operationalization_decisions (
+                          decision_fingerprint,
+                          decision_version,
+                          policy_version,
+                          candidate_id,
+                          research_source_id,
+                          normalized_feature_key,
+                          gap_domain,
+                          gap_code,
+                          build_disposition,
+                          next_action,
+                          dependency_class,
+                          approval_class,
+                          auto_build_eligible,
+                          operator_required,
+                          observation_fingerprint,
+                          registry_fingerprint,
+                          capability_ir,
+                          rationale,
+                          authority
+                        )
+                        values (
+                          %(decision_fingerprint)s,
+                          %(decision_version)s,
+                          %(policy_version)s,
+                          %(candidate_id)s,
+                          %(source_id)s,
+                          %(feature_key)s,
+                          %(gap_domain)s,
+                          %(gap_code)s,
+                          %(build_disposition)s,
+                          %(next_action)s,
+                          %(dependency_class)s,
+                          %(approval_class)s,
+                          %(auto_build_eligible)s,
+                          %(operator_required)s,
+                          %(observation_fingerprint)s,
+                          %(registry_fingerprint)s,
+                          %(capability_ir)s,
+                          %(rationale)s,
+                          %(authority)s
+                        )
+                        on conflict (decision_fingerprint)
+                        do nothing
+                        """,
+                        [
+                            {
+                                **decision,
+                                "capability_ir": Jsonb(
+                                    decision.get("capability_ir") or {}
+                                ),
+                                "rationale": Jsonb(
+                                    decision.get("rationale") or {}
+                                ),
+                                "authority": Jsonb(
+                                    decision.get("authority") or {}
+                                ),
+                            }
+                            for decision in decisions
+                        ],
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability operationalization decision save failed: "
+                f"{exc}"
+            ) from exc
+
+    async def list_capability_operationalization_decisions(
+        self,
+        *,
+        policy_version: str | None = None,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select distinct on (
+                          candidate_id,
+                          normalized_feature_key
+                        )
+                          id,
+                          decision_fingerprint,
+                          decision_version,
+                          policy_version,
+                          candidate_id,
+                          research_source_id,
+                          normalized_feature_key,
+                          gap_domain,
+                          gap_code,
+                          build_disposition,
+                          next_action,
+                          dependency_class,
+                          approval_class,
+                          auto_build_eligible,
+                          operator_required,
+                          observation_fingerprint,
+                          registry_fingerprint,
+                          capability_ir,
+                          rationale,
+                          authority,
+                          created_at
+                        from public.research_capability_operationalization_decisions
+                        where (%s is null or policy_version = %s)
+                        order by
+                          candidate_id,
+                          normalized_feature_key,
+                          created_at desc,
+                          id desc
+                        """,
+                        (
+                            policy_version,
+                            policy_version,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                "Capability operationalization decision read failed: "
+                f"{exc}"
             ) from exc
 
     async def list_feature_gaps_for_capability_observation(
