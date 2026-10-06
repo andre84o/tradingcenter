@@ -339,7 +339,7 @@ class PostgresKnowledgeRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select id, knowledge_type, subject_key
+                        select id, knowledge_type, subject_key, created_at
                           from public.knowledge_items
                          where projection_run_id = %s
                          order by created_at asc, id asc
@@ -348,19 +348,24 @@ class PostgresKnowledgeRepository:
                     )
                     current_items = await cur.fetchall()
 
-                    for current in current_items:
+                    if current_items:
+                        current_created_at = min(
+                            item["created_at"]
+                            for item in current_items
+                        )
                         await cur.execute(
                             """
-                            select ki.id, ki.projector_version,
-                                   ki.source_fingerprint
+                            select ki.id,
+                                   ki.projector_version,
+                                   ki.source_fingerprint,
+                                   ki.knowledge_type,
+                                   ki.subject_key
                               from public.knowledge_items ki
                              where ki.projector_name = %s
                                and ki.source_kind = %s
                                and ki.source_id = %s
-                               and ki.id <> %s
-                               and ki.source_fingerprint <> %s
-                               and ki.knowledge_type = %s
-                               and ki.subject_key = %s
+                               and ki.projection_run_id <> %s
+                               and ki.created_at < %s
                                and not exists (
                                    select 1
                                      from public.knowledge_relations relation
@@ -373,69 +378,102 @@ class PostgresKnowledgeRepository:
                                 projector_name,
                                 source_kind,
                                 source_id,
-                                current["id"],
-                                source_fingerprint,
-                                current["knowledge_type"],
-                                current["subject_key"],
+                                result["projection_run_id"],
+                                current_created_at,
                             ),
                         )
                         previous_items = await cur.fetchall()
 
                         for previous in previous_items:
-                            relation_fingerprint = canonical_fingerprint(
-                                {
-                                    "relation_type": "SUPERSEDES",
-                                    "source_knowledge_id": str(
-                                        current["id"]
-                                    ),
-                                    "target_knowledge_id": str(
-                                        previous["id"]
-                                    ),
-                                }
-                            )
-                            await cur.execute(
-                                """
-                                insert into public.knowledge_relations (
-                                    source_knowledge_id,
-                                    target_knowledge_id,
-                                    relation_type,
-                                    relation_fingerprint,
-                                    basis
+                            exact_replacements = [
+                                current
+                                for current in current_items
+                                if (
+                                    current["knowledge_type"]
+                                    == previous["knowledge_type"]
+                                    and current["subject_key"]
+                                    == previous["subject_key"]
                                 )
-                                values (%s, %s, 'SUPERSEDES', %s, %s)
-                                on conflict (relation_fingerprint)
-                                do nothing
-                                returning id
-                                """,
-                                (
-                                    current["id"],
-                                    previous["id"],
-                                    relation_fingerprint,
-                                    Jsonb(
-                                        {
-                                            "reason": "source_snapshot",
-                                            "projector_name": projector_name,
-                                            "projector_version": (
-                                                projector_version
-                                            ),
-                                            "previous_projector_version": (
-                                                previous[
-                                                    "projector_version"
-                                                ]
-                                            ),
-                                            "previous_source_fingerprint": (
-                                                previous[
-                                                    "source_fingerprint"
-                                                ]
-                                            ),
-                                            "current_source_fingerprint": (
-                                                source_fingerprint
-                                            ),
-                                        }
-                                    ),
-                                ),
+                            ]
+                            type_replacements = [
+                                current
+                                for current in current_items
+                                if current["knowledge_type"]
+                                == previous["knowledge_type"]
+                            ]
+                            replacements = (
+                                exact_replacements
+                                or type_replacements
+                                or [current_items[0]]
                             )
-                            if await cur.fetchone() is not None:
+
+                            superseded = False
+                            for current in replacements:
+                                relation_fingerprint = canonical_fingerprint(
+                                    {
+                                        "relation_type": "SUPERSEDES",
+                                        "source_knowledge_id": str(
+                                            current["id"]
+                                        ),
+                                        "target_knowledge_id": str(
+                                            previous["id"]
+                                        ),
+                                    }
+                                )
+                                await cur.execute(
+                                    """
+                                    insert into public.knowledge_relations (
+                                        source_knowledge_id,
+                                        target_knowledge_id,
+                                        relation_type,
+                                        relation_fingerprint,
+                                        basis
+                                    )
+                                    values (%s, %s, 'SUPERSEDES', %s, %s)
+                                    on conflict (relation_fingerprint)
+                                    do nothing
+                                    returning id
+                                    """,
+                                    (
+                                        current["id"],
+                                        previous["id"],
+                                        relation_fingerprint,
+                                        Jsonb(
+                                            {
+                                                "reason": "source_snapshot",
+                                                "projector_name": (
+                                                    projector_name
+                                                ),
+                                                "projector_version": (
+                                                    projector_version
+                                                ),
+                                                "previous_projector_version": (
+                                                    previous[
+                                                        "projector_version"
+                                                    ]
+                                                ),
+                                                "previous_source_fingerprint": (
+                                                    previous[
+                                                        "source_fingerprint"
+                                                    ]
+                                                ),
+                                                "current_source_fingerprint": (
+                                                    source_fingerprint
+                                                ),
+                                                "previous_subject_key": (
+                                                    previous["subject_key"]
+                                                ),
+                                                "current_subject_key": (
+                                                    current["subject_key"]
+                                                ),
+                                            }
+                                        ),
+                                    ),
+                                )
+                                if await cur.fetchone() is not None:
+                                    superseded = True
+
+                            if superseded:
                                 superseded_item_count += 1
         except Exception as exc:
             raise KnowledgeRepositoryError(

@@ -430,3 +430,138 @@ async def _exercise_snapshot_supersession() -> None:
     assert len(current) == 1
     assert current[0]["sample_size"] == 2
     assert len(history) == 2
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+def test_snapshot_projection_supersedes_changed_subject_key():
+    asyncio.run(_exercise_snapshot_subject_key_supersession())
+
+
+async def _exercise_snapshot_subject_key_supersession() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresKnowledgeRepository(
+        database_url=DATABASE_URL
+    )
+    source_id = f"ci-paper-snapshot-subject-change:{uuid4()}"
+    old_subject_key = f"ci-paper-subject-v1:{uuid4()}"
+    new_subject_key = f"ci-paper-subject-v2:{uuid4()}"
+
+    def item(
+        *,
+        fingerprint: str,
+        subject_key: str,
+        trade_count: int,
+        projector_version: str,
+    ) -> dict:
+        subject = {"kind": "ci-paper-snapshot"}
+        claim = {
+            "predicate": "ci-paper-forward",
+            "trade_count": trade_count,
+        }
+        scope = {
+            "symbols": ["BTC/USD"],
+            "timeframes": [],
+            "regimes": [],
+            "lineage": "ci",
+            "strategy_version": None,
+        }
+        return {
+            "knowledge_type": "CI_PAPER_FORWARD",
+            "subject_key": subject_key,
+            "subject": subject,
+            "claim": claim,
+            "scope": scope,
+            "symbol_scope": ["BTC/USD"],
+            "timeframe_scope": [],
+            "regime_scope": [],
+            "lineage": "ci",
+            "strategy_version": None,
+            "strategy_version_id": None,
+            "evidence_state": "OBSERVED",
+            "evidence_type": "paper_forward",
+            "effect_direction": "positive",
+            "evidence_quality": "unknown",
+            "sample_size": trade_count,
+            "metrics": {"trade_count": trade_count},
+            "evidence_period_start": datetime.now(timezone.utc),
+            "evidence_period_end": datetime.now(timezone.utc),
+            "source_kind": "ci_paper_snapshot",
+            "source_id": source_id,
+            "source_fingerprint": fingerprint,
+            "claim_fingerprint": canonical_fingerprint(
+                {
+                    "subject_key": subject_key,
+                    "trade_count": trade_count,
+                }
+            ),
+            "projector_name": "ci-paper-forward",
+            "projector_version": projector_version,
+            "provenance": {"test": True},
+        }
+
+    first_fingerprint = canonical_fingerprint(
+        {"snapshot": "subject-v1", "source_id": source_id}
+    )
+    second_fingerprint = canonical_fingerprint(
+        {"snapshot": "subject-v2", "source_id": source_id}
+    )
+
+    await repository.project_snapshot_items(
+        run_key=canonical_fingerprint(
+            {"run": "subject-v1", "source_id": source_id}
+        ),
+        projector_name="ci-paper-forward",
+        projector_version="v1",
+        source_kind="ci_paper_snapshot",
+        source_id=source_id,
+        source_fingerprint=first_fingerprint,
+        items=[
+            item(
+                fingerprint=first_fingerprint,
+                subject_key=old_subject_key,
+                trade_count=1,
+                projector_version="v1",
+            )
+        ],
+    )
+    second = await repository.project_snapshot_items(
+        run_key=canonical_fingerprint(
+            {"run": "subject-v2", "source_id": source_id}
+        ),
+        projector_name="ci-paper-forward",
+        projector_version="v2",
+        source_kind="ci_paper_snapshot",
+        source_id=source_id,
+        source_fingerprint=second_fingerprint,
+        items=[
+            item(
+                fingerprint=second_fingerprint,
+                subject_key=new_subject_key,
+                trade_count=2,
+                projector_version="v2",
+            )
+        ],
+    )
+
+    assert second["superseded_item_count"] == 1
+
+    old_current = await repository.list_items(
+        subject_key=old_subject_key,
+        include_superseded=False,
+    )
+    old_history = await repository.list_items(
+        subject_key=old_subject_key,
+        include_superseded=True,
+    )
+    new_current = await repository.list_items(
+        subject_key=new_subject_key,
+        include_superseded=False,
+    )
+
+    assert old_current == []
+    assert len(old_history) == 1
+    assert len(new_current) == 1
+    assert new_current[0]["sample_size"] == 2
