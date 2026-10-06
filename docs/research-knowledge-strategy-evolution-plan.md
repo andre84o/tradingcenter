@@ -1,0 +1,1060 @@
+# Research Knowledge & Strategy Evolution Plan
+
+## Syfte
+
+TradingCenter ska utvecklas från ett system som främst kan:
+
+```text
+Research-idé
+→ extrahera regler
+→ historiskt test
+→ PASS / FAIL
+```
+
+till ett system som kan:
+
+```text
+Research + egna trades + historiska resultat
+        ↓
+permanent kunskap
+        ↓
+kombinera gamla och nya lärdomar
+        ↓
+skapa nya hypoteser
+        ↓
+bygga eller efterfråga saknade verktyg
+        ↓
+testa
+        ↓
+lära av resultatet
+        ↓
+förbättra agentstrategier
+        ↓
+Challenger → PAPER Shadow → Champion
+        ↓
+nya trades och ny kunskap
+        ↺
+```
+
+Målet är **kumulativ forskning**. En idé som misslyckas i ett test ska inte automatiskt betraktas som värdelös. Resultatet ska sparas som evidens och kunna bli relevant senare tillsammans med ny information.
+
+Systemet ska kunna resonera ungefär som en forskare:
+
+> "Den här regeln fungerade inte ensam. Men tillsammans med två nya observationer finns nu en ny testbar hypotes."
+
+Detta dokument beskriver målarkitekturen och den rekommenderade byggordningen. Befintliga Research/PAPER/LIVE-säkerhetsgränser ska bevaras.
+
+---
+
+## Grundprinciper
+
+### 1. Inget seriöst experiment kastas bort
+
+Både positiva och negativa resultat är kunskap.
+
+Exempel:
+
+- `higher_low + support` fungerade dåligt ensamt;
+- sena entries korrelerade med förluster;
+- en exit-regel kapade vinnare för tidigt;
+- en indikator hjälpte endast i bull-regime;
+- en regel fungerade på BTC men inte ETH;
+- en hypotes var lovande men hade för litet sample.
+
+Det ska finnas kvar och kunna återanvändas.
+
+### 2. Research får experimentera, inte styra execution direkt
+
+Research får:
+
+- analysera;
+- skapa hypoteser;
+- bygga research-only verktyg;
+- köra historiska tester;
+- skapa nya strategi-kandidater.
+
+Research får **inte** automatiskt:
+
+- ändra PAPER-agentens aktiva strategi;
+- ändra Risk Guard;
+- aktivera Champion;
+- enable LIVE;
+- köpa externa datatjänster;
+- ta bort säkerhetsgränser.
+
+### 3. En förändring åt gången när kausalitet testas
+
+Counterfactual-tester ska normalt ändra en regel eller parameter åt gången.
+
+Det minskar risken för överfitting och gör det möjligt att förstå **varför** resultatet förändrades.
+
+### 4. Alla nya verktyg ska vara reproducerbara
+
+En indikator, feature eller timeframe ska vara:
+
+- deterministisk;
+- historiskt reproducerbar;
+- no-lookahead;
+- versionerad;
+- testbar;
+- registrerad med provenance.
+
+---
+
+# Steg 1 — Knowledge Bank
+
+## Mål
+
+Skapa en permanent kunskapsbank som samlar lärdomar från:
+
+- Research-video;
+- YouTube;
+- text;
+- bilder;
+- historiska backtests;
+- walk-forward;
+- PAPER trades;
+- vinnare/förlorare;
+- Failure Diagnosis;
+- Counterfactual Research;
+- Learning Decision Layer;
+- Shadow-resultat.
+
+## Vad som ska sparas
+
+Varje knowledge item bör minst innehålla:
+
+- källa;
+- symbol;
+- timeframe;
+- market regime;
+- feature/regler;
+- påstående/hypotes;
+- positiv, negativ eller otillräcklig evidens;
+- sample size;
+- resultatmått;
+- confidence/evidence quality;
+- vilka tester som producerade kunskapen;
+- vilken strategy version den hör till;
+- om observationen är reproducerad;
+- om den är motsagd av annan evidens.
+
+## Exempel
+
+```text
+Knowledge:
+"Late entry efter utsträckt momentum är kopplat till sämre utfall"
+
+Symboler:
+BTC/USD, ETH/USD
+
+Regime:
+bull / high volatility
+
+Evidence:
+association_only
+
+Status:
+needs_counterfactual_test
+```
+
+## Viktig regel
+
+`REJECTED` betyder:
+
+> Den testade strategiversionen klarade inte kraven.
+
+Det får **inte** betyda:
+
+> All information som ingick i strategin är värdelös.
+
+---
+
+# Steg 2 — Capability Registry
+
+## Mål
+
+TradingCenter ska veta exakt vilka verktyg systemet redan har.
+
+Capability Registry ska beskriva:
+
+### Indicators
+
+Exempel:
+
+- RSI;
+- MACD;
+- ATR;
+- VWAP;
+- momentum;
+- volatility;
+- Supertrend om den senare byggs.
+
+### Market structure
+
+Exempel:
+
+- support;
+- resistance;
+- confirmed pivots;
+- higher high;
+- higher low;
+- lower high;
+- lower low;
+- range position;
+- regime.
+
+### Timeframes
+
+Exempel:
+
+- 1m;
+- 5m;
+- 15m;
+- 60m;
+- 4h;
+- 1d;
+- syntetiserbara timeframes som 30m eller 3h.
+
+### Data sources
+
+Exempel:
+
+- OHLCV;
+- Kraken realtime quote;
+- order book;
+- news/event context;
+- macro context;
+- framtida funding-rate-data.
+
+### Execution/research features
+
+Exempel:
+
+- stop-loss;
+- take-profit;
+- max-hold;
+- resistance-room gate;
+- entry overlays;
+- stateful/history features.
+
+## Varför
+
+När Research säger:
+
+> "Använd 3H Supertrend och funding rate"
+
+ska systemet kunna svara maskinellt:
+
+```text
+3H timeframe:
+available_via_resample
+
+Supertrend:
+missing_but_auto_buildable
+
+Funding rate history:
+missing_external_data
+```
+
+---
+
+# Steg 3 — Capability Gap Detector
+
+## Mål
+
+Varje ny research-hypotes ska automatiskt jämföras med Capability Registry.
+
+Systemet ska identifiera:
+
+- saknad indikator;
+- saknad timeframe;
+- saknad feature;
+- saknad historik;
+- saknad extern datakälla;
+- tvetydig definition;
+- feature som inte kan göras no-lookahead;
+- feature som kräver state/history som runtime ännu inte kan leverera.
+
+## Resultat
+
+Ett strukturerat `CapabilityGap`-objekt bör exempelvis innehålla:
+
+```text
+concept
+required_by_hypothesis
+status
+reason
+auto_buildable
+requires_external_data
+requires_operator_approval
+requires_paper_change
+recommended_next_action
+```
+
+---
+
+# Steg 4 — Auto-Build / Approval Gate
+
+## Mål
+
+Systemet ska kunna skilja mellan sådant det får bygga själv i Research och sådant André måste godkänna.
+
+## Auto-buildable
+
+Systemet kan senare tillåtas skapa en research-only implementation när:
+
+- matematiska definitionen är tydlig;
+- inputdata redan finns;
+- implementationen kan vara deterministisk;
+- historisk beräkning kan göras utan future leakage;
+- inga PAPER/LIVE-regler ändras;
+- kostnaden är rimlig.
+
+Exempel:
+
+- Supertrend med exakt period/multiplier;
+- EMA/SMA-variant;
+- ny price-action feature;
+- 3H candle resampling från befintlig lägre timeframe;
+- ny deterministisk kombination av redan registrerade features.
+
+## Kräver godkännande
+
+Systemet ska stanna och begära beslut om:
+
+- ny betald API-tjänst krävs;
+- extern datakälla krävs;
+- definitionen är tvetydig;
+- research-källan använder ett subjektivt koncept utan reproducerbar definition;
+- PAPER/LIVE måste ändras;
+- Risk Guard måste ändras;
+- mycket dyr compute krävs;
+- säkerhetsgräns måste ändras.
+
+## Exempel
+
+```text
+CAPABILITY GAP
+
+Hypotes kräver:
+- 3H candles
+- Supertrend 10/3
+- historical funding rate
+
+3H:
+AUTO-BUILDABLE
+
+Supertrend 10/3:
+AUTO-BUILDABLE
+
+Funding rate history:
+EXTERNAL DATA REQUIRED
+
+Action:
+Operator approval required before external data integration.
+```
+
+---
+
+# Steg 5 — Research Knowledge Normalization
+
+## Mål
+
+Kunskap från helt olika källor ska bli jämförbar.
+
+En video kan säga:
+
+> "Köp higher low vid support."
+
+Ett PAPER-resultat kan säga:
+
+> "Vinnande trades hade oftare stark support."
+
+Failure Diagnosis kan säga:
+
+> "Förlustgruppen hade mindre room-to-resistance."
+
+Dessa ska kunna representeras i ett gemensamt format.
+
+## Normaliserad kunskap bör kunna beskriva
+
+- feature;
+- direction;
+- threshold/range;
+- timeframe;
+- symbol scope;
+- regime scope;
+- entry/exit/risk dimension;
+- evidence type;
+- effect direction;
+- confidence;
+- provenance.
+
+Detta gör det möjligt att kombinera mänsklig research med systemets egen trade-erfarenhet.
+
+---
+
+# Steg 6 — Hypothesis Synthesis
+
+## Mål
+
+Systemet ska kunna skapa nya testbara hypoteser genom att kombinera kompatibla knowledge items.
+
+## Exempel
+
+Tidigare kunskap:
+
+```text
+A: higher low + support verkar lovande
+B: tight resistance room är dåligt
+C: late entries är ofta förlorare
+D: positivt kort momentum förbättrar vinnare
+```
+
+Ny hypotes:
+
+```text
+BUY only when:
+
+market_structure = uptrend
+AND higher_low = true
+AND support_distance <= X
+AND resistance_room >= Y
+AND short_momentum > Z
+AND late_entry = false
+```
+
+## Syntesregler
+
+Systemet ska inte kombinera allt med allt.
+
+Kombinationer ska kräva:
+
+- logisk kompatibilitet;
+- datatillgänglighet;
+- tillräcklig evidence quality;
+- tydlig provenance;
+- begränsad komplexitet;
+- definierad testplan.
+
+Systemet ska prioritera enklare hypoteser före stora regelmonster.
+
+---
+
+# Steg 7 — Agent Strategy Evolution
+
+## Mål
+
+Research/Learning ska kunna skapa förbättrade versioner av befintliga agentstrategier.
+
+Exempel:
+
+```text
+momentum-day v1
+       ↓
++ support gate
++ resistance-room filter
++ late-entry filter
+       ↓
+momentum-day v2 candidate
+```
+
+## Viktigt
+
+Den aktiva parent-strategin ändras aldrig direkt.
+
+I stället:
+
+```text
+parent strategy
+      ↓
+immutable candidate version
+      ↓
+historical validation
+      ↓
+Challenger
+      ↓
+Shadow
+      ↓
+eventuell Champion
+```
+
+## Evolution kan använda
+
+- research-derived rules;
+- post-trade learning;
+- counterfactual evidence;
+- bounded genome parameters;
+- entry overlays;
+- exit hypotheses;
+- regime-specific evidence.
+
+---
+
+# Steg 8 — Historical Research Loop
+
+## Mål
+
+Varje ny strategi/hypotes ska testas mot historisk marknad innan den får gå vidare.
+
+Flöde:
+
+```text
+Candidate
+   ↓
+logical consistency
+   ↓
+feature/history availability
+   ↓
+historical preflight
+   ↓
+purged walk-forward
+   ↓
+BTC + ETH
+   ↓
+regime analysis
+   ↓
+benchmarks
+   ↓
+eligibility
+```
+
+## Vid misslyckande
+
+Systemet ska inte stanna vid:
+
+```text
+REJECTED
+```
+
+utan gå vidare till:
+
+```text
+REJECTED
+   ↓
+Failure Diagnosis
+   ↓
+nya knowledge items
+   ↓
+nya counterfactual hypotheses
+   ↓
+Knowledge Bank
+```
+
+---
+
+# Steg 9 — Counterfactual Learning
+
+## Mål
+
+Systemet ska försöka förstå **varför** en strategi eller trade förlorade.
+
+Exempel:
+
+- Vad händer om den här entryn blockeras?
+- Vad händer om entry kräver mer room-to-resistance?
+- Vad händer om stop-loss flyttas?
+- Vad händer om exit väntar längre?
+- Vad händer om strategin endast körs i ett visst regime?
+
+## Princip
+
+Ett dåligt resultat ska generera en konkret fråga, inte bara en etikett.
+
+```text
+Trade lost
+   ↓
+why?
+   ↓
+candidate cause
+   ↓
+single-rule counterfactual
+   ↓
+better / same / worse
+   ↓
+new evidence
+```
+
+---
+
+# Steg 10 — Challenger → PAPER Shadow
+
+## Mål
+
+Strategier som klarar historisk validering ska testas på ny, riktig marknadsdata utan execution authority.
+
+PAPER Shadow ska:
+
+- ge Champion och Challenger samma marknadsinformation;
+- jämföra signalerna;
+- samla framåtriktad evidens;
+- mäta signal quality;
+- mäta disagreement;
+- mäta ekonomisk/strategisk kvalitet enligt Promotion Gate;
+- aldrig placera orders.
+
+Detta skyddar mot strategier som bara såg bra ut historiskt.
+
+---
+
+# Steg 11 — Champion Promotion
+
+## Mål
+
+En ny strategi får endast bli Champion efter tillräcklig evidens.
+
+Promotion ska fortsatt kräva:
+
+- historisk kvalitet;
+- walk-forward consistency;
+- drawdown-kontroll;
+- benchmark evidence;
+- regime evidence;
+- Evidence Policy;
+- PAPER Shadow forward evidence;
+- Promotion Gate.
+
+Promotion betyder fortfarande inte automatiskt PAPER execution.
+
+Aktivering ska fortsatt vara separat och explicit.
+
+---
+
+# Steg 12 — Continuous Learning Loop
+
+## Mål
+
+Systemet ska fortsätta lära även efter att en Champion finns.
+
+```text
+Champion / agents
+      ↓
+PAPER trades
+      ↓
+trade episodes
+      ↓
+MFE / MAE
+entry / exit snapshots
+post-exit movement
+regime
+feature values
+      ↓
+Learning / Failure Diagnosis
+      ↓
+Knowledge Bank
+      ↓
+Hypothesis Synthesis
+      ↓
+new candidate
+      ↺
+```
+
+Systemet blir då en kontinuerlig forskningsloop i stället för en engångspipeline.
+
+---
+
+# Steg 13 — Research Memory Re-evaluation
+
+## Mål
+
+Gamla misslyckade idéer ska kunna återbesökas när ny kunskap kommer.
+
+## Exempel
+
+För sex månader sedan:
+
+```text
+higher_low + support
+→ not beneficial alone
+```
+
+Senare lär systemet:
+
+```text
+tight resistance room
+→ strong negative evidence
+
+late entry
+→ strong negative evidence
+```
+
+Systemet ska då kunna skapa:
+
+```text
+higher_low + support
++ minimum resistance room
++ late-entry exclusion
+```
+
+utan att ändra det gamla testresultatet.
+
+Det gamla resultatet ska förbli immutable provenance. Den nya kombinationen är en ny hypotes.
+
+---
+
+# Steg 14 — Safety & Authority
+
+## Research authority
+
+Research får:
+
+- läsa kunskap;
+- skapa hypoteser;
+- skapa research-only features;
+- skapa research-only strategy candidates;
+- köra backtests;
+- köra walk-forward;
+- skapa diagnostic evidence.
+
+## Research får inte
+
+- aktivera PAPER-strategi direkt;
+- ändra Risk Guard;
+- ändra PAPER execution;
+- slå på LIVE;
+- köpa externa datakällor;
+- ignorera no-lookahead;
+- ändra historiska resultat;
+- förfalska saknad provenance.
+
+## Fail-closed
+
+Om systemet saknar:
+
+- feature semantics;
+- history;
+- provenance;
+- data;
+- runtime support;
+- entydig definition;
+
+ska det stoppa den delen och registrera ett capability/evidence gap.
+
+Det ska inte gissa.
+
+---
+
+# Capability Decision Matrix
+
+| Situation | Systemets åtgärd |
+| --- | --- |
+| Indikator finns | Använd registrerad version |
+| Indikator saknas men är exakt definierad och data finns | Skapa research-only implementation + tester |
+| Ny timeframe kan deterministiskt resamplas | Skapa research-only timeframe support |
+| Feature kräver saknad historisk data | Registrera data gap |
+| Extern betald API krävs | Begär operator approval |
+| Definition är tvetydig | Begär förtydligande / fail closed |
+| PAPER/LIVE måste ändras | Begär separat explicit beslut |
+| Risk Guard måste ändras | Begär separat explicit beslut |
+| Feature riskerar future leakage | Blockera tills no-lookahead kan bevisas |
+
+---
+
+# Knowledge Statuses
+
+Kunskap bör inte reduceras till bara PASS/FAIL.
+
+Föreslagna statusar:
+
+```text
+OBSERVED
+ASSOCIATION_ONLY
+NEEDS_COUNTERFACTUAL
+COUNTERFACTUAL_SUPPORTED
+COUNTERFACTUAL_NOT_BENEFICIAL
+REPLICATED
+CONTRADICTED
+INSUFFICIENT_EVIDENCE
+DATA_QUALITY_BLOCKED
+SUPERSEDED
+```
+
+En knowledge item kan fortfarande vara värdefull även om den är negativ eller motsagd.
+
+---
+
+# Hypothesis Lifecycle
+
+```text
+DRAFT
+  ↓
+CAPABILITY_CHECK
+  ↓
+READY_FOR_RESEARCH
+  ↓
+HISTORICAL_VALIDATION
+  ↓
+DIAGNOSIS
+  ↓
+COUNTERFACTUAL
+  ↓
+EVIDENCE_REVIEW
+  ↓
+CANDIDATE
+  ↓
+CHALLENGER
+  ↓
+PAPER_SHADOW
+  ↓
+PROMOTION_DECISION
+```
+
+En hypotes som misslyckas ska avslutas som ett experiment men dess evidence ska leva vidare i Knowledge Bank.
+
+---
+
+# Exempel: komplett framtida flöde
+
+En video säger:
+
+> "I en uptrend, köp retest av higher low nära support. Använd 3H Supertrend som filter och undvik entry om resistance ligger nära."
+
+## 1. Extraction
+
+Systemet extraherar:
+
+```text
+direction = long
+market_structure = uptrend
+higher_low = true
+support proximity required
+3H Supertrend bullish required
+resistance room required
+```
+
+## 2. Capability check
+
+```text
+market_structure: available
+higher_low: available
+support: available
+resistance room: available
+3H timeframe: missing but buildable
+Supertrend: missing but buildable
+```
+
+## 3. Auto-build
+
+Research bygger:
+
+- deterministic 3H resampling;
+- Supertrend 10/3;
+- unit tests;
+- no-lookahead tests;
+- historical feature generation;
+- registry entries.
+
+Inget PAPER-beteende ändras.
+
+## 4. Historical validation
+
+Strategin körs på BTC och ETH med walk-forward.
+
+Resultat:
+
+```text
+bull regime: positive
+range regime: neutral
+bear regime: poor
+```
+
+## 5. Learning
+
+Knowledge Bank sparar:
+
+```text
+"Strategy appears regime-sensitive"
+"Bear-regime entries are harmful"
+"Resistance room is beneficial"
+```
+
+## 6. Hypothesis synthesis
+
+Ny hypotes:
+
+```text
+same strategy
++ block entry in bear regime
+```
+
+## 7. Counterfactual
+
+Systemet testar endast bear-regime-filtret.
+
+Om resultatet förbättras och replikerar:
+
+```text
+new strategy candidate
+→ Challenger
+→ PAPER Shadow
+```
+
+Detta är den önskade självlärande loopen.
+
+---
+
+# Rekommenderad implementationsordning
+
+## Fas A — Minne och självinsikt
+
+### A1. Knowledge Bank
+Permanent strukturerad lagring av positiva, negativa och otillräckliga lärdomar.
+
+### A2. Capability Registry
+Maskinläsbart register över indicators, features, timeframes, data och runtime capabilities.
+
+### A3. Capability Gap Detector
+Automatisk jämförelse mellan ny hypotes och systemets faktiska verktyg.
+
+**Detta är första byggblocket.**
+
+---
+
+## Fas B — Verktygsbyggande
+
+### B1. Auto-build policy
+Definiera exakt vad Research får skapa automatiskt.
+
+### B2. Approval Gate
+Separera auto-build från operator-required förändringar.
+
+### B3. Feature/Indicator generator
+Skapa versionerade research-only implementationer för tydligt definierade concepts.
+
+### B4. Timeframe synthesis
+Stöd för säkra, deterministiska syntetiska timeframes.
+
+---
+
+## Fas C — Kumulativ intelligens
+
+### C1. Knowledge Normalization
+Gör video/text/trade/backtest-evidens jämförbar.
+
+### C2. Knowledge Retrieval
+Hämta relevanta gamla lärdomar när en ny idé analyseras.
+
+### C3. Contradiction detection
+Identifiera när två knowledge items motsäger varandra.
+
+### C4. Re-evaluation triggers
+Ny evidens ska kunna väcka gamla idéer till liv som nya hypoteser.
+
+---
+
+## Fas D — Hypothesis Synthesis
+
+### D1. Combination policy
+Regler för vilka knowledge items som får kombineras.
+
+### D2. Complexity budget
+Begränsa antalet samtidiga regeländringar.
+
+### D3. Hypothesis ranking
+Prioritera hypoteser efter evidence quality, novelty, expected information gain och testkostnad.
+
+### D4. Test plan generation
+Varje hypotes måste ha explicit historiskt test och success criteria.
+
+---
+
+## Fas E — Agent Evolution
+
+### E1. Parent strategy selection
+Välj vilken agent/Champion som hypotesen försöker förbättra.
+
+### E2. Immutable child candidate
+Skapa `parent → child` provenance.
+
+### E3. Research-only execution
+Barnet får endast research authority.
+
+### E4. Historical comparison
+Child jämförs mot parent, benchmarks och andra relevanta baselines.
+
+---
+
+## Fas F — Closed Learning Loop
+
+### F1. Failure → Knowledge
+Automatiskt skriva diagnostiska slutsatser tillbaka till Knowledge Bank.
+
+### F2. Success → Knowledge
+Även positiva resultat lagras med scope och begränsningar.
+
+### F3. Counterfactual → Knowledge
+Resultatet från varje single-rule test blir permanent evidence.
+
+### F4. New evidence → new hypotheses
+Loopa tillbaka till synthesis.
+
+---
+
+## Fas G — Challenger / Shadow / Champion
+
+Den befintliga säkerhetskedjan återanvänds:
+
+```text
+validated candidate
+→ Strategy Version
+→ Evidence Policy
+→ Challenger
+→ PAPER Shadow
+→ Promotion Gate
+→ Champion
+→ explicit PAPER Activation
+```
+
+Ingen parallell genväg ska byggas.
+
+---
+
+# Definition of Done för hela initiativet
+
+Systemet är inte "klart" bara för att Knowledge Bank-tabeller finns.
+
+Målet är uppnått först när följande E2E fungerar:
+
+1. En ny research-källa innehåller en idé.
+2. Systemet extraherar hypotesen.
+3. Systemet upptäcker ett saknat verktyg.
+4. Ett säkert research-only verktyg byggs eller ett approval request skapas.
+5. Hypotesen testas historiskt.
+6. Resultatet producerar strukturerad kunskap.
+7. Kunskapen sparas permanent.
+8. En senare research-källa eller trade-resultat matchas mot den gamla kunskapen.
+9. Systemet kombinerar kompatibla pusselbitar till en ny hypotes.
+10. En ny immutable agent/strategy candidate skapas.
+11. Candidate testas mot parent och benchmarks.
+12. Failure skapar ny kunskap eller success går vidare.
+13. En tillräckligt stark kandidat kan bli Challenger.
+14. PAPER Shadow samlar forward evidence.
+15. Promotion Gate avgör om den förtjänar Champion-status.
+16. Ingen research-komponent har fått kringgå Risk Guard, PAPER Activation eller LIVE-gränsen.
+
+---
+
+# Slutmål
+
+TradingCenter ska inte bara fråga:
+
+> "Fungerade den här strategin?"
+
+Det ska successivt kunna fråga:
+
+> "Vad lärde vi oss?"
+
+> "Vilken gammal kunskap är relevant nu?"
+
+> "Vad saknar jag för verktyg?"
+
+> "Kan jag bygga verktyget säkert?"
+
+> "Vilka pusselbitar kan kombineras?"
+
+> "Vilken enskild förändring bör testas härnäst?"
+
+> "Blev den nya versionen faktiskt bättre än den gamla?"
+
+Det är skillnaden mellan ett system som bara backtestar idéer och ett system som **bygger en växande forskningskunskap och använder den för kontrollerad strategi-evolution**.
