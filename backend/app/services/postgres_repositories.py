@@ -2930,7 +2930,7 @@ class PostgresDashboardRepository(_PostgresBase):
                        probation_evidence_status, retired_at,
                        death_reason, reactivated_at,
                        execution_halted, execution_halt_reason,
-                       born_at, died_at
+                       born_at, died_at, updated_at
                   from public.agents
                  order by generation asc, born_at asc
                 """
@@ -3201,6 +3201,20 @@ class PostgresDashboardRepository(_PostgresBase):
                         >= timedelta(days=30)
                     )
 
+                account_updated_at = account.get("updated_at")
+                agent_updated_at = agent.get("updated_at")
+                last_updated_at = (
+                    max(
+                        account_updated_at,
+                        agent_updated_at,
+                        key=lambda v: v or datetime.min.replace(
+                            tzinfo=timezone.utc
+                        ),
+                    )
+                    if account_updated_at or agent_updated_at
+                    else None
+                )
+
                 enriched_agents.append({
                     **agent,
                     "cash_balance_usd": account.get(
@@ -3211,6 +3225,13 @@ class PostgresDashboardRepository(_PostgresBase):
                     ),
                     "cumulative_ai_cost_usd": account.get(
                         "cumulative_ai_cost_usd", "0"
+                    ),
+                    "last_updated_at": (
+                        last_updated_at.isoformat()
+                        if isinstance(last_updated_at, datetime)
+                        else str(last_updated_at)
+                        if last_updated_at is not None
+                        else None
                     ),
                     "current_drawdown_pct": str(
                         (

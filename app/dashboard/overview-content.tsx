@@ -60,6 +60,7 @@ type Agent = {
   execution_halt_reason?: string | null;
   stalled?: boolean;
   latest_lifecycle_reason?: string | null;
+  last_updated_at?: string | null;
   lifecycle_history?: LifecycleDecision[];
 };
 
@@ -109,6 +110,21 @@ function multiplier(value: string | number | null | undefined) {
   if (value === null || value === undefined) return "—";
   const parsed = Number(value);
   return Number.isFinite(parsed) ? `${parsed.toFixed(2)}×` : "—";
+}
+
+function relativeTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  const diffMs = Date.now() - parsed.getTime();
+  const diffSec = Math.floor(diffMs / 1000);
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
 }
 
 function dateTime(value: string | null | undefined) {
@@ -401,6 +417,14 @@ export function OverviewContent({
                       <p className="text-[10px] font-medium text-slate-200">{agent.reproduction_count}</p>
                     </div>
                   </div>
+
+                  {agent.last_updated_at && (
+                    <div className="relative border-t border-white/[0.06] pt-2">
+                      <p className="text-[8px] text-slate-400">
+                        Updated <span className="text-slate-300">{relativeTime(agent.last_updated_at)}</span>
+                      </p>
+                    </div>
+                  )}
 
                 </button>
               );
