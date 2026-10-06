@@ -109,6 +109,11 @@ def test_validation_has_priority_over_feature_builder_backlog(
     )
     monkeypatch.setattr(
         worker,
+        "_process_capability_remediation",
+        zero_stage,
+    )
+    monkeypatch.setattr(
+        worker,
         "_process_feature_builder_backlog",
         feature_stage,
     )
@@ -829,6 +834,11 @@ def test_main_worker_skips_validation_when_isolated_runner_enabled(
         worker,
         "_process_candidate_validation",
         validate_stage,
+    )
+    monkeypatch.setattr(
+        worker,
+        "_process_capability_remediation",
+        zero_stage,
     )
     monkeypatch.setattr(
         worker,
