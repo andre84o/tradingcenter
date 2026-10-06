@@ -15,7 +15,7 @@ from app.services.research_repository import (
 async def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Build Research Candidate Failure Diagnosis v1 "
+            "Build Research Candidate Failure Diagnosis v1.1 "
             "from saved validation checkpoints without rerunning "
             "historical validation."
         )
