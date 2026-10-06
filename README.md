@@ -193,18 +193,19 @@ Implemented backend output:
 - diagnosis confidence;
 - ranked single-rule counterfactual recommendations with no PAPER/LIVE authority.
 
-Current limitation: the saved `trade_audit` does not persist the exact strategy/exit-rule values at exit. The backend therefore does not claim an exact `avoidable_loss` diagnosis from exit-rule state.
+The historical `trade_audit` now persists a point-in-time `exit_strategy_snapshot`. Signal/max-hold/end-of-backtest exits reuse the exact strategy evaluation at exit; intrabar protective exits reconstruct strategy state from candles closed by the actual exit timestamp so later evaluation candles cannot leak into the audit.
+
+Failure Diagnosis does not yet consume this new exit snapshot to produce exact exit-rule attribution or an evidence-backed `avoidable_loss` classification.
 
 The dedicated rejected-candidate diagnostic API/dashboard is **not implemented yet**.
 
 Remaining order for this diagnostic track:
 
-1. Persist exact exit-time strategy/exit-rule snapshot in the historical trade audit.
-2. Extend and test exit diagnosis against that frozen point-in-time evidence.
-3. When counterfactual evidence is eligible, perform explicit manual research-candidate design; automatic candidate creation remains forbidden.
-4. Run the resulting candidate through BTC + ETH historical validation / walk-forward.
-5. Expose persisted diagnosis data through a protected read-only API.
-6. Build the diagnostic dashboard last.
+1. Extend and test Failure Diagnosis against the frozen `exit_strategy_snapshot`, including exact exit-rule attribution and conservative `avoidable_loss` semantics.
+2. When counterfactual evidence is eligible, perform explicit manual research-candidate design; automatic candidate creation remains forbidden.
+3. Run the resulting candidate through BTC + ETH historical validation / walk-forward.
+4. Expose persisted diagnosis data through a protected read-only API.
+5. Build the diagnostic dashboard last.
 
 ## Feature-history / no-lookahead boundary
 
