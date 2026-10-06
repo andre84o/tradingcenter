@@ -1302,6 +1302,8 @@ class PostgresColonyRepository(_PostgresBase):
                       as paper_activation_evidence_fingerprint,
                     current_activation.champion_history_id
                       as paper_activation_champion_history_id,
+                    current_activation.strategy_version_id
+                      as paper_activation_strategy_version_id,
                     latest_champion.id as current_champion_history_id,
                     (
                       current_activation.champion_history_id
@@ -1668,6 +1670,255 @@ class PostgresColonyRepository(_PostgresBase):
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres market-price read failed: {exc}"
+            ) from exc
+
+    async def get_feature_history_source_candles(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        interval_minutes: int,
+        cutoff_open_time: Any,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if limit <= 0:
+            return []
+        try:
+            rows = await self._fetchall(
+                """
+                with candidates as (
+                    select
+                        open_time,
+                        open,
+                        high,
+                        low,
+                        close,
+                        volume_base,
+                        trade_count,
+                        'market_candles'::text as source_kind,
+                        2 as source_priority
+                    from public.market_candles
+                    where exchange = %s
+                      and symbol = %s
+                      and interval_minutes = %s
+                      and open_time <= %s
+                    union all
+                    select
+                        open_time,
+                        open,
+                        high,
+                        low,
+                        close,
+                        volume_base,
+                        trade_count,
+                        'historical_candles'::text as source_kind,
+                        1 as source_priority
+                    from public.historical_candles
+                    where exchange = %s
+                      and symbol = %s
+                      and interval_minutes = %s
+                      and open_time <= %s
+                ),
+                deduplicated as (
+                    select distinct on (open_time)
+                        open_time,
+                        open,
+                        high,
+                        low,
+                        close,
+                        volume_base,
+                        trade_count,
+                        source_kind
+                    from candidates
+                    order by open_time, source_priority desc
+                )
+                select *
+                from deduplicated
+                order by open_time desc
+                limit %s
+                """,
+                (
+                    exchange,
+                    symbol,
+                    interval_minutes,
+                    cutoff_open_time,
+                    exchange,
+                    symbol,
+                    interval_minutes,
+                    cutoff_open_time,
+                    limit,
+                ),
+            )
+            rows.reverse()
+            return rows
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                "Postgres feature-history source read failed: "
+                f"{exc}"
+            ) from exc
+
+    async def finalize_feature_history_candles(
+        self,
+        *,
+        candles: list[dict[str, Any]],
+    ) -> None:
+        if not candles:
+            return
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        """
+                        insert into
+                          public.finalized_feature_history_candles (
+                            candle_fingerprint,
+                            exchange,
+                            symbol,
+                            interval_minutes,
+                            open_time,
+                            open,
+                            high,
+                            low,
+                            close,
+                            volume_base,
+                            trade_count,
+                            source_kind,
+                            source_version
+                          )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (candle_fingerprint)
+                        do nothing
+                        """,
+                        [
+                            (
+                                item["candle_fingerprint"],
+                                item["exchange"],
+                                item["symbol"],
+                                item["interval_minutes"],
+                                item["open_time"],
+                                item["open"],
+                                item["high"],
+                                item["low"],
+                                item["close"],
+                                item["volume_base"],
+                                item["trade_count"],
+                                item["source_kind"],
+                                item["source_version"],
+                            )
+                            for item in candles
+                        ],
+                    )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                "Postgres feature-history finalization failed: "
+                f"{exc}"
+            ) from exc
+
+    async def get_finalized_feature_history_candles(
+        self,
+        *,
+        candle_fingerprints: list[str],
+    ) -> list[dict[str, Any]]:
+        if not candle_fingerprints:
+            return []
+        try:
+            return await self._fetchall(
+                """
+                select
+                    candle_fingerprint,
+                    exchange,
+                    symbol,
+                    interval_minutes,
+                    open_time,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume_base,
+                    trade_count,
+                    source_kind,
+                    source_version,
+                    finalized_at
+                from public.finalized_feature_history_candles
+                where candle_fingerprint = any(%s::text[])
+                """,
+                (candle_fingerprints,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                "Postgres finalized feature-history read failed: "
+                f"{exc}"
+            ) from exc
+
+    async def save_feature_history_audit(
+        self,
+        *,
+        decision_id: UUID | str,
+        audit: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute(
+                """
+                insert into public.paper_feature_history_audits (
+                    decision_id,
+                    activation_id,
+                    strategy_version_id,
+                    runtime_contract_version,
+                    feature_engine_version,
+                    feature_history_schema_version,
+                    history_requirement_fingerprint,
+                    feature_history_fingerprint,
+                    feature_history_source,
+                    feature_history_build_duration_ms,
+                    timeframes
+                )
+                values (
+                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    decision_id,
+                    audit["activation_id"],
+                    audit["strategy_version_id"],
+                    audit["runtime_contract_version"],
+                    audit["feature_engine_version"],
+                    audit["feature_history_schema_version"],
+                    audit["history_requirement_fingerprint"],
+                    audit["feature_history_fingerprint"],
+                    audit["feature_history_source"],
+                    audit["feature_history_build_duration_ms"],
+                    _json(audit["timeframes"]),
+                ),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                "Postgres feature-history audit insert failed: "
+                f"{exc}"
+            ) from exc
+
+    async def get_feature_history_audit(
+        self,
+        *,
+        decision_id: UUID | str,
+    ) -> dict[str, Any] | None:
+        try:
+            return await self._fetchone(
+                """
+                select *
+                from public.paper_feature_history_audits
+                where decision_id = %s
+                limit 1
+                """,
+                (decision_id,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                "Postgres feature-history audit read failed: "
+                f"{exc}"
             ) from exc
 
     async def get_last_trade_at(

@@ -777,8 +777,8 @@ Immediate next work:
 
 The frozen Profit Protection Historical Adapter comparison is complete. The `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL`, remains research-only and is closed for this research cycle. No PAPER exit-policy change follows.
 
-1. Implement no-lookahead-safe PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions. History/stateful adapters currently fail closed with `paper_feature_history_unavailable`.
-2. Prove the new history runtime with a focused source-derived stateful Champion PAPER E2E before permitting such a strategy to become ACTIVE.
+1. Complete verification for the no-lookahead-safe PAPER `feature_history` runtime. Shared building, finalized candle provenance, the PAPER provider, exact ACTIVE Champion binding and append-only decision audit are implemented, while history/stateful activation still fails closed with `paper_feature_history_unavailable`.
+2. Prove the runtime with the focused provider verification matrix and source-derived stateful Champion PAPER E2E before permitting such a strategy to become ACTIVE.
 3. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the 192-observation / 24-actionable-per-side Shadow floors provisional until a separately versioned recalibration is supported by data.
 4. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
 5. Complete the remaining pre-LIVE production hardening: authentication/rate limiting, database/RLS review, exchange reconciliation/startup recovery, emergency stop, duplicate-order/idempotency controls, persistent exchange-order/fill reconciliation and operational alerts.

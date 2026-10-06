@@ -54,6 +54,14 @@ else
     -f "$BACKEND_DIR/postgres/migrations/041_champion_paper_activation.sql"
 fi
 
+if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.finalized_feature_history_candles') is not null")" == "t" ]]; then
+  echo "[paper-shadow-setup] PAPER feature-history runtime migration already applied"
+else
+  echo "[paper-shadow-setup] applying migration 045"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/045_paper_feature_history_runtime.sql"
+fi
+
 echo "[paper-shadow-setup] configuring worker"
 set_env "PAPER_SHADOW_ENABLED" "true"
 set_env "PAPER_SHADOW_POLL_SECONDS" "60"

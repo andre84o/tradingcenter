@@ -235,16 +235,31 @@ required tail, never repairs or sorts malformed selected windows, and fails
 closed on missing cutoffs, insufficient bars, ordering errors, gaps,
 requirement-fingerprint mismatches and malformed candle values.
 
+Immutable/finalized candle provenance, the PAPER Feature History Provider,
+exact current ACTIVE Champion `strategy_version_id` binding and append-only
+per-decision audit persistence are now implemented behind the existing
+activation safety block.
+
+The provider snapshots the selected source candles into
+`public.finalized_feature_history_candles` using deterministic content
+fingerprints, reads the finalized records back, verifies their fingerprints and
+only then passes them to the Shared Feature History Builder. A later mutation in
+`market_candles` or `historical_candles` therefore creates different
+provenance instead of rewriting the historical input used by an old decision.
+
+`public.paper_feature_history_audits` stores the exact Strategy Version,
+activation, runtime/schema/engine versions, requirement/history fingerprints,
+build duration, per-timeframe snapshot anchors and the finalized candle
+fingerprints. It does not duplicate the full OHLC payload per decision.
+
 The remaining implementation order is:
 
-1. immutable/finalized candle provenance;
-2. PAPER Feature History Provider;
-3. exact current ACTIVE Champion `strategy_version_id` binding;
-4. PAPER decision audit/fingerprint persistence;
-5. complete the focused verification matrix against the PAPER provider;
-6. Stateful Champion PAPER E2E.
+1. complete the focused verification matrix against the PAPER provider;
+2. Stateful Champion PAPER E2E;
+3. only after that E2E passes, remove the blanket
+   `paper_feature_history_unavailable` activation incompatibility for an
+   otherwise compatible exact ACTIVE Champion.
 
-The current `paper_feature_history_unavailable` block remains in place until
-those PAPER boundaries are implemented and verified. This contract does not
-change existing Risk Guard, Promotion Gate, current PAPER strategy behavior or
-LIVE authority.
+The current activation block therefore remains fail-closed in this change.
+Risk Guard, Promotion Gate, current PAPER strategy behavior and LIVE authority
+remain unchanged.

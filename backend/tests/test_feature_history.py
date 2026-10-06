@@ -309,3 +309,55 @@ def test_builder_rejects_requirement_fingerprint_mismatch() -> None:
         result["reason"]
         == "history_requirement_fingerprint_mismatch"
     )
+
+
+def test_history_fingerprint_includes_finalized_provenance() -> None:
+    candles = _candles(5)
+    genome = _genome()
+    requirement_fingerprint = (
+        history_requirement_fingerprint(genome)
+    )
+    cutoff = candles[-1]["open_time"]
+    first = {15: deepcopy(candles[-3:])}
+    second = deepcopy(first)
+    for rows, prefix in (
+        (first[15], "a"),
+        (second[15], "b"),
+    ):
+        for index, candle in enumerate(rows):
+            candle["_provenance"] = {
+                "candle_fingerprint": (
+                    prefix * 63 + str(index)
+                )[:64],
+                "source_kind": "market_candles",
+                "source_version": (
+                    "finalized-feature-history-candle-v1"
+                ),
+            }
+
+    first_fp = feature_history_fingerprint(
+        requirement_fingerprint=requirement_fingerprint,
+        cutoff_open_times={15: cutoff},
+        feature_history=first,
+        history_identity={
+            "exchange": "kraken",
+            "symbol": "BTC/USD",
+            "source": (
+                "public.finalized_feature_history_candles"
+            ),
+        },
+    )
+    second_fp = feature_history_fingerprint(
+        requirement_fingerprint=requirement_fingerprint,
+        cutoff_open_times={15: cutoff},
+        feature_history=second,
+        history_identity={
+            "exchange": "kraken",
+            "symbol": "BTC/USD",
+            "source": (
+                "public.finalized_feature_history_candles"
+            ),
+        },
+    )
+
+    assert first_fp != second_fp

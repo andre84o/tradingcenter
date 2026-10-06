@@ -242,6 +242,10 @@ def evaluate_agent_signal(
     symbol: str,
     intelligence_run: dict[str, Any],
     paper_execution_authorized: bool = False,
+    feature_history: dict[
+        int,
+        list[dict[str, Any]],
+    ] | None = None,
 ) -> AgentSignal:
     quant_context = intelligence_run.get("quant_context") or {}
     symbol_snapshots = quant_context.get(symbol) or {}
@@ -279,6 +283,7 @@ def evaluate_agent_signal(
             current_price=reference_price_from_snapshots(
                 symbol_snapshots
             ),
+            feature_history=feature_history,
         )
         if registered is None:
             raise ValueError(
