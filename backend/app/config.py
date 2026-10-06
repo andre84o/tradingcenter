@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     bls_api_key: str = ""
     alpha_vantage_api_key: str = ""
     alpha_vantage_news_enabled: bool = False
+    gdelt_news_enabled: bool = False
     sec_user_agent: str = ""
 
     execution_mode: ExecutionMode = ExecutionMode.PAPER
