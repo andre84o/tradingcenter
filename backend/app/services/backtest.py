@@ -8,6 +8,11 @@ from uuid import uuid4
 from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
 from app.services.paper import execute_paper_order
 from app.services.market_regime import classify_point_in_time_regime
+from app.services.feature_history import build_feature_history
+from app.services.feature_history_contract import (
+    history_requirement_manifest,
+    history_requirement_manifest_fingerprint,
+)
 from app.services.quant import (
     compute_quant_snapshot,
     compute_quant_snapshot_from_prepared_frame,
@@ -1192,6 +1197,19 @@ def run_multitimeframe_backtest(
     history_requirements = history_requirements_for_genome(
         genome
     )
+    history_requirement_manifest_value = (
+        history_requirement_manifest(genome)
+        if history_requirements
+        else None
+    )
+    history_requirement_fingerprint_value = (
+        history_requirement_manifest_fingerprint(
+            history_requirement_manifest_value
+        )
+        if history_requirement_manifest_value
+        is not None
+        else None
+    )
     history_open_times = {
         interval: [
             _time(item["open_time"])
@@ -1233,31 +1251,38 @@ def run_multitimeframe_backtest(
             int,
             list[dict[str, Any]],
         ] = {}
-        for interval, required_bars in (
-            history_requirements.items()
+        if (
+            history_requirement_manifest_value
+            is not None
+            and history_requirement_fingerprint_value
+            is not None
         ):
-            candles = prepared.ordered_sets.get(
-                interval,
-                [],
+            history_cutoffs = {
+                interval: (
+                    prepared_snapshots.get(
+                        interval,
+                        {},
+                    ).get(
+                        "source_candle_open_time"
+                    )
+                )
+                for interval in history_requirements
+            }
+            history_build = build_feature_history(
+                requirement_manifest=(
+                    history_requirement_manifest_value
+                ),
+                requirement_fingerprint=(
+                    history_requirement_fingerprint_value
+                ),
+                candle_sets=prepared.ordered_sets,
+                cutoff_open_times=history_cutoffs,
+                candle_open_times=history_open_times,
             )
-            opens = history_open_times.get(
-                interval,
-                [],
-            )
-            close_before = now - timedelta(
-                minutes=interval
-            )
-            history_end = bisect_right(
-                opens,
-                close_before,
-            )
-            history_start = max(
-                0,
-                history_end - required_bars,
-            )
-            feature_history[interval] = candles[
-                history_start:history_end
-            ]
+            if history_build["ok"]:
+                feature_history = history_build[
+                    "feature_history"
+                ]
 
         registered_signal = evaluate_registered_strategy(
             genome=genome,

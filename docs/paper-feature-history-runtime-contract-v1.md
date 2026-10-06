@@ -223,23 +223,28 @@ Passing this E2E is the acceptance criterion for removing
 `paper_feature_history_unavailable` from an otherwise compatible stateful
 Champion path.
 
-## Next implementation boundary
+## Shared builder status and next implementation boundary
 
-The next step after this contract is a Shared Feature History Builder used by
-both Historical Research and PAPER. Existing backtest history slicing should
-move behind that shared implementation without changing historical
-no-lookahead semantics.
+The Shared Feature History Builder, strict completeness/continuity validation,
+Historical Research migration and deterministic
+`feature-history-fingerprint-v1` are implemented.
 
-The implementation order should therefore remain:
+Historical Research now consumes the shared builder using each prepared Quant
+snapshot's exact `source_candle_open_time`. The builder emits the exact
+required tail, never repairs or sorts malformed selected windows, and fails
+closed on missing cutoffs, insufficient bars, ordering errors, gaps,
+requirement-fingerprint mismatches and malformed candle values.
 
-1. Shared Feature History Builder;
-2. strict completeness/continuity validation;
-3. Historical Research migration to the shared builder;
-4. immutable/finalized candle provenance;
-5. PAPER Feature History Provider;
-6. PAPER decision audit/fingerprint persistence;
-7. focused verification matrix;
-8. Stateful Champion PAPER E2E.
+The remaining implementation order is:
 
-This contract does not change existing Risk Guard, Promotion Gate, current
-PAPER strategy behavior or LIVE authority.
+1. immutable/finalized candle provenance;
+2. PAPER Feature History Provider;
+3. exact current ACTIVE Champion `strategy_version_id` binding;
+4. PAPER decision audit/fingerprint persistence;
+5. complete the focused verification matrix against the PAPER provider;
+6. Stateful Champion PAPER E2E.
+
+The current `paper_feature_history_unavailable` block remains in place until
+those PAPER boundaries are implemented and verified. This contract does not
+change existing Risk Guard, Promotion Gate, current PAPER strategy behavior or
+LIVE authority.
