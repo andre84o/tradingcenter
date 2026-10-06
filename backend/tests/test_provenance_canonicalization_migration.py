@@ -118,3 +118,5 @@ def test_plpgsql_record_name_does_not_collide_with_sql_alias() -> None:
     assert "for legacy_row in" in migration
     assert "from public.finalized_feature_history_candles legacy_candle" in migration
     assert "legacy_candle.candle_fingerprint" in migration
+    assert "source_label text;" not in migration
+    assert "legacy_source_label_value text;" in migration
