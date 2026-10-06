@@ -1112,19 +1112,33 @@ def test_history_feature_context_contains_only_closed_candles(
         prepared=prepared,
     )
 
-    expected_nows = [
-        point[1]
+    expected_points = [
+        (
+            point[1],
+            point[2][15][
+                "source_candle_open_time"
+            ],
+        )
         for point in prepared.evaluation_points
     ]
-    assert len(observed_histories) == len(expected_nows)
+    assert len(observed_histories) == len(
+        expected_points
+    )
     assert observed_histories
 
-    for now, feature_history in zip(
-        expected_nows,
+    for (
+        now,
+        source_candle_open_time,
+    ), feature_history in zip(
+        expected_points,
         observed_histories,
     ):
         rows = feature_history[15]
-        assert rows
+        assert len(rows) == 6
+        assert (
+            str(rows[-1]["open_time"])
+            == str(source_candle_open_time)
+        )
         for candle in rows:
             opened = datetime.fromisoformat(
                 str(candle["open_time"]).replace("Z", "+00:00")

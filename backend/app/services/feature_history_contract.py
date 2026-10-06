@@ -193,9 +193,15 @@ def history_requirement_manifest(
     }
 
 
+def history_requirement_manifest_fingerprint(
+    manifest: dict[str, Any],
+) -> str:
+    return _fingerprint(manifest)
+
+
 def history_requirement_fingerprint(
     genome: dict[str, Any],
 ) -> str:
-    return _fingerprint(
+    return history_requirement_manifest_fingerprint(
         history_requirement_manifest(genome)
     )
