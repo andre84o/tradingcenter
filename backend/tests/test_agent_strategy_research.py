@@ -71,3 +71,18 @@ def test_profile_lookup_returns_copy_and_rejects_unknown() -> None:
 
     with pytest.raises(ValueError):
         get_agent_strategy_research_profile("unknown")
+
+
+def test_directional_swing_research_is_linked_to_all_seed_profiles() -> None:
+    for lineage, profile in AGENT_STRATEGY_RESEARCH_PROFILES.items():
+        assert profile["directional_swing_policy_version"] == (
+            "support-resistance-directional-swing-v1"
+        )
+        if lineage == "news-reactive-day":
+            assert profile["directional_swing_status"] == (
+                "blocked_historical_event_context"
+            )
+        else:
+            assert profile["directional_swing_status"] == (
+                "research_testable"
+            )

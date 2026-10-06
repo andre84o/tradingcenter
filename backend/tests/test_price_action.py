@@ -267,3 +267,68 @@ def test_price_action_detects_bullish_market_structure_shift_sequence() -> None:
     assert result["market_structure_shift_bullish"] is True
     assert result["market_structure_shift_break_level"] == 105.0
     assert result["market_structure_shift_higher_low"] == 99.0
+
+
+def test_price_action_detects_bearish_liquidity_sweep_rejection() -> None:
+    frame = _wave_frame()
+    last = len(frame) - 1
+    frame.loc[last, "high"] = 102.5
+    frame.loc[last, "close"] = 99.0
+    pivots = [
+        {
+            "kind": "high",
+            "price": 100.0,
+            "index": 5,
+        }
+    ]
+
+    result = compute_price_action_features(
+        frame=frame,
+        atr_14=2.0,
+        atr_series=pd.Series([2.0] * len(frame)),
+        confirmed_pivots=pivots,
+        pivot_tolerance=0.5,
+    )
+
+    assert result["liquidity_sweep_rejection"] is True
+    assert result["liquidity_sweep_high"] == 102.5
+
+
+def test_price_action_detects_bearish_market_structure_shift_sequence() -> None:
+    frame = _wave_frame()
+    frame.loc[6, "close"] = 94.0
+    frame.loc[len(frame) - 1, "close"] = 92.0
+    pivots = [
+        {
+            "kind": "low",
+            "price": 90.0,
+            "index": 2,
+        },
+        {
+            "kind": "high",
+            "price": 110.0,
+            "index": 4,
+        },
+        {
+            "kind": "low",
+            "price": 95.0,
+            "index": 5,
+        },
+        {
+            "kind": "high",
+            "price": 105.0,
+            "index": 8,
+        },
+    ]
+
+    result = compute_price_action_features(
+        frame=frame,
+        atr_14=2.0,
+        atr_series=pd.Series([2.0] * len(frame)),
+        confirmed_pivots=pivots,
+        pivot_tolerance=0.5,
+    )
+
+    assert result["market_structure_shift_bearish"] is True
+    assert result["market_structure_shift_bearish_break_level"] == 95.0
+    assert result["market_structure_shift_lower_high"] == 105.0

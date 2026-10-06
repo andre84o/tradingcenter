@@ -111,11 +111,16 @@ PRICE_ACTION_FEATURES = {
     "fair_value_gap",
     "liquidity_sweep_reclaim",
     "liquidity_sweep_low",
+    "liquidity_sweep_rejection",
+    "liquidity_sweep_high",
     "breakout_retest_confirmation",
     "breakout_retest_level",
     "market_structure_shift_bullish",
     "market_structure_shift_higher_low",
     "market_structure_shift_break_level",
+    "market_structure_shift_bearish",
+    "market_structure_shift_lower_high",
+    "market_structure_shift_bearish_break_level",
 }
 
 HISTORICAL_CANDLE_FIELDS = {
