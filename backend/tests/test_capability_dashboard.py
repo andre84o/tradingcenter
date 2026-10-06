@@ -1,0 +1,111 @@
+from app.services.capability_dashboard import (
+    build_capability_dashboard_notice,
+    build_capability_dashboard_summary,
+)
+
+
+def _row(**overrides):
+    row = {
+        "candidate_id": "11111111-1111-1111-1111-111111111111",
+        "candidate_title": "YouTube idea",
+        "research_source_id": "22222222-2222-2222-2222-222222222222",
+        "source_type": "youtube",
+        "source_title": "Strategy video",
+        "normalized_feature_key": "supertrend_10_3",
+        "gap_status": "pending",
+        "gap_domain": "external_gap",
+        "gap_code": "CAPABILITY_MISSING",
+        "build_disposition": "NEEDS_APPROVAL",
+        "next_action": "CONNECT_EXTERNAL_DATA",
+        "approval_status": "PENDING_OPERATOR_APPROVAL",
+        "requested_action": "CONNECT_EXTERNAL_DATA",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_external_data_notice_is_plain_language_and_actionable() -> None:
+    notice = build_capability_dashboard_notice(_row())
+
+    assert notice["state"] == "attention"
+    assert notice["requires_operator_action"] is True
+    assert "extern datakälla" in notice["message_sv"]
+    assert "PENDING_OPERATOR_APPROVAL" not in notice["message_sv"]
+    assert notice["source_label"] == "Strategy video"
+
+
+def test_auto_buildable_notice_does_not_require_user_action() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            build_disposition="AUTO_BUILDABLE",
+            next_action="GENERATE_RESEARCH_FEATURE",
+            approval_status="AUTO_APPROVED",
+            requested_action="GENERATE_RESEARCH_FEATURE",
+        )
+    )
+
+    assert notice["state"] == "working"
+    assert notice["requires_operator_action"] is False
+    assert "automatiskt för Research" in notice["message_sv"]
+
+
+def test_generated_feature_notice_is_done() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            generation_status="GENERATED_VERIFIED",
+            generation_created_at="2026-10-06T10:00:00+00:00",
+        )
+    )
+
+    assert notice["state"] == "done"
+    assert notice["requires_operator_action"] is False
+    assert "byggt och verifierat" in notice["message_sv"]
+
+
+def test_internal_defect_is_described_as_code_problem() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            gap_domain="internal_defect",
+            build_disposition="INTERNAL_FIX",
+            approval_status="BLOCKED",
+        )
+    )
+
+    assert notice["state"] == "attention"
+    assert notice["requires_operator_action"] is True
+    assert "internt fel" in notice["message_sv"]
+    assert "Koden behöver rättas" in notice["message_sv"]
+
+
+def test_source_parameter_gap_explains_reextraction() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            gap_code="SOURCE_PARAMETER_MISSING",
+            build_disposition="CANNOT_BUILD",
+            next_action="REEXTRACT_SOURCE",
+            approval_status="BLOCKED",
+        )
+    )
+
+    assert notice["state"] == "working"
+    assert notice["requires_operator_action"] is False
+    assert "läsa om källan" in notice["message_sv"]
+
+
+def test_summary_counts_attention_working_done_and_blocked() -> None:
+    notices = [
+        {"state": "attention", "requires_operator_action": True},
+        {"state": "working", "requires_operator_action": False},
+        {"state": "done", "requires_operator_action": False},
+        {"state": "blocked", "requires_operator_action": True},
+    ]
+
+    summary = build_capability_dashboard_summary(notices)
+
+    assert summary == {
+        "total": 4,
+        "needs_attention": 2,
+        "system_working": 1,
+        "done": 1,
+        "blocked": 1,
+    }
