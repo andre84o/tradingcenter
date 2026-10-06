@@ -1038,7 +1038,7 @@ deploy/systemd/tradingcenter-colony.service
 
 ## Evolution lifecycle
 
-The **default runtime assignment** still uses the legacy lifecycle rules below. Agent Lifecycle v2 is specified in [docs/lifecycle-policy-v1.md](docs/lifecycle-policy-v1.md) and is implemented as an opt-in policy path. Existing agents remain on `legacy-lifecycle-v0` + `legacy-risk-v0` until an explicit audited migration assigns the compatible v1 policy pair; deploying the code alone does not change their PAPER behavior.
+The **default runtime assignment** still uses the legacy lifecycle rules below. Agent Lifecycle v2 is specified in [docs/agent-lifecycle-policy-v1.md](docs/agent-lifecycle-policy-v1.md) and is implemented as an opt-in policy path. Existing agents remain on `legacy-lifecycle-v0` + `legacy-risk-v0` until an explicit audited migration assigns the compatible v1 policy pair; deploying the code alone does not change their PAPER behavior.
 
 Current legacy runtime rules are enforced by the colony worker after every newly processed intelligence run:
 
