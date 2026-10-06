@@ -134,6 +134,10 @@ echo "[research-setup] applying Closed Learning Evolution migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/059_closed_learning_evolution_runs.sql"
 
+echo "[research-setup] applying Capability Remediation audit migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/061_capability_remediation_events.sql"
+
 echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
