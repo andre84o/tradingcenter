@@ -968,6 +968,8 @@ Begränsa antalet samtidiga regeländringar.
 ### D3. Hypothesis ranking
 Prioritera hypoteser efter evidence quality, novelty, expected information gain och testkostnad.
 
+**Implementationsstatus: v1 policy implementerad ovanpå D1+D2.** Rankingen accepterar endast D2-beslut med exakt en godkänd rule-change och verifierar D1↔D2-fingerprint-kedjan innan scoring. Varje hypothesis seed får en deterministisk identity-fingerprint baserad på rule subject, effect direction och gemensamt scope. Rankingen är lexikografisk och versionerad i ordningen evidence quality → novelty → expected information gain → test cost → source diversity. Novelty jämförs mot en explicit prior-hypothesis-snapshot; expected information gain är en konservativ proxy baserad på evidence uncertainty och oberoende source-diversity, inte ett kausalt/Bayesianskt påstående. Testkostnad är tills D4 finns en fail-closed scope-breadth-proxy där saknat symbol- eller timeframe-scope behandlas som hög kostnad. D3 väljer endast vilken research-fråga som bör få en testplan; ingen candidate, automatisk teststart, PAPER, promotion eller LIVE-authority ges.
+
 ### D4. Test plan generation
 Varje hypotes måste ha explicit historiskt test och success criteria.
 
