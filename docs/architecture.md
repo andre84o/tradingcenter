@@ -1034,3 +1034,6 @@ Heavy Research Learning validation is separated from the ingestion/orchestration
 - Any strategy requiring a synthesized timeframe such as 30m-from-15m automatically uses one validation worker until the shared process runner has equivalent synthesis semantics.
 - The systemd unit applies `CPUQuota=200%`, `MemoryMax=3G`, `Nice=10` and low `IOWeight`. Child process-pool workers inherit the same cgroup budget.
 - The isolated runner has zero order authority. It cannot activate Champions, bypass Risk Guard, mutate PAPER, or enable LIVE.
+
+- Validation checkpoint identity is based on execution semantics, not Feature Builder/registry metadata versions. A builder-only version bump must preserve checkpoints; changes to rules, feature adapters, history specs, Feature Engine version, market inputs or validation/execution settings must invalidate them.
+- On service startup the isolated runner releases orphaned leases owned by its stable host worker id before claiming new validation work. This mirrors the main research worker restart-recovery behavior and prevents a crashed runner from parking a backtest behind the long lease timeout.

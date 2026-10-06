@@ -140,3 +140,95 @@ def test_checkpoint_index_and_payload_guards() -> None:
         payload,
         window={**window, "test_end": "2025-05-01T00:00:00+00:00"},
     )
+
+
+
+def test_checkpoint_fingerprint_ignores_builder_metadata_versions() -> None:
+    candidate = _candidate()
+    candidate["genome"]["rule_spec"][
+        "feature_builder_version"
+    ] = "research-feature-builder-v1.2"
+    candidate["genome"]["rule_spec"][
+        "feature_registry_version"
+    ] = "research-feature-registry-v1"
+
+    bumped = deepcopy(candidate)
+    bumped["genome"]["rule_spec"][
+        "feature_builder_version"
+    ] = "research-feature-builder-v1.3"
+    bumped["genome"]["rule_spec"][
+        "feature_registry_version"
+    ] = "research-feature-registry-v2"
+
+    baseline = validation_checkpoint_fingerprint(
+        candidate=candidate,
+        settings=Settings(),
+    )
+    metadata_bumped = validation_checkpoint_fingerprint(
+        candidate=bumped,
+        settings=Settings(),
+    )
+
+    assert baseline == metadata_bumped
+
+
+def test_checkpoint_fingerprint_changes_with_feature_adapter_semantics() -> None:
+    candidate = _candidate()
+    candidate["genome"]["rule_spec"]["feature_adapters"] = {
+        "breakdown_reclaim_confirmation": {
+            "feature_key": "breakdown_reclaim_confirmation",
+            "mode": "stateful_sequence",
+            "history_spec": {
+                "lookback_bars": 6,
+                "parameter_provenance": {
+                    "source": "source_evidence",
+                    "segment_indexes": [0],
+                },
+                "sequence": [
+                    {
+                        "condition": {
+                            "op": "lt",
+                            "args": [
+                                {"field": "low"},
+                                {
+                                    "rolling": {
+                                        "op": "min",
+                                        "field": "low",
+                                        "lookback": 3,
+                                        "offset": 1,
+                                    }
+                                },
+                            ],
+                        },
+                        "captures": {},
+                    },
+                    {
+                        "condition": {
+                            "op": "gt",
+                            "args": [
+                                {"field": "close"},
+                                {"lag": {"field": "low", "bars": 1}},
+                            ],
+                        },
+                        "captures": {},
+                    },
+                ],
+            },
+        }
+    }
+
+    changed = deepcopy(candidate)
+    changed["genome"]["rule_spec"]["feature_adapters"][
+        "breakdown_reclaim_confirmation"
+    ]["history_spec"]["lookback_bars"] = 7
+
+    baseline = validation_checkpoint_fingerprint(
+        candidate=candidate,
+        settings=Settings(),
+    )
+    adapter_changed = validation_checkpoint_fingerprint(
+        candidate=changed,
+        settings=Settings(),
+    )
+
+    assert baseline != adapter_changed

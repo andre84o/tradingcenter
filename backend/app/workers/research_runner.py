@@ -34,12 +34,28 @@ async def run_task_once(task: str) -> int:
 
 async def run_forever(task: str) -> None:
     settings = get_settings()
+    worker_id = f"{socket.gethostname()}-research-runner"
+    recovered_on_start = 0
+    if (
+        settings.research_learning_enabled
+        and settings.research_isolated_runner_enabled
+    ):
+        repository = PostgresResearchRepository(
+            database_url=settings.database_url
+        )
+        recovered_on_start = (
+            await repository.release_worker_leases(
+                worker_id=worker_id
+            )
+        )
+
     print(
         "[research-runner] started "
         f"enabled={settings.research_isolated_runner_enabled} "
         f"task={task} "
         f"poll_seconds={settings.research_runner_poll_seconds} "
         f"walk_forward_workers={settings.research_walk_forward_workers} "
+        f"restart_recovered={recovered_on_start} "
         "execution_authority=false",
         flush=True,
     )
