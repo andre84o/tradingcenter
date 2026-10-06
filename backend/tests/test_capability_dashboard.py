@@ -1,5 +1,6 @@
 from app.services.capability_dashboard import (
     build_capability_dashboard_notice,
+    build_capability_dashboard_notices,
     build_capability_dashboard_summary,
 )
 
@@ -92,9 +93,62 @@ def test_source_parameter_gap_explains_reextraction() -> None:
     assert "läsa om källan" in notice["message_sv"]
 
 
+def test_pattern_definition_is_separate_from_operator_attention() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            normalized_feature_key="head_and_shoulders_pattern",
+            gap_code="PATTERN_DEFINITION_MISSING",
+            build_disposition="CANNOT_BUILD",
+            next_action="DEFINE_DETERMINISTIC_CONCEPT",
+            approval_status="BLOCKED",
+        )
+    )
+
+    assert notice["state"] == "definition"
+    assert notice["requires_operator_action"] is False
+    assert notice["feature_name_sv"] == "huvud-och-axlar-mönster"
+    assert "exakt och testbar definition" in notice["message_sv"]
+
+
+def test_duplicate_feature_needs_are_grouped_across_candidates() -> None:
+    rows = [
+        _row(
+            candidate_id="11111111-1111-1111-1111-111111111111",
+            research_source_id="22222222-2222-2222-2222-222222222222",
+            source_title="Head and Shoulders.jpg",
+            normalized_feature_key="head_and_shoulders_pattern",
+            gap_code="PATTERN_DEFINITION_MISSING",
+            build_disposition="CANNOT_BUILD",
+            next_action="DEFINE_DETERMINISTIC_CONCEPT",
+            approval_status="BLOCKED",
+        ),
+        _row(
+            candidate_id="33333333-3333-3333-3333-333333333333",
+            research_source_id="44444444-4444-4444-4444-444444444444",
+            source_title="Pattern notes",
+            normalized_feature_key="head_and_shoulders_pattern",
+            gap_code="PATTERN_DEFINITION_MISSING",
+            build_disposition="CANNOT_BUILD",
+            next_action="DEFINE_DETERMINISTIC_CONCEPT",
+            approval_status="BLOCKED",
+        ),
+    ]
+
+    notices = build_capability_dashboard_notices(rows)
+
+    assert len(notices) == 1
+    assert notices[0]["id"] == "feature:head_and_shoulders_pattern"
+    assert notices[0]["occurrence_count"] == 2
+    assert notices[0]["source_labels"] == [
+        "Head and Shoulders.jpg",
+        "Pattern notes",
+    ]
+
+
 def test_summary_counts_attention_working_done_and_blocked() -> None:
     notices = [
         {"state": "attention", "requires_operator_action": True},
+        {"state": "definition", "requires_operator_action": False},
         {"state": "working", "requires_operator_action": False},
         {"state": "done", "requires_operator_action": False},
         {"state": "blocked", "requires_operator_action": True},
@@ -103,8 +157,9 @@ def test_summary_counts_attention_working_done_and_blocked() -> None:
     summary = build_capability_dashboard_summary(notices)
 
     assert summary == {
-        "total": 4,
+        "total": 5,
         "needs_attention": 2,
+        "needs_definition": 1,
         "system_working": 1,
         "done": 1,
         "blocked": 1,
