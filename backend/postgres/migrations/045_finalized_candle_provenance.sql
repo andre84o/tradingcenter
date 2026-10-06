@@ -209,19 +209,15 @@ begin
       coalesce(p_trade_count, 0)
     );
 
-  -- Serialize writes for one logical candle. This prevents concurrent polling
-  -- from creating duplicate consecutive versions while still allowing a true
-  -- A -> B -> A correction sequence to be represented.
+  -- Serialize provenance writes with one shared transaction lock. A single
+  -- transaction may freeze hundreds or thousands of candles during baseline
+  -- materialization or a batched market-data upsert. Using one advisory lock
+  -- per logical candle would retain every distinct xact lock until commit and
+  -- can exhaust PostgreSQL shared lock memory. Reusing one global lock keeps
+  -- the write path deterministic without growing lock cardinality.
   perform pg_advisory_xact_lock(
     hashtextextended(
-      concat_ws(
-        '|',
-        normalized_source_table,
-        normalized_exchange,
-        normalized_symbol,
-        p_interval_minutes::text,
-        p_open_time::text
-      ),
+      'finalized-candle-provenance-v1-write',
       0
     )
   );
