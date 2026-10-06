@@ -12,10 +12,10 @@ from app.services.fixed_entry_replay import (
     fingerprint_source_result,
     validate_frozen_friction,
 )
+from app.services.experiment_validation_protocol import (
+    build_historical_validation_protocol,
+)
 from app.services.post_trade_experiment_policy import (
-    BENCHMARK_INTERVAL_MINUTES,
-    BENCHMARK_SMA_LOOKBACK,
-    STRUCTURE_CACHE_MODE,
     fingerprint_payload,
 )
 from app.services.post_trade_parameter_policy import (
@@ -213,31 +213,16 @@ def _validation_protocol(
     settings: Settings,
     symbol: str,
 ) -> dict[str, Any]:
-    return {
-        "symbol": _normalize_symbol(symbol),
-        "evaluation_start": _utc_iso(
+    return build_historical_validation_protocol(
+        settings=settings,
+        symbol=_normalize_symbol(symbol),
+        evaluation_start=_utc_iso(
             settings.research_validation_start_date
         ),
-        "evaluation_end": _utc_iso(
+        evaluation_end=_utc_iso(
             settings.research_validation_end_date
         ),
-        "train_days": int(
-            settings.research_walk_forward_train_days
-        ),
-        "test_days": int(
-            settings.research_walk_forward_test_days
-        ),
-        "purge_minutes": int(
-            settings.research_walk_forward_purge_minutes
-        ),
-        "embargo_days": int(
-            settings.research_walk_forward_embargo_days
-        ),
-        "benchmark_interval_minutes": BENCHMARK_INTERVAL_MINUTES,
-        "benchmark_sma_lookback": BENCHMARK_SMA_LOOKBACK,
-        "structure_cache_mode": STRUCTURE_CACHE_MODE,
-    }
-
+    )
 
 def build_replay_take_profit_historical_plans(
     *,
