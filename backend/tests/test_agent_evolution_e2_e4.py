@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from app.config import Settings
-from app.domain.models import BacktestMode, TradeAction
+from app.domain.models import BacktestMode
 from app.services.historical_parent_child_comparison import (
     compare_historical_parent_child,
 )
@@ -16,18 +16,17 @@ from app.services.hypothesis_test_plan import (
     TEST_PLAN_VERSION,
 )
 from app.services.immutable_child_candidate import (
-    DECLARATIVE_GATE_VERSION,
     ImmutableChildCandidateError,
     build_immutable_child_candidate,
 )
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.parent_strategy_selection import select_parent_strategy
+from app.services.research_entry_gate import compile_research_entry_gate
 from app.services.research_child_execution import (
     ResearchChildExecutionError,
     build_research_execution_contract,
     execute_research_pair,
 )
-from app.services.strategy_registry import evaluate_registered_strategy
 from app.services.walk_forward_runner import (
     build_walk_forward_execution_protocol,
 )
@@ -58,20 +57,19 @@ def _settings() -> Settings:
 def _parent_genome() -> dict:
     return {
         "lineage": "base-lineage",
-        "strategy_type": "research_rule_spec_v1",
-        "research_only": True,
-        "rule_spec": {
-            "direction": "long",
-            "required_features": [],
-            "entry_rules": [
-                {
-                    "timeframe_minutes": 15,
-                    "feature": "momentum_10_pct",
-                    "operator": "gt",
-                    "value": "0",
-                }
-            ],
-            "exit_rules": [],
+        "strategy_type": "weighted_signal_v1",
+        "research_only": False,
+        "trading_style": "day",
+        "timeframe_weights": {
+            "5": 0.25,
+            "15": 0.50,
+            "60": 0.25,
+        },
+        "weights": {
+            "quant": 1.0,
+            "news": 0.0,
+            "macro": 0.0,
+            "chief": 0.0,
         },
         "entry_threshold": 0.60,
         "exit_threshold": 0.25,
@@ -248,7 +246,7 @@ def _parent_binding(plan: dict) -> dict:
                 "id": PARENT_ID,
                 "lineage": "base-lineage",
                 "version": "base-v1",
-                "strategy_type": "research_rule_spec_v1",
+                "strategy_type": "weighted_signal_v1",
                 "parent_version_id": None,
                 "source_candidate_id": None,
                 "source_learning_analysis_run_id": None,
@@ -400,19 +398,13 @@ def test_e2_binds_one_evidence_backed_gate_and_preserves_parent() -> None:
     )
 
     genome = child["child"]["immutable_child_genome"]
-    assert genome["strategy_type"] == (
-        "research_entry_gate_overlay_v1"
+    assert genome == _parent_genome()
+    assert child["child"]["strategy_type"] == "weighted_signal_v1"
+    assert child["child"]["child_genome_fingerprint"] == (
+        binding["parent"]["parent_genome_fingerprint"]
     )
-    assert genome["base_genome"] == _parent_genome()
-    assert genome["exit_threshold"] == _parent_genome()[
-        "exit_threshold"
-    ]
-    assert genome["stop_loss_pct"] == _parent_genome()[
-        "stop_loss_pct"
-    ]
 
-    gate = genome["entry_gate_overlay"]
-    assert gate["version"] == DECLARATIVE_GATE_VERSION
+    gate = child["mutation"]["research_entry_gate_spec"]
     assert gate["logic"] == "all"
     assert gate["rules"] == [
         {
@@ -441,41 +433,24 @@ def test_e2_fails_closed_when_rule_parameter_is_missing() -> None:
         )
 
 
-def test_declarative_overlay_only_filters_base_buy_signal() -> None:
+def test_research_entry_gate_compiles_without_mutating_parent() -> None:
     _, _, child = _child()
-    genome = child["child"]["immutable_child_genome"]
+    spec = child["mutation"]["research_entry_gate_spec"]
+    gate = compile_research_entry_gate(spec)
 
-    passed = evaluate_registered_strategy(
-        genome=genome,
-        snapshots={
-            15: {
-                "close_price": 100,
-                "momentum_10_pct": 1,
-                "macd_histogram": 1,
-            }
-        },
-        current_price=Decimal("100"),
-    )
-    assert passed is not None
-    assert passed.action == TradeAction.BUY
-    assert passed.snapshot["entry_gate_overlay"]["passed"] is True
-
-    blocked = evaluate_registered_strategy(
-        genome=genome,
-        snapshots={
-            15: {
-                "close_price": 100,
-                "momentum_10_pct": 1,
-                "macd_histogram": -1,
-            }
-        },
-        current_price=Decimal("100"),
-    )
-    assert blocked is not None
-    assert blocked.action == TradeAction.HOLD
-    assert blocked.snapshot["failed_gate"] == (
-        "declarative_feature_gate"
-    )
+    assert gate(
+        {
+            "snapshots": {15: {"macd_histogram": 1}},
+            "feature_history": {},
+        }
+    ) is True
+    assert gate(
+        {
+            "snapshots": {15: {"macd_histogram": -1}},
+            "feature_history": {},
+        }
+    ) is False
+    assert child["child"]["immutable_child_genome"] == _parent_genome()
 
 
 def test_e3_builds_bounded_research_only_pair_contract() -> None:
@@ -515,9 +490,9 @@ def test_e3_executes_parent_and_child_under_same_frozen_protocol() -> None:
 
     async def fake_executor(**kwargs):
         calls.append(deepcopy(kwargs))
-        is_child = (
-            kwargs["genome"]["strategy_type"]
-            == "research_entry_gate_overlay_v1"
+        is_child = isinstance(
+            kwargs.get("research_entry_gate_spec"),
+            dict,
         )
         return {
             "summary": _summary(
@@ -547,6 +522,9 @@ def test_e3_executes_parent_and_child_under_same_frozen_protocol() -> None:
     assert calls[0]["execution_protocol"] == calls[1][
         "execution_protocol"
     ]
+    assert calls[0]["genome"] == calls[1]["genome"] == _parent_genome()
+    assert calls[0]["research_entry_gate_spec"] is None
+    assert isinstance(calls[1]["research_entry_gate_spec"], dict)
     assert calls[0]["evaluation_start"] == calls[1][
         "evaluation_start"
     ]
@@ -565,9 +543,9 @@ def test_e4_requires_benchmarks_and_positive_parent_delta() -> None:
     )
 
     async def fake_executor(**kwargs):
-        is_child = (
-            kwargs["genome"]["strategy_type"]
-            == "research_entry_gate_overlay_v1"
+        is_child = isinstance(
+            kwargs.get("research_entry_gate_spec"),
+            dict,
         )
         return {
             "summary": _summary(
@@ -626,9 +604,9 @@ def test_e4_marks_insufficient_sample_inconclusive() -> None:
     )
 
     async def fake_executor(**kwargs):
-        is_child = (
-            kwargs["genome"]["strategy_type"]
-            == "research_entry_gate_overlay_v1"
+        is_child = isinstance(
+            kwargs.get("research_entry_gate_spec"),
+            dict,
         )
         return {
             "summary": _summary(

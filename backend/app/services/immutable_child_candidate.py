@@ -17,19 +17,19 @@ from app.services.parent_strategy_selection import (
     PARENT_SELECTION_POLICY_VERSION,
     PARENT_SELECTION_VERSION,
 )
-from app.services.strategy_registry import (
-    RESEARCH_ENTRY_GATE_OVERLAY_V1,
-    WEIGHTED_SIGNAL_V1,
-    get_strategy_definition,
-    strategy_type_for_genome,
+from app.services.research_entry_gate import (
+    ResearchEntryGateError,
+    build_research_entry_gate_spec,
+    canonical_feature_name,
+    canonical_operator,
 )
+from app.services.strategy_registry import get_strategy_definition
 
 
 IMMUTABLE_CHILD_VERSION = "immutable-child-candidate-v1"
 MUTATION_BINDING_POLICY_VERSION = (
-    "single-subject-declarative-entry-gate-v1"
+    "single-subject-research-entry-gate-v1"
 )
-DECLARATIVE_GATE_VERSION = "declarative-feature-gate-v1"
 
 _PLAN_CORE_KEYS = (
     "test_plan_version",
@@ -67,20 +67,6 @@ _TIMEFRAME_RE = re.compile(
     r"^(?P<value>\d+)(?P<unit>m|h|d)?$",
     re.IGNORECASE,
 )
-_OPERATOR_ALIASES = {
-    ">": "gt",
-    "gt": "gt",
-    ">=": "gte",
-    "gte": "gte",
-    "<": "lt",
-    "lt": "lt",
-    "<=": "lte",
-    "lte": "lte",
-    "=": "eq",
-    "==": "eq",
-    "eq": "eq",
-    "between": "between",
-}
 
 
 class ImmutableChildCandidateError(RuntimeError):
@@ -98,10 +84,7 @@ def _core(
     payload: dict[str, Any],
     keys: tuple[str, ...],
 ) -> dict[str, Any]:
-    return {
-        key: deepcopy(payload.get(key))
-        for key in keys
-    }
+    return {key: deepcopy(payload.get(key)) for key in keys}
 
 
 def _timeframe_minutes(value: Any) -> int:
@@ -217,7 +200,6 @@ def _validate_parent_binding(
         raise ImmutableChildCandidateError(
             "E1 parent binding unexpectedly grants authority"
         )
-
     if (
         str(parent_binding.get("plan_fingerprint") or "")
         != str(test_plan.get("plan_fingerprint") or "")
@@ -238,21 +220,10 @@ def _validate_parent_binding(
         )
 
 
-def _operator(value: Any) -> str:
-    token = str(value or "").strip().lower()
-    mapped = _OPERATOR_ALIASES.get(token)
-    if mapped is None:
-        raise ImmutableChildCandidateError(
-            f"Unsupported executable rule operator: {value!r}"
-        )
-    return mapped
-
-
 def _between_value(normalized: dict[str, Any]) -> list[Any] | None:
     direct = normalized.get("rule_value")
     if isinstance(direct, list) and len(direct) == 2:
         return deepcopy(direct)
-
     raw_range = normalized.get("range")
     if not isinstance(raw_range, dict):
         return None
@@ -318,11 +289,7 @@ def _selected_rule_items(
         if item_id:
             by_id[item_id] = dict(item)
 
-    missing = [
-        item_id
-        for item_id in expected_ids
-        if item_id not in by_id
-    ]
+    missing = [item_id for item_id in expected_ids if item_id not in by_id]
     if missing:
         raise ImmutableChildCandidateError(
             "E2 is missing rule knowledge items: "
@@ -343,9 +310,14 @@ def _build_gate_rules(
     effect_direction = str(
         mutation.get("effect_direction") or ""
     ).strip().lower()
-    plan_scope = (
-        test_plan.get("historical_test", {}).get("scope", {})
+    historical = (
+        test_plan.get("historical_test")
         if isinstance(test_plan.get("historical_test"), dict)
+        else {}
+    )
+    plan_scope = (
+        historical.get("scope")
+        if isinstance(historical.get("scope"), dict)
         else {}
     )
     plan_timeframes = sorted(
@@ -363,7 +335,7 @@ def _build_gate_rules(
     for item in selected_items:
         if str(item.get("subject_key") or "").strip() != subject_key:
             raise ImmutableChildCandidateError(
-                "Rule knowledge subject does not match the D4 mutation subject"
+                "Rule knowledge subject does not match D4 mutation subject"
             )
         try:
             normalized = normalize_knowledge_item(item)
@@ -381,14 +353,17 @@ def _build_gate_rules(
                 "Rule knowledge effect direction does not match D4"
             )
 
-        feature = str(normalized.get("feature") or "").strip()
-        if not feature:
-            raise ImmutableChildCandidateError(
-                "E2 v1 can bind only explicit feature-backed entry rules"
+        try:
+            feature = canonical_feature_name(
+                normalized.get("feature")
             )
-        feature_names.add(feature)
+            operator = canonical_operator(
+                normalized.get("operator")
+            )
+        except ResearchEntryGateError as exc:
+            raise ImmutableChildCandidateError(str(exc)) from exc
 
-        operator = _operator(normalized.get("operator"))
+        feature_names.add(feature)
         expected = _expected_value(
             normalized=normalized,
             operator=operator,
@@ -432,7 +407,6 @@ def _build_gate_rules(
                     "value": deepcopy(expected),
                 }
             )
-
         evidence.append(
             {
                 "knowledge_item_id": str(
@@ -474,10 +448,7 @@ def _build_gate_rules(
                 str(row["value"]),
             ),
         ),
-        sorted(
-            evidence,
-            key=lambda row: row["knowledge_item_id"],
-        ),
+        sorted(evidence, key=lambda row: row["knowledge_item_id"]),
     )
 
 
@@ -555,6 +526,7 @@ def validate_immutable_child_candidate(
             "E2 child fingerprint does not match immutable contents"
         )
 
+    parent = parent_binding["parent"]
     child = (
         child_candidate.get("child")
         if isinstance(child_candidate.get("child"), dict)
@@ -565,9 +537,9 @@ def validate_immutable_child_candidate(
         if isinstance(child.get("immutable_child_genome"), dict)
         else {}
     )
-    if not genome:
+    if genome != parent.get("immutable_parent_genome"):
         raise ImmutableChildCandidateError(
-            "E2 child has no immutable genome"
+            "E2 child must preserve the parent genome byte-for-byte"
         )
     if canonical_fingerprint(genome) != str(
         child.get("child_genome_fingerprint") or ""
@@ -613,30 +585,12 @@ def build_immutable_child_candidate(
         raise ImmutableChildCandidateError(
             "E1 parent genome fingerprint mismatch"
         )
-
-    parent_type = strategy_type_for_genome(parent_genome)
-    if parent_type != str(parent.get("strategy_type") or ""):
-        raise ImmutableChildCandidateError(
-            "E1 parent strategy type does not match immutable parent genome"
-        )
-    if parent_type in {
-        WEIGHTED_SIGNAL_V1.strategy_type,
-        RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type,
-    }:
-        raise ImmutableChildCandidateError(
-            "E2 v1 requires a non-overlay research parent that can be "
-            "evaluated through the registered research strategy engine"
-        )
     try:
-        definition = get_strategy_definition(parent_genome)
+        get_strategy_definition(parent_genome)
     except ValueError as exc:
         raise ImmutableChildCandidateError(
             "E1 parent genome is not registry-valid"
         ) from exc
-    if not definition.research_only:
-        raise ImmutableChildCandidateError(
-            "E2 v1 cannot wrap a strategy with runtime execution authority"
-        )
 
     selected_items = _selected_rule_items(
         test_plan=plan,
@@ -656,46 +610,13 @@ def build_immutable_child_candidate(
     hypothesis = (
         hypothesis if isinstance(hypothesis, dict) else {}
     )
-    mutation_identity = {
-        "plan_fingerprint": plan["plan_fingerprint"],
-        "parent_binding_fingerprint": binding[
-            "parent_binding_fingerprint"
-        ],
-        "rule_subject_key": mutation["rule_subject_key"],
-        "effect_direction": mutation["effect_direction"],
-        "rules": rules,
-        "evidence": evidence,
-    }
-    mutation_fingerprint = canonical_fingerprint(
-        mutation_identity
+    gate_spec = build_research_entry_gate_spec(
+        rule_subject_key=str(mutation["rule_subject_key"]),
+        effect_direction=str(mutation["effect_direction"]),
+        rules=rules,
+        evidence=evidence,
     )
-    parent_lineage = str(parent.get("lineage") or "").strip()
-    child_lineage = (
-        f"{parent_lineage}-e2-{mutation_fingerprint[:12]}"
-    )
-
-    gate = {
-        "version": DECLARATIVE_GATE_VERSION,
-        "logic": "all",
-        "rule_subject_key": mutation["rule_subject_key"],
-        "effect_direction": mutation["effect_direction"],
-        "rules": rules,
-        "evidence": evidence,
-        "mutation_fingerprint": mutation_fingerprint,
-    }
-    child_genome = {
-        **deepcopy(parent_genome),
-        "lineage": child_lineage,
-        "strategy_type": (
-            RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
-        ),
-        "research_only": True,
-        "base_genome": deepcopy(parent_genome),
-        "entry_gate_overlay": gate,
-    }
-    child_genome_fingerprint = canonical_fingerprint(
-        child_genome
-    )
+    mutation_fingerprint = str(gate_spec["spec_fingerprint"])
 
     parent_snapshot = {
         "strategy_version_id": parent.get("strategy_version_id"),
@@ -714,22 +635,29 @@ def build_immutable_child_candidate(
         "effect_direction": mutation["effect_direction"],
         "simultaneous_rule_changes": 1,
         "parameterization_status": "bound",
-        "binding_kind": "declarative_entry_gate",
-        "gate_version": DECLARATIVE_GATE_VERSION,
-        "rules": rules,
-        "evidence": evidence,
+        "binding_kind": "research_entry_gate",
+        "research_entry_gate_spec": gate_spec,
         "mutation_fingerprint": mutation_fingerprint,
         "exit_logic_unchanged": True,
         "risk_guard_mutation": False,
     }
+    child_genome_fingerprint = canonical_fingerprint(parent_genome)
+    child_behavior_fingerprint = canonical_fingerprint(
+        {
+            "parent_genome_fingerprint": child_genome_fingerprint,
+            "research_entry_gate_spec_fingerprint": gate_spec[
+                "spec_fingerprint"
+            ],
+        }
+    )
     child_snapshot = {
-        "lineage": child_lineage,
-        "strategy_type": (
-            RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type
-        ),
+        "lineage": str(parent.get("lineage") or ""),
+        "strategy_type": str(parent.get("strategy_type") or ""),
         "research_only": True,
-        "immutable_child_genome": child_genome,
+        "immutable_child_genome": deepcopy(parent_genome),
         "child_genome_fingerprint": child_genome_fingerprint,
+        "research_entry_gate_spec": gate_spec,
+        "child_behavior_fingerprint": child_behavior_fingerprint,
     }
     provenance = {
         "source_plan_fingerprint": plan["plan_fingerprint"],
@@ -743,8 +671,7 @@ def build_immutable_child_candidate(
             "identity_fingerprint"
         ),
         "rule_knowledge_item_ids": sorted(
-            row["knowledge_item_id"]
-            for row in evidence
+            row["knowledge_item_id"] for row in evidence
         ),
     }
 
@@ -782,12 +709,11 @@ def build_immutable_child_candidate(
         },
         "warnings": [
             (
-                "E2 creates only a fingerprinted immutable research child. "
-                "E3 must explicitly grant bounded historical research execution."
+                "E2 preserves the immutable parent genome exactly. The only "
+                "behavioral difference is the fingerprinted research entry gate."
             ),
             (
-                "The child wraps the frozen parent and changes entry behavior "
-                "only through the evidence-backed declarative gate."
+                "E2 creates no Strategy Version and starts no historical job."
             ),
         ],
     }

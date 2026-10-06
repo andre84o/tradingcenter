@@ -9,6 +9,9 @@ from app.services.immutable_child_candidate import (
     validate_immutable_child_candidate,
 )
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.research_entry_gate import (
+    validate_research_entry_gate_spec,
+)
 from app.services.walk_forward_runner import (
     execute_walk_forward,
     parse_utc_datetime,
@@ -56,9 +59,7 @@ def _protocols_by_symbol(
             "E3 requires the D4 paired purged walk-forward design"
         )
     if historical.get("mode") != "research":
-        raise ResearchChildExecutionError(
-            "E3 is research-only"
-        )
+        raise ResearchChildExecutionError("E3 is research-only")
     for key in (
         "point_in_time_only",
         "purged_walk_forward_required",
@@ -105,7 +106,6 @@ def _protocols_by_symbol(
                 "D4 validation protocols must contain one row per symbol"
             )
         by_symbol[symbol] = deepcopy(row)
-
     if set(by_symbol) != set(symbols):
         raise ResearchChildExecutionError(
             "D4 validation protocols do not exactly match symbol scope"
@@ -129,13 +129,10 @@ def _protocols_by_symbol(
         "slippage_bps",
         "market_structure_version",
     }
-    missing = sorted(
-        required_execution_keys - set(execution_protocol)
-    )
+    missing = sorted(required_execution_keys - set(execution_protocol))
     if missing:
         raise ResearchChildExecutionError(
-            "D4 execution protocol is incomplete: "
-            + ", ".join(missing)
+            "D4 execution protocol is incomplete: " + ", ".join(missing)
         )
 
     costs = (
@@ -161,9 +158,7 @@ def _protocols_by_symbol(
     return symbols, by_symbol, execution_protocol
 
 
-def _validate_protocol_row(
-    row: dict[str, Any],
-) -> None:
+def _validate_protocol_row(row: dict[str, Any]) -> None:
     required = (
         "evaluation_start",
         "evaluation_end",
@@ -175,15 +170,10 @@ def _validate_protocol_row(
         "benchmark_sma_lookback",
         "structure_cache_mode",
     )
-    missing = [
-        key
-        for key in required
-        if row.get(key) is None
-    ]
+    missing = [key for key in required if row.get(key) is None]
     if missing:
         raise ResearchChildExecutionError(
-            "D4 symbol protocol is incomplete: "
-            + ", ".join(missing)
+            "D4 symbol protocol is incomplete: " + ", ".join(missing)
         )
     if int(row["train_days"]) <= 0 or int(row["test_days"]) <= 0:
         raise ResearchChildExecutionError(
@@ -299,33 +289,12 @@ def build_research_execution_contract(
     symbols, protocols, execution_protocol = _protocols_by_symbol(
         plan
     )
-    parent = (
-        binding.get("parent")
-        if isinstance(binding.get("parent"), dict)
-        else {}
-    )
-    parent_genome = (
-        deepcopy(parent.get("immutable_parent_genome"))
-        if isinstance(parent.get("immutable_parent_genome"), dict)
-        else {}
-    )
-    child_snapshot = (
-        child.get("child")
-        if isinstance(child.get("child"), dict)
-        else {}
-    )
-    child_genome = (
-        deepcopy(child_snapshot.get("immutable_child_genome"))
-        if isinstance(
-            child_snapshot.get("immutable_child_genome"),
-            dict,
-        )
-        else {}
-    )
-    if not parent_genome or not child_genome:
-        raise ResearchChildExecutionError(
-            "E3 requires frozen parent and child genomes"
-        )
+    parent = binding["parent"]
+    parent_genome = deepcopy(parent["immutable_parent_genome"])
+    child_snapshot = child["child"]
+    child_genome = deepcopy(child_snapshot["immutable_child_genome"])
+    gate_spec = deepcopy(child_snapshot["research_entry_gate_spec"])
+    validate_research_entry_gate_spec(gate_spec)
 
     run_pairs: list[dict[str, Any]] = []
     for symbol in symbols:
@@ -344,15 +313,15 @@ def build_research_execution_contract(
                     "genome_fingerprint": str(
                         parent.get("parent_genome_fingerprint") or ""
                     ),
+                    "research_entry_gate_spec": None,
                 },
                 "child": {
-                    "lineage": str(
-                        child_snapshot.get("lineage") or ""
-                    ),
+                    "lineage": str(parent.get("lineage") or ""),
                     "genome": deepcopy(child_genome),
                     "genome_fingerprint": str(
                         child_snapshot.get("child_genome_fingerprint") or ""
                     ),
+                    "research_entry_gate_spec": gate_spec,
                 },
             }
         )
@@ -407,8 +376,7 @@ def build_research_execution_contract(
                 "under the exact frozen D4 protocol."
             ),
             (
-                "Creating this contract does not start a historical job. "
-                "Execution requires an explicit execute_research_pair call."
+                "Creating this contract does not start a historical job."
             ),
         ],
     }
@@ -471,6 +439,9 @@ async def execute_research_pair(
                 ),
                 backtest_mode=BacktestMode.RESEARCH,
                 workers=workers,
+                research_entry_gate_spec=deepcopy(
+                    spec.get("research_entry_gate_spec")
+                ),
             )
             if not isinstance(report, dict):
                 raise ResearchChildExecutionError(
@@ -483,6 +454,18 @@ async def execute_research_pair(
                 )
             roles[role] = {
                 "genome_fingerprint": spec["genome_fingerprint"],
+                "research_entry_gate_spec_fingerprint": (
+                    (
+                        spec["research_entry_gate_spec"].get(
+                            "spec_fingerprint"
+                        )
+                    )
+                    if isinstance(
+                        spec.get("research_entry_gate_spec"),
+                        dict,
+                    )
+                    else None
+                ),
                 "summary": deepcopy(summary),
                 "summary_fingerprint": canonical_fingerprint(
                     summary
