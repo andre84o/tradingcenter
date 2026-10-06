@@ -8,6 +8,7 @@ from app.services.feature_history import (
 from app.services.feature_history_contract import (
     history_requirement_fingerprint,
     history_requirement_manifest,
+    history_requirement_manifest_fingerprint,
 )
 
 
