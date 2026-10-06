@@ -729,7 +729,11 @@ def _data_source_capabilities(
             "alpha_vantage",
             "app.services.market_events",
             "MarketEventFeedClient._fetch_alpha_vantage",
-            market_events and bool(settings.alpha_vantage_api_key),
+            (
+                market_events
+                and bool(settings.alpha_vantage_news_enabled)
+                and bool(settings.alpha_vantage_api_key)
+            ),
             True,
             bool(settings.alpha_vantage_api_key),
         ),
@@ -737,7 +741,7 @@ def _data_source_capabilities(
             "gdelt",
             "app.services.market_events",
             "MarketEventFeedClient._fetch_gdelt",
-            market_events,
+            market_events and bool(settings.gdelt_news_enabled),
             True,
             True,
         ),

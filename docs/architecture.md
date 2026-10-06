@@ -405,7 +405,7 @@ OpenAI
 
 The deterministic Quant worker runs every 60 seconds. DeepSeek Quant interpretation follows the 15-minute Intelligence cadence. Claude Sonnet 5 Macro is refreshed every 3 hours by default (`MACRO_ANALYSIS_CACHE_SECONDS=10800`), and only cache produced by the active Claude Macro provider/model may be reused. Python calls the separate Claude Sonnet 5 Critic only when DeepSeek direction and Claude Macro regime disagree. OpenAI synthesis is conditional on that conflict/risk path and has no decision authority.
 
-Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control. News Hardening v1 applies a bounded market-event freshness window (24 hours by default) to timestamped directional events while retaining explicit macro observations such as BLS/BEA releases as non-directional context. Directional News Score v2 sums signed per-event risk strength and ignores neutral or observation-only events, preventing a single medium-confidence headline from normalizing to a full +/-1 signal. GDELT 429 responses use bounded retry/backoff; individual feed failures remain fail-soft. News remains disabled by default until PAPER activation is explicitly configured.
+Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control. News Hardening v1 applies a bounded market-event freshness window (24 hours by default) to timestamped directional events while retaining explicit macro observations such as BLS/BEA releases as non-directional context. Directional News Score v2 sums signed per-event risk strength and ignores neutral or observation-only events, preventing a single medium-confidence headline from normalizing to a full +/-1 signal. GDELT remains implemented but is gated behind GDELT_NEWS_ENABLED=false by default because live VPS verification showed repeated rate limiting, non-JSON responses and roughly 30-second failed requests even after provider-compliant cooldown. Alpha Vantage NEWS_SENTIMENT is premium-only and is therefore gated behind ALPHA_VANTAGE_NEWS_ENABLED=false by default even when an API key is configured. Individual feed failures remain fail-soft. News remains disabled by default until PAPER activation is explicitly configured.
 
 In Python-chief mode, AI output is advisory. Claude Macro provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude Critic is a separate agent role and may only reduce risk through structured flags. OpenAI is not part of the trade score and its synthesis call is fail-soft. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
 
@@ -522,6 +522,46 @@ showed that setup score did not rank stop-loss quality reliably and that trading
 friction plus repeated same-zone entries dominated the result. The original v1
 probe remains a historical baseline; v1.1 is evaluated against the same period
 before any broader validation.
+
+Directional swing research persistence reuses the canonical Research Results
+store rather than creating a parallel schema:
+
+- every symbol/month run is an idempotent `strategy_experiment` row in
+  `public.research_experiments`;
+- the immutable experiment fingerprint includes policy/profile, symbol,
+  entry-window boundaries, 8-day exit tail, starting capital, modeled
+  fee/slippage and execution protocol;
+- the directional result is upserted as window 1 in
+  `public.research_experiment_windows`, including the full trade audit,
+  sizing, economic-room diagnostics, zone-lock events, rejection counts and
+  friction totals in the JSON `result`;
+- rerunning the identical experiment reuses the same experiment identity and
+  window instead of creating duplicate evidence;
+- PostgreSQL persistence is fail-closed for the runner: a research run is not
+  reported as successfully persisted if its database write fails;
+- JSON output remains an export/debug artifact, while PostgreSQL is the durable
+  research record;
+- legacy directional JSON artifacts can be backfilled idempotently with
+  `scripts/import_directional_swing_research_json.py`.
+
+Economic-room threshold research is executed as a bounded persisted sweep
+rather than by editing the frozen v1.1 policy between manual reruns:
+
+- `scripts/run_directional_swing_economic_room_sweep.py` prepares the
+  point-in-time historical feature set once per symbol/month and reuses that
+  immutable prepared dataset across all threshold variants;
+- the default effective room targets are 2.00, 2.25, 2.50, 2.75 and 3.00%;
+- each target derives only the minimum net-profit margin needed to keep
+  modeled fee/slippage from silently overriding the requested effective room
+  threshold;
+- the 3.00% target keeps the exact frozen v1.1 profile, so its experiment
+  fingerprint reuses the existing v1.1 baseline instead of manufacturing a
+  duplicate baseline;
+- every lower target is persisted as its own idempotent research experiment,
+  with the same risk sizing, structural stop, zone-lock, exit policy and
+  historical inputs;
+- sweep ranking is descriptive research output only and grants no automatic
+  promotion, PAPER, Risk Guard or LIVE authority.
 
 SHORT in this research runner is synthetic price-direction research only.
 Fees and slippage are modeled symmetrically, but borrow, funding, liquidation,

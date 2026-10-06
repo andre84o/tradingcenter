@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import Settings
 from app.services.market_events import (
+    GDELT_RETRY_DELAYS_SECONDS,
     MarketEventFeedClient,
     classify_market_event,
     deduplicate_events,
@@ -214,3 +215,59 @@ def test_get_json_retries_bounded_429(monkeypatch) -> None:
 
     assert payload == {"articles": []}
     assert calls == 3
+
+
+
+def test_alpha_vantage_news_flag_skips_premium_endpoint(monkeypatch) -> None:
+    settings = Settings(
+        alpha_vantage_api_key="configured-key",
+        alpha_vantage_news_enabled=False,
+    )
+    client = MarketEventFeedClient(settings)
+
+    async def fail_get_json(*args, **kwargs):
+        raise AssertionError(
+            "Alpha Vantage premium endpoint must not be called while disabled"
+        )
+
+    monkeypatch.setattr(client, "_get_json", fail_get_json)
+
+    events = asyncio.run(
+        client._fetch_alpha_vantage(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert events == []
+
+
+def test_gdelt_retry_respects_five_second_provider_limit() -> None:
+    assert GDELT_RETRY_DELAYS_SECONDS == (6.0,)
+
+
+
+def test_fetch_news_payload_skips_disabled_gdelt(monkeypatch) -> None:
+    settings = Settings(gdelt_news_enabled=False)
+    client = MarketEventFeedClient(settings)
+
+    async def fail_gdelt(*args, **kwargs):
+        raise AssertionError(
+            "GDELT must not be called while GDELT_NEWS_ENABLED=false"
+        )
+
+    async def empty_source(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(client, "_fetch_gdelt", fail_gdelt)
+    monkeypatch.setattr(client, "_fetch_federal_reserve", empty_source)
+    monkeypatch.setattr(client, "_fetch_sec", empty_source)
+    monkeypatch.setattr(client, "_fetch_bls", empty_source)
+    monkeypatch.setattr(client, "_fetch_bea", empty_source)
+
+    payload = asyncio.run(
+        client.fetch_news_payload(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert "gdelt" not in payload["source_status"]

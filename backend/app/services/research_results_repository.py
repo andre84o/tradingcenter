@@ -148,6 +148,89 @@ def window_record_from_result(
     }
 
 
+def directional_swing_window_record(
+    *,
+    result: dict[str, Any],
+    evaluation_start: datetime,
+    entry_window_end: datetime,
+    exit_tail_end: datetime,
+    window_index: int = 1,
+) -> dict[str, Any]:
+    if window_index <= 0:
+        raise ValueError("window_index must be positive")
+    if evaluation_start >= entry_window_end:
+        raise ValueError(
+            "entry_window_end must be after evaluation_start"
+        )
+    if exit_tail_end < entry_window_end:
+        raise ValueError(
+            "exit_tail_end must be at or after entry_window_end"
+        )
+
+    wins = int(result.get("wins") or 0)
+    losses = int(result.get("losses") or 0)
+    completed = wins + losses
+    trade_audit = result.get("trades")
+    if not isinstance(trade_audit, list):
+        trade_audit = []
+
+    return {
+        "window_index": window_index,
+        "train_start": evaluation_start,
+        "train_end": evaluation_start,
+        "test_start": evaluation_start,
+        "test_end": exit_tail_end,
+        "embargo_end": exit_tail_end,
+        "strategy_return_pct": _decimal(
+            result.get("return_pct")
+        ),
+        "max_drawdown_pct": _decimal(
+            result.get("max_drawdown_pct")
+        ),
+        "trade_count": int(
+            result.get("trade_count") or 0
+        ),
+        "wins": wins,
+        "losses": losses,
+        "win_rate_pct": (
+            _decimal(result.get("win_rate_pct"))
+            if result.get("win_rate_pct") is not None
+            else (
+                Decimal(wins)
+                / Decimal(completed)
+                * Decimal("100")
+                if completed > 0
+                else None
+            )
+        ),
+        "profit_factor": _profit_factor(
+            {"trade_audit": trade_audit}
+        ),
+        "buy_hold_return_pct": None,
+        "buy_hold_max_drawdown_pct": None,
+        "sma_return_pct": None,
+        "sma_max_drawdown_pct": None,
+        "strategy_minus_buy_hold_pct": None,
+        "strategy_minus_sma_pct": None,
+        "trend_regime": None,
+        "volatility_regime": None,
+        "realized_bar_volatility_pct": None,
+        "historical_structure_cache": {},
+        "regime_metadata": {
+            "research_kind": "directional_swing",
+            "entry_window_end": (
+                entry_window_end.isoformat()
+            ),
+            "exit_tail_end": exit_tail_end.isoformat(),
+            "no_training_window": True,
+            "synthetic_short": bool(
+                result.get("synthetic_short")
+            ),
+        },
+        "result": _json_safe(result),
+    }
+
+
 class PostgresResearchResultsRepository:
     def __init__(self, *, database_url: str) -> None:
         if not database_url:
@@ -686,6 +769,166 @@ class PostgresResearchResultsRepository:
         except Exception as exc:
             raise ResearchResultsRepositoryError(
                 f"Research window persistence failed: {exc}"
+            ) from exc
+
+    async def upsert_directional_swing_window(
+        self,
+        *,
+        experiment_id: UUID,
+        result: dict[str, Any],
+        evaluation_start: datetime,
+        entry_window_end: datetime,
+        exit_tail_end: datetime,
+        window_index: int = 1,
+    ) -> dict[str, Any]:
+        row = directional_swing_window_record(
+            result=result,
+            evaluation_start=evaluation_start,
+            entry_window_end=entry_window_end,
+            exit_tail_end=exit_tail_end,
+            window_index=window_index,
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_experiment_windows (
+                            experiment_id,
+                            window_index,
+                            train_start,
+                            train_end,
+                            test_start,
+                            test_end,
+                            embargo_end,
+                            strategy_return_pct,
+                            max_drawdown_pct,
+                            trade_count,
+                            wins,
+                            losses,
+                            win_rate_pct,
+                            profit_factor,
+                            buy_hold_return_pct,
+                            buy_hold_max_drawdown_pct,
+                            sma_return_pct,
+                            sma_max_drawdown_pct,
+                            strategy_minus_buy_hold_pct,
+                            strategy_minus_sma_pct,
+                            trend_regime,
+                            volatility_regime,
+                            realized_bar_volatility_pct,
+                            historical_structure_cache,
+                            regime_metadata,
+                            result
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (
+                            experiment_id,
+                            window_index
+                        )
+                        do update set
+                            train_start = excluded.train_start,
+                            train_end = excluded.train_end,
+                            test_start = excluded.test_start,
+                            test_end = excluded.test_end,
+                            embargo_end = excluded.embargo_end,
+                            strategy_return_pct = (
+                                excluded.strategy_return_pct
+                            ),
+                            max_drawdown_pct = (
+                                excluded.max_drawdown_pct
+                            ),
+                            trade_count = excluded.trade_count,
+                            wins = excluded.wins,
+                            losses = excluded.losses,
+                            win_rate_pct = excluded.win_rate_pct,
+                            profit_factor = excluded.profit_factor,
+                            buy_hold_return_pct = (
+                                excluded.buy_hold_return_pct
+                            ),
+                            buy_hold_max_drawdown_pct = (
+                                excluded.buy_hold_max_drawdown_pct
+                            ),
+                            sma_return_pct = excluded.sma_return_pct,
+                            sma_max_drawdown_pct = (
+                                excluded.sma_max_drawdown_pct
+                            ),
+                            strategy_minus_buy_hold_pct = (
+                                excluded.strategy_minus_buy_hold_pct
+                            ),
+                            strategy_minus_sma_pct = (
+                                excluded.strategy_minus_sma_pct
+                            ),
+                            trend_regime = excluded.trend_regime,
+                            volatility_regime = (
+                                excluded.volatility_regime
+                            ),
+                            realized_bar_volatility_pct = (
+                                excluded.realized_bar_volatility_pct
+                            ),
+                            historical_structure_cache = (
+                                excluded.historical_structure_cache
+                            ),
+                            regime_metadata = (
+                                excluded.regime_metadata
+                            ),
+                            result = excluded.result,
+                            updated_at = now()
+                        returning *
+                        """,
+                        (
+                            experiment_id,
+                            row["window_index"],
+                            row["train_start"],
+                            row["train_end"],
+                            row["test_start"],
+                            row["test_end"],
+                            row["embargo_end"],
+                            row["strategy_return_pct"],
+                            row["max_drawdown_pct"],
+                            row["trade_count"],
+                            row["wins"],
+                            row["losses"],
+                            row["win_rate_pct"],
+                            row["profit_factor"],
+                            row["buy_hold_return_pct"],
+                            row["buy_hold_max_drawdown_pct"],
+                            row["sma_return_pct"],
+                            row["sma_max_drawdown_pct"],
+                            row["strategy_minus_buy_hold_pct"],
+                            row["strategy_minus_sma_pct"],
+                            row["trend_regime"],
+                            row["volatility_regime"],
+                            row[
+                                "realized_bar_volatility_pct"
+                            ],
+                            Jsonb(
+                                row[
+                                    "historical_structure_cache"
+                                ]
+                            ),
+                            Jsonb(row["regime_metadata"]),
+                            Jsonb(row["result"]),
+                        ),
+                    )
+                    saved = await cur.fetchone()
+                    if saved is None:
+                        raise ResearchResultsRepositoryError(
+                            "Directional swing window upsert "
+                            "returned no row"
+                        )
+                    return dict(saved)
+        except ResearchResultsRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                "Directional swing window persistence failed: "
+                f"{exc}"
             ) from exc
 
     async def get_experiments(

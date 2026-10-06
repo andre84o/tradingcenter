@@ -142,6 +142,35 @@ def test_disabled_external_source_is_described_not_enabled() -> None:
     assert alpha["availability"]["configured"] is False
 
 
+def test_alpha_vantage_news_key_can_be_configured_while_runtime_disabled() -> None:
+    snapshot = build_capability_registry(
+        settings=Settings(
+            market_event_feeds_enabled=True,
+            alpha_vantage_api_key="configured-key",
+            alpha_vantage_news_enabled=False,
+        ),
+        historical_coverage=[],
+    )
+    alpha = _by_key(snapshot)["data_source.alpha_vantage"]
+
+    assert alpha["availability"]["configured"] is True
+    assert alpha["availability"]["runtime_enabled"] is False
+
+
+def test_gdelt_runtime_can_be_disabled_independently() -> None:
+    snapshot = build_capability_registry(
+        settings=Settings(
+            market_event_feeds_enabled=True,
+            gdelt_news_enabled=False,
+        ),
+        historical_coverage=[],
+    )
+    gdelt = _by_key(snapshot)["data_source.gdelt"]
+
+    assert gdelt["availability"]["configured"] is True
+    assert gdelt["availability"]["runtime_enabled"] is False
+
+
 def test_verified_derived_feature_registry_entry_is_reused() -> None:
     row = {
         "feature_key": "close_above_previous_swing_high",
