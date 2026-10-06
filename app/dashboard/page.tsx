@@ -9,9 +9,7 @@ import { TradingChartSection } from "./trading-chart-section";
 import { PaperMonitoringSection, type PaperMonitoring } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
 import type { RuntimeStatus } from "./runtime-status";
-import { QuantCard } from "./quant-card";
-import { DecisionsCard } from "./decisions-card";
-import { AccuracyCard } from "./accuracy-card";
+import { CombinedPanelsCard } from "./combined-panels-card";
 import { BacktestSection } from "./backtest-section";
 import { OverviewContent, HeaderLeft, HeaderRight } from "./overview-content";
 
@@ -306,11 +304,12 @@ export default async function DashboardPage({
           headerLeft={<HeaderLeft key="hl" />}
           headerRight={<HeaderRight key="hr" />}
           panels={
-            <>
-              <AccuracyCard key="accuracy" shadowRows={shadowRows} />
-              <QuantCard key="quant" quantRows={overview?.latest_quant ?? []} />
-              <DecisionsCard key="decisions" decisions={overview?.recent_decisions ?? []} />
-            </>
+            <CombinedPanelsCard
+              key="panels"
+              shadowRows={shadowRows}
+              quantRows={overview?.latest_quant ?? []}
+              decisions={overview?.recent_decisions ?? []}
+            />
           }
         >
         <OverviewContent
