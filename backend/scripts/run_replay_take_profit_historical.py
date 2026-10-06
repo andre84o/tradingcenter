@@ -2,28 +2,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_json_output
 from app.services.replay_take_profit_historical import DEFAULT_SYMBOLS
 from app.services.replay_take_profit_historical_runner import (
     run_replay_take_profit_historical,
 )
-
-
-def _write_output(
-    result: dict[str, Any],
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(result, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -37,7 +24,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         rebuild_prepared_cache=args.rebuild_prepared_cache,
         workers=args.workers,
     )
-    _write_output(result, args.output)
+    write_json_output(result, args.output)
     return result
 
 
