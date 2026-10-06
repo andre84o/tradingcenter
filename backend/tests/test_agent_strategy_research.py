@@ -76,7 +76,7 @@ def test_profile_lookup_returns_copy_and_rejects_unknown() -> None:
 def test_directional_swing_research_is_linked_to_all_seed_profiles() -> None:
     for lineage, profile in AGENT_STRATEGY_RESEARCH_PROFILES.items():
         assert profile["directional_swing_policy_version"] == (
-            "support-resistance-directional-swing-v1"
+            "support-resistance-directional-swing-v1.1"
         )
         if lineage == "news-reactive-day":
             assert profile["directional_swing_status"] == (
