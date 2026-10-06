@@ -1,3 +1,7 @@
+import asyncio
+
+import app.services.knowledge_evolution_comparison as projection
+
 from app.services.knowledge_evolution_comparison import (
     build_evolution_comparison_items,
 )
@@ -121,3 +125,48 @@ def test_e4_failed_comparison_is_negative_tested_evidence() -> None:
 
     assert items[0]["evidence_state"] == "TESTED_NOT_SUPPORTED"
     assert items[0]["effect_direction"] == "negative"
+
+
+class _ProjectionRepository:
+    async def project_items(self, **kwargs):
+        return {
+            "projection_run_id": (
+                "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            ),
+            "item_count": 1,
+            "reused": False,
+        }
+
+
+def test_new_e4_projection_can_continue_closed_loop(
+    monkeypatch,
+) -> None:
+    captured: dict = {}
+
+    async def fake_closed_loop(**kwargs):
+        captured.update(kwargs)
+        return {"next_stage": "stop"}
+
+    monkeypatch.setattr(
+        projection,
+        "process_projection_for_closed_learning_loop",
+        fake_closed_loop,
+    )
+    payloads = _payloads()
+
+    result = asyncio.run(
+        projection.project_evolution_comparison_knowledge(
+            knowledge_repository=_ProjectionRepository(),
+            evolution_run=payloads[0],
+            test_plan=payloads[1],
+            parent_binding=payloads[2],
+            child_candidate=payloads[3],
+            execution_report=payloads[4],
+            comparison=payloads[5],
+        )
+    )
+
+    assert result["projection_run_id"] == (
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    )
+    assert captured["queue_evolution"] is True
