@@ -1,18 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { translations } from "@/app/i18n/translations";
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 
 type CapabilityNoticeState =
-  | "attention"
+  | "decision"
   | "definition"
   | "working"
-  | "done"
-  | "blocked"
-  | "info";
+  | "internal"
+  | "done";
 
 type CapabilityNotice = {
   id: string;
@@ -33,11 +32,11 @@ type CapabilityNotice = {
 
 type CapabilitySummary = {
   total: number;
-  needs_attention: number;
+  needs_decision: number;
   needs_definition: number;
   system_working: number;
+  internal_error: number;
   done: number;
-  blocked: number;
 };
 
 type CapabilityPayload = {
@@ -51,12 +50,13 @@ let capabilityCache: CapabilityPayload | null = null;
 const ui = translations.sv.capabilityCenter;
 
 function stateClasses(state: CapabilityNoticeState) {
-  if (state === "attention") {
+  if (state === "decision") {
     return {
       dot: "bg-amber-300 shadow-[0_0_7px_rgba(252,211,77,0.55)]",
       border: "border-amber-300/20",
       bg: "bg-amber-300/[0.045]",
       label: "text-amber-200",
+      count: "text-amber-100",
     };
   }
   if (state === "definition") {
@@ -65,6 +65,16 @@ function stateClasses(state: CapabilityNoticeState) {
       border: "border-violet-300/20",
       bg: "bg-violet-300/[0.045]",
       label: "text-violet-200",
+      count: "text-violet-100",
+    };
+  }
+  if (state === "internal") {
+    return {
+      dot: "bg-rose-400 shadow-[0_0_7px_rgba(251,113,133,0.45)]",
+      border: "border-rose-300/20",
+      bg: "bg-rose-300/[0.045]",
+      label: "text-rose-200",
+      count: "text-rose-100",
     };
   }
   if (state === "working") {
@@ -73,29 +83,15 @@ function stateClasses(state: CapabilityNoticeState) {
       border: "border-cyan-300/20",
       bg: "bg-cyan-300/[0.045]",
       label: "text-cyan-200",
-    };
-  }
-  if (state === "done") {
-    return {
-      dot: "bg-emerald-300 shadow-[0_0_7px_rgba(110,231,183,0.5)]",
-      border: "border-emerald-300/20",
-      bg: "bg-emerald-300/[0.045]",
-      label: "text-emerald-200",
-    };
-  }
-  if (state === "blocked") {
-    return {
-      dot: "bg-rose-400 shadow-[0_0_7px_rgba(251,113,133,0.45)]",
-      border: "border-rose-300/20",
-      bg: "bg-rose-300/[0.045]",
-      label: "text-rose-200",
+      count: "text-cyan-100",
     };
   }
   return {
-    dot: "bg-slate-400",
-    border: "border-white/[0.08]",
-    bg: "bg-white/[0.025]",
-    label: "text-slate-300",
+    dot: "bg-emerald-300 shadow-[0_0_7px_rgba(110,231,183,0.5)]",
+    border: "border-emerald-300/20",
+    bg: "bg-emerald-300/[0.045]",
+    label: "text-emerald-200",
+    count: "text-emerald-100",
   };
 }
 
@@ -133,8 +129,23 @@ function sourceSummary(notice: CapabilityNotice) {
   ).filter(Boolean);
 
   if (labels.length === 0) return "";
-  if (labels.length <= 2) return labels.join(", ");
-  return `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`;
+  if (labels.length <= 3) return labels.join(", ");
+  return `${labels.slice(0, 3).join(", ")} +${labels.length - 3}`;
+}
+
+function capabilityTitle(notice: CapabilityNotice) {
+  const value = (
+    notice.feature_name_sv ||
+    notice.feature_name ||
+    notice.feature_key
+  ).trim();
+  if (!value) return "Research-behov";
+  return value.charAt(0).toLocaleUpperCase("sv-SE") + value.slice(1);
+}
+
+function ruleUsage(count: number) {
+  if (count === 1) return ui.oneRule;
+  return `${count} ${ui.manyRules}`;
 }
 
 export function CapabilityCenterSection({
@@ -145,12 +156,12 @@ export function CapabilityCenterSection({
   active?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
-  const [payload, setPayload] = useState<CapabilityPayload | null>(
-    capabilityCache,
-  );
+  const [payload, setPayload] = useState<CapabilityPayload | null>(capabilityCache);
   const [loading, setLoading] = useState(!capabilityCache);
   const [error, setError] = useState("");
   const [activeFilter, setActiveFilter] = useState<CapabilityNoticeState | null>(null);
+  const [renderCount, setRenderCount] = useState(15);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   async function load(silent = false) {
     if (!apiUrl) {
@@ -159,6 +170,7 @@ export function CapabilityCenterSection({
       return;
     }
     if (!silent) setLoading(true);
+
     try {
       const token = await requireAccessToken(supabase);
       const response = await fetch(
@@ -171,6 +183,7 @@ export function CapabilityCenterSection({
       if (!response.ok) {
         throw new Error(ui.loadError);
       }
+
       const next = (await response.json()) as CapabilityPayload;
       capabilityCache = next;
       setPayload(next);
@@ -188,32 +201,32 @@ export function CapabilityCenterSection({
 
   useEffect(() => {
     if (!active) return;
+
     void load(Boolean(capabilityCache));
     const timer = window.setInterval(() => {
       void load(true);
     }, 30_000);
+
     return () => window.clearInterval(timer);
   }, [active, apiUrl]);
 
   const notices = useMemo(() => {
     const rows = payload?.notices ?? [];
     const priority: Record<CapabilityNoticeState, number> = {
-      attention: 0,
+      decision: 0,
       definition: 1,
-      blocked: 2,
+      internal: 2,
       working: 3,
-      info: 4,
-      done: 5,
+      done: 4,
     };
+
     return [...rows].sort((a, b) => {
       const byState = priority[a.state] - priority[b.state];
       if (byState !== 0) return byState;
-      const aTime = a.updated_at
-        ? new Date(a.updated_at).getTime()
-        : 0;
-      const bTime = b.updated_at
-        ? new Date(b.updated_at).getTime()
-        : 0;
+
+      const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+      const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+
       return bTime - aTime;
     });
   }, [payload]);
@@ -223,22 +236,40 @@ export function CapabilityCenterSection({
     [notices, activeFilter],
   );
 
+  useEffect(() => {
+    setRenderCount(15);
+  }, [activeFilter, notices]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setRenderCount((n) => n + 10);
+      },
+      { threshold: 0.1 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [filteredNotices.length]);
+
+  const visibleNotices = filteredNotices.slice(0, renderCount);
+
   const summary = payload?.summary ?? {
     total: 0,
-    needs_attention: 0,
+    needs_decision: 0,
     needs_definition: 0,
     system_working: 0,
+    internal_error: 0,
     done: 0,
-    blocked: 0,
   };
 
   function stateLabel(state: CapabilityNoticeState) {
-    if (state === "attention") return ui.states.attention;
+    if (state === "decision") return ui.states.decision;
     if (state === "definition") return ui.states.definition;
+    if (state === "internal") return ui.states.internal;
     if (state === "working") return ui.states.working;
-    if (state === "done") return ui.states.done;
-    if (state === "blocked") return ui.states.blocked;
-    return ui.states.info;
+    return ui.states.done;
   }
 
   return (
@@ -253,11 +284,11 @@ export function CapabilityCenterSection({
           <div className="flex items-center gap-1.5">
             {(
               [
-                { state: "attention"  as const, count: summary.needs_attention,  dot: "bg-amber-300 shadow-[0_0_5px_rgba(252,211,77,0.5)]",    text: "text-amber-300"   },
-                { state: "definition" as const, count: summary.needs_definition, dot: "bg-violet-300 shadow-[0_0_5px_rgba(196,181,253,0.5)]",   text: "text-violet-300"  },
-                { state: "blocked"    as const, count: summary.blocked,          dot: "bg-rose-400 shadow-[0_0_6px_rgba(251,113,133,0.45)]",     text: "text-rose-300"    },
-                { state: "working"    as const, count: summary.system_working,   dot: "bg-cyan-300 shadow-[0_0_5px_rgba(103,232,249,0.5)]",      text: "text-cyan-300"    },
-                { state: "done"       as const, count: summary.done,             dot: "bg-emerald-300 shadow-[0_0_5px_rgba(110,231,183,0.5)]",   text: "text-emerald-300" },
+                { state: "decision"   as const, count: summary.needs_decision,   dot: "bg-amber-300 shadow-[0_0_5px_rgba(252,211,77,0.5)]",   text: "text-amber-300"   },
+                { state: "definition" as const, count: summary.needs_definition, dot: "bg-violet-300 shadow-[0_0_5px_rgba(196,181,253,0.5)]",  text: "text-violet-300"  },
+                { state: "internal"   as const, count: summary.internal_error,   dot: "bg-rose-400 shadow-[0_0_6px_rgba(251,113,133,0.45)]",   text: "text-rose-300"    },
+                { state: "working"    as const, count: summary.system_working,   dot: "bg-cyan-300 shadow-[0_0_5px_rgba(103,232,249,0.5)]",    text: "text-cyan-300"    },
+                { state: "done"       as const, count: summary.done,             dot: "bg-emerald-300 shadow-[0_0_5px_rgba(110,231,183,0.5)]", text: "text-emerald-300" },
               ] as const
             )
               .filter((c) => c.count > 0)
@@ -289,7 +320,7 @@ export function CapabilityCenterSection({
               onClick={() => void load(false)}
               disabled={loading}
               title={loading ? ui.refreshing : ui.refresh}
-              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-300 transition-all hover:text-slate-300 disabled:opacity-40"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-300 transition-all hover:text-white disabled:opacity-40"
             >
               <svg
                 viewBox="0 0 16 16"
@@ -341,7 +372,7 @@ export function CapabilityCenterSection({
             <div className="px-4 py-3 text-[10px] text-rose-300">{error}</div>
           )}
 
-          {filteredNotices.map((notice) => {
+          {visibleNotices.map((notice) => {
             const style = stateClasses(notice.state);
             const sources = sourceSummary(notice);
             const count = notice.occurrence_count ?? 1;
@@ -357,10 +388,10 @@ export function CapabilityCenterSection({
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex items-baseline gap-2">
                       <span className="truncate text-xs font-medium text-slate-200">
-                        {notice.feature_name_sv || notice.feature_name}
+                        {capabilityTitle(notice)}
                       </span>
                       {count > 1 && (
-                        <span className="shrink-0 text-[10px] text-slate-300">{count}×</span>
+                        <span className="shrink-0 text-[10px] text-slate-300">{ruleUsage(count)}</span>
                       )}
                     </div>
                     <span className="text-[10px] leading-5 text-slate-400">{notice.message_sv}</span>
@@ -381,7 +412,7 @@ export function CapabilityCenterSection({
                   <div className="mb-1 flex items-center gap-2">
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />
                     <span className="truncate text-[11px] font-medium text-slate-200">
-                      {notice.feature_name_sv || notice.feature_name}
+                      {capabilityTitle(notice)}
                     </span>
                     <span className={`ml-auto shrink-0 text-[10px] font-semibold uppercase tracking-wide ${style.label}`}>
                       {stateLabel(notice.state)}
@@ -395,6 +426,10 @@ export function CapabilityCenterSection({
               </div>
             );
           })}
+
+          {renderCount < filteredNotices.length && (
+            <div ref={sentinelRef} className="h-6" />
+          )}
         </div>
       </div>
     </section>
