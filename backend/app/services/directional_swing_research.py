@@ -1203,6 +1203,22 @@ def run_directional_swing_research(
         if trades
         else ZERO
     )
+    mean_allocation = (
+        sum(
+            (
+                _d(
+                    (trade.get("setup") or {}).get(
+                        "allocation_pct"
+                    )
+                )
+                for trade in trades
+            ),
+            ZERO,
+        )
+        / Decimal(len(trades))
+        if trades
+        else ZERO
+    )
     peak_equity = max(peak_equity, capital)
     if peak_equity > ZERO:
         max_drawdown = max(
@@ -1248,6 +1264,9 @@ def run_directional_swing_research(
             else ZERO
         ),
         "mean_holding_minutes": _pct(mean_holding),
+        "mean_allocation_pct": _pct(
+            mean_allocation * ONE_HUNDRED
+        ),
         "direction_entries": dict(sorted(direction_entries.items())),
         "exit_reason_counts": dict(sorted(exit_reasons.items())),
         "setup_rejection_counts": dict(
