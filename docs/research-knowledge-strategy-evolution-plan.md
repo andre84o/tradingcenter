@@ -960,6 +960,8 @@ Hämta relevanta gamla lärdomar när en ny idé analyseras.
 ### C3. Contradiction detection
 Identifiera när två knowledge items motsäger varandra.
 
+**Implementationsstatus: v1 implementerad.** C3 bygger direkt ovanpå C1 Normalization och C2 Retrieval och jämför endast current/non-superseded direct evidence. En `CONTRADICTS`-relation skapas endast när två persistade items har samma normaliserade concept-definition och samma `semantic_fingerprint` (samma regeldefinition, symbol/timeframe/regime, lineage, strategy-version/context) men motsatt actionable `positive/negative` effect-direction. `INSUFFICIENT`, neutral/mixed/unknown direction, olika thresholds och scope-varianter fail-closed som icke-direkta motsägelser i stället för att systemet övergeneraliserar. Relationsfingerprint är order-oberoende och persistence är idempotent/append-only i befintliga `knowledge_relations`; ingen ny migration behövs. C3 kan audit-köras read-only eller explicit persistera relationer, men skapar inga hypoteser, startar inga tester och ger ingen candidate/Risk Guard/PAPER/promotion/LIVE-authority. C4 Re-evaluation Triggers återstår.
+
 ### C4. Re-evaluation triggers
 Ny evidens ska kunna väcka gamla idéer till liv som nya hypoteser.
 

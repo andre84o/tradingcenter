@@ -573,6 +573,112 @@ class PostgresKnowledgeRepository:
                 f"Knowledge retrieval candidate lookup failed: {exc}"
             ) from exc
 
+
+    async def persist_contradiction(
+        self,
+        *,
+        source_knowledge_id: str,
+        target_knowledge_id: str,
+        relation_fingerprint: str,
+        basis: dict[str, Any],
+    ) -> dict[str, Any]:
+        source_id = str(source_knowledge_id or "").strip()
+        target_id = str(target_knowledge_id or "").strip()
+        fingerprint = str(relation_fingerprint or "").strip()
+
+        if not source_id or not target_id:
+            raise ValueError("knowledge relation ids are required")
+        if source_id == target_id:
+            raise ValueError(
+                "knowledge contradiction requires distinct items"
+            )
+        if len(fingerprint) != 64:
+            raise ValueError(
+                "relation_fingerprint must be a sha256 hex digest"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.knowledge_relations (
+                            source_knowledge_id,
+                            target_knowledge_id,
+                            relation_type,
+                            relation_fingerprint,
+                            basis
+                        )
+                        values (%s, %s, 'CONTRADICTS', %s, %s)
+                        on conflict (relation_fingerprint)
+                        do nothing
+                        returning
+                            id,
+                            source_knowledge_id,
+                            target_knowledge_id,
+                            relation_type,
+                            relation_fingerprint
+                        """,
+                        (
+                            source_id,
+                            target_id,
+                            fingerprint,
+                            Jsonb(to_json_compatible(basis)),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    reused = row is None
+
+                    if row is None:
+                        await cur.execute(
+                            """
+                            select
+                                id,
+                                source_knowledge_id,
+                                target_knowledge_id,
+                                relation_type,
+                                relation_fingerprint
+                              from public.knowledge_relations
+                             where relation_fingerprint = %s
+                             limit 1
+                            """,
+                            (fingerprint,),
+                        )
+                        row = await cur.fetchone()
+
+                    if row is None:
+                        raise KnowledgeRepositoryError(
+                            "Contradiction relation was not persisted"
+                        )
+
+                    persisted_ids = {
+                        str(row["source_knowledge_id"]),
+                        str(row["target_knowledge_id"]),
+                    }
+                    requested_ids = {source_id, target_id}
+                    if (
+                        str(row["relation_type"]) != "CONTRADICTS"
+                        or persisted_ids != requested_ids
+                    ):
+                        raise KnowledgeRepositoryError(
+                            "Contradiction fingerprint collision detected"
+                        )
+
+                    return {
+                        "relation_id": int(row["id"]),
+                        "relation_type": str(row["relation_type"]),
+                        "relation_fingerprint": str(
+                            row["relation_fingerprint"]
+                        ),
+                        "reused": reused,
+                    }
+        except KnowledgeRepositoryError:
+            raise
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge contradiction persistence failed: {exc}"
+            ) from exc
+
     async def list_items(
         self,
         *,
