@@ -106,6 +106,10 @@ echo "[research-setup] applying Capability Operationalization Policy migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/051_capability_operationalization_policy.sql"
 
+echo "[research-setup] applying Capability Approval Gate migration"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f "$BACKEND_DIR/postgres/migrations/052_capability_approval_gate.sql"
+
 echo "[research-setup] applying candidate failure diagnosis migration"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f "$BACKEND_DIR/postgres/migrations/037_research_candidate_failure_diagnosis.sql"
@@ -242,6 +246,8 @@ where table_schema = 'public'
     'research_capability_registry_snapshots',
     'research_capability_gap_events',
     'research_capability_operationalization_decisions',
+    'research_capability_approval_requests',
+    'research_capability_approval_events',
     'research_candidate_diagnoses',
     'research_counterfactual_recommendations',
     'research_entry_backfill_runs',
