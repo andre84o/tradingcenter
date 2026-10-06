@@ -1566,6 +1566,7 @@ def run_multitimeframe_backtest(
                 if registered_signal is not None
                 else None
             ),
+            "feature_history": dict(feature_history),
         }
         evaluation_history.append(
             {

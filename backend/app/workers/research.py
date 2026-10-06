@@ -15,6 +15,15 @@ from app.services.capability_registry import (
 from app.services.capability_requirements import (
     build_capability_gap_observations,
 )
+from app.services.knowledge_failure_diagnosis import (
+    PROJECTOR_NAME as FAILURE_KNOWLEDGE_PROJECTOR_NAME,
+    PROJECTOR_VERSION as FAILURE_KNOWLEDGE_PROJECTOR_VERSION,
+    SOURCE_KIND as FAILURE_KNOWLEDGE_SOURCE_KIND,
+    build_failure_diagnosis_items,
+)
+from app.services.knowledge_repository import (
+    PostgresKnowledgeRepository,
+)
 from app.services.repository_factory import (
     create_backtest_repository,
 )
@@ -228,11 +237,70 @@ async def _apply_feature_builder(
     return updated, result
 
 
+async def _project_failure_diagnosis_knowledge(
+    *,
+    repository: PostgresResearchRepository,
+    knowledge_repository: PostgresKnowledgeRepository,
+    candidate: dict,
+    diagnosis_id: UUID,
+) -> dict:
+    candidate_id = UUID(str(candidate["id"]))
+    diagnosis = (
+        await repository.get_candidate_failure_diagnosis(
+            candidate_id=candidate_id
+        )
+    )
+    if diagnosis is None:
+        raise ResearchRepositoryError(
+            "Persisted candidate failure diagnosis could not be reloaded"
+        )
+    if str(diagnosis.get("id") or "") != str(diagnosis_id):
+        raise ResearchRepositoryError(
+            "Reloaded candidate failure diagnosis identity changed"
+        )
+
+    source_fingerprint, run_key, items = (
+        build_failure_diagnosis_items(
+            diagnosis=diagnosis,
+            candidate=candidate,
+        )
+    )
+    persisted = await knowledge_repository.project_items(
+        run_key=run_key,
+        projector_name=FAILURE_KNOWLEDGE_PROJECTOR_NAME,
+        projector_version=FAILURE_KNOWLEDGE_PROJECTOR_VERSION,
+        source_kind=FAILURE_KNOWLEDGE_SOURCE_KIND,
+        source_id=str(diagnosis_id),
+        source_fingerprint=source_fingerprint,
+        items=items,
+    )
+    result = {
+        "candidate_id": str(candidate_id),
+        "diagnosis_id": str(diagnosis_id),
+        "knowledge_item_count": len(items),
+        **persisted,
+    }
+    print(
+        "[research] candidate_failure_knowledge_projected "
+        f"candidate_id={candidate_id} "
+        f"diagnosis_id={diagnosis_id} "
+        f"items={len(items)} "
+        f"projection_run_id={persisted['projection_run_id']} "
+        f"reused={bool(persisted.get('reused'))} "
+        "automatic_hypothesis_creation=false "
+        "automatic_test_start=false "
+        "execution_authority=false",
+        flush=True,
+    )
+    return result
+
+
 async def _persist_rejected_candidate_diagnosis(
     *,
     repository: PostgresResearchRepository,
     candidate: dict,
     validation_summary: dict,
+    knowledge_repository: PostgresKnowledgeRepository | None = None,
 ) -> bool:
     candidate_id = UUID(str(candidate["id"]))
     checkpointing = (
@@ -289,6 +357,40 @@ async def _persist_rejected_candidate_diagnosis(
         "execution_authority=false",
         flush=True,
     )
+
+    try:
+        if knowledge_repository is None:
+            database_url = str(
+                getattr(repository, "database_url", "") or ""
+            ).strip()
+            if not database_url:
+                raise ResearchRepositoryError(
+                    "DATABASE_URL missing for automatic failure "
+                    "knowledge projection"
+                )
+            knowledge_repository = PostgresKnowledgeRepository(
+                database_url=database_url
+            )
+
+        await _project_failure_diagnosis_knowledge(
+            repository=repository,
+            knowledge_repository=knowledge_repository,
+            candidate=persisted_candidate,
+            diagnosis_id=diagnosis_id,
+        )
+    except Exception as exc:
+        print(
+            "[research] candidate_failure_knowledge_error "
+            f"candidate_id={candidate_id} "
+            f"diagnosis_id={diagnosis_id} "
+            f"error={type(exc).__name__}: {exc} "
+            "diagnosis_preserved=true "
+            "validation_result_preserved=true "
+            "repair_path=backfill_knowledge_failure_diagnosis "
+            "execution_authority=false",
+            flush=True,
+        )
+
     return True
 
 
