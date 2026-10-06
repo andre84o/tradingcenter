@@ -28,7 +28,7 @@ def _row(**overrides):
 def test_external_data_notice_is_plain_language_and_actionable() -> None:
     notice = build_capability_dashboard_notice(_row())
 
-    assert notice["state"] == "attention"
+    assert notice["state"] == "decision"
     assert notice["requires_operator_action"] is True
     assert "extern datakälla" in notice["message_sv"]
     assert "PENDING_OPERATOR_APPROVAL" not in notice["message_sv"]
@@ -72,9 +72,9 @@ def test_internal_defect_is_described_as_code_problem() -> None:
         )
     )
 
-    assert notice["state"] == "attention"
-    assert notice["requires_operator_action"] is True
-    assert "internt fel" in notice["message_sv"]
+    assert notice["state"] == "internal"
+    assert notice["requires_operator_action"] is False
+    assert "internt kodfel" in notice["message_sv"]
     assert "Koden behöver rättas" in notice["message_sv"]
 
 
@@ -145,22 +145,56 @@ def test_duplicate_feature_needs_are_grouped_across_candidates() -> None:
     ]
 
 
-def test_summary_counts_attention_working_done_and_blocked() -> None:
+def test_summary_counts_exactly_five_human_statuses() -> None:
     notices = [
-        {"state": "attention", "requires_operator_action": True},
+        {"state": "decision", "requires_operator_action": True},
         {"state": "definition", "requires_operator_action": False},
         {"state": "working", "requires_operator_action": False},
+        {"state": "internal", "requires_operator_action": False},
         {"state": "done", "requires_operator_action": False},
-        {"state": "blocked", "requires_operator_action": True},
     ]
 
     summary = build_capability_dashboard_summary(notices)
 
     assert summary == {
         "total": 5,
-        "needs_attention": 2,
+        "needs_decision": 1,
         "needs_definition": 1,
         "system_working": 1,
+        "internal_error": 1,
         "done": 1,
-        "blocked": 1,
     }
+
+
+def test_cannot_build_without_safe_path_needs_operator_decision() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            gap_domain="external_gap",
+            gap_code="CAPABILITY_MISSING",
+            build_disposition="CANNOT_BUILD",
+            next_action="",
+            requested_action="",
+            approval_status="BLOCKED",
+        )
+    )
+
+    assert notice["state"] == "decision"
+    assert notice["requires_operator_action"] is True
+    assert "beslut" in notice["message_sv"].lower()
+
+
+def test_fallback_notice_is_system_working_not_observer_state() -> None:
+    notice = build_capability_dashboard_notice(
+        _row(
+            gap_domain="external_gap",
+            gap_code="CAPABILITY_MISSING",
+            build_disposition="",
+            next_action="",
+            requested_action="",
+            approval_status="",
+        )
+    )
+
+    assert notice["state"] == "working"
+    assert notice["requires_operator_action"] is False
+    assert "automatiskt" in notice["message_sv"]
