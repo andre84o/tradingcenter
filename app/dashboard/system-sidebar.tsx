@@ -237,11 +237,15 @@ export function SystemSidebar({
   const [open, setOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [portalTarget, setPortalTarget] = useState<Element | null>(null);
+  const [isTauri, setIsTauri] = useState(false);
   const { open: openPanel, active: activePanel } = usePanels();
   const t = useT();
 
   useEffect(() => {
     setPortalTarget(document.getElementById("mobile-system-bar"));
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      setIsTauri(true);
+    }
   }, []);
 
   const freshness = Object.entries(monitoring?.freshness ?? {});
@@ -403,49 +407,53 @@ export function SystemSidebar({
         <span className={`h-2 w-2 rounded-full ${dotColor[primaryIndicator.dot]}`} />
       </button>
 
-      <div className="h-4 w-px bg-white/[0.07]" />
+      {!isTauri && (
+        <>
+          <div className="h-4 w-px bg-white/[0.07]" />
 
-      <button
-        onClick={() => openPanel("accuracy")}
-        className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-150 ${
-          activePanel === "accuracy"
-            ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[0_0_8px_rgba(6,182,212,0.3)]"
-            : "border-cyan-400/30 bg-cyan-500/10 text-cyan-400"
-        }`}
-      >
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
-          <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+          <button
+            onClick={() => openPanel("accuracy")}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-150 ${
+              activePanel === "accuracy"
+                ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[0_0_8px_rgba(6,182,212,0.3)]"
+                : "border-cyan-400/30 bg-cyan-500/10 text-cyan-400"
+            }`}
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
 
-      <button
-        onClick={() => openPanel("quant")}
-        className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-150 ${
-          activePanel === "quant"
-            ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
-            : "border-emerald-400/30 bg-emerald-500/10 text-emerald-400"
-        }`}
-      >
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
-          <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
-          <rect x="6.75" y="5" width="2.5" height="8" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
-          <rect x="11.5" y="3" width="2.5" height="10" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
-      </button>
+          <button
+            onClick={() => openPanel("quant")}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-150 ${
+              activePanel === "quant"
+                ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
+                : "border-emerald-400/30 bg-emerald-500/10 text-emerald-400"
+            }`}
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+              <rect x="6.75" y="5" width="2.5" height="8" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+              <rect x="11.5" y="3" width="2.5" height="10" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </button>
 
-      <button
-        onClick={() => openPanel("decisions")}
-        className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-150 ${
-          activePanel === "decisions"
-            ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[0_0_8px_rgba(139,92,246,0.3)]"
-            : "border-violet-400/30 bg-violet-500/10 text-violet-400"
-        }`}
-      >
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
-          <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          <path d="M12 10l2 2-2 2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+          <button
+            onClick={() => openPanel("decisions")}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-150 ${
+              activePanel === "decisions"
+                ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[0_0_8px_rgba(139,92,246,0.3)]"
+                : "border-violet-400/30 bg-violet-500/10 text-violet-400"
+            }`}
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+              <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <path d="M12 10l2 2-2 2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </>
+      )}
     </div>
   );
 
@@ -507,55 +515,59 @@ export function SystemSidebar({
             </Tip>
           ))}
 
-          <div className="mx-2 my-0.5 border-t border-white/[0.05]" />
+          {!isTauri && <div className="mx-2 my-0.5 border-t border-white/[0.05]" />}
 
-          <Tip text={t.sidebar.tipAccuracy}>
-            <button
-              onClick={() => openPanel("accuracy")}
-              className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
-                activePanel === "accuracy"
-                  ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[inset_0_1px_0_rgba(103,232,249,0.3),0_0_10px_rgba(6,182,212,0.3)]"
-                  : "border-cyan-400/20 bg-cyan-500/[0.08] text-cyan-500 hover:border-cyan-400/40 hover:bg-cyan-500/15 hover:text-cyan-300"
-              }`}
-            >
-              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
-                <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </Tip>
+          {!isTauri && (
+            <>
+              <Tip text={t.sidebar.tipAccuracy}>
+                <button
+                  onClick={() => openPanel("accuracy")}
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
+                    activePanel === "accuracy"
+                      ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-[inset_0_1px_0_rgba(103,232,249,0.3),0_0_10px_rgba(6,182,212,0.3)]"
+                      : "border-cyan-400/20 bg-cyan-500/[0.08] text-cyan-500 hover:border-cyan-400/40 hover:bg-cyan-500/15 hover:text-cyan-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+                    <path d="M2 12l3.5-4 2.5 2.5 3-4.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              </Tip>
 
-          <Tip text={t.sidebar.tipQuant}>
-            <button
-              onClick={() => openPanel("quant")}
-              className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
-                activePanel === "quant"
-                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[inset_0_1px_0_rgba(52,211,153,0.3),0_0_10px_rgba(16,185,129,0.3)]"
-                  : "border-emerald-400/20 bg-emerald-500/[0.08] text-emerald-500 hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-300"
-              }`}
-            >
-              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
-                <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
-                <rect x="6.75" y="5" width="2.5" height="8" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
-                <rect x="11.5" y="3" width="2.5" height="10" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
-              </svg>
-            </button>
-          </Tip>
+              <Tip text={t.sidebar.tipQuant}>
+                <button
+                  onClick={() => openPanel("quant")}
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
+                    activePanel === "quant"
+                      ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[inset_0_1px_0_rgba(52,211,153,0.3),0_0_10px_rgba(16,185,129,0.3)]"
+                      : "border-emerald-400/20 bg-emerald-500/[0.08] text-emerald-500 hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+                    <rect x="2" y="8" width="2.5" height="5" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+                    <rect x="6.75" y="5" width="2.5" height="8" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+                    <rect x="11.5" y="3" width="2.5" height="10" rx="0.6" stroke="currentColor" strokeWidth="1.3" />
+                  </svg>
+                </button>
+              </Tip>
 
-          <Tip text={t.sidebar.tipDecisions}>
-            <button
-              onClick={() => openPanel("decisions")}
-              className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
-                activePanel === "decisions"
-                  ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[inset_0_1px_0_rgba(167,139,250,0.3),0_0_10px_rgba(139,92,246,0.3)]"
-                  : "border-violet-400/20 bg-violet-500/[0.08] text-violet-500 hover:border-violet-400/40 hover:bg-violet-500/15 hover:text-violet-300"
-              }`}
-            >
-              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
-                <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                <path d="M12 10l2 2-2 2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </Tip>
+              <Tip text={t.sidebar.tipDecisions}>
+                <button
+                  onClick={() => openPanel("decisions")}
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-all duration-150 ${
+                    activePanel === "decisions"
+                      ? "border-violet-400/60 bg-violet-500/20 text-violet-200 shadow-[inset_0_1px_0_rgba(167,139,250,0.3),0_0_10px_rgba(139,92,246,0.3)]"
+                      : "border-violet-400/20 bg-violet-500/[0.08] text-violet-500 hover:border-violet-400/40 hover:bg-violet-500/15 hover:text-violet-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+                    <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                    <path d="M12 10l2 2-2 2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              </Tip>
+            </>
+          )}
         </div>
 
         {/* expanded panel */}

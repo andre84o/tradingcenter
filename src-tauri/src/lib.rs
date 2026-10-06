@@ -13,7 +13,7 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
   let logout = MenuItem::with_id(app, "logout", "Logga ut", true, None::<&str>)?;
   let close = PredefinedMenuItem::close_window(app, Some("Stäng"))?;
 
-  let fil = Submenu::with_items(app, "Fil", true, &[
+  let fil = Submenu::with_items(app, "    Fil", true, &[
     &minimize,
     &fullscreen,
     &separator,
@@ -21,7 +21,42 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
     &close,
   ])?;
 
-  let menu = Menu::with_items(app, &[&fil])?;
+  // Build "Research" menu
+  let walk_forward = MenuItem::with_id(app, "research:walk-forward", "Walk-forward Runs", true, None::<&str>)?;
+  let experiments  = MenuItem::with_id(app, "research:experiments",  "Strategy Experiments", true, None::<&str>)?;
+  let challengers  = MenuItem::with_id(app, "research:challengers",  "Challenger History", true, None::<&str>)?;
+  let analysis     = MenuItem::with_id(app, "research:analysis",     "Learning Analysis", true, None::<&str>)?;
+  let learning     = MenuItem::with_id(app, "research:learning",     "Learning Sources", true, None::<&str>)?;
+
+  let research = Submenu::with_items(app, "Research", true, &[
+    &walk_forward,
+    &experiments,
+    &challengers,
+    &analysis,
+    &learning,
+  ])?;
+
+  // Build "Analys" menu
+  let accuracy  = MenuItem::with_id(app, "panel:accuracy",  "Accuracy",  true, None::<&str>)?;
+  let quant     = MenuItem::with_id(app, "panel:quant",     "Quant",     true, None::<&str>)?;
+  let decisions = MenuItem::with_id(app, "panel:decisions", "Decisions", true, None::<&str>)?;
+
+  let analys = Submenu::with_items(app, "Analys", true, &[
+    &accuracy,
+    &quant,
+    &decisions,
+  ])?;
+
+  // Build "Language" menu
+  let lang_sv = MenuItem::with_id(app, "lang:sv", "Svenska", true, None::<&str>)?;
+  let lang_en = MenuItem::with_id(app, "lang:en", "English", true, None::<&str>)?;
+
+  let language = Submenu::with_items(app, "Language", true, &[
+    &lang_sv,
+    &lang_en,
+  ])?;
+
+  let menu = Menu::with_items(app, &[&fil, &research, &analys, &language])?;
 
   let window = tauri::WebviewWindowBuilder::new(
     app,
@@ -41,6 +76,16 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
       "minimize"   => { let _ = win.minimize(); }
       "fullscreen" => { let _ = win.set_fullscreen(!win.is_fullscreen().unwrap_or(false)); }
       "logout"     => { let _ = win.emit("menu-logout", ()); }
+      "research:walk-forward" => { let _ = win.emit("menu-navigate", "research:walk-forward"); }
+      "research:experiments"  => { let _ = win.emit("menu-navigate", "research:experiments"); }
+      "research:challengers"  => { let _ = win.emit("menu-navigate", "research:challengers"); }
+      "research:analysis"     => { let _ = win.emit("menu-navigate", "research:analysis"); }
+      "research:learning"     => { let _ = win.emit("menu-navigate", "research:learning"); }
+      "panel:accuracy"        => { let _ = win.emit("menu-panel", "accuracy"); }
+      "panel:quant"           => { let _ = win.emit("menu-panel", "quant"); }
+      "panel:decisions"       => { let _ = win.emit("menu-panel", "decisions"); }
+      "lang:sv"               => { let _ = win.emit("menu-language", "sv"); }
+      "lang:en"               => { let _ = win.emit("menu-language", "en"); }
       _ => {}
     }
   });

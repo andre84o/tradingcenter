@@ -2,7 +2,7 @@
 
 import { type ReactNode, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { PanelsProvider } from "./panels-context";
+import { PanelsProvider, usePanels, type PanelId } from "./panels-context";
 import { LanguageProvider, useLang } from "@/app/i18n/context";
 import { useT } from "@/app/i18n/useT";
 import { logout } from "@/app/actions";
@@ -39,20 +39,42 @@ function ShellInner({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [researchNavOpen, setResearchNavOpen] = useState(false);
   const [researchTab, setResearchTab] = useState("walk-forward");
+  const [isTauri, setIsTauri] = useState(false);
   const t = useT();
   const { lang, setLang } = useLang();
+  const { open: openPanel } = usePanels();
 
-  // Tauri desktop detection: flush header + listen for logout
+  // Tauri desktop detection: flush header + listen for menu events
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     document.body.classList.add("tauri-desktop");
-    let unlisten: (() => void) | undefined;
+    setIsTauri(true);
+    const unlisteners: (() => void)[] = [];
     import("@tauri-apps/api/event").then(({ listen }) => {
       listen("menu-logout", () => { logout(); })
-        .then((fn) => { unlisten = fn; })
-        .catch((e) => { console.warn("Tauri event listen:", e); });
+        .then((fn) => unlisteners.push(fn))
+        .catch((e) => console.warn("Tauri menu-logout:", e));
+
+      listen<string>("menu-navigate", (e) => {
+        const tab = e.payload.replace("research:", "");
+        navigateToResearchTab(tab);
+      })
+        .then((fn) => unlisteners.push(fn))
+        .catch((e) => console.warn("Tauri menu-navigate:", e));
+
+      listen<string>("menu-panel", (e) => {
+        openPanel(e.payload as PanelId);
+      })
+        .then((fn) => unlisteners.push(fn))
+        .catch((e) => console.warn("Tauri menu-panel:", e));
+
+      listen<string>("menu-language", (e) => {
+        setLang(e.payload as "sv" | "en");
+      })
+        .then((fn) => unlisteners.push(fn))
+        .catch((e) => console.warn("Tauri menu-language:", e));
     });
-    return () => { unlisten?.(); };
+    return () => { unlisteners.forEach((fn) => fn()); };
   }, []);
 
   function navigate(view: DashboardView) {
@@ -71,7 +93,7 @@ function ShellInner({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="tauri-header glass-panel mb-1 sm:mb-6 overflow-hidden">
+      <header className="tauri-header glass-panel mb-0 overflow-hidden">
         {/* Top row: brand + nav + right */}
         <div className="relative flex items-center px-4 py-3 sm:gap-3 sm:px-5">
           {/* Mobile sidebar toggle — left side */}
@@ -179,23 +201,25 @@ function ShellInner({
                 </svg>
               )}
             </button>
-            <div className="hidden sm:block"><div className="status-pill">
-              <button
-                onClick={() => setLang("sv")}
-                title="Svenska"
-                className={"transition-colors " + (lang === "sv" ? "text-white" : "text-slate-500 hover:text-slate-300")}
-              >
-                SV
-              </button>
-              <span className="h-3 w-px bg-white/[0.15]" />
-              <button
-                onClick={() => setLang("en")}
-                title="English"
-                className={"transition-colors " + (lang === "en" ? "text-white" : "text-slate-500 hover:text-slate-300")}
-              >
-                EN
-              </button>
-            </div></div>
+            {!isTauri && (
+              <div className="hidden sm:block"><div className="status-pill">
+                <button
+                  onClick={() => setLang("sv")}
+                  title="Svenska"
+                  className={"transition-colors " + (lang === "sv" ? "text-white" : "text-slate-500 hover:text-slate-300")}
+                >
+                  SV
+                </button>
+                <span className="h-3 w-px bg-white/[0.15]" />
+                <button
+                  onClick={() => setLang("en")}
+                  title="English"
+                  className={"transition-colors " + (lang === "en" ? "text-white" : "text-slate-500 hover:text-slate-300")}
+                >
+                  EN
+                </button>
+              </div></div>
+            )}
             <div className="hidden sm:block">{headerRight}</div>
           </div>
         </div>
@@ -308,9 +332,9 @@ function ShellInner({
       <div id="mobile-system-bar" className="sm:hidden" />
 
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
-        {/* Left Research Sidebar — desktop only */}
+        {/* Left Research Sidebar — hidden in Tauri (uses native menu instead) */}
         <aside
-          className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${researchNavOpen ? "w-56" : "w-0 sm:w-10"}`}
+          className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${isTauri ? "hidden" : researchNavOpen ? "w-56" : "w-0 sm:w-10"}`}
           style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
         >
           {researchNavOpen ? (
