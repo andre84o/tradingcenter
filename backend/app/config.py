@@ -25,7 +25,6 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     deepseek_api_key: str = ""
-    kimi_api_key: str = ""
 
     ai_hourly_spend_limit_usd: Decimal = Decimal("0")
     ai_daily_spend_limit_usd: Decimal = Decimal("0")
@@ -49,11 +48,6 @@ class Settings(BaseSettings):
     ai_gemini_hourly_hard_limit_usd: Decimal = Decimal("0")
     ai_gemini_daily_soft_limit_usd: Decimal = Decimal("0")
     ai_gemini_daily_hard_limit_usd: Decimal = Decimal("0")
-
-    ai_kimi_hourly_soft_limit_usd: Decimal = Decimal("0")
-    ai_kimi_hourly_hard_limit_usd: Decimal = Decimal("0")
-    ai_kimi_daily_soft_limit_usd: Decimal = Decimal("0")
-    ai_kimi_daily_hard_limit_usd: Decimal = Decimal("0")
 
     deepseek_quant_enabled: bool = True
     claude_macro_enabled: bool = True
@@ -179,7 +173,6 @@ class Settings(BaseSettings):
             "anthropic",
             "openai",
             "gemini",
-            "kimi",
         }:
             return {
                 "hourly_soft": Decimal("0"),
@@ -378,7 +371,6 @@ class Settings(BaseSettings):
             "anthropic",
             "openai",
             "gemini",
-            "kimi",
         ):
             limits = self.ai_provider_budget_limits(provider)
             values = list(limits.values())

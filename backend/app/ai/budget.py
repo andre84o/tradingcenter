@@ -14,7 +14,6 @@ PROVIDER_BUDGET_PROVIDERS = (
     "anthropic",
     "openai",
     "gemini",
-    "kimi",
 )
 SpendReader = Callable[[], Awaitable[tuple[Decimal, Decimal]]]
 ProviderSpendReader = Callable[

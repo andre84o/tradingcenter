@@ -198,7 +198,6 @@ function providerLabel(provider: string) {
   if (provider === "deepseek") return "DeepSeek";
   if (provider === "openai") return "OpenAI";
   if (provider === "gemini") return "Gemini";
-  if (provider === "kimi") return "Kimi";
   return provider;
 }
 

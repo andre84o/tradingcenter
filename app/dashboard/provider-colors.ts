@@ -7,8 +7,6 @@ export function providerDotClass(provider?: string | null, fallbackName?: string
     return "bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.45)]";
   if (p.includes("openai"))
     return "[background:conic-gradient(from_0deg,#000000,#ffffff,#000000)] shadow-[0_0_6px_2px_rgba(255,255,255,0.3)]";
-  if (p.includes("kimi") || p.includes("moonshot"))
-    return "[background:conic-gradient(from_0deg,#000000,#3b82f6,#ffffff,#3b82f6,#000000)] shadow-[0_0_6px_2px_rgba(59,130,246,0.45)]";
   if (p.includes("gemini") || p.includes("google"))
     return "[background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.45)]";
   if (p.includes("grok") || p.includes("xai"))

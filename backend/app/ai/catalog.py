@@ -24,8 +24,8 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     ),
     "research_rules_critic": ModelSpec(
         "research_rules_critic",
-        "kimi",
-        "kimi-k3",
+        "openai",
+        "gpt-5.6-luna",
         3500,
         "low",
     ),
@@ -87,11 +87,6 @@ def estimate_cost_usd(
         search_cost = Decimal(search_queries) * Decimal("0.014")
     elif spec.provider == "deepseek":
         input_rate, output_rate, cached_rate = _deepseek_rates(when)
-        search_cost = Decimal("0")
-    elif spec.provider == "kimi":
-        input_rate = Decimal("3.00")
-        output_rate = Decimal("15.00")
-        cached_rate = Decimal("0.30")
         search_cost = Decimal("0")
     elif spec.provider == "anthropic":
         input_rate = Decimal("2.00")

@@ -123,5 +123,5 @@ def test_manual_notes_and_visual_evidence_reach_rule_extraction() -> None:
     assert "Chart confirms a reclaim." in bundle
 
 
-def test_advisory_kimi_review_is_enabled_by_default() -> None:
+def test_advisory_critic_review_is_enabled_by_default() -> None:
     assert Settings().research_rule_review_enabled is True

@@ -166,8 +166,6 @@ class AIProviderClient:
                 reasoning_effort_override=reasoning_effort_override,
                 max_output_tokens_override=max_output_tokens_override,
             )
-        if spec.provider == "kimi":
-            return await self._call_kimi(spec, system, prompt)
         if spec.provider == "anthropic":
             return await self._call_anthropic(spec, system, prompt)
         if spec.provider == "openai":
@@ -412,51 +410,6 @@ class AIProviderClient:
             output_tokens=output_tokens,
             cached_tokens=cached_tokens,
             finish_reason=finish_reason,
-        )
-
-    async def _call_kimi(
-        self,
-        spec: ModelSpec,
-        system: str,
-        prompt: str,
-    ) -> ProviderResult:
-        key = _require_key(self.settings.kimi_api_key, "Kimi")
-        payload = await _post_json(
-            url="https://api.moonshot.ai/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-            },
-            json_body={
-                "model": spec.model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-                "reasoning_effort": spec.reasoning_effort or "low",
-                "max_completion_tokens": spec.max_output_tokens,
-                "stream": False,
-            },
-            timeout_seconds=120.0,
-        )
-
-        choices = payload.get("choices") or []
-        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-        text = str(choice.get("message", {}).get("content") or "").strip()
-
-        if not text:
-            raise ProviderCallError("Kimi returned no model text")
-
-        usage = payload.get("usage") or {}
-        details = usage.get("prompt_tokens_details") or {}
-
-        return self._result(
-            spec=spec,
-            text=text,
-            input_tokens=int(usage.get("prompt_tokens") or 0),
-            output_tokens=int(usage.get("completion_tokens") or 0),
-            cached_tokens=int(details.get("cached_tokens") or 0),
-            finish_reason=str(choice.get("finish_reason") or "") or None,
         )
 
     async def _call_anthropic(

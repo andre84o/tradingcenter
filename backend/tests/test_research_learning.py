@@ -759,7 +759,7 @@ def test_rule_extraction_preserves_feature_spec_for_builder() -> None:
     ]
 
 
-def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
+def test_critic_review_is_advisory_for_adapter_eligibility() -> None:
     extracted = {
         "source_summary": "Test",
         "concepts": [],
@@ -813,7 +813,7 @@ def test_kimi_review_is_advisory_for_adapter_eligibility() -> None:
     ] == "contradictory"
 
 
-def test_missing_kimi_review_stays_pending_without_blocking() -> None:
+def test_missing_critic_review_stays_pending_without_blocking() -> None:
     extracted = {
         "source_summary": "Test",
         "concepts": [],
@@ -886,7 +886,7 @@ def test_candidate_id_is_deterministic() -> None:
     ]["compiler_state"] == "ready_for_rule_adapter"
     assert first["evidence"][
         "deterministic_testability"
-    ]["kimi_review_policy"] == "advisory_only"
+    ]["critic_review_policy"] == "advisory_only"
 
 
 def test_evidence_bundle_preserves_visual_context() -> None:
@@ -916,7 +916,7 @@ def test_rule_catalog_roles_exist() -> None:
     ).provider == "deepseek"
     assert get_model_spec(
         "research_rules_critic"
-    ).provider == "kimi"
+    ).provider == "openai"
 
 
 
@@ -941,7 +941,7 @@ def test_rule_json_parser_rejects_truncated_object() -> None:
 
 
 
-def test_kimi_review_must_cover_every_candidate() -> None:
+def test_critic_review_must_cover_every_candidate() -> None:
     incomplete = normalize_review(
         {
             "reviews": [

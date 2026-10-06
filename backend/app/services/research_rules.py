@@ -1839,7 +1839,7 @@ def candidate_record(
                     )
                     else "blocked"
                 ),
-                "kimi_review_policy": (
+                "critic_review_policy": (
                     "advisory_only"
                 ),
             },

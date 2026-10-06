@@ -277,9 +277,7 @@ export default async function DashboardPage({
   };
 
   const shadowRows = (overview?.monitoring?.shadow_summary ?? []).filter(
-    (row) =>
-      [15, 60, 1440].includes(row.horizon_minutes) &&
-      (row.provider !== "kimi" || row.role === "macro"),
+    (row) => [15, 60, 1440].includes(row.horizon_minutes),
   );
 
   return (
