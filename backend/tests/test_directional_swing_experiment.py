@@ -10,7 +10,11 @@ from app.services.directional_swing_policy import (
 )
 
 
-def _plan(*, minimum_room: str = "3.00") -> dict:
+def _plan(
+    *,
+    minimum_room: str = "3.00",
+    initial_capital: str = "1000",
+) -> dict:
     profile = get_directional_swing_profile("momentum-day")
     profile["minimum_gross_room_pct"] = minimum_room
     start = datetime(2026, 4, 1, tzinfo=timezone.utc)
@@ -25,7 +29,7 @@ def _plan(*, minimum_room: str = "3.00") -> dict:
         symbol="BTC/USD",
         lineage="momentum-day",
         profile=profile,
-        initial_capital_usd=Decimal("1000"),
+        initial_capital_usd=Decimal(initial_capital),
         fee_bps=Decimal("40"),
         slippage_bps=Decimal("5"),
         evaluation_start=start,
@@ -59,6 +63,19 @@ def test_directional_swing_plan_is_deterministic_and_idempotent() -> None:
     )
     assert identity["execution_protocol"]["paper_authority"] is False
     assert identity["execution_protocol"]["live_authority"] is False
+
+
+def test_directional_swing_capital_identity_uses_fixed_usd_scale() -> None:
+    compact = _plan(initial_capital="1000")
+    scaled = _plan(initial_capital="1000.00000000")
+
+    assert compact["experiment_fingerprint"] == (
+        scaled["experiment_fingerprint"]
+    )
+    assert compact["config_snapshot"] == scaled["config_snapshot"]
+    assert compact["config_snapshot"]["experiment_identity"][
+        "initial_capital_usd"
+    ] == "1000.00000000"
 
 
 def test_directional_swing_plan_changes_when_research_policy_changes() -> None:
