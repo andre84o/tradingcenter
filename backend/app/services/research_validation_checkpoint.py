@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import json
 from typing import Any
@@ -11,6 +12,29 @@ from app.services.research_feature_engine import (
 )
 
 CHECKPOINT_VERSION = "research-validation-checkpoint-v1"
+
+_NON_EXECUTION_RULE_SPEC_KEYS = {
+    "feature_builder_version",
+    "feature_registry_version",
+}
+
+
+def _execution_genome_for_checkpoint(
+    candidate: dict[str, Any],
+) -> dict[str, Any]:
+    genome = candidate.get("genome")
+    if not isinstance(genome, dict):
+        return {}
+
+    normalized = deepcopy(genome)
+    rule_spec = normalized.get("rule_spec")
+    if isinstance(rule_spec, dict):
+        normalized["rule_spec"] = {
+            key: value
+            for key, value in rule_spec.items()
+            if key not in _NON_EXECUTION_RULE_SPEC_KEYS
+        }
+    return normalized
 
 
 def validation_checkpoint_fingerprint(
@@ -26,7 +50,9 @@ def validation_checkpoint_fingerprint(
             "id": str(candidate.get("id") or ""),
             "lineage": candidate.get("lineage"),
             "strategy_type": candidate.get("strategy_type"),
-            "genome": candidate.get("genome") or {},
+            "genome": _execution_genome_for_checkpoint(
+                candidate
+            ),
         },
         "market": {
             "provider": settings.market_data_provider.lower(),
