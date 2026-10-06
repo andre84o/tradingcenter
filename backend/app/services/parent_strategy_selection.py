@@ -21,7 +21,7 @@ PARENT_SELECTION_POLICY_VERSION = (
 )
 
 _TIMEFRAME_RE = re.compile(
-    r"^(?P<value>\\d+)(?P<unit>m|h|d)?$",
+    r"^(?P<value>\d+)(?P<unit>m|h|d)?$",
     re.IGNORECASE,
 )
 
