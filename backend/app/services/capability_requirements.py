@@ -430,6 +430,68 @@ def build_capability_gap_observations(
     ]
 
 
+def build_capability_gap_backfill_observations(
+    *,
+    rows: list[dict[str, Any]],
+    registry_snapshot: dict[str, Any],
+) -> list[dict[str, Any]]:
+    observations: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        stored_resolution = (
+            row.get("resolution")
+            if isinstance(row.get("resolution"), dict)
+            else {}
+        )
+        normalized_feature_key = str(
+            row.get("normalized_feature_key")
+            or stored_resolution.get("feature_key")
+            or ""
+        ).strip()
+        if not normalized_feature_key:
+            continue
+        resolution = {
+            **stored_resolution,
+            "feature_key": normalized_feature_key,
+            "original_feature": str(
+                row.get("feature_key")
+                or stored_resolution.get("original_feature")
+                or normalized_feature_key
+            ),
+            "status": str(
+                stored_resolution.get("status")
+                or row.get("status")
+                or ""
+            ),
+            "source_evidence": (
+                row.get("source_evidence")
+                if isinstance(row.get("source_evidence"), list)
+                else (
+                    stored_resolution.get("source_evidence")
+                    if isinstance(
+                        stored_resolution.get("source_evidence"),
+                        list,
+                    )
+                    else []
+                )
+            ),
+        }
+        observations.append(
+            build_capability_gap_observation(
+                candidate_id=str(row.get("candidate_id") or ""),
+                source_id=(
+                    str(row.get("research_source_id"))
+                    if row.get("research_source_id") is not None
+                    else None
+                ),
+                resolution=resolution,
+                registry_snapshot=registry_snapshot,
+            )
+        )
+    return observations
+
+
 def build_observation_exit_report(
     rows: list[dict[str, Any]],
     *,

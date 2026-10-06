@@ -7,6 +7,7 @@ from app.services.capability_registry import (
 )
 from app.services.capability_requirements import (
     build_capability_gap_observation,
+    build_capability_gap_backfill_observations,
     build_observation_exit_report,
     derive_feature_capability_ir,
 )
@@ -271,3 +272,62 @@ def test_observation_exit_report_blocks_internal_defect_heavy_sample() -> None:
         "internal_defect_rate_below_10pct"
     ] is False
     assert report["observation_phase_complete"] is False
+
+
+def test_backfill_observations_reclassify_stored_legacy_gap() -> None:
+    stored = _triangle_resolution()
+    stored.pop("feature_key")
+    stored.pop("source_evidence")
+
+    observations = build_capability_gap_backfill_observations(
+        rows=[
+            {
+                "candidate_id": "candidate-legacy",
+                "research_source_id": "source-legacy",
+                "feature_key": "Symmetrical Triangle Upper Boundary",
+                "normalized_feature_key": (
+                    "symmetrical_triangle_upper_boundary"
+                ),
+                "status": "reextract_required",
+                "resolution": stored,
+                "source_evidence": [],
+            }
+        ],
+        registry_snapshot=_registry(),
+    )
+
+    assert len(observations) == 1
+    observation = observations[0]
+    assert observation["candidate_id"] == "candidate-legacy"
+    assert observation["source_id"] == "source-legacy"
+    assert observation["feature_key"] == (
+        "symmetrical_triangle_upper_boundary"
+    )
+    assert observation["gap_domain"] == "external_gap"
+    assert observation["gap_code"] == "SOURCE_PARAMETER_MISSING"
+    assert observation["authority"]["paper"] is False
+    assert observation["authority"]["live"] is False
+
+
+def test_backfill_observations_can_mark_existing_native_gap_resolved() -> None:
+    observations = build_capability_gap_backfill_observations(
+        rows=[
+            {
+                "candidate_id": "candidate-native",
+                "research_source_id": "source-native",
+                "feature_key": "RSI 14",
+                "normalized_feature_key": "rsi_14",
+                "status": "resolved_existing",
+                "resolution": {
+                    "canonical_feature": "rsi_14",
+                    "reason": "native_feature",
+                },
+                "source_evidence": [],
+            }
+        ],
+        registry_snapshot=_registry(),
+    )
+
+    assert len(observations) == 1
+    assert observations[0]["gap_domain"] == "resolved"
+    assert observations[0]["gap_code"] == "RESOLVED"
