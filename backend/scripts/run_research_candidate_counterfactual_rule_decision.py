@@ -6,6 +6,12 @@ from uuid import UUID
 
 from app.config import get_settings
 from app.services.script_output import write_sorted_json_output
+from app.services.knowledge_counterfactual_rule_projection import (
+    project_persisted_counterfactual_rule_decision_knowledge,
+)
+from app.services.knowledge_repository import (
+    PostgresKnowledgeRepository,
+)
 from app.services.repository_factory import (
     create_backtest_repository,
 )
@@ -129,6 +135,54 @@ async def run(
         validation_summary=updated_validation,
     )
 
+    knowledge_projection: dict
+    try:
+        projected = (
+            await project_persisted_counterfactual_rule_decision_knowledge(
+                research_repository=repository,
+                knowledge_repository=PostgresKnowledgeRepository(
+                    database_url=settings.database_url
+                ),
+                candidate_id=candidate_id,
+            )
+        )
+        knowledge_projection = {
+            "status": "projected",
+            **projected,
+        }
+        print(
+            "counterfactual_rule_knowledge_projected "
+            f"candidate_id={candidate_id} "
+            f"items={projected['knowledge_item_count']} "
+            f"projection_run_id="
+            f"{projected['projection_run_id']} "
+            f"reused={bool(projected.get('reused'))} "
+            "automatic_hypothesis_creation=false "
+            "automatic_test_start=false "
+            "execution_authority=false",
+            flush=True,
+        )
+    except Exception as exc:
+        knowledge_projection = {
+            "status": "error",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+            "decision_preserved": True,
+            "repair_path": (
+                "backfill_knowledge_counterfactual_rule_decision"
+            ),
+        }
+        print(
+            "counterfactual_rule_knowledge_error "
+            f"candidate_id={candidate_id} "
+            f"error={type(exc).__name__}: {exc} "
+            "decision_preserved=true "
+            "repair_path="
+            "backfill_knowledge_counterfactual_rule_decision "
+            "execution_authority=false",
+            flush=True,
+        )
+
     payload = {
         "decision": decision,
         "persisted": {
@@ -138,6 +192,7 @@ async def run(
                 DECISION_SUMMARY_KEY
             ),
         },
+        "knowledge_projection": knowledge_projection,
     }
     write_sorted_json_output(payload, args.output)
     return payload
