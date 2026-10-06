@@ -491,6 +491,20 @@ def _uniform_current_value(
     return None
 
 
+def _current_values_vary(
+    rows: dict[str, dict[str, Any]],
+    key: str,
+) -> bool:
+    values = [
+        row.get(key)
+        for row in rows.values()
+    ]
+    if len(values) <= 1:
+        return False
+    first = values[0]
+    return any(value != first for value in values[1:])
+
+
 def _genome_reachability(
     *,
     genome: dict[str, Any],
@@ -579,14 +593,14 @@ def _genome_reachability(
             "required_macro_state",
         ),
         "current_state_varies_by_symbol": any(
-            _uniform_current_value(current_state, key) is None
+            _current_values_vary(current_state, key)
             for key in (
                 "status",
                 "current_state_max_score",
                 "required_quant_score",
                 "required_macro_state",
             )
-        ) if current_state else False,
+        ),
         "current_state_by_symbol": current_state,
         "weights": {
             role: float(weight)
@@ -663,6 +677,9 @@ def build_component_reachability_audit(
             "score_behavior_changed": False,
             "reachability_scope": (
                 "pre_critic_pre_higher_timeframe_score_gate"
+            ),
+            "structural_max_assumption": (
+                "each contribution_available component may reach +1"
             ),
         },
         "components": components,
