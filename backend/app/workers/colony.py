@@ -426,6 +426,18 @@ async def _close_all_positions_for_lifecycle(
             strategy_score=Decimal("0"),
             strategy_snapshot={
                 "forced_exit": forced_exit_reason,
+                "agent_genome": agent.get("genome") or {},
+                "strategy_identity": {
+                    "strategy_version_id": (
+                        str(agent["strategy_version_id"])
+                        if agent.get("strategy_version_id")
+                        is not None
+                        else None
+                    ),
+                    "genome_fingerprint": canonical_fingerprint(
+                        agent.get("genome") or {}
+                    ),
+                },
             },
             intelligence_run_id=None,
             market_snapshot={
