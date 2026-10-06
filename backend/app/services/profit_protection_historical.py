@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 from app.config import Settings
-from app.services.historical_validation_protocol import (
+from app.services.experiment_validation_protocol import (
     build_historical_validation_protocol,
 )
 from app.services.post_trade_experiment_policy import (
