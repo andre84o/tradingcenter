@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import timedelta
 from typing import Any, AsyncIterator
 from uuid import UUID
 
@@ -144,7 +143,8 @@ class PostgresClosedLearningEvolutionRepository:
                                attempt_count = attempt_count + 1,
                                worker_id = %s,
                                claimed_at = now(),
-                               lease_until = now() + %s,
+                               lease_until = now()
+                                   + (%s * interval '1 minute'),
                                error_metadata = '{}'::jsonb,
                                updated_at = now()
                          where id = %s
@@ -152,7 +152,7 @@ class PostgresClosedLearningEvolutionRepository:
                         """,
                         (
                             worker_id,
-                            timedelta(minutes=lease_minutes),
+                            lease_minutes,
                             selected["id"],
                         ),
                     )
@@ -204,11 +204,9 @@ class PostgresClosedLearningEvolutionRepository:
                         """
                         update public.closed_learning_evolution_runs
                            set stage = %s,
-                               artifacts = artifacts || jsonb_build_object(
-                                   %s,
-                                   %s::jsonb
-                               ),
-                               lease_until = now() + %s,
+                               artifacts = artifacts || %s,
+                               lease_until = now()
+                                   + (%s * interval '1 minute'),
                                updated_at = now()
                          where id = %s
                            and status = 'running'
@@ -217,9 +215,14 @@ class PostgresClosedLearningEvolutionRepository:
                         """,
                         (
                             stage,
-                            artifact_key,
-                            Jsonb(to_json_compatible(artifact)),
-                            timedelta(minutes=lease_minutes),
+                            Jsonb(
+                                {
+                                    artifact_key: to_json_compatible(
+                                        artifact
+                                    )
+                                }
+                            ),
+                            lease_minutes,
                             run_id,
                             worker_id,
                         ),
