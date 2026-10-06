@@ -86,7 +86,11 @@ def build_capability_approval_request(
         )
 
     candidate_id = str(decision.get("candidate_id") or "").strip()
-    feature_key = str(decision.get("feature_key") or "").strip()
+    feature_key = str(
+        decision.get("feature_key")
+        or decision.get("normalized_feature_key")
+        or ""
+    ).strip()
     if not candidate_id or not feature_key:
         raise CapabilityApprovalGateError(
             "Approval Gate requires candidate_id and feature_key"
@@ -166,8 +170,14 @@ def build_capability_approval_request(
         "decision_fingerprint": decision_fingerprint,
         "candidate_id": candidate_id,
         "source_id": (
-            str(decision.get("source_id"))
-            if decision.get("source_id") is not None
+            str(
+                decision.get("source_id")
+                or decision.get("research_source_id")
+            )
+            if (
+                decision.get("source_id") is not None
+                or decision.get("research_source_id") is not None
+            )
             else None
         ),
         "feature_key": feature_key,
@@ -258,7 +268,11 @@ def build_capability_approval_event(
             request.get("decision_fingerprint") or ""
         ),
         "candidate_id": str(request.get("candidate_id") or ""),
-        "feature_key": str(request.get("feature_key") or ""),
+        "feature_key": str(
+            request.get("feature_key")
+            or request.get("normalized_feature_key")
+            or ""
+        ),
         "event_type": str(event_type or "").strip(),
         "status": str(request.get("status") or ""),
         "actor": normalized_actor,

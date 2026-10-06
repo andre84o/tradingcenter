@@ -228,3 +228,32 @@ def test_invalid_auto_contract_fails_closed() -> None:
 
     assert request["status"] == "BLOCKED"
     assert request["gate_reason"] == "invalid_auto_build_contract"
+
+
+def test_persisted_b1_database_shape_is_supported() -> None:
+    decision = _decision(
+        disposition="NEEDS_APPROVAL",
+        approval_class="OPERATOR_REQUIRED",
+        next_action="REVIEW_FEATURE_SPEC",
+        operator_required=True,
+    )
+    decision["research_source_id"] = decision.pop("source_id")
+    decision["normalized_feature_key"] = decision.pop("feature_key")
+
+    request = build_capability_approval_request(decision)
+
+    assert request["source_id"] == (
+        "22222222-2222-2222-2222-222222222222"
+    )
+    assert request["feature_key"] == "test_feature"
+
+    persisted_shape = {
+        **request,
+        "normalized_feature_key": request.pop("feature_key"),
+    }
+    approved = approve_capability_approval_request(
+        request=persisted_shape,
+        approved_request_fingerprint=request["request_fingerprint"],
+        operator="andre",
+    )
+    assert approved["review_event"]["feature_key"] == "test_feature"
