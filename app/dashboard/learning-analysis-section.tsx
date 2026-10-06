@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 
 type EvidenceQuality = "insufficient" | "weak" | "medium" | "strong";
@@ -752,18 +753,12 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     new Map<string, { detail: AnalysisDetail; findings: Finding[]; policy: EvidencePolicyEvaluation | null; loadedAt: number }>()
   );
 
-  async function getToken() {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) throw new Error("Authentication session is missing");
-    return session.access_token;
-  }
-
   async function fetchList(silent = false) {
     if (loadingRef.current || !apiUrl) return;
     loadingRef.current = true;
     if (!silent) setListLoading(true);
     try {
-      const token = await getToken();
+      const token = await requireAccessToken(supabase);
       const res = await fetch(`${apiUrl}/v1/learning/analyses?limit=100`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -798,7 +793,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
 
     setPopupLoading(true);
     try {
-      const token = await getToken();
+      const token = await requireAccessToken(supabase);
       const [detailRes, findingsRes, policyRes] = await Promise.all([
         fetch(`${apiUrl}/v1/learning/analyses/${id}`,               { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
         fetch(`${apiUrl}/v1/learning/analyses/${id}/findings`,       { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
