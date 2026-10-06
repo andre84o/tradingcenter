@@ -235,6 +235,17 @@ def compute_price_action_features(
         if liquidity_sweep_reclaim:
             liquidity_sweep_low = latest_low
 
+    liquidity_sweep_rejection = False
+    liquidity_sweep_high = None
+    if high_pivots:
+        sweep_reference = float(high_pivots[-1]["price"])
+        liquidity_sweep_rejection = bool(
+            latest_high > sweep_reference
+            and latest_close < sweep_reference
+        )
+        if liquidity_sweep_rejection:
+            liquidity_sweep_high = latest_high
+
     breakout_retest_confirmation = False
     breakout_retest_level = None
     if len(work) >= 2 and high_pivots:
@@ -325,6 +336,68 @@ def compute_price_action_features(
                         )
                         market_structure_shift_break_level = (
                             lower_high_price
+                        )
+
+    market_structure_shift_bearish = False
+    market_structure_shift_lower_high = None
+    market_structure_shift_bearish_break_level = None
+    if len(high_pivots) >= 2 and len(low_pivots) >= 2:
+        prior_low = low_pivots[-2]
+        higher_low_candidate = low_pivots[-1]
+        prior_low_price = float(prior_low["price"])
+        higher_low_price = float(
+            higher_low_candidate["price"]
+        )
+        higher_low_index = int(
+            higher_low_candidate["index"]
+        )
+        if (
+            higher_low_price
+            > prior_low_price + tolerance
+        ):
+            break_index = None
+            for index in range(
+                higher_low_index + 1,
+                len(work),
+            ):
+                if float(
+                    work["close"].iloc[index]
+                ) < higher_low_price:
+                    break_index = index
+                    break
+            if break_index is not None:
+                highs_before_break = [
+                    item
+                    for item in high_pivots
+                    if int(item["index"]) < break_index
+                ]
+                highs_after_break = [
+                    item
+                    for item in high_pivots
+                    if int(item["index"]) > break_index
+                ]
+                if (
+                    highs_before_break
+                    and highs_after_break
+                ):
+                    reference_high = float(
+                        highs_before_break[-1]["price"]
+                    )
+                    post_break_high = float(
+                        highs_after_break[-1]["price"]
+                    )
+                    if (
+                        post_break_high
+                        < reference_high - tolerance
+                        and latest_close
+                        < higher_low_price
+                    ):
+                        market_structure_shift_bearish = True
+                        market_structure_shift_lower_high = (
+                            post_break_high
+                        )
+                        market_structure_shift_bearish_break_level = (
+                            higher_low_price
                         )
 
     rsi_divergence = "unknown"
@@ -485,6 +558,10 @@ def compute_price_action_features(
             liquidity_sweep_reclaim
         ),
         "liquidity_sweep_low": liquidity_sweep_low,
+        "liquidity_sweep_rejection": (
+            liquidity_sweep_rejection
+        ),
+        "liquidity_sweep_high": liquidity_sweep_high,
         "breakout_retest_confirmation": (
             breakout_retest_confirmation
         ),
@@ -497,5 +574,14 @@ def compute_price_action_features(
         ),
         "market_structure_shift_break_level": (
             market_structure_shift_break_level
+        ),
+        "market_structure_shift_bearish": (
+            market_structure_shift_bearish
+        ),
+        "market_structure_shift_lower_high": (
+            market_structure_shift_lower_high
+        ),
+        "market_structure_shift_bearish_break_level": (
+            market_structure_shift_bearish_break_level
         ),
     }
