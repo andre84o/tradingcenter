@@ -56,6 +56,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Capability Feature Generator | B3 declarative research-only generator: re-verifies B2-eligible feature specs, persists immutable generation provenance and promotes only the exact non-stale proposed registry spec to verified |
 | Research Timeframe Synthesis | B4 shared deterministic in-memory synthesis for approved research timeframes (30m←15m, 180m←60m), with complete UTC-aligned closed buckets and identical validation/process-runner semantics |
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
+| Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
 | Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision |
