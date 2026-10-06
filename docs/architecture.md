@@ -939,3 +939,17 @@ Multi-exchange complexity should not be added merely because another API exists.
 - LIVE requires explicit backend configuration.
 - Real orders must always pass the deterministic Risk Guard.
 - Backtest/PAPER/LIVE data must remain distinguishable in storage and reporting.
+
+
+## Isolated Research Runner v1
+
+Heavy Research Learning validation is separated from the ingestion/orchestration worker when `RESEARCH_ISOLATED_RUNNER_ENABLED=true`.
+
+- `tradingcenter-research.service` continues ingestion, transcription, frame/vision analysis, rule extraction, Feature Builder backlog processing, Challenger proposal and cleanup, but does not claim candidate-validation jobs while isolation is enabled.
+- `tradingcenter-research-runner.service` currently owns the `candidate-validation` task through an explicit task registry. The registry is designed to add future heavy research task types without changing PAPER/LIVE execution paths.
+- Candidate validation still uses the same `validate_strategy_candidate`, PostgreSQL data, validation fingerprints, checkpoint table, Evidence/Challenger rules and fail-closed behavior.
+- Native-timeframe walk-forward windows use the shared `walk_forward_runner.execute_walk_forward` process pool. `RESEARCH_WALK_FORWARD_WORKERS` is hard-capped at 3, which is a global maximum because symbols are validated sequentially.
+- Existing completed validation windows are passed into the shared runner as initial checkpoint results. Newly completed windows are persisted to `research_validation_checkpoints` before validation continues, so an interrupted isolated runner resumes instead of duplicating completed windows.
+- Any strategy requiring a synthesized timeframe such as 30m-from-15m automatically uses one validation worker until the shared process runner has equivalent synthesis semantics.
+- The systemd unit applies `CPUQuota=200%`, `MemoryMax=3G`, `Nice=10` and low `IOWeight`. Child process-pool workers inherit the same cgroup budget.
+- The isolated runner has zero order authority. It cannot activate Champions, bypass Risk Guard, mutate PAPER, or enable LIVE.

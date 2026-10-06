@@ -1590,7 +1590,8 @@ async def run_research_ingest_cycle() -> dict[str, int]:
 
     candidates_validated = 0
     if (
-        not ingested
+        not settings.research_isolated_runner_enabled
+        and not ingested
         and not transcribed
         and not framed
         and not visualized
