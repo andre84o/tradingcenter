@@ -62,6 +62,112 @@ class PostgresStrategyCandidateRepository:
                 f"Strategy candidate lookup failed: {exc}"
             ) from exc
 
+    async def create_manual_research_candidate(
+        self,
+        *,
+        candidate_id: UUID,
+        design_fingerprint: str,
+        title: str,
+        strategy_type: str,
+        lineage: str,
+        hypothesis: dict[str, Any],
+        evidence: dict[str, Any],
+        genome: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        fingerprint = str(design_fingerprint or "").strip()
+        if not fingerprint:
+            raise ValueError(
+                "Manual research candidate requires design_fingerprint"
+            )
+        if (
+            str(
+                evidence.get("manual_design_fingerprint")
+                or ""
+            )
+            != fingerprint
+        ):
+            raise ValueError(
+                "Manual research candidate evidence fingerprint mismatch"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select pg_advisory_xact_lock(
+                            hashtextextended(%s, 0)
+                        )
+                        """,
+                        (fingerprint,),
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                          from public.strategy_candidates
+                         where origin_type = 'manual'
+                           and evidence->>'manual_design_fingerprint' = %s
+                         order by created_at asc, id asc
+                         limit 1
+                        """,
+                        (fingerprint,),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        return dict(existing), False
+
+                    await cur.execute(
+                        """
+                        insert into public.strategy_candidates (
+                            id,
+                            origin_type,
+                            research_source_id,
+                            title,
+                            strategy_type,
+                            lineage,
+                            hypothesis,
+                            genome,
+                            evidence,
+                            status
+                        )
+                        values (
+                            %s,
+                            'manual',
+                            null,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            'draft'
+                        )
+                        returning *
+                        """,
+                        (
+                            candidate_id,
+                            title,
+                            strategy_type,
+                            lineage,
+                            Jsonb(hypothesis),
+                            Jsonb(genome),
+                            Jsonb(evidence),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise StrategyCandidateRepositoryError(
+                            "Manual research strategy candidate insert returned no row"
+                        )
+                    return dict(row), True
+        except StrategyCandidateRepositoryError:
+            raise
+        except Exception as exc:
+            raise StrategyCandidateRepositoryError(
+                "Manual research candidate persistence failed: "
+                f"{exc}"
+            ) from exc
+
     async def create_post_trade_candidate(
         self,
         *,
