@@ -446,6 +446,35 @@ class PostgresKnowledgeRepository:
             "superseded_item_count": superseded_item_count,
         }
 
+    async def get_projection_items(
+        self,
+        *,
+        projection_run_id: str,
+    ) -> list[dict[str, Any]]:
+        run_id = str(projection_run_id or "").strip()
+        if not run_id:
+            raise ValueError("projection_run_id is required")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select ki.*
+                          from public.knowledge_items ki
+                         where ki.projection_run_id = %s::uuid
+                         order by ki.created_at asc, ki.id asc
+                        """,
+                        (run_id,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise KnowledgeRepositoryError(
+                f"Knowledge projection item lookup failed: {exc}"
+            ) from exc
+
     async def get_item(
         self,
         *,

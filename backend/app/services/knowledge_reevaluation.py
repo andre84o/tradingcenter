@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from app.services.knowledge_bank import (
     ASSOCIATION_ONLY,
@@ -372,6 +372,7 @@ async def scan_reevaluation_triggers_for_item(
     anchor_item: dict[str, Any],
     candidate_limit: int = 500,
     persist: bool = False,
+    hypothesis_synthesis_builder: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if candidate_limit < 1:
         raise KnowledgeReevaluationError(
@@ -424,6 +425,30 @@ async def scan_reevaluation_triggers_for_item(
             prior_item=prior,
         )
 
+        if evaluation["triggered"]:
+            synthesis = None
+            if hypothesis_synthesis_builder is not None:
+                synthesis = hypothesis_synthesis_builder(
+                    anchor_item=anchor_item,
+                    prior_item=prior,
+                    evaluation=evaluation,
+                    retrieval=retrieval,
+                )
+                if not isinstance(synthesis, dict):
+                    raise KnowledgeReevaluationError(
+                        "hypothesis synthesis builder must return an object"
+                    )
+                authority = (
+                    synthesis.get("authority")
+                    if isinstance(synthesis.get("authority"), dict)
+                    else {}
+                )
+                if any(bool(value) for value in authority.values()):
+                    raise KnowledgeReevaluationError(
+                        "hypothesis synthesis unexpectedly grants authority"
+                    )
+                evaluation["hypothesis_synthesis"] = synthesis
+
         if evaluation["triggered"] and persist:
             contradiction = evaluate_knowledge_contradiction(
                 first_item=anchor_item,
@@ -461,6 +486,9 @@ async def scan_reevaluation_triggers_for_item(
                 "hypothesis_seed": evaluation[
                     "hypothesis_seed"
                 ],
+                "hypothesis_synthesis": evaluation.get(
+                    "hypothesis_synthesis"
+                ),
                 "contradiction": evaluation[
                     "contradiction"
                 ],

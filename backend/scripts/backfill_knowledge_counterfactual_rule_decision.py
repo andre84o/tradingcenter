@@ -6,12 +6,8 @@ import json
 from uuid import UUID
 
 from app.config import get_settings
-from app.services.knowledge_counterfactual_rule_decision import (
-    DECISION_SUMMARY_KEY,
-    PROJECTOR_NAME,
-    PROJECTOR_VERSION,
-    SOURCE_KIND,
-    build_counterfactual_decision_items,
+from app.services.knowledge_counterfactual_rule_projection import (
+    project_persisted_counterfactual_rule_decision_knowledge,
 )
 from app.services.knowledge_repository import (
     PostgresKnowledgeRepository,
@@ -31,60 +27,11 @@ async def run(args: argparse.Namespace) -> dict:
         database_url=settings.database_url
     )
 
-    candidate = await research_repository.get_strategy_candidate(
-        candidate_id=candidate_id
+    return await project_persisted_counterfactual_rule_decision_knowledge(
+        research_repository=research_repository,
+        knowledge_repository=knowledge_repository,
+        candidate_id=candidate_id,
     )
-    if candidate is None:
-        raise SystemExit(
-            f"Strategy candidate not found: {candidate_id}"
-        )
-
-    validation = (
-        candidate.get("validation_summary")
-        if isinstance(
-            candidate.get("validation_summary"),
-            dict,
-        )
-        else {}
-    )
-    decision = validation.get(DECISION_SUMMARY_KEY)
-    if not isinstance(decision, dict):
-        raise SystemExit(
-            "Candidate has no persisted "
-            f"{DECISION_SUMMARY_KEY} decision"
-        )
-
-    source_fingerprint, run_key, items = (
-        build_counterfactual_decision_items(
-            decision=decision,
-            candidate=candidate,
-        )
-    )
-    persisted = await knowledge_repository.project_items(
-        run_key=run_key,
-        projector_name=PROJECTOR_NAME,
-        projector_version=PROJECTOR_VERSION,
-        source_kind=SOURCE_KIND,
-        source_id=str(candidate_id),
-        source_fingerprint=source_fingerprint,
-        items=items,
-    )
-
-    return {
-        "projector": f"{PROJECTOR_NAME}:{PROJECTOR_VERSION}",
-        "source_kind": SOURCE_KIND,
-        "candidate_id": str(candidate_id),
-        "knowledge_item_count": len(items),
-        **persisted,
-        "authority": {
-            "counterfactual_recompute_allowed": False,
-            "paper_mutation_allowed": False,
-            "risk_guard_mutation_allowed": False,
-            "promotion_allowed": False,
-            "live_execution_allowed": False,
-            "candidate_creation_allowed": False,
-        },
-    }
 
 
 def parse_args() -> argparse.Namespace:
