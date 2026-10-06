@@ -642,7 +642,7 @@ The completed Stateful Champion Feature History work is no longer backlog.
 - Promotion Gate v2 may change Champion registry provenance but does not activate trading by itself.
 - Champion PAPER activation remains explicit and operator-controlled; repository defaults keep Champion execution disabled.
 - Existing production agents remain on legacy lifecycle/risk policy until explicitly migrated.
-- Automatic rollback execution is not implemented.
+- Automatic rollback v1 is implemented but disabled by default. It reacts only to an existing `execution_halted` verdict on the exact ACTIVE promoted Champion, records append-only rollback provenance, restores only a verified prior target, and never grants ACTIVE authority or bypasses Risk Guard.
 - Regime-controlled Champion routing is deferred.
 - LIVE exchange execution is not implemented.
 
@@ -780,9 +780,9 @@ The remaining work is intentionally shorter than the historical roadmap. Complet
 - calibrate window/regime consistency and economics only from accumulated independent evidence;
 - do not tune thresholds to force a promotion.
 
-### 3. Build automatic rollback execution
+### 3. Automatic rollback v1 implemented
 
-Rollback provenance and PENDING rollback activation support exist, but automatic rollback remains explicitly disabled. Define deterministic rollback triggers, preserve evidence/reason provenance and restore the prior Champion without bypassing Activation Authority or Risk Guard.
+Rollback provenance and PENDING rollback activation support are now connected to a deterministic fail-closed controller. v1 triggers only when the exact ACTIVE promoted Champion agent already carries `execution_halted=true` with a non-empty halt reason. The previous Champion must be restorable either from prior versioned activation evidence or as the original healthy seeded incumbent. The transition is append-only and makes the halted Champion stale immediately; it never auto-activates a new agent, never bypasses Activation Authority, and never bypasses Risk Guard. The feature is disabled by default behind `PAPER_CHAMPION_AUTO_ROLLBACK_ENABLED=false`. Performance/PnL rollback thresholds remain intentionally uncalibrated until constrained canary evidence exists.
 
 ### 4. Run a constrained Champion PAPER canary
 

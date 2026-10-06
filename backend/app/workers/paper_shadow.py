@@ -5,6 +5,10 @@ import asyncio
 from typing import Any
 
 from app.config import get_settings
+from app.services.champion_rollback import (
+    ChampionRollbackError,
+    PostgresChampionRollbackRepository,
+)
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_activation import (
     PaperActivationError,
@@ -31,6 +35,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "observations": 0,
             "runs_completed": 0,
             "promotion_decisions": 0,
+            "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
         }
     if settings.database_backend != "postgres":
@@ -49,6 +54,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "observations": 0,
             "runs_completed": 0,
             "promotion_decisions": 0,
+            "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
         }
 
@@ -171,6 +177,18 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
                 break
             promotion_decisions += 1
 
+    automatic_rollbacks_registered = 0
+    if settings.paper_champion_auto_rollback_enabled:
+        rollback_repository = PostgresChampionRollbackRepository(
+            database_url=settings.database_url
+        )
+        rollback = await rollback_repository.evaluate_next(
+            apply=True,
+        )
+        automatic_rollbacks_registered = int(
+            rollback.get("decision") == "ROLLBACK_REGISTERED"
+        )
+
     pending_activations_created = 0
     if settings.paper_champion_activation_enabled:
         activation_repository = PostgresPaperActivationRepository(
@@ -202,6 +220,9 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
         "observations": observations,
         "runs_completed": completed,
         "promotion_decisions": promotion_decisions,
+        "automatic_rollbacks_registered": (
+            automatic_rollbacks_registered
+        ),
         "pending_activations_created": pending_activations_created,
     }
 
@@ -217,6 +238,8 @@ async def run_forever() -> None:
         f"promotion_gate={settings.paper_promotion_gate_enabled} "
         f"activation_registry="
         f"{settings.paper_champion_activation_enabled} "
+        f"auto_rollback="
+        f"{settings.paper_champion_auto_rollback_enabled} "
         f"champion_execution="
         f"{settings.paper_champion_execution_enabled} "
         "execution_authority=false",
@@ -234,6 +257,8 @@ async def run_forever() -> None:
                     f"completed={result['runs_completed']} "
                     f"promotion_decisions="
                     f"{result['promotion_decisions']} "
+                    f"automatic_rollbacks_registered="
+                    f"{result['automatic_rollbacks_registered']} "
                     f"pending_activations_created="
                     f"{result['pending_activations_created']} "
                     "execution_authority=false",
@@ -242,6 +267,7 @@ async def run_forever() -> None:
         except (
             PaperShadowError,
             PromotionGateError,
+            ChampionRollbackError,
             PaperActivationError,
         ) as exc:
             print(
@@ -276,6 +302,8 @@ def main() -> None:
             f"observations={result['observations']} "
             f"completed={result['runs_completed']} "
             f"promotion_decisions={result['promotion_decisions']} "
+            f"automatic_rollbacks_registered="
+            f"{result['automatic_rollbacks_registered']} "
             f"pending_activations_created="
             f"{result['pending_activations_created']} "
             "execution_authority=false",

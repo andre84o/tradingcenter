@@ -237,8 +237,10 @@ class PostgresPaperActivationRepository:
         """
         Materialize the latest promoted/rollback Champion as PENDING only.
 
-        This method never provisions an agent and never grants execution
-        authority. Promotion evidence fingerprints are inherited verbatim.
+        A rollback to the original seeded incumbent reuses that already
+        active PAPER agent instead of creating duplicate execution authority.
+        This method never grants execution authority. Promotion evidence
+        fingerprints are inherited verbatim for versioned activations.
         """
 
         try:
@@ -255,7 +257,8 @@ class PostgresPaperActivationRepository:
                           sv.lineage,
                           sv.version,
                           sv.strategy_type,
-                          sv.config_snapshot
+                          sv.config_snapshot,
+                          sv.provenance as strategy_version_provenance
                         from public.champion_history ch
                         join public.strategy_versions sv
                           on sv.id = ch.strategy_version_id
@@ -412,9 +415,71 @@ class PostgresPaperActivationRepository:
                         )
                         source = await cur.fetchone()
                         if source is None:
+                            strategy_provenance = (
+                                champion.get("strategy_version_provenance")
+                                if isinstance(
+                                    champion.get(
+                                        "strategy_version_provenance"
+                                    ),
+                                    dict,
+                                )
+                                else {}
+                            )
+                            source_agent_id = strategy_provenance.get(
+                                "source_agent_id"
+                            )
+                            if (
+                                strategy_provenance.get("seed_source")
+                                == "active_paper_agent"
+                                and source_agent_id
+                            ):
+                                await cur.execute(
+                                    """
+                                    select
+                                      id,
+                                      status,
+                                      execution_mode,
+                                      execution_halted
+                                    from public.agents
+                                    where id = %s
+                                    limit 1
+                                    """,
+                                    (source_agent_id,),
+                                )
+                                seeded_agent = await cur.fetchone()
+                                if (
+                                    seeded_agent is not None
+                                    and str(
+                                        seeded_agent.get("status") or ""
+                                    ).lower() == "active"
+                                    and str(
+                                        seeded_agent.get("execution_mode")
+                                        or ""
+                                    ).lower() == "paper"
+                                    and not bool(
+                                        seeded_agent.get(
+                                            "execution_halted"
+                                        )
+                                    )
+                                ):
+                                    return {
+                                        "activation_id": None,
+                                        "champion_history_id": champion["id"],
+                                        "strategy_version_id": champion[
+                                            "strategy_version_id"
+                                        ],
+                                        "execution_authority_status": (
+                                            "SEEDED_INCUMBENT"
+                                        ),
+                                        "agent_id": seeded_agent["id"],
+                                        "created": False,
+                                        "restored_seeded_incumbent": True,
+                                        "execution_authority": False,
+                                    }
                             raise PaperActivationError(
                                 "Rollback target has no prior activation "
-                                "whose evidence can be inherited"
+                                "whose evidence can be inherited and no "
+                                "healthy seeded incumbent"
                             )
                         source = dict(source)
                         source_activation_id = int(source["id"])

@@ -31,7 +31,7 @@ A promoted Champion still receives **no automatic trading authority**. `PAPER_CH
 
 Stateful/history-based `research_rule_spec_v1` PAPER execution is implemented for the exact current ACTIVE Champion. The runtime uses `public.finalized_candle_versions` as canonical immutable provenance, persists per-decision history audits and fails closed on missing history, cutoff/provenance mismatches or wrong Strategy Version.
 
-Automatic rollback execution, regime-controlled Champion routing and LIVE exchange execution remain locked.
+Automatic rollback v1 is implemented as a fail-closed safety controller for the exact ACTIVE promoted Champion: an existing `execution_halted` safety verdict can append an immutable rollback to the prior restorable Champion. The controller never grants ACTIVE authority, never bypasses Risk Guard, and is disabled by default behind `PAPER_CHAMPION_AUTO_ROLLBACK_ENABLED=false`. A versioned rollback target becomes PENDING through the existing activation boundary; rollback to the original healthy seeded incumbent reuses that already-running PAPER agent rather than provisioning a duplicate. Regime-controlled Champion routing and LIVE exchange execution remain locked.
 
 ## What is built
 
@@ -465,7 +465,7 @@ Before a promoted Champion may control PAPER, harden the boundary in this order:
 3. **Extend risk-adjusted economics where justified:** v2 already consumes cost-aware net PnL, drawdown and explicit exchange fee/slippage totals from Historical Validation. Add further risk-adjusted or AI/API-cost thresholds only when their measurement basis is stable.
 4. **Calibrate Promotion Gate v2 thresholds:** keep the evidence contracts fixed, then version defensible numeric consistency/regime thresholds from accumulated real evidence rather than one sample.
 5. **Build a versioned Champion-to-PAPER activation layer:** activation must be explicit, auditable and reversible. A Champion registry transition must never silently mutate active agents.
-6. **Build automatic rollback:** define deterministic rollback triggers, persist the evidence/reason, and restore the previous version without bypassing Risk Guard.
+6. **Automatic rollback v1 implemented:** the first deterministic trigger is the existing `execution_halted` safety verdict on the exact ACTIVE promoted Champion. Rollback provenance is append-only, the prior target must be restorable, and rollback cannot grant ACTIVE authority or bypass Risk Guard. Performance/PnL-based rollback thresholds remain deferred until real canary evidence supports calibration.
 7. **Canary the activated Champion in PAPER:** start with constrained allocation/exposure and compare realized behavior against the frozen promotion evidence before broader PAPER use.
 8. **Add regime-controlled routing only later:** keep Market Regime Engine v2 deterministic, add confirmation/hysteresis against whipsaw, and require regime-specific evidence before switching strategies by regime.
 9. **Keep LIVE last:** real exchange authority is blocked until PAPER activation/rollback, reconciliation, emergency controls and operational monitoring are proven.
