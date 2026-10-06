@@ -1778,9 +1778,20 @@ class PostgresColonyRepository(_PostgresBase):
                         await cur.execute(
                             """
                             select public.record_finalized_candle_version(
-                                %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s,
-                                %s, %s, %s, clock_timestamp()
+                                %s::text,
+                                %s::text,
+                                %s::text,
+                                %s::text,
+                                %s::integer,
+                                %s::timestamptz,
+                                %s::numeric,
+                                %s::numeric,
+                                %s::numeric,
+                                %s::numeric,
+                                %s::numeric,
+                                %s::numeric,
+                                %s::integer,
+                                clock_timestamp()::timestamptz
                             ) as finalized_candle_version_id
                             """,
                             (
