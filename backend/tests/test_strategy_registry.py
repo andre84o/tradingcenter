@@ -350,6 +350,7 @@ def _overlay_snapshots() -> dict[int, dict]:
     return {
         5: {
             "close_price": "100",
+            "market_structure_version": "pivot-cluster-v1",
             "support_levels": [],
             "resistance_levels": [],
         },
@@ -357,6 +358,7 @@ def _overlay_snapshots() -> dict[int, dict]:
             "close_price": "100",
             "higher_high": True,
             "candle_color": "bullish",
+            "market_structure_version": "pivot-cluster-v1",
             "support_levels": [],
             "resistance_levels": [
                 {
@@ -367,6 +369,7 @@ def _overlay_snapshots() -> dict[int, dict]:
         },
         60: {
             "close_price": "100",
+            "market_structure_version": "pivot-cluster-v1",
             "support_levels": [],
             "resistance_levels": [],
         },
@@ -438,6 +441,42 @@ def test_research_entry_gate_overlay_allows_missing_resistance() -> None:
     gate = signal.snapshot["entry_gate_overlay"]
     assert gate["resistance_present"] is False
     assert gate["passed"] is True
+
+
+def test_research_entry_gate_overlay_fails_closed_without_structure_context() -> None:
+    snapshots = _overlay_snapshots()
+    for interval in (5, 15, 60):
+        snapshots[interval].pop(
+            "market_structure_version",
+            None,
+        )
+        snapshots[interval]["support_levels"] = []
+        snapshots[interval]["resistance_levels"] = []
+        for key in (
+            "nearest_support",
+            "nearest_support_strength",
+            "nearest_support_distance_pct",
+            "nearest_resistance",
+            "nearest_resistance_strength",
+            "nearest_resistance_distance_pct",
+        ):
+            snapshots[interval].pop(key, None)
+
+    signal = evaluate_registered_strategy(
+        genome=_resistance_overlay_genome(),
+        snapshots=snapshots,
+        current_price=Decimal("100"),
+    )
+
+    assert signal is not None
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["failed_gate"] == (
+        "missing_resistance_structure_context"
+    )
+    gate = signal.snapshot["entry_gate_overlay"]
+    assert gate["evaluated"] is False
+    assert gate["structured_timeframes"] == []
+    assert gate["passed"] is False
 
 
 def test_research_entry_gate_overlay_preserves_base_exit() -> None:
