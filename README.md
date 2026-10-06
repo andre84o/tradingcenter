@@ -29,7 +29,7 @@ Research source
 
 A promoted Champion still receives **no automatic trading authority**. `PAPER_CHAMPION_EXECUTION_ENABLED` remains the global execution kill switch and activation requires explicit operator approval.
 
-The current implementation boundary is stateful/history-based `research_rule_spec_v1` execution in PAPER. The shared Feature History Builder and runtime contract exist, but PAPER runtime compatibility deliberately fails closed with `paper_feature_history_unavailable` until immutable/finalized candle provenance, the PAPER history provider and exact ACTIVE `strategy_version_id` binding are complete.
+Stateful/history-based `research_rule_spec_v1` PAPER execution is implemented for the exact current ACTIVE Champion. The runtime uses `public.finalized_candle_versions` as canonical immutable provenance, persists per-decision history audits and fails closed on missing history, cutoff/provenance mismatches or wrong Strategy Version.
 
 Automatic rollback execution, regime-controlled Champion routing and LIVE exchange execution remain locked.
 
@@ -193,14 +193,15 @@ Implemented:
 - `feature_history_fingerprint`;
 - PAPER runtime compatibility checks.
 
-Still intentionally blocked for history/stateful Champions:
+Completed for history/stateful Champions:
 
-- immutable/finalized candle provenance at the PAPER runtime boundary;
-- PAPER feature-history provider wiring;
-- exact ACTIVE `strategy_version_id` binding into the runtime feature-history request;
-- final focused stateful Champion PAPER E2E.
+- canonical immutable provenance through `public.finalized_candle_versions`;
+- PAPER Feature History Provider wiring;
+- exact ACTIVE `strategy_version_id` binding;
+- append-only per-decision provenance audit;
+- focused Stateful Champion PAPER E2E.
 
-Until those are complete, history/stateful Champion execution fails closed.
+Legacy `finalized_feature_history_candles` data is retained for historical reproducibility and bridged forward without rewriting old audits.
 
 ## Execution modes
 

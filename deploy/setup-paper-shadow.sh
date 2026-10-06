@@ -54,10 +54,10 @@ else
     -f "$BACKEND_DIR/postgres/migrations/041_champion_paper_activation.sql"
 fi
 
-if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.finalized_feature_history_candles') is not null")" == "t" ]]; then
+if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.paper_feature_history_audits') is not null")" == "t" ]]; then
   echo "[paper-shadow-setup] PAPER feature-history runtime migration already applied"
 else
-  echo "[paper-shadow-setup] applying migration 045"
+  echo "[paper-shadow-setup] applying PAPER feature-history runtime migration"
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
     -f "$BACKEND_DIR/postgres/migrations/045_paper_feature_history_runtime.sql"
 fi
@@ -68,6 +68,14 @@ else
   echo "[paper-shadow-setup] applying finalized candle provenance migration"
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
     -f "$BACKEND_DIR/postgres/migrations/045_finalized_candle_provenance.sql"
+fi
+
+if [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('public.legacy_feature_history_candle_mappings') is not null")" == "t" ]]; then
+  echo "[paper-shadow-setup] provenance canonicalization migration already applied"
+else
+  echo "[paper-shadow-setup] applying provenance canonicalization migration 046"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -f "$BACKEND_DIR/postgres/migrations/046_provenance_canonicalization.sql"
 fi
 
 echo "[paper-shadow-setup] configuring worker"

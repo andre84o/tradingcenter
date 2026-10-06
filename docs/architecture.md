@@ -646,14 +646,23 @@ The completed Stateful Champion Feature History work is no longer backlog.
 - Regime-controlled Champion routing is deferred.
 - LIVE exchange execution is not implemented.
 
-### Current technical debt
+### Provenance migration history
 
-PostgreSQL migrations currently contain both `045_paper_feature_history_runtime.sql` and `045_finalized_candle_provenance.sql`. They create related but distinct finalized-candle provenance structures:
+The duplicate historical `045_*` filenames are intentionally frozen rather
+than renamed or rewritten. Runtime provenance is already canonical on
+`public.finalized_candle_versions`.
 
-- `finalized_feature_history_candles` is used by the current PAPER Feature History Provider;
-- `finalized_candle_versions` is the newer general finalized-candle provenance ledger and is not yet the provider's canonical read path.
+Migration `046_provenance_canonicalization.sql` completes the compatibility
+bridge:
 
-Do not casually rename already-applied migrations. Before adding more provenance/schema work, reconcile the numbering and decide the canonical long-term provenance path without rewriting production migration history.
+- `public.finalized_feature_history_candles` remains append-only legacy
+  history and is not a runtime source;
+- every legacy candle fingerprint is mapped to a canonical
+  `finalized_candle_versions.id`;
+- old `paper_feature_history_audits` rows remain immutable;
+- legacy audit fingerprints are verified against the mapping before the
+  transaction may commit;
+- no PAPER, Risk Guard, Champion or LIVE behavior changes.
 
 ### Evidence state
 
@@ -758,30 +767,24 @@ The framework reports per-window results, compound/mean returns, positive-window
 
 The remaining work is intentionally shorter than the historical roadmap. Completed research/build phases have been removed from this section.
 
-### 1. Reconcile finalized-candle migration/provenance housekeeping
-
-- resolve the duplicate `045_*` migration numbering without rewriting already-applied production history;
-- decide whether `finalized_candle_versions` becomes the canonical long-term provenance source or remains separate from `finalized_feature_history_candles`;
-- keep current PAPER behavior unchanged while doing this cleanup.
-
-### 2. Accumulate independent forward PAPER evidence
+### 1. Accumulate independent forward PAPER evidence
 
 - collect real forward PAPER/PAPER-Shadow observations;
 - keep current Shadow sample floors provisional until enough independent evidence exists;
 - keep Evidence Policy fail-closed until non-overlapping same-symbol replication and cross-symbol confirmation exist.
 
-### 3. Calibrate Promotion Gate from real evidence
+### 2. Calibrate Promotion Gate from real evidence
 
 - keep the evidence contract fixed;
 - version any threshold recalibration;
 - calibrate window/regime consistency and economics only from accumulated independent evidence;
 - do not tune thresholds to force a promotion.
 
-### 4. Build automatic rollback execution
+### 3. Build automatic rollback execution
 
 Rollback provenance and PENDING rollback activation support exist, but automatic rollback remains explicitly disabled. Define deterministic rollback triggers, preserve evidence/reason provenance and restore the prior Champion without bypassing Activation Authority or Risk Guard.
 
-### 5. Run a constrained Champion PAPER canary
+### 4. Run a constrained Champion PAPER canary
 
 After promotion/rollback controls are accepted:
 
@@ -790,11 +793,11 @@ After promotion/rollback controls are accepted:
 - compare realized forward behavior with frozen promotion evidence;
 - retain operator control and fail-closed shutdown behavior.
 
-### 6. Canary Lifecycle/Risk Guard v1 operational migration
+### 5. Canary Lifecycle/Risk Guard v1 operational migration
 
 Repository implementation is complete, but legacy agents remain unchanged. Migrate only explicitly selected PAPER agents to the paired `lifecycle-policy-v1` + `risk-guard-recovery-v1` policy, verify PROBATION/recovery/reactivation forward behavior, then decide whether broader rollout is justified.
 
-### 7. Complete pre-LIVE production hardening
+### 6. Complete pre-LIVE production hardening
 
 Required before real-money execution:
 
@@ -808,11 +811,11 @@ Required before real-money execution:
 - operational alerting;
 - LIVE-side enforcement equivalent to PAPER colony daily-loss and total-exposure guards.
 
-### 8. Implement the Kraken LIVE adapter
+### 7. Implement the Kraken LIVE adapter
 
 The first LIVE execution provider remains Kraken Spot. LIVE requires private authentication, order submission/status, balances, private order/fill tracking, persistent exchange identifiers, reconciliation and deterministic Risk Guard enforcement.
 
-### 9. Controlled LIVE rollout
+### 8. Controlled LIVE rollout
 
 Real-money activation comes last and begins with deliberately small capital. Exposure may increase only after real-fill execution, reconciliation, accounting and emergency controls are proven.
 

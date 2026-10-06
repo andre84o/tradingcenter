@@ -245,6 +245,15 @@ fingerprints in its decision audit. The earlier
 `public.finalized_feature_history_candles` table is retained only for
 migration/backward compatibility and is not the canonical runtime source.
 
+Migration `046_provenance_canonicalization.sql` preserves the two historical
+`045_*` migrations unchanged and bridges every legacy candle fingerprint to a
+canonical `finalized_candle_versions.id` through the append-only
+`legacy_feature_history_candle_mappings` table. Legacy PAPER audit rows are
+never rewritten. The migration fails atomically if a legacy audit fingerprint
+cannot be mapped. Because the legacy candle schema did not persist VWAP, the
+bridge records `vwap = NULL` rather than reconstructing a value from mutable
+source tables.
+
 The focused provider verification matrix covers future-candle exclusion,
 cutoff enforcement, gaps, insufficient/duplicate/out-of-order history,
 requirement/schema mismatch, provenance failure, fingerprint mismatch, exact
