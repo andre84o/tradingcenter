@@ -23,7 +23,7 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
         ),
         "entry_runtime_status": "research_testable",
         "directional_swing_policy_version": (
-            "support-resistance-directional-swing-v1"
+            "support-resistance-directional-swing-v1.1"
         ),
         "directional_swing_status": "research_testable",
         "stop_loss_research": {
@@ -54,7 +54,7 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
         ),
         "entry_runtime_status": "research_testable",
         "directional_swing_policy_version": (
-            "support-resistance-directional-swing-v1"
+            "support-resistance-directional-swing-v1.1"
         ),
         "directional_swing_status": "research_testable",
         "stop_loss_research": {
@@ -89,7 +89,7 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
         "required_new_features": [],
         "entry_runtime_status": "blocked_historical_event_context",
         "directional_swing_policy_version": (
-            "support-resistance-directional-swing-v1"
+            "support-resistance-directional-swing-v1.1"
         ),
         "directional_swing_status": (
             "blocked_historical_event_context"
@@ -114,7 +114,7 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
         ),
         "entry_runtime_status": "research_testable",
         "directional_swing_policy_version": (
-            "support-resistance-directional-swing-v1"
+            "support-resistance-directional-swing-v1.1"
         ),
         "directional_swing_status": "research_testable",
         "stop_loss_research": {
@@ -149,7 +149,7 @@ AGENT_STRATEGY_RESEARCH_PROFILES: dict[str, dict[str, Any]] = {
         ),
         "entry_runtime_status": "research_testable",
         "directional_swing_policy_version": (
-            "support-resistance-directional-swing-v1"
+            "support-resistance-directional-swing-v1.1"
         ),
         "directional_swing_status": "research_testable",
         "stop_loss_research": {
