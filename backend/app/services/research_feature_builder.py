@@ -15,7 +15,7 @@ from app.services.research_feature_engine import (
 )
 from app.services.research_rules import SUPPORTED_FEATURES
 
-FEATURE_BUILDER_VERSION = "research-feature-builder-v1.2"
+FEATURE_BUILDER_VERSION = "research-feature-builder-v1.3"
 FEATURE_REGISTRY_VERSION = "research-feature-registry-v1"
 FEATURE_DSL_VERSION = "feature-dsl-v1"
 

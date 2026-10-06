@@ -174,8 +174,8 @@ def test_post_reextract_policy_requires_completed_retry() -> None:
     )
 
 
-def test_post_reextract_policy_preserves_new_grounding() -> None:
-    base = {
+def test_post_reextract_concept_evidence_does_not_buy_another_retry() -> None:
+    resolution = {
         "status": "reextract_required",
         "reason": (
             "feature_engine_v2_requires_"
@@ -185,21 +185,23 @@ def test_post_reextract_policy_preserves_new_grounding() -> None:
             "mode": "contextual_boundary",
             "history_spec": None,
         },
-        "source_evidence": [],
-    }
-    with_evidence = {
-        **base,
         "source_evidence": [{"segment_index": 2}],
     }
-    assert not has_terminal_post_reextract_source_evidence_gap(
+    assert has_terminal_post_reextract_source_evidence_gap(
         extraction_schema_version=CURRENT_SCHEMA,
         current_schema_version=CURRENT_SCHEMA,
         completed_feature_reextract_attempts=1,
-        resolutions=[with_evidence],
+        resolutions=[resolution],
     )
 
-    with_history = {
-        **base,
+
+def test_post_reextract_policy_preserves_concrete_history_spec() -> None:
+    resolution = {
+        "status": "reextract_required",
+        "reason": (
+            "feature_engine_v2_requires_"
+            "source_grounded_history_spec"
+        ),
         "spec": {
             "mode": "contextual_boundary",
             "history_spec": {
@@ -210,10 +212,11 @@ def test_post_reextract_policy_preserves_new_grounding() -> None:
                 },
             },
         },
+        "source_evidence": [{"segment_index": 2}],
     }
     assert not has_terminal_post_reextract_source_evidence_gap(
         extraction_schema_version=CURRENT_SCHEMA,
         current_schema_version=CURRENT_SCHEMA,
         completed_feature_reextract_attempts=1,
-        resolutions=[with_history],
+        resolutions=[resolution],
     )
