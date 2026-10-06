@@ -958,6 +958,8 @@ Ny evidens ska kunna väcka gamla idéer till liv som nya hypoteser.
 ### D1. Combination policy
 Regler för vilka knowledge items som får kombineras.
 
+**Implementationsstatus: v1 policy implementerad.** Den deterministiska policyn arbetar direkt på persistade Knowledge Bank-items och fail-closed innan någon hypotes, candidate eller test får skapas. Den kräver minst två distinkta claims, godkänd evidence state/quality, komplett immutable provenance och kompatibla symbol/timeframe/regime/lineage/strategy-version scopes. Den blockerar uttryckliga `CONTRADICTS`-relationer, superseded knowledge, motsatta effect-directions för samma subject och icke-actionable rule-signal evidence. Association-only evidence får endast bilda ett research seed och får ingen kausal eller execution authority. Godkänd kombination går endast vidare till D2 `complexity_budget`; candidate creation, automatisk teststart, PAPER, promotion och LIVE förblir explicit förbjudna.
+
 ### D2. Complexity budget
 Begränsa antalet samtidiga regeländringar.
 
