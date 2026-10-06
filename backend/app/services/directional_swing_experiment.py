@@ -12,6 +12,17 @@ from app.services.post_trade_experiment_policy import (
 DIRECTIONAL_SWING_EXPERIMENT_SCHEMA_VERSION = (
     "directional-swing-experiment-v1"
 )
+IDENTITY_USD_QUANTUM = Decimal("0.00000001")
+
+
+def _identity_usd(value: Decimal) -> str:
+    parsed = Decimal(str(value))
+    if not parsed.is_finite():
+        raise ValueError("initial_capital_usd must be finite")
+    return format(
+        parsed.quantize(IDENTITY_USD_QUANTUM),
+        "f",
+    )
 
 
 def build_directional_swing_experiment_plan(
@@ -58,7 +69,9 @@ def build_directional_swing_experiment_plan(
         "evaluation_start": evaluation_start.isoformat(),
         "entry_window_end": entry_window_end.isoformat(),
         "exit_tail_end": exit_tail_end.isoformat(),
-        "initial_capital_usd": str(initial_capital_usd),
+        "initial_capital_usd": _identity_usd(
+            initial_capital_usd
+        ),
         "fee_bps": str(fee_bps),
         "slippage_bps": str(slippage_bps),
         "profile": profile,
