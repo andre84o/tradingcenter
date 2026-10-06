@@ -1,0 +1,167 @@
+from copy import deepcopy
+
+import pytest
+
+from app.config import Settings
+from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.component_reachability_audit import (
+    AUDIT_VERSION,
+    build_component_reachability_audit,
+)
+
+
+def _intelligence_run(
+    *,
+    macro_regime: str = "neutral",
+    include_news: bool = False,
+) -> dict:
+    outputs = [
+        {
+            "role": "macro",
+            "output": {
+                "macro_regime": macro_regime,
+                "drivers": [],
+            },
+        },
+    ]
+    if include_news:
+        outputs.append(
+            {
+                "role": "news",
+                "output": {
+                    "events": [],
+                    "event_risk": 0.0,
+                },
+            }
+        )
+
+    return {
+        "id": "run-1",
+        "quant_context": {
+            "BTC/USD": {
+                "1": {"score": 0.1},
+                "5": {"score": 0.2},
+                "15": {"score": 0.3},
+                "60": {"score": 0.4},
+            }
+        },
+        "outputs": outputs,
+        "final_decisions": {
+            "decision_engine": "python_agent_strategy_v2",
+            "decisions": [],
+        },
+    }
+
+
+def _by_lineage(report: dict) -> dict[str, dict]:
+    return {
+        item["lineage"]: item
+        for item in report["genomes"]
+    }
+
+
+def test_default_runtime_distinguishes_disabled_news_from_neutral_macro() -> None:
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=_intelligence_run(),
+    )
+
+    assert report["audit_version"] == AUDIT_VERSION
+    assert report["components"]["quant"]["availability"] == "available"
+
+    news = report["components"]["news"]
+    assert news["availability"] == "disabled"
+    assert news["contribution_available"] is False
+    assert news["retained_in_denominator"] is True
+
+    macro = report["components"]["macro"]
+    assert macro["availability"] == "available"
+    assert macro["contribution_available"] is True
+    assert macro["reason"] == "available_neutral"
+
+    chief = report["components"]["chief"]
+    assert chief["availability"] == "neutral_reserve"
+    assert chief["contribution_available"] is False
+    assert chief["retained_in_denominator"] is True
+
+
+def test_default_runtime_finds_conservative_day_structurally_unreachable() -> None:
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=_intelligence_run(),
+    )
+    by_lineage = _by_lineage(report)
+
+    assert report["unreachable_lineages"] == [
+        "conservative-day",
+    ]
+
+    assert by_lineage["momentum-day"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(0.5625)
+    assert by_lineage["balanced-day"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(1.7 / 3.7)
+    assert by_lineage["news-reactive-day"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(1.3 / 3.7)
+
+    conservative = by_lineage["conservative-day"]
+    assert conservative["entry_threshold"] == 0.48
+    assert conservative["max_reachable_buy_score"] == pytest.approx(
+        1.5 / 3.4
+    )
+    assert conservative["buy_reachable"] is False
+    assert conservative["blocked_components"] == ["news"]
+
+    assert by_lineage["macro-swing"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(2.3 / 4.0)
+
+
+def test_enabling_news_restores_conservative_day_reachability() -> None:
+    report = build_component_reachability_audit(
+        settings=Settings(market_event_feeds_enabled=True),
+        intelligence_run=_intelligence_run(include_news=True),
+    )
+    conservative = _by_lineage(report)["conservative-day"]
+
+    assert report["components"]["news"]["availability"] == "available"
+    assert conservative["max_reachable_buy_score"] == pytest.approx(
+        2.0 / 3.4
+    )
+    assert conservative["buy_reachable"] is True
+    assert conservative["blocked_components"] == []
+
+
+def test_disabling_macro_exposes_quant_only_reachability() -> None:
+    report = build_component_reachability_audit(
+        settings=Settings(claude_macro_enabled=False),
+        intelligence_run=_intelligence_run(),
+    )
+
+    assert report["components"]["macro"]["availability"] == "disabled"
+    assert report["unreachable_lineages"] == [
+        "balanced-day",
+        "news-reactive-day",
+        "conservative-day",
+        "macro-swing",
+    ]
+
+
+def test_audit_does_not_mutate_seed_genomes() -> None:
+    before = deepcopy(SEED_AGENT_GENOMES)
+
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=_intelligence_run(),
+    )
+
+    assert report["normalization_policy"]["score_behavior_changed"] is False
+    assert report["authority"] == {
+        "genome_mutation": False,
+        "threshold_mutation": False,
+        "paper": False,
+        "live": False,
+    }
+    assert SEED_AGENT_GENOMES == before
