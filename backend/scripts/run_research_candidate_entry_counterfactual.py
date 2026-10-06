@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
-from pathlib import Path
 from uuid import UUID
 
 from app.config import get_settings
+from app.services.script_output import write_sorted_json_output
 from app.services.repository_factory import (
     create_backtest_repository,
 )
@@ -17,24 +16,6 @@ from app.services.research_candidate_entry_counterfactual import (
 from app.services.research_repository import (
     PostgresResearchRepository,
 )
-
-
-def _write_output(
-    result: dict,
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(
-            result,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
 
 
 async def run(
@@ -106,7 +87,7 @@ async def run(
             slippage_bps=settings.paper_slippage_bps,
         )
     )
-    _write_output(result, args.output)
+    write_sorted_json_output(result, args.output)
     return result
 
 
