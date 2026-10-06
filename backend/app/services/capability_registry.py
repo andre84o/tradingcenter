@@ -508,7 +508,7 @@ def _data_source_capabilities(
         (
             "alpha_vantage",
             "app.services.market_events",
-            "_fetch_alpha_vantage",
+            "MarketEventFeedClient._fetch_alpha_vantage",
             market_events and bool(settings.alpha_vantage_api_key),
             True,
             bool(settings.alpha_vantage_api_key),
@@ -516,7 +516,7 @@ def _data_source_capabilities(
         (
             "gdelt",
             "app.services.market_events",
-            "_fetch_gdelt",
+            "MarketEventFeedClient._fetch_gdelt",
             market_events,
             True,
             True,
@@ -524,7 +524,7 @@ def _data_source_capabilities(
         (
             "federal_reserve",
             "app.services.market_events",
-            "_fetch_federal_reserve",
+            "MarketEventFeedClient._fetch_federal_reserve",
             market_events,
             True,
             True,
@@ -532,7 +532,7 @@ def _data_source_capabilities(
         (
             "sec",
             "app.services.market_events",
-            "_fetch_sec",
+            "MarketEventFeedClient._fetch_sec",
             market_events and bool(settings.sec_user_agent),
             True,
             bool(settings.sec_user_agent),
@@ -540,7 +540,7 @@ def _data_source_capabilities(
         (
             "bls",
             "app.services.market_events",
-            "_fetch_bls",
+            "MarketEventFeedClient._fetch_bls",
             market_events and bool(settings.bls_api_key),
             True,
             bool(settings.bls_api_key),
@@ -548,7 +548,7 @@ def _data_source_capabilities(
         (
             "bea",
             "app.services.market_events",
-            "_fetch_bea",
+            "MarketEventFeedClient._fetch_bea",
             market_events and bool(settings.bea_api_key),
             True,
             bool(settings.bea_api_key),
