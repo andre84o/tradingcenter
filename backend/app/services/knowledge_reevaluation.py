@@ -373,18 +373,20 @@ async def scan_reevaluation_triggers_for_item(
     candidate_limit: int = 500,
     persist: bool = False,
     hypothesis_synthesis_builder: Callable[..., dict[str, Any]] | None = None,
+    retrieval: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if candidate_limit < 1:
         raise KnowledgeReevaluationError(
             "candidate_limit must be at least 1"
         )
 
-    retrieval = await retrieve_relevant_knowledge(
-        repository=repository,
-        anchor_item=anchor_item,
-        limit=candidate_limit,
-        candidate_limit=candidate_limit,
-    )
+    if retrieval is None:
+        retrieval = await retrieve_relevant_knowledge(
+            repository=repository,
+            anchor_item=anchor_item,
+            limit=candidate_limit,
+            candidate_limit=candidate_limit,
+        )
     if retrieval.get("retrieval_complete") is not True:
         return {
             "trigger_version": REEVALUATION_TRIGGER_VERSION,
