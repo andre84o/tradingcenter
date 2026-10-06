@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
+from app.services.script_output import write_sorted_json_output
 from app.services.profit_protection_historical import DEFAULT_SYMBOLS
 from app.services.profit_protection_historical_runner import (
     run_profit_protection_historical,
@@ -29,24 +30,6 @@ def _load_source_result(path: str) -> dict[str, Any]:
     return payload
 
 
-def _write_output(
-    result: dict[str, Any],
-    output: str | None,
-) -> None:
-    if not output:
-        return
-    Path(output).write_text(
-        json.dumps(
-            result,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     settings = get_settings()
     source_result = _load_source_result(
@@ -61,7 +44,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         rebuild_prepared_cache=args.rebuild_prepared_cache,
         workers=args.workers,
     )
-    _write_output(result, args.output)
+    write_sorted_json_output(result, args.output)
     return result
 
 
