@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import Settings
 from app.services.market_events import (
+    GDELT_RETRY_DELAYS_SECONDS,
     MarketEventFeedClient,
     classify_market_event,
     deduplicate_events,
@@ -214,3 +215,31 @@ def test_get_json_retries_bounded_429(monkeypatch) -> None:
 
     assert payload == {"articles": []}
     assert calls == 3
+
+
+
+def test_alpha_vantage_news_flag_skips_premium_endpoint(monkeypatch) -> None:
+    settings = Settings(
+        alpha_vantage_api_key="configured-key",
+        alpha_vantage_news_enabled=False,
+    )
+    client = MarketEventFeedClient(settings)
+
+    async def fail_get_json(*args, **kwargs):
+        raise AssertionError(
+            "Alpha Vantage premium endpoint must not be called while disabled"
+        )
+
+    monkeypatch.setattr(client, "_get_json", fail_get_json)
+
+    events = asyncio.run(
+        client._fetch_alpha_vantage(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert events == []
+
+
+def test_gdelt_retry_respects_five_second_provider_limit() -> None:
+    assert GDELT_RETRY_DELAYS_SECONDS == (6.0,)
