@@ -901,6 +901,8 @@ Detta är den önskade självlärande loopen.
 ### A1. Knowledge Bank
 Permanent strukturerad lagring av positiva, negativa och otillräckliga lärdomar.
 
+**Implementationsstatus: v1 foundation implementerad och verifierad på VPS.** Learning Analysis projector v1.1 projekterar strukturerade feature/outcome-observationer med append-only projector revisions och `SUPERSEDES`-relationer. Historical Validation projector v1 sammanfattar completed research experiments till ett aggregate knowledge item plus observerade regime-items, med experiment/windows som immutable provenance. Projectorn klassar historical validation konservativt som `OBSERVED` eller `INSUFFICIENT`; den fabricerar inte `TESTED_SUPPORTED` utan lämnar styrkebedömningen till Evidence Policy/Promotion Gate. Failure Diagnosis, Counterfactual och PAPER/Shadow adapters återstår.
+
 ### A2. Capability Registry
 Maskinläsbart register över indicators, features, timeframes, data och runtime capabilities.
 
