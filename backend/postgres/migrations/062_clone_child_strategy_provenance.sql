@@ -55,7 +55,7 @@ create index if not exists agents_strategy_version_at_birth_idx
 create or replace function public.enforce_agent_birth_strategy_immutable()
 returns trigger
 language plpgsql
-as $
+as $birth_strategy$
 begin
   if NEW.strategy_version_id_at_birth
      is distinct from OLD.strategy_version_id_at_birth then
@@ -64,7 +64,7 @@ begin
   end if;
   return NEW;
 end;
-$;
+$birth_strategy$;
 
 drop trigger if exists agents_birth_strategy_immutable
   on public.agents;
