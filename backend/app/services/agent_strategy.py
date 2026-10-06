@@ -15,6 +15,7 @@ ZERO = Decimal("0")
 ONE = Decimal("1")
 
 HIGHER_TIMEFRAME_ENTRY_FILTER_V1 = "higher-timeframe-entry-filter-v1"
+NEWS_SCORE_VERSION = "news-score-v2"
 
 
 SEED_AGENT_GENOMES: list[dict[str, Any]] = [
@@ -304,30 +305,37 @@ def _news_score(
     news: dict[str, Any],
     symbol: str,
 ) -> Decimal:
-    weighted = ZERO
-    total_weight = ZERO
+    score = ZERO
 
     for event in news.get("events") or []:
         if not isinstance(event, dict):
             continue
+        if event.get("is_observation") is True:
+            continue
+
+        direction = _signed_label(
+            str(event.get("impact") or "")
+        )
+        if direction == ZERO:
+            continue
+
         event_symbols = {
             str(item).upper()
             for item in (event.get("symbols") or [])
         }
         if event_symbols and symbol.upper() not in event_symbols:
             continue
-        weight = max(
-            ZERO,
-            min(ONE, _d(event.get("confidence"), "0.5")),
-        )
-        weighted += _signed_label(
-            str(event.get("impact") or "")
-        ) * weight
-        total_weight += weight
 
-    if total_weight <= ZERO:
-        return ZERO
-    return max(-ONE, min(ONE, weighted / total_weight))
+        strength = max(
+            ZERO,
+            min(ONE, _d(event.get("event_risk"), "0")),
+        )
+        if strength <= ZERO:
+            continue
+
+        score += direction * strength
+
+    return max(-ONE, min(ONE, score))
 
 
 def _quant_score(
@@ -628,6 +636,7 @@ def evaluate_agent_signal(
         "components": components,
         "weights": score_weights,
         "event_risk": float(event_risk),
+        "news_score_version": NEWS_SCORE_VERSION,
         "critic_risk_level": critic_risk_level,
         "critic_block_entry": critic_block_entry,
         "critic_warning": critic_warning,
