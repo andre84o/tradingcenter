@@ -321,7 +321,7 @@ function ShellInner({
                   type="button"
                   onClick={() => setResearchNavOpen(false)}
                   title={t.sidebar.closePanel}
-                  className="flex h-5 w-5 items-center justify-center rounded-md text-slate-500 hover:text-slate-300 transition-colors"
+                  className="flex h-5 w-5 items-center justify-center text-white/60 drop-shadow-[0_0_8px_rgba(255,255,255,0.9)] hover:text-white hover:drop-shadow-[0_0_14px_rgba(255,255,255,1)] transition-all"
                 >
                   <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                     <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -382,7 +382,7 @@ function ShellInner({
                 type="button"
                 onClick={() => setResearchNavOpen(true)}
                 title={t.nav.research}
-                className="flex h-8 w-8 items-center justify-center rounded-xl text-white/50 hover:bg-white/[0.12] hover:text-white transition-all"
+                className="flex h-8 w-8 items-center justify-center text-white/60 drop-shadow-[0_0_8px_rgba(255,255,255,0.9)] hover:text-white hover:drop-shadow-[0_0_14px_rgba(255,255,255,1)] transition-all"
               >
                 <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                   <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

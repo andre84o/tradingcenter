@@ -485,6 +485,17 @@ export function SystemSidebar({
       >
         {/* icon strip */}
         <div className="flex w-10 shrink-0 flex-col items-center gap-2.5 py-4">
+          <Tip text={open ? t.sidebar.closePanel : t.sidebar.systemPanel}>
+            <button
+              onClick={() => setOpen((v) => !v)}
+              className="flex h-6 w-6 items-center justify-center text-white/60 drop-shadow-[0_0_8px_rgba(255,255,255,0.9)] hover:text-white hover:drop-shadow-[0_0_14px_rgba(255,255,255,1)] transition-all"
+            >
+              <svg viewBox="0 0 16 16" className={`h-3.5 w-3.5 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
+                <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </Tip>
+
           {!open && indicators.map((ind) => (
             <Tip key={ind.key} text={`${ind.label} — ${ind.detail}`}>
               <button
@@ -495,19 +506,6 @@ export function SystemSidebar({
               </button>
             </Tip>
           ))}
-
-          <div className="mt-1">
-            <Tip text={open ? t.sidebar.closePanel : t.sidebar.systemPanel}>
-              <button
-                onClick={() => setOpen((v) => !v)}
-                className="flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.15] text-slate-400 shadow-[0_0_8px_rgba(255,255,255,0.14)] hover:border-white/[0.28] hover:text-white hover:shadow-[0_0_14px_rgba(255,255,255,0.24)] transition-all"
-              >
-                <svg viewBox="0 0 16 16" className={`h-2.5 w-2.5 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-            </Tip>
-          </div>
 
           <div className="mx-2 my-0.5 border-t border-white/[0.05]" />
 
