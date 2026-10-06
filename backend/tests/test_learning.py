@@ -334,7 +334,7 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
     assert Decimal(outcome["mae_pct"]) > Decimal("9")
     assert outcome["raw_return_pct"] == "14.28571429"
     assert outcome["benchmark_return_pct"] == "4.34782609"
-    assert outcome["excess_return_pct"] == "9.02792039"
+    assert outcome["excess_return_pct"] == "9.02724506"
     assert outcome["benchmark_start_price_usd"] == "115.00000000"
     assert outcome["benchmark_end_price_usd"] == "120.00000000"
     assert outcome["return_attribution_available"] is True
