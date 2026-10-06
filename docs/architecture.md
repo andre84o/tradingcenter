@@ -782,7 +782,7 @@ The remaining work is intentionally shorter than the historical roadmap. Complet
 
 ### 3. Build automatic rollback execution
 
-Rollback provenance and PENDING rollback activation support exist, but automatic rollback remains explicitly disabled. Define deterministic rollback triggers, preserve evidence/reason provenance and restore the prior Champion without bypassing Activation Authority or Risk Guard.
+**Implementation status: automatic Champion rollback v1 implemented, default-disabled pending VPS verification.** The v1 trigger is deliberately narrow: the exact current promoted Champion must have an `ACTIVE` immutable PAPER activation whose exact canonical Champion agent is already hard-stopped with `execution_halted=true` and `execution_halt_reason=DATA_INTEGRITY_FAILURE`. `TECHNICAL_FAILURE` and `MANUAL_SAFETY_STOP` never auto-rollback. A trigger appends an immutable `rollback` Champion-history transition to the exact `previous_champion_version_id` with frozen evidence/reason provenance. Existing Activation Authority is then reused to materialize only a `PENDING` rollback activation; no rollback can become `ACTIVE` automatically and Risk Guard is never bypassed. Rollback to the original seeded incumbent is supported through immutable seeded Champion-history provenance, so the first promoted Champion is also reversible without inventing Promotion Gate evidence. `PAPER_AUTOMATIC_ROLLBACK_ENABLED` defaults to false and requires the Champion activation registry to be enabled.
 
 ### 4. Run a constrained Champion PAPER canary
 
