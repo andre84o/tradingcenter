@@ -116,14 +116,36 @@ async def _exercise_champion_paper_e2e() -> None:
         database_url=DATABASE_URL
     )
 
+    incumbent_lineage = f"ci-e2e-incumbent-{suffix}"
+    incumbent_genome = _champion_genome(incumbent_lineage)
+    seed_agents = await colony.ensure_seed_agents(
+        seed_genomes=[incumbent_genome],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    seed_agent = next(
+        row
+        for row in seed_agents
+        if row["lineage"] == incumbent_lineage
+    )
+    await colony.migrate_agent_to_lifecycle_v1(
+        agent_id=seed_agent["id"],
+        migrated_by="pytest",
+        reason="Champion in-place upgrade E2E",
+    )
+    seed_before = await colony.get_agent(seed_agent["id"])
+    seed_account_before = await colony.get_account(seed_agent["id"])
+
     incumbent = await registry.create_strategy_version(
-        lineage=f"ci-e2e-incumbent-{suffix}",
+        lineage=incumbent_lineage,
         version=f"v1-{suffix}",
         strategy_type="weighted_signal_v1",
-        config_snapshot=_champion_genome(
-            f"ci-e2e-incumbent-{suffix}"
-        ),
-        provenance={"test": True},
+        config_snapshot=incumbent_genome,
+        provenance={
+            "test": True,
+            "source_agent_id": str(seed_agent["id"]),
+        },
     )
     promoted_version = await registry.create_strategy_version(
         lineage=f"ci-e2e-promoted-{suffix}",
@@ -148,7 +170,13 @@ async def _exercise_champion_paper_e2e() -> None:
         strategy_version_id=incumbent["id"],
         action="seeded",
         reason_code="ci_e2e_seed",
-        provenance={"test": True},
+        reason_details={
+            "source_agent_id": str(seed_agent["id"]),
+        },
+        provenance={
+            "test": True,
+            "source_agent_id": str(seed_agent["id"]),
+        },
     )
     await registry.append_challenger_event(
         challenger_id=challenger["id"],
@@ -232,7 +260,7 @@ async def _exercise_champion_paper_e2e() -> None:
     )
     assert current is not None
     assert current["execution_authority_status"] == ACTIVE
-    assert current["agent_id"] is not None
+    assert str(current["agent_id"]) == str(seed_agent["id"])
 
     active_agents = await colony.get_active_agents()
     agent = next(
@@ -247,6 +275,50 @@ async def _exercise_champion_paper_e2e() -> None:
     assert (
         str(agent["strategy_version_id"])
         == str(promoted_version["id"])
+    )
+    assert agent["agent_number"] == seed_before["agent_number"]
+    assert agent["parent_id"] == seed_before["parent_id"]
+    assert agent["generation"] == seed_before["generation"]
+    assert agent["lineage"] == seed_before["lineage"]
+    assert agent["born_at"] == seed_before["born_at"]
+    assert (
+        Decimal(str(agent["birth_capital_usd"]))
+        == Decimal(str(seed_before["birth_capital_usd"]))
+    )
+    assert agent["lifecycle_state"] == seed_before["lifecycle_state"]
+    assert (
+        agent["lifecycle_policy_version"]
+        == seed_before["lifecycle_policy_version"]
+    )
+    assert agent["risk_policy_version"] == seed_before["risk_policy_version"]
+    upgraded_account = await colony.get_account(agent["id"])
+    assert (
+        Decimal(str(upgraded_account["cash_balance_usd"]))
+        == Decimal(str(seed_account_before["cash_balance_usd"]))
+    )
+
+    assignment = await colony._fetchone(
+        """
+        select *
+        from public.agent_strategy_assignments
+        where activation_id = %s
+        """,
+        (int(activation["id"]),),
+    )
+    assert assignment is not None
+    assert str(assignment["agent_id"]) == str(seed_agent["id"])
+    assert assignment["assignment_kind"] == "CHAMPION_UPGRADE"
+    assert (
+        str(assignment["previous_strategy_version_id"])
+        == str(incumbent["id"])
+    )
+    assert (
+        str(assignment["strategy_version_id"])
+        == str(promoted_version["id"])
+    )
+    assert (
+        assignment["identity_snapshot"]["birth_capital_usd"]
+        == str(seed_before["birth_capital_usd"])
     )
 
     buy = _apply_champion_activation_gate(
