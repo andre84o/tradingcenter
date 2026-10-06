@@ -113,7 +113,8 @@ type Overview = {
     execution_halt_reason?: string | null;
     stalled?: boolean;
     latest_lifecycle_reason?: string | null;
-    last_updated_at?: string | null;
+    last_trade_at?: string | null;
+    last_trade_side?: string | null;
     lifecycle_history?: Array<{
       id: string;
       created_at: string;
