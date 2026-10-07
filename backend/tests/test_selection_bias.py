@@ -1,4 +1,5 @@
 from app.services.selection_bias import (
+    DEFLATED_SHARPE_METHOD,
     SELECTION_BIAS_EVIDENCE_VERSION,
     build_selection_bias_evidence,
     build_walk_forward_selection_bias_evidence,
@@ -18,7 +19,8 @@ def test_selection_bias_is_observational_and_deflates_multiple_trials() -> None:
     assert searched["version"] == SELECTION_BIAS_EVIDENCE_VERSION
     assert searched["status"] == "READY"
     assert searched["trial_count"] == 20
-    assert searched["multiple_comparisons_method"] == "deflated_sharpe_v1"
+    assert DEFLATED_SHARPE_METHOD == "deflated_sharpe_trial_count_proxy_v1"
+    assert searched["multiple_comparisons_method"] == DEFLATED_SHARPE_METHOD
     assert float(searched["expected_max_sharpe_ratio"]) > 0
     assert float(searched["deflated_sharpe_ratio"]) < float(
         single["deflated_sharpe_ratio"]
