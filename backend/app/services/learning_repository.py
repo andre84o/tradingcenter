@@ -240,6 +240,7 @@ class PostgresLearningRepository:
                     await cur.execute(
                         """
                         select id, agent_id, decision_id,
+                               position_episode_id,
                                symbol, side, quantity,
                                average_price,
                                realized_pnl_usd,
@@ -389,7 +390,8 @@ class PostgresLearningRepository:
                         """
                         insert into public.trade_learning_outcomes (
                             closing_trade_id, agent_id,
-                            symbol, entry_trade_ids,
+                            symbol, position_episode_id,
+                            entry_trade_ids,
                             exit_trade_ids,
                             entry_decision_ids,
                             exit_decision_ids,
@@ -432,10 +434,13 @@ class PostgresLearningRepository:
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s
                         )
                         on conflict (closing_trade_id)
                         do update set
+                            position_episode_id =
+                                excluded.position_episode_id,
                             net_trade_pnl_usd =
                                 excluded.net_trade_pnl_usd,
                             net_return_pct =
@@ -485,6 +490,11 @@ class PostgresLearningRepository:
                             outcome["closing_trade_id"],
                             outcome["agent_id"],
                             outcome["symbol"],
+                            (
+                                UUID(str(outcome["position_episode_id"]))
+                                if outcome.get("position_episode_id")
+                                else None
+                            ),
                             [
                                 UUID(value)
                                 for value in outcome[

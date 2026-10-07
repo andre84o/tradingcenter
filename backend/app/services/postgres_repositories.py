@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, AsyncIterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
@@ -104,38 +104,80 @@ class PostgresMarketDataRepository(_PostgresBase):
     async def upsert_realtime_price(
         self,
         price: dict[str, Any],
-    ) -> None:
+    ) -> int:
         try:
-            await self._execute(
-                """
-                insert into public.realtime_market_prices (
-                    exchange, symbol, observed_at, last_price,
-                    bid_price, ask_price, source
-                )
-                values (%s, %s, %s, %s, %s, %s, %s)
-                on conflict (exchange, symbol)
-                do update set
-                    observed_at = excluded.observed_at,
-                    last_price = excluded.last_price,
-                    bid_price = excluded.bid_price,
-                    ask_price = excluded.ask_price,
-                    source = excluded.source
-                where excluded.observed_at >=
-                      public.realtime_market_prices.observed_at
-                """,
-                (
-                    price["exchange"],
-                    price["symbol"],
-                    price["observed_at"],
-                    price["last_price"],
-                    price["bid_price"],
-                    price["ask_price"],
-                    price.get("source", "kraken_ws_v2"),
-                ),
-            )
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    values = (
+                        price["exchange"],
+                        price["symbol"],
+                        price["observed_at"],
+                        price["last_price"],
+                        price["bid_price"],
+                        price["ask_price"],
+                        price.get("source", "kraken_ws_v2"),
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.realtime_market_observations (
+                            exchange, symbol, observed_at, last_price,
+                            bid_price, ask_price, source
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s)
+                        on conflict (exchange, symbol, observed_at)
+                        do nothing
+                        returning id
+                        """,
+                        values,
+                    )
+                    observation = await cur.fetchone()
+                    if observation is None:
+                        await cur.execute(
+                            """
+                            select id
+                              from public.realtime_market_observations
+                             where exchange = %s
+                               and symbol = %s
+                               and observed_at = %s
+                             limit 1
+                            """,
+                            (
+                                price["exchange"],
+                                price["symbol"],
+                                price["observed_at"],
+                            ),
+                        )
+                        observation = await cur.fetchone()
+                    if observation is None:
+                        raise MarketDataRepositoryError(
+                            "Realtime observation id was not persisted"
+                        )
+
+                    await cur.execute(
+                        """
+                        insert into public.realtime_market_prices (
+                            exchange, symbol, observed_at, last_price,
+                            bid_price, ask_price, source
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s)
+                        on conflict (exchange, symbol)
+                        do update set
+                            observed_at = excluded.observed_at,
+                            last_price = excluded.last_price,
+                            bid_price = excluded.bid_price,
+                            ask_price = excluded.ask_price,
+                            source = excluded.source
+                        where excluded.observed_at >=
+                              public.realtime_market_prices.observed_at
+                        """,
+                        values,
+                    )
+                    return int(observation["id"])
+        except MarketDataRepositoryError:
+            raise
         except Exception as exc:
             raise MarketDataRepositoryError(
-                f"Postgres realtime-price upsert failed: {exc}"
+                f"Postgres realtime-price persistence failed: {exc}"
             ) from exc
 
     async def upsert_candles(
@@ -1611,6 +1653,7 @@ class PostgresColonyRepository(_PostgresBase):
                     p.average_entry_price_usd, p.opened_at,
                     p.max_exit_at, p.stop_loss_price_usd,
                     p.take_profit_price_usd,
+                    p.position_episode_id,
                     p.updated_at as position_updated_at,
                     a.id, a.lineage, a.generation,
                     a.net_equity_usd, a.peak_net_equity_usd,
@@ -1660,26 +1703,40 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Postgres realtime-price freshness read failed: {exc}"
             ) from exc
 
-    async def get_latest_market_price(
+    async def get_latest_market_reference(
         self,
         *,
         exchange: str,
         symbol: str,
-    ) -> Decimal:
+    ) -> dict[str, Any]:
         try:
             row = await self._fetchone(
                 """
-                select last_price
+                select *
                   from (
-                        select last_price, observed_at
-                          from public.realtime_market_prices
+                        select
+                            last_price,
+                            bid_price,
+                            ask_price,
+                            observed_at,
+                            source,
+                            id as market_observation_id,
+                            2 as source_priority
+                          from public.realtime_market_observations
                          where exchange = %s and symbol = %s
                         union all
-                        select last_price, observed_at
+                        select
+                            last_price,
+                            bid_price,
+                            ask_price,
+                            observed_at,
+                            exchange as source,
+                            null::bigint as market_observation_id,
+                            1 as source_priority
                           from public.market_snapshots
                          where exchange = %s and symbol = %s
                   ) prices
-                 order by observed_at desc
+                 order by observed_at desc, source_priority desc
                  limit 1
                 """,
                 (exchange, symbol, exchange, symbol),
@@ -1688,13 +1745,25 @@ class PostgresColonyRepository(_PostgresBase):
                 raise ColonyRepositoryError(
                     f"No market price for {exchange} {symbol}"
                 )
-            return Decimal(str(row["last_price"]))
+            return row
         except ColonyRepositoryError:
             raise
         except Exception as exc:
             raise ColonyRepositoryError(
-                f"Postgres market-price read failed: {exc}"
+                f"Postgres market-reference read failed: {exc}"
             ) from exc
+
+    async def get_latest_market_price(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+    ) -> Decimal:
+        reference = await self.get_latest_market_reference(
+            exchange=exchange,
+            symbol=symbol,
+        )
+        return Decimal(str(reference["last_price"]))
 
     async def get_feature_history_source_candles(
         self,
@@ -2118,6 +2187,16 @@ class PostgresColonyRepository(_PostgresBase):
         genome_fingerprint = str(
             identity.get("genome_fingerprint") or ""
         ).strip() or None
+        raw_market_observation_id = (
+            market_snapshot.get("market_observation_id")
+            if isinstance(market_snapshot, dict)
+            else None
+        )
+        market_observation_id = (
+            int(raw_market_observation_id)
+            if raw_market_observation_id is not None
+            else None
+        )
 
         try:
             row = await self._fetchone(
@@ -2127,11 +2206,11 @@ class PostgresColonyRepository(_PostgresBase):
                     rationale_summary, market_snapshot,
                     intelligence_run_id, strategy_score,
                     strategy_snapshot, strategy_version_id,
-                    genome_fingerprint
+                    genome_fingerprint, market_observation_id
                 )
                 values (
                     %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s
+                    %s, %s, %s
                 )
                 returning id
                 """,
@@ -2147,6 +2226,7 @@ class PostgresColonyRepository(_PostgresBase):
                     _json(strategy_snapshot),
                     strategy_version_id,
                     genome_fingerprint,
+                    market_observation_id,
                 ),
             )
             if row is None:
@@ -2199,7 +2279,7 @@ class PostgresColonyRepository(_PostgresBase):
                     approval.reason,
                     approval.confidence,
                     approval.drawdown_pct,
-                    approval.approved_notional_usd,
+                    approval.requested_notional_usd,
                     approval.approved_notional_usd,
                     approval.stop_loss_price_usd,
                     approval.take_profit_price_usd,
@@ -2285,6 +2365,30 @@ class PostgresColonyRepository(_PostgresBase):
                         (agent_id, fill.symbol),
                     )
                     existing = await cur.fetchone()
+                    position_episode_id = (
+                        existing["position_episode_id"]
+                        if existing is not None
+                        else uuid4()
+                    )
+
+                    if (
+                        existing is None
+                        and fill.position_quantity_after > 0
+                    ):
+                        await cur.execute(
+                            """
+                            insert into public.position_episodes (
+                                id, agent_id, symbol, opened_at
+                            )
+                            values (%s, %s, %s, %s)
+                            """,
+                            (
+                                position_episode_id,
+                                agent_id,
+                                fill.symbol,
+                                now,
+                            ),
+                        )
 
                     if fill.action in {
                         TradeAction.SELL,
@@ -2345,9 +2449,12 @@ class PostgresColonyRepository(_PostgresBase):
                                 agent_id, symbol, quantity,
                                 average_entry_price_usd, opened_at,
                                 max_exit_at, stop_loss_price_usd,
-                                take_profit_price_usd, updated_at
+                                take_profit_price_usd, updated_at,
+                                position_episode_id
                             )
-                            values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            values (
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                            )
                             on conflict (agent_id, symbol)
                             do update set
                                 quantity = excluded.quantity,
@@ -2369,9 +2476,22 @@ class PostgresColonyRepository(_PostgresBase):
                                 stop_loss,
                                 take_profit,
                                 now,
+                                position_episode_id,
                             ),
                         )
                     elif existing:
+                        await cur.execute(
+                            """
+                            update public.position_episodes
+                               set closed_at = %s
+                             where id = %s
+                               and closed_at is null
+                            """,
+                            (
+                                now,
+                                existing["position_episode_id"],
+                            ),
+                        )
                         await cur.execute(
                             """
                             delete from public.paper_positions
@@ -2387,17 +2507,34 @@ class PostgresColonyRepository(_PostgresBase):
                     )
                     await cur.execute(
                         """
+                        select market_observation_id
+                          from public.agent_decisions
+                         where id = %s
+                        """,
+                        (decision_id,),
+                    )
+                    decision_row = await cur.fetchone()
+                    market_observation_id = (
+                        decision_row["market_observation_id"]
+                        if decision_row is not None
+                        else None
+                    )
+                    await cur.execute(
+                        """
                         insert into public.trades (
                             agent_id, decision_id, exchange, symbol,
                             side, quantity, average_price,
                             realized_pnl_usd, exchange_fee_usd,
                             slippage_cost_usd, execution_mode,
                             simulated, gross_notional_usd,
-                            opened_at, closed_at
+                            opened_at, closed_at,
+                            position_episode_id,
+                            market_observation_id
                         )
                         values (
                             %s, %s, 'paper', %s, %s, %s, %s,
-                            %s, %s, %s, 'paper', true, %s, %s, %s
+                            %s, %s, %s, 'paper', true, %s, %s, %s,
+                            %s, %s
                         )
                         """,
                         (
@@ -2413,6 +2550,8 @@ class PostgresColonyRepository(_PostgresBase):
                             fill.gross_notional_usd,
                             now,
                             now if side == "sell" else None,
+                            position_episode_id,
+                            market_observation_id,
                         ),
                     )
 

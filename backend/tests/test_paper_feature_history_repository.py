@@ -140,7 +140,8 @@ def test_decision_repository_persists_strategy_identity() -> None:
         assert result == decision_id
         assert "strategy_version_id" in captured["query"]
         assert "genome_fingerprint" in captured["query"]
-        assert captured["params"][-2] == strategy_version_id
-        assert captured["params"][-1] == "a" * 64
+        assert captured["params"][-3] == strategy_version_id
+        assert captured["params"][-2] == "a" * 64
+        assert captured["params"][-1] is None
 
     asyncio.run(exercise())

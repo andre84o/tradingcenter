@@ -480,9 +480,25 @@ def reconstruct_closed_trade_episodes(
                 or sells[-1]["created_at"]
             )
 
+            position_episode_ids = {
+                str(item["position_episode_id"])
+                for item in episode_rows
+                if item.get("position_episode_id") is not None
+            }
+            if len(position_episode_ids) > 1:
+                raise ValueError(
+                    "Trade episode spans multiple position_episode_id values"
+                )
+            position_episode_id = (
+                next(iter(position_episode_ids))
+                if position_episode_ids
+                else None
+            )
+
             episodes.append(
                 {
                     "agent_id": agent_id,
+                    "position_episode_id": position_episode_id,
                     "symbol": symbol,
                     "closing_trade_id": str(
                         sells[-1]["id"]
