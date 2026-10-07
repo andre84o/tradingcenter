@@ -160,8 +160,26 @@ class PostgresPaperExperimentRepository:
                                 ),
                             ),
                         )
+                        latest_event_type = "created"
+                    else:
+                        await cur.execute(
+                            """
+                            select event_type
+                            from public.paper_experiment_events
+                            where experiment_id = %s
+                            order by created_at desc, id desc
+                            limit 1
+                            """,
+                            (row["id"],),
+                        )
+                        latest = await cur.fetchone()
+                        latest_event_type = (
+                            str(latest["event_type"])
+                            if latest is not None
+                            else "created"
+                        )
                     result = dict(row)
-                    result["latest_event_type"] = "created"
+                    result["latest_event_type"] = latest_event_type
                     return self._decorate_status(result), created
         except PaperExperimentRepositoryError:
             raise
