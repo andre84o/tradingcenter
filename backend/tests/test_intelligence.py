@@ -834,6 +834,130 @@ def test_call_and_store_retries_malformed_json_and_records_both_calls() -> None:
     assert repository.outputs == [{"ok": True}]
 
 
+def test_quant_invalid_json_uses_auditable_fail_soft_fallback() -> None:
+    class FakeProviders:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def call(
+            self,
+            *,
+            role: str,
+            system: str,
+            prompt: str,
+            reasoning_effort_override: str | None = None,
+            max_output_tokens_override: int | None = None,
+        ):
+            self.calls += 1
+            return ProviderResult(
+                role=role,
+                provider="deepseek",
+                model="deepseek-flash",
+                text='{"broken":',
+                input_tokens=100,
+                output_tokens=100,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="length" if self.calls == 1 else "stop",
+            )
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.usages: list[str] = []
+            self.saved: list[tuple[str, str, dict]] = []
+
+        async def record_usage(self, *, run_id, result, purpose):
+            self.usages.append(purpose)
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            self.saved.append(
+                (result.provider, result.model, parsed_output)
+            )
+
+    providers = FakeProviders()
+    repository = FakeRepository()
+
+    result, parsed = asyncio.run(
+        _call_and_store(
+            role="quant",
+            prompt="Return JSON.",
+            run_id=uuid4(),
+            providers=providers,
+            repository=repository,
+            invalid_output_fallback=lambda reason: neutral_quant_analysis(
+                ["BTC/USD", "ETH/USD"],
+                reason=reason,
+            ),
+        )
+    )
+
+    assert result is None
+    assert providers.calls == 2
+    assert repository.usages == [
+        "shared_intelligence:quant",
+        "shared_intelligence:quant:json_retry",
+    ]
+    assert len(repository.saved) == 1
+    provider, model, persisted = repository.saved[0]
+    assert provider == "python"
+    assert model == "provider-output-fallback-v1"
+    assert persisted["agent_disabled"] is True
+    assert persisted["provider_output_invalid"] is True
+    assert "invalid JSON after 2 attempts" in (
+        persisted["provider_output_reason"]
+    )
+    assert parsed == persisted
+
+
+def test_invalid_json_without_explicit_fallback_still_fails_closed() -> None:
+    class FakeProviders:
+        async def call(
+            self,
+            *,
+            role: str,
+            system: str,
+            prompt: str,
+            reasoning_effort_override: str | None = None,
+            max_output_tokens_override: int | None = None,
+        ):
+            return ProviderResult(
+                role=role,
+                provider="anthropic",
+                model="claude-sonnet-5",
+                text='{"broken":',
+                input_tokens=10,
+                output_tokens=10,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="stop",
+            )
+
+    class FakeRepository:
+        async def record_usage(self, *, run_id, result, purpose):
+            return None
+
+        async def save_output(self, *, run_id, result, parsed_output):
+            raise AssertionError("invalid provider output must not be saved")
+
+    with pytest.raises(
+        IntelligenceError,
+        match="macro returned invalid JSON after 2 attempts",
+    ):
+        asyncio.run(
+            _call_and_store(
+                role="macro",
+                prompt="Return JSON.",
+                run_id=uuid4(),
+                providers=FakeProviders(),
+                repository=FakeRepository(),
+            )
+        )
+
+
 def test_deepseek_empty_content_preserves_usage_for_bounded_retry(
     monkeypatch,
 ) -> None:
