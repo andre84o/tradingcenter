@@ -667,10 +667,20 @@ class PostgresLearningRepository:
                                     sum(tr.quantity * tr.average_price),
                                     0
                                 ) as fill_notional_usd,
-                                coalesce(
-                                    sum(tr.gross_notional_usd),
-                                    0
-                                ) as entry_notional_usd,
+                                case
+                                    when coalesce(
+                                        sum(tr.gross_notional_usd),
+                                        0
+                                    ) > 0
+                                    then sum(tr.gross_notional_usd)
+                                    else coalesce(
+                                        sum(
+                                            tr.quantity
+                                            * tr.average_price
+                                        ),
+                                        0
+                                    )
+                                end as entry_notional_usd,
                                 coalesce(
                                     sum(tr.slippage_cost_usd),
                                     0
