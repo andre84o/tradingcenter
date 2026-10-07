@@ -316,14 +316,15 @@ class PostgresPaperExperimentRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select id
+                        select id, variants
                         from public.paper_experiments
                         where id = %s
                         for update
                         """,
                         (experiment_id,),
                     )
-                    if await cur.fetchone() is None:
+                    experiment = await cur.fetchone()
+                    if experiment is None:
                         raise PaperExperimentRepositoryError(
                             "paper experiment not found"
                         )
@@ -347,6 +348,39 @@ class PostgresPaperExperimentRepository:
                         current_event=current,
                         next_event=normalized_event,
                     )
+                    if (
+                        normalized_event == "started"
+                        and current != "started"
+                    ):
+                        await cur.execute(
+                            """
+                            select variant_key, count(*)::int as count
+                            from public.paper_experiment_assignments
+                            where experiment_id = %s
+                            group by variant_key
+                            """,
+                            (experiment_id,),
+                        )
+                        assignment_counts = {
+                            str(row["variant_key"]): int(row["count"])
+                            for row in await cur.fetchall()
+                        }
+                        required_variants = {
+                            str(item.get("key") or "")
+                            for item in list(experiment["variants"])
+                            if isinstance(item, dict)
+                        }
+                        missing_variants = sorted(
+                            key
+                            for key in required_variants
+                            if assignment_counts.get(key, 0) <= 0
+                        )
+                        if missing_variants:
+                            raise PaperExperimentRepositoryError(
+                                "cannot start PAPER experiment before every "
+                                "variant has at least one assigned agent: "
+                                + ",".join(missing_variants)
+                            )
                     if current == normalized_event:
                         return {
                             "experiment_id": experiment_id,
@@ -416,9 +450,10 @@ class PostgresPaperExperimentRepository:
                         experiment.get("latest_event_type")
                         or "created"
                     ).lower()
-                    if latest in {"completed", "stopped", "failed"}:
+                    if latest != "created":
                         raise PaperExperimentRepositoryError(
-                            "cannot assign agent to terminal experiment"
+                            "PAPER experiment assignments are frozen "
+                            "after the experiment starts"
                         )
                     await cur.execute(
                         """
