@@ -39,4 +39,23 @@ create trigger market_intelligence_snapshots_immutable
 before update or delete on public.market_intelligence_snapshots
 for each row execute function public.reject_strategy_history_mutation();
 
+create table public.intelligence_market_intelligence_snapshots (
+  intelligence_run_id uuid primary key
+    references public.intelligence_runs(id) on delete restrict,
+  snapshot_id uuid not null
+    references public.market_intelligence_snapshots(id) on delete restrict,
+  linked_at timestamptz not null default now()
+);
+
+create index intelligence_market_intel_snapshot_idx
+  on public.intelligence_market_intelligence_snapshots(
+    snapshot_id,
+    linked_at desc
+  );
+
+create trigger intelligence_market_intel_snapshot_links_immutable
+before update or delete
+on public.intelligence_market_intelligence_snapshots
+for each row execute function public.reject_strategy_history_mutation();
+
 commit;
