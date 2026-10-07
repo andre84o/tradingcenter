@@ -122,18 +122,21 @@ class PostgresClosedLearningEvolutionRepository:
                     await cur.execute(
                         """
                         select
-                          r.id,
-                          r.trigger_id,
-                          r.trigger_fingerprint,
+                          t.id as trigger_id,
+                          t.trigger_fingerprint,
+                          t.basis,
+                          t.created_at,
+                          r.id as run_id,
                           r.synthesis_fingerprint,
                           r.hypothesis_identity_fingerprint,
-                          r.status,
-                          r.created_at,
-                          t.basis
-                        from public.closed_learning_evolution_runs r
-                        join public.knowledge_reevaluation_triggers t
-                          on t.id = r.trigger_id
-                        order by r.created_at desc, r.id desc
+                          r.status
+                        from public.knowledge_reevaluation_triggers t
+                        left join public.closed_learning_evolution_runs r
+                          on r.trigger_id = t.id
+                        where jsonb_typeof(
+                          t.basis->'hypothesis_synthesis'
+                        ) = 'object'
+                        order by t.created_at desc, t.id desc
                         limit %s
                         """,
                         (limit,),
@@ -156,28 +159,47 @@ class PostgresClosedLearningEvolutionRepository:
                             continue
                         record = prior_hypothesis_record(
                             selected_hypothesis=selected,
-                            run_id=str(row["id"]),
+                            run_id=(
+                                str(row["run_id"])
+                                if row.get("run_id") is not None
+                                else None
+                            ),
                             trigger_id=int(row["trigger_id"]),
                             trigger_fingerprint=str(
                                 row["trigger_fingerprint"]
                             ),
-                            synthesis_fingerprint=str(
-                                row["synthesis_fingerprint"]
+                            synthesis_fingerprint=(
+                                str(row["synthesis_fingerprint"])
+                                if row.get("synthesis_fingerprint")
+                                is not None
+                                else str(
+                                    synthesis.get(
+                                        "synthesis_fingerprint"
+                                    )
+                                    or ""
+                                )
+                                or None
                             ),
                         )
+                        persisted_identity = row.get(
+                            "hypothesis_identity_fingerprint"
+                        )
                         if (
-                            record["hypothesis_identity_fingerprint"]
-                            != str(
-                                row[
-                                    "hypothesis_identity_fingerprint"
-                                ]
-                            )
+                            persisted_identity is not None
+                            and record[
+                                "hypothesis_identity_fingerprint"
+                            ]
+                            != str(persisted_identity)
                         ):
                             raise ClosedLearningEvolutionRepositoryError(
                                 "Persisted hypothesis identity does not "
                                 "match trigger synthesis"
                             )
-                        record["status"] = str(row["status"])
+                        record["status"] = (
+                            str(row["status"])
+                            if row.get("status") is not None
+                            else "trigger_only"
+                        )
                         record["created_at"] = row["created_at"]
                         result.append(record)
                     return result
