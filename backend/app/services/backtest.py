@@ -6,7 +6,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
-from app.services.paper import execute_paper_order
+from app.services.paper import execute_paper_order, paper_fill_price
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.feature_history import build_feature_history
 from app.services.feature_history_contract import (
@@ -95,6 +95,25 @@ def _money(value: Decimal) -> str:
 
 def _metric(value: Decimal) -> str:
     return str(value.quantize(Decimal("0.00000001")))
+
+
+def _pending_liquidity_quantity(
+    order: dict[str, Any],
+    *,
+    fill_price_usd: Decimal,
+) -> Decimal:
+    if fill_price_usd <= ZERO:
+        return ZERO
+    action = order.get("action")
+    if action == TradeAction.BUY:
+        return max(
+            ZERO,
+            _d(order.get("remaining_notional_usd")),
+        ) / fill_price_usd
+    return max(
+        ZERO,
+        _d(order.get("remaining_quantity")),
+    )
 
 
 def _candle_close_time(
@@ -1364,6 +1383,7 @@ def run_multitimeframe_backtest(
     last_trade_at: datetime | None = None
     last_protective_check_at: datetime | None = None
     research_trailing_high_water: Decimal | None = None
+    pending_liquidity_order: dict[str, Any] | None = None
 
     peak_net = initial_capital_usd
     max_drawdown = ZERO
@@ -1373,7 +1393,9 @@ def run_multitimeframe_backtest(
     fills = 0
     liquidity_constrained_fill_count = 0
     liquidity_no_fill_count = 0
-    liquidity_unfilled_quantity = ZERO
+    liquidity_pending_order_count = 0
+    liquidity_carried_fill_count = 0
+    liquidity_cancelled_remainder_quantity = ZERO
     closed_trades = 0
     wins = 0
     losses = 0
