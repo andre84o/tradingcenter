@@ -74,7 +74,7 @@ def _d(value: Any, *, field: str) -> Decimal:
 def limit_fill_to_candle_liquidity(
     *,
     action: TradeAction,
-    market_price_usd: Any,
+    quantity_price_usd: Any,
     requested_notional_usd: Any,
     position_quantity: Any,
     candle_volume_base: Any,
@@ -91,7 +91,7 @@ def limit_fill_to_candle_liquidity(
             f"Unsupported liquidity action: {action.value}"
         )
 
-    price = _d(market_price_usd, field="market_price_usd")
+    price = _d(quantity_price_usd, field="quantity_price_usd")
     notional = max(
         ZERO,
         _d(
@@ -114,7 +114,7 @@ def limit_fill_to_candle_liquidity(
 
     if price <= ZERO:
         raise HistoricalLiquidityError(
-            "market_price_usd must be positive"
+            "quantity_price_usd must be positive"
         )
     if participation <= ZERO or participation > ONE:
         raise HistoricalLiquidityError(
