@@ -158,6 +158,13 @@ No research step may bypass the activation boundary, Risk Guard or PAPER executi
 - `backend/app/services/market_intelligence_snapshot.py` — immutable source/timestamp/fingerprint snapshot contract.
 - `backend/app/services/ai_contamination_probe.py` — diagnostic contamination probing.
 
+Current VPS rollout status for Market Intelligence Snapshots:
+
+- `MARKET_INTEL_SNAPSHOT_ENABLED=false`;
+- `tradingcenter-market-intel.service` is installed but intentionally `disabled` and `inactive`;
+- no Market Intelligence snapshots are produced while the feature flag is off;
+- activation is an explicit operator decision because enabling snapshot mode changes the Intelligence ingestion contract to consume the persisted snapshot instead of hidden request-time fallback paths.
+
 AI output is advisory input. Deterministic Python remains the execution authority.
 
 ### Colony, lifecycle, risk and PAPER
