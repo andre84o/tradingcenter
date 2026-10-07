@@ -229,8 +229,11 @@ class PostgresKnowledgeForwardRepository:
     async def get_pending_paper_trade_projection_keys(
         self,
         *,
+        projector_version: str,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
+        if not str(projector_version or "").strip():
+            raise ValueError("projector_version is required")
         if limit < 1:
             raise ValueError("limit must be at least 1")
 
@@ -265,7 +268,9 @@ class PostgresKnowledgeForwardRepository:
                         left join lateral (
                           select completed_at
                           from public.knowledge_projection_runs
-                          where source_kind = 'paper_trade_snapshot'
+                          where projector_name = 'paper-trade-forward'
+                            and projector_version = %s
+                            and source_kind = 'paper_trade_snapshot'
                             and source_id = (
                               'paper-trades:'
                               || source_groups.lineage
@@ -285,7 +290,7 @@ class PostgresKnowledgeForwardRepository:
                           source_groups.symbol asc
                         limit %s
                         """,
-                        (limit,),
+                        (projector_version, limit),
                     )
                     return [
                         dict(row)
