@@ -274,6 +274,135 @@ def test_all_paper_ai_kill_switches_fail_soft_without_provider_calls() -> None:
     }
 
 
+def test_snapshot_mode_links_exact_snapshot_to_intelligence_run() -> None:
+    intervals = [1, 5, 15, 60, 240, 1440]
+    snapshots = {
+        symbol: {
+            str(interval): {
+                "id": index * 10 + interval,
+                "interval_minutes": interval,
+                "close_price": "100",
+                "atr_14": "1",
+                "volatility_20_pct": "1",
+                "score": "0",
+                "bias": "neutral",
+            }
+            for interval in intervals
+        }
+        for index, symbol in enumerate(
+            ["BTC/USD", "ETH/USD"],
+            start=1,
+        )
+    }
+    run_id = uuid4()
+    snapshot_id = uuid4()
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved_outputs = []
+
+        async def get_latest_quant_snapshots(self, **kwargs):
+            return snapshots
+
+        async def create_run(self, **kwargs):
+            return run_id
+
+        async def save_output(
+            self,
+            *,
+            run_id,
+            result,
+            parsed_output,
+        ):
+            self.saved_outputs.append(
+                (result.role, result.model, parsed_output)
+            )
+
+        async def complete_run(
+            self,
+            *,
+            run_id,
+            final_decisions,
+        ):
+            return Decimal("0")
+
+        async def fail_run(self, **kwargs):
+            raise AssertionError(
+                "snapshot-linked disabled-AI cycle must not fail"
+            )
+
+    class FakeSnapshotRepository:
+        def __init__(self) -> None:
+            self.links = []
+
+        async def get_latest_fresh(self, *, max_age_seconds):
+            assert max_age_seconds == 1800
+            return {
+                "id": snapshot_id,
+                "schema_version": "market-intel-snapshot-v1",
+                "snapshot_fingerprint": "d" * 64,
+                "observed_at": "2026-10-07T10:00:00+00:00",
+                "available_at": "2026-10-07T10:00:01+00:00",
+                "freshness_seconds": 10.0,
+                "source_manifest": [],
+                "news_context": {
+                    "market_regime": "neutral",
+                    "summary": "Persisted snapshot.",
+                    "events": [],
+                },
+                "macro_context": {
+                    "provider": "fred",
+                    "available": False,
+                    "series_count": 0,
+                    "series": {},
+                    "errors": {},
+                },
+            }
+
+        async def link_intelligence_run(
+            self,
+            *,
+            intelligence_run_id,
+            snapshot_id,
+        ):
+            self.links.append(
+                (intelligence_run_id, snapshot_id)
+            )
+            return {
+                "intelligence_run_id": intelligence_run_id,
+                "snapshot_id": snapshot_id,
+            }
+
+    class NoProviderCalls:
+        async def call(self, **kwargs):
+            raise AssertionError(
+                "disabled AI cycle must not call providers"
+            )
+
+    snapshot_repository = FakeSnapshotRepository()
+    result = asyncio.run(
+        run_intelligence_cycle(
+            settings=Settings(
+                database_backend="postgres",
+                database_url="postgresql://test",
+                market_intel_snapshot_enabled=True,
+                deepseek_quant_enabled=False,
+                claude_macro_enabled=False,
+                claude_critic_enabled=False,
+                openai_synthesis_enabled=False,
+            ),
+            repository=FakeRepository(),
+            providers=NoProviderCalls(),
+            market_intelligence_repository=snapshot_repository,
+        )
+    )
+
+    assert snapshot_repository.links == [
+        (run_id, snapshot_id)
+    ]
+    assert result["estimated_ai_cost_usd"] == "0"
+
+
 def test_macro_cache_reuse_skips_claude_provider() -> None:
     class FakeRepository:
         def __init__(self) -> None:
