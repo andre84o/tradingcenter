@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.clock import utc_now
 from app.domain.models import TradeAction
 from app.services.execution import create_execution_venue
 from app.services.knowledge_bank import canonical_fingerprint
@@ -94,7 +95,7 @@ async def execute_paper_protective_exit(
     source: str,
     market_reference: dict[str, Any] | None = None,
 ) -> bool:
-    now = now or datetime.now(timezone.utc)
+    now = now or utc_now()
     reason = protective_exit_reason(
         position=position,
         trigger_price=trigger_price,
