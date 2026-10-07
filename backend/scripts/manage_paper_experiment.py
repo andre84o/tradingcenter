@@ -3,8 +3,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from uuid import uuid4
-
 from app.config import get_settings
 from app.services.paper_experiment_repository import (
     PostgresPaperExperimentRepository,
@@ -37,8 +35,11 @@ async def main() -> None:
     parser.add_argument("--hypothesis", required=True)
     parser.add_argument(
         "--assignment-salt",
-        default=None,
-        help="Frozen assignment salt. Defaults to a generated UUID.",
+        required=True,
+        help=(
+            "Frozen assignment salt. Required so experiment creation "
+            "is reproducible and safe to rerun."
+        ),
     )
     parser.add_argument(
         "--variants-json",
@@ -81,9 +82,7 @@ async def main() -> None:
         experiment_key=args.key,
         name=args.name,
         hypothesis=args.hypothesis,
-        assignment_salt=(
-            args.assignment_salt or str(uuid4())
-        ),
+        assignment_salt=args.assignment_salt,
         variants=args.variants_json,
         metrics_contract=args.metrics_json,
     )
