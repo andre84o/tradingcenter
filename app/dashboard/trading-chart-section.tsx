@@ -248,15 +248,15 @@ function localDayStartIso() {
 }
 
 function outcomeClass(value: string | undefined) {
-  if (value === "win") return "text-emerald-300";
-  if (value === "loss") return "text-rose-300";
-  return "text-slate-300";
+  if (value === "win") return "text-emerald-700";
+  if (value === "loss") return "text-[#c2585a]";
+  return "text-slate-600";
 }
 
 function actionClass(action: string) {
-  if (action === "buy") return "text-emerald-300";
-  if (["sell", "close", "reduce"].includes(action)) return "text-rose-300";
-  return "text-slate-300";
+  if (action === "buy") return "text-emerald-700";
+  if (["sell", "close", "reduce"].includes(action)) return "text-[#c2585a]";
+  return "text-slate-600";
 }
 
 function AgentChart({
@@ -306,34 +306,34 @@ function AgentChart({
       width: element.clientWidth,
       height: fillHeight ? element.clientHeight : 520,
       layout: {
-        background: { type: ColorType.Solid, color: "rgba(3, 7, 18, 0)" },
-        textColor: "#94a3b8",
+        background: { type: ColorType.Solid, color: "#ffffff" },
+        textColor: "#475569",
         attributionLogo: true,
       },
       grid: {
-        vertLines: { color: "rgba(148,163,184,0.07)" },
-        horzLines: { color: "rgba(148,163,184,0.07)" },
+        vertLines: { color: "#eef2f1" },
+        horzLines: { color: "#e9f1ea" },
       },
-      rightPriceScale: { borderColor: "rgba(148,163,184,0.16)" },
+      rightPriceScale: { borderColor: "#dce7dd" },
       timeScale: {
-        borderColor: "rgba(148,163,184,0.16)",
+        borderColor: "#dce7dd",
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 4,
       },
       crosshair: {
-        vertLine: { color: "rgba(148,163,184,0.35)" },
-        horzLine: { color: "rgba(148,163,184,0.35)" },
+        vertLine: { color: "rgba(71,85,105,0.35)" },
+        horzLine: { color: "rgba(71,85,105,0.35)" },
       },
     });
 
     const candles = chart.addSeries(CandlestickSeries, {
-      upColor: "#34d399",
-      downColor: "#fb7185",
-      borderUpColor: "#34d399",
-      borderDownColor: "#fb7185",
-      wickUpColor: "#6ee7b7",
-      wickDownColor: "#fda4af",
+      upColor: "#059669",
+      downColor: "#c2585a",
+      borderUpColor: "#047857",
+      borderDownColor: "#c2585a",
+      wickUpColor: "#059669",
+      wickDownColor: "#c2585a",
       priceLineVisible: false,
       lastValueVisible: true,
     });
@@ -410,7 +410,7 @@ function AgentChart({
       markers.push({
         time,
         position: isBuy ? "belowBar" : "aboveBar",
-        color: isBuy ? "#34d399" : "#fb7185",
+        color: isBuy ? "#047857" : "#c2585a",
         shape: isBuy ? "arrowUp" : "arrowDown",
         text: decision.action.toUpperCase(),
       });
@@ -420,18 +420,18 @@ function AgentChart({
       const entryTime = bucketTime(payload.episode.opened_at, payload.interval_minutes);
       const exitTime = bucketTime(payload.episode.closed_at, payload.interval_minutes);
       if (availableTimes.has(Number(entryTime)))
-        markers.push({ time: entryTime, position: "belowBar", color: "#22d3ee", shape: "arrowUp", text: "ENTRY" });
+        markers.push({ time: entryTime, position: "belowBar", color: "#0891b2", shape: "arrowUp", text: "ENTRY" });
       if (availableTimes.has(Number(exitTime)))
-        markers.push({ time: exitTime, position: "aboveBar", color: "#f472b6", shape: "arrowDown", text: "EXIT" });
+        markers.push({ time: exitTime, position: "aboveBar", color: "#9333ea", shape: "arrowDown", text: "EXIT" });
 
-      addLine(payload.price_lines.actual_stop_loss_usd, "SL", "#fb7185", LineStyle.Dashed);
-      addLine(payload.price_lines.actual_take_profit_usd, "TP", "#34d399", LineStyle.Dashed);
-      addLine(payload.price_lines.research_take_profit?.target_price_usd ?? null, "Research TP t1.50", "#22d3ee", LineStyle.Dotted);
+      addLine(payload.price_lines.actual_stop_loss_usd, "SL", "#c2585a", LineStyle.Dashed);
+      addLine(payload.price_lines.actual_take_profit_usd, "TP", "#059669", LineStyle.Dashed);
+      addLine(payload.price_lines.research_take_profit?.target_price_usd ?? null, "Research TP t1.50", "#0891b2", LineStyle.Dotted);
       for (const level of payload.price_lines.structure_levels) {
         addLine(
           level.price_usd,
           `${level.kind === "support" ? "S" : "R"} ${level.timeframe_minutes}m`,
-          level.kind === "support" ? "#a78bfa" : "#f59e0b",
+          level.kind === "support" ? "#7c3aed" : "#9a6a00",
           LineStyle.SparseDotted,
         );
       }
@@ -443,9 +443,9 @@ function AgentChart({
           if (value === null) return;
           priceLineRefs.current.push(candles.createPriceLine({ price: value, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: `${title} · ${suffix}` }));
         };
-        addLiveLine(position.entry_price_usd, "ENTRY", "#22d3ee", LineStyle.Dotted);
-        addLiveLine(position.stop_loss_price_usd, "SL", "#fb7185", LineStyle.Dashed);
-        addLiveLine(position.take_profit_price_usd, "TP", "#34d399", LineStyle.Dashed);
+        addLiveLine(position.entry_price_usd, "ENTRY", "#0891b2", LineStyle.Dotted);
+        addLiveLine(position.stop_loss_price_usd, "SL", "#c2585a", LineStyle.Dashed);
+        addLiveLine(position.take_profit_price_usd, "TP", "#059669", LineStyle.Dashed);
       }
     }
 
@@ -467,7 +467,7 @@ function AgentChart({
     if (activeDecision?.time) {
       const activeTime = bucketTime(activeDecision.time, intervalRef.current);
       if (availableTimesRef.current.has(Number(activeTime))) {
-        all.push({ time: activeTime, position: "aboveBar", color: "#ffffff", shape: "circle", text: "SELECTED" });
+        all.push({ time: activeTime, position: "aboveBar", color: "#334155", shape: "circle", text: "SELECTED" });
       }
     }
     api.setMarkers(all.sort((a, b) => Number(a.time) - Number(b.time)));
@@ -845,19 +845,19 @@ function AgentChart({
       <div ref={host} className="h-full w-full" />
 
       {positionToolMode !== "off" && (
-        <div className="pointer-events-auto absolute left-3 top-3 z-20 flex items-center gap-2 rounded-lg border border-white/[0.12] bg-[#111827]/95 px-2.5 py-2 text-[10px] text-slate-300 shadow-xl backdrop-blur">
+        <div className="pointer-events-auto absolute left-3 top-3 z-20 flex items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-2 text-xs text-slate-600 shadow-lg backdrop-blur">
           <span
             className={
               "rounded px-1.5 py-0.5 font-semibold uppercase " +
               (positionToolMode === "long"
-                ? "bg-emerald-400/15 text-emerald-200"
-                : "bg-rose-400/15 text-rose-200")
+                ? "bg-emerald-100 text-emerald-700"
+                : "bg-[#f6e8e8] text-[#c2585a]")
             }
           >
             {positionToolMode} position
           </span>
           <label className="flex items-center gap-1">
-            <span className="text-slate-300">Risk $</span>
+            <span className="text-slate-500">Risk $</span>
             <input
               type="number"
               min="0"
@@ -868,10 +868,10 @@ function AgentChart({
                   Math.max(0, Number(event.target.value) || 0),
                 )
               }
-              className="w-20 rounded border border-white/[0.08] bg-black/30 px-1.5 py-1 text-right font-mono text-white outline-none focus:border-cyan-300/30"
+              className="w-20 rounded border border-slate-200 bg-slate-50 px-1.5 py-1 text-right font-mono tabular-nums text-slate-800 outline-none focus:border-emerald-500/40"
             />
           </label>
-          <span className="text-slate-300">
+          <span className="text-slate-500">
             {positionDrawing
               ? positionDrawing.locked
                 ? "Drag handles to adjust"
@@ -884,7 +884,7 @@ function AgentChart({
       {positionDrawing && positionOverlay && (
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           <div
-            className="absolute border border-emerald-300/70 bg-emerald-500/20"
+            className="absolute border border-emerald-600/60 bg-emerald-500/15"
             style={{
               left: positionOverlay.left,
               top: positionOverlay.targetTop,
@@ -892,7 +892,7 @@ function AgentChart({
               height: positionOverlay.targetHeight,
             }}
           >
-            <div className="absolute left-1.5 top-1.5 rounded bg-emerald-950/90 px-2 py-1 font-mono text-[10px] leading-4 text-emerald-100 shadow">
+            <div className="absolute left-1.5 top-1.5 rounded bg-white/95 px-2 py-1 font-mono text-xs leading-4 text-emerald-700 shadow tabular-nums">
               <div>
                 Target: {price(positionDrawing.target)} ({positionOverlay.targetPct.toFixed(2)}%)
               </div>
@@ -903,7 +903,7 @@ function AgentChart({
           </div>
 
           <div
-            className="absolute border border-rose-300/70 bg-rose-500/20"
+            className="absolute border border-[#c2585a]/60 bg-[#c2585a]/15"
             style={{
               left: positionOverlay.left,
               top: positionOverlay.stopTop,
@@ -911,7 +911,7 @@ function AgentChart({
               height: positionOverlay.stopHeight,
             }}
           >
-            <div className="absolute bottom-1.5 left-1.5 rounded bg-rose-950/90 px-2 py-1 font-mono text-[10px] leading-4 text-rose-100 shadow">
+            <div className="absolute bottom-1.5 left-1.5 rounded bg-white/95 px-2 py-1 font-mono text-xs leading-4 text-[#c2585a] shadow tabular-nums">
               <div>
                 Stop: {price(positionDrawing.stop)} (-{positionOverlay.stopPct.toFixed(2)}%)
               </div>
@@ -922,7 +922,7 @@ function AgentChart({
           </div>
 
           <div
-            className="absolute h-px bg-white/90"
+            className="absolute h-px bg-slate-500/80"
             style={{
               left: positionOverlay.left,
               top: positionOverlay.entryY,
@@ -931,7 +931,7 @@ function AgentChart({
           />
 
           <div
-            className="absolute -translate-y-1/2 rounded border border-white/15 bg-[#111827]/95 px-2 py-1 font-mono text-[10px] text-white shadow"
+            className="absolute -translate-y-1/2 rounded border border-slate-200 bg-white/95 px-2 py-1 font-mono text-xs text-slate-800 shadow tabular-nums"
             style={{
               left: positionOverlay.left + 6,
               top: positionOverlay.entryY,
@@ -965,7 +965,7 @@ function AgentChart({
             type="button"
             aria-label="Move target"
             onPointerDown={(event) => startPositionDrag("target", event)}
-            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-400 shadow"
+            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-600 shadow"
             style={{
               left: positionOverlay.right,
               top: positionOverlay.targetY,
@@ -975,7 +975,7 @@ function AgentChart({
             type="button"
             aria-label="Move entry"
             onPointerDown={(event) => startPositionDrag("entry", event)}
-            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-slate-400 shadow"
+            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-slate-600 shadow"
             style={{
               left: positionOverlay.right,
               top: positionOverlay.entryY,
@@ -985,7 +985,7 @@ function AgentChart({
             type="button"
             aria-label="Move stop"
             onPointerDown={(event) => startPositionDrag("stop", event)}
-            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-rose-400 shadow"
+            className="pointer-events-auto absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#c2585a] shadow"
             style={{
               left: positionOverlay.right,
               top: positionOverlay.stopY,
@@ -995,7 +995,7 @@ function AgentChart({
             type="button"
             aria-label="Resize position duration"
             onPointerDown={(event) => startPositionDrag("end", event)}
-            className="pointer-events-auto absolute top-1/2 h-8 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/40 bg-white/80 shadow"
+            className="pointer-events-auto absolute top-1/2 h-8 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-slate-300 bg-slate-400/80 shadow"
             style={{
               left: positionOverlay.right,
               top:
@@ -1022,18 +1022,18 @@ function AgentChart({
 function Metric({
   label,
   value,
-  valueClass = "text-white",
+  valueClass = "text-slate-800",
 }: {
   label: string;
   value: string;
   valueClass?: string;
 }) {
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2.5">
-      <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300">
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
         {label}
       </p>
-      <p className={`mt-1 break-words text-sm font-semibold ${valueClass}`}>{value}</p>
+      <p className={`mt-1 break-words text-sm font-semibold tabular-nums ${valueClass}`}>{value}</p>
     </div>
   );
 }
@@ -1081,7 +1081,7 @@ function Select({
       <button
         type="button"
         onClick={handleToggle}
-        className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 outline-none transition hover:border-white/[0.12] hover:text-white"
+        className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-600 outline-none transition hover:border-slate-300 hover:text-slate-800"
       >
         <span className="truncate">{selected?.label ?? value}</span>
         <svg viewBox="0 0 16 16" className={`h-2.5 w-2.5 shrink-0 opacity-50 transition-transform ${open ? "rotate-180" : ""}`} fill="none">
@@ -1091,14 +1091,14 @@ function Select({
       {open && pos && createPortal(
         <div
           style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, zIndex: 9999 }}
-          className="overflow-hidden rounded-lg border border-white/[0.12] bg-[#1e2d4a]/95 py-1 shadow-2xl backdrop-blur-sm"
+          className="overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-xl"
         >
           {options.map((opt) => (
             <button
               key={opt.value}
               type="button"
               onClick={() => { onChange(opt.value); setOpen(false); }}
-              className={`w-full truncate px-2.5 py-1.5 text-left text-[10px] transition hover:bg-white/[0.05] ${opt.value === value ? "text-cyan-200" : "text-slate-300"}`}
+              className={`w-full truncate px-2.5 py-1.5 text-left text-xs transition hover:bg-slate-50 ${opt.value === value ? "text-emerald-700" : "text-slate-600"}`}
             >
               {opt.label}
             </button>
@@ -1448,8 +1448,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     <>
     <section className="space-y-4">
       <div className="glass-panel overflow-hidden">
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-white/[0.06] px-4 py-2 sm:px-5">
-          <p className="mr-8 text-xs font-semibold text-white">{t.tradingChart.title}</p>
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-slate-200 px-4 py-2 sm:px-5">
+          <p className="mr-8 text-xs font-semibold text-slate-800">{t.tradingChart.title}</p>
 
           {(["live", "replay"] as const).map((item) => (
             <button
@@ -1462,8 +1462,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 setMode(item);
               }}
               className={
-                "rounded-md px-2 py-0.5 text-[10px] font-medium transition " +
-                (mode === item ? "bg-cyan-400/[0.12] text-cyan-100" : "text-slate-300 hover:text-white")
+                "rounded-md px-2 py-0.5 text-xs font-medium transition " +
+                (mode === item ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:text-slate-800")
               }
             >
               {item === "live" ? (
@@ -1487,8 +1487,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           ))}
 
           <span className="mx-1 flex self-center">
-            <span className="h-3.5 w-px bg-slate-600/60" />
-            <span className="h-3.5 w-px bg-white/[0.18]" />
+            <span className="h-3.5 w-px bg-slate-200" />
+            <span className="h-3.5 w-px bg-slate-200" />
           </span>
 
           <Select
@@ -1511,8 +1511,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           )}
 
           <span className="mx-1 flex self-center">
-            <span className="h-3.5 w-px bg-slate-600/60" />
-            <span className="h-3.5 w-px bg-white/[0.18]" />
+            <span className="h-3.5 w-px bg-slate-200" />
+            <span className="h-3.5 w-px bg-slate-200" />
           </span>
 
           {TIMEFRAMES.map((item) => {
@@ -1524,12 +1524,12 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 disabled={disabled}
                 onClick={() => setTimeframe(item)}
                 className={
-                  "rounded-md px-2 py-0.5 text-[10px] font-medium transition " +
+                  "rounded-md px-2 py-0.5 text-xs font-medium transition " +
                   (disabled
-                    ? "cursor-not-allowed text-slate-700"
+                    ? "cursor-not-allowed text-slate-600"
                     : timeframe === item
-                      ? "bg-white/[0.10] text-white"
-                      : "text-slate-300 hover:text-white")
+                      ? "bg-slate-200 text-slate-800"
+                      : "text-slate-600 hover:text-slate-800")
                 }
               >
                 {item < 60 ? `${item}m` : "1h"}
@@ -1538,7 +1538,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           })}
 
           {mode === "live" && (<>
-            <span className="mx-0.5 h-3.5 w-px self-center bg-white/[0.12]" />
+            <span className="mx-0.5 h-3.5 w-px self-center bg-slate-200" />
             {RANGE_OPTIONS.map((item) => (
               <button
                 key={item.minutes}
@@ -1549,8 +1549,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   setRangeMinutes(item.minutes);
                 }}
                 className={
-                  "rounded-md px-2 py-0.5 text-[10px] font-medium transition " +
-                  (rangeMinutes === item.minutes ? "bg-cyan-400/[0.10] text-cyan-100" : "text-slate-300 hover:text-white")
+                  "rounded-md px-2 py-0.5 text-xs font-medium transition " +
+                  (rangeMinutes === item.minutes ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:text-slate-800")
                 }
               >
                 {item.label}
@@ -1558,14 +1558,14 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             ))}
           </>)}
 
-          <span className="mx-1 h-3.5 w-px self-center bg-white/[0.12]" />
+          <span className="mx-1 h-3.5 w-px self-center bg-slate-200" />
 
           <button
             type="button"
             onClick={() => setPositionToolMode((c) => c === "long" ? "off" : "long")}
             className={
-              "rounded-md px-2 py-0.5 text-[10px] font-semibold transition " +
-              (positionToolMode === "long" ? "bg-emerald-400/[0.12] text-emerald-200" : "text-slate-300 hover:text-white")
+              "rounded-md px-2 py-0.5 text-xs font-semibold transition " +
+              (positionToolMode === "long" ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:text-slate-800")
             }
             title="Long Position"
           >
@@ -1575,8 +1575,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             type="button"
             onClick={() => setPositionToolMode((c) => c === "short" ? "off" : "short")}
             className={
-              "rounded-md px-2 py-0.5 text-[10px] font-semibold transition " +
-              (positionToolMode === "short" ? "bg-rose-400/[0.12] text-rose-200" : "text-slate-300 hover:text-white")
+              "rounded-md px-2 py-0.5 text-xs font-semibold transition " +
+              (positionToolMode === "short" ? "bg-[#f6e8e8] text-[#c2585a]" : "text-slate-600 hover:text-slate-800")
             }
             title="Short Position"
           >
@@ -1586,7 +1586,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           <button
             type="button"
             onClick={() => { setFullscreen(true); setPositionToolMode("off"); }}
-            className="ml-auto rounded-md p-1 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            className="ml-auto rounded-md p-1 text-slate-600 transition hover:bg-slate-100 hover:text-slate-800"
             title="Fullskärm"
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
@@ -1596,7 +1596,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         </div>
 
         {mode === "replay" && (
-          <div className="border-b border-white/[0.06] px-4 py-3 sm:px-5">
+          <div className="border-b border-slate-200 px-4 py-3 sm:px-5">
             <Select
               value={episodeId}
               onChange={setEpisodeId}
@@ -1613,55 +1613,55 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         )}
 
         {error && (
-          <div className="border-b border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+          <div className="border-b border-[#c2585a]/25 bg-[#f6e8e8] px-4 py-3 text-sm text-[#c2585a]">
             {error}
           </div>
         )}
 
         <div className={`grid h-[600px] ${sideOpen ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "lg:grid-cols-[minmax(0,1fr)_32px]"}`}>
-          <div className="relative flex min-w-0 flex-col border-b border-white/[0.06] lg:border-b-0 lg:border-r">
+          <div className="relative flex min-w-0 flex-col border-b border-slate-200 lg:border-b-0 lg:border-r">
             {loading && !payload ? (
-              <div className="flex flex-1 items-center justify-center text-sm text-slate-300">
+              <div className="flex flex-1 items-center justify-center text-sm text-slate-600">
                 {t.tradingChart.loading}
               </div>
             ) : chartPayload?.candles.length ? (
               <>
                 <AgentChart payload={chartPayload} activeDecision={activeDecision} positionToolMode={positionToolMode} fillHeight />
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.05] px-4 py-2 text-[10px] text-slate-300">
-                  <span><span className="text-emerald-300">▲</span> BUY / ENTRY</span>
-                  <span><span className="text-rose-300">▼</span> SELL / EXIT</span>
-                  <span className="text-rose-300">--- SL</span>
-                  <span className="text-emerald-300">--- TP</span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 px-4 py-2 text-xs text-slate-600">
+                  <span><span className="text-emerald-700">▲</span> BUY / ENTRY</span>
+                  <span><span className="text-[#c2585a]">▼</span> SELL / EXIT</span>
+                  <span className="text-[#c2585a]">--- SL</span>
+                  <span className="text-emerald-700">--- TP</span>
                   {mode === "replay" && (
-                    <span className="text-cyan-300">··· Research TP t1.50</span>
+                    <span className="text-[#0891b2]">··· Research TP t1.50</span>
                   )}
                   <a
                     href="https://www.tradingview.com/"
                     target="_blank"
                     rel="noreferrer"
-                    className="ml-auto text-slate-600 hover:text-slate-300"
+                    className="ml-auto text-slate-500 hover:text-slate-700"
                   >
                     Charts by TradingView
                   </a>
                 </div>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-sm text-slate-300">
+              <div className="flex flex-1 items-center justify-center text-sm text-slate-600">
                 {t.tradingChart.noCandles}
               </div>
             )}
           </div>
 
-          <aside className={`border-l border-white/[0.06] ${sideOpen ? "h-full overflow-y-auto p-4" : "flex items-start justify-center pt-3"}`}>
+          <aside className={`border-l border-slate-200 ${sideOpen ? "h-full overflow-y-auto p-4" : "flex items-start justify-center pt-3"}`}>
             {sideOpen ? (
               <div className="flex items-center justify-between">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+                <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-600">
                   {t.tradingChart.agentDecision}
                 </p>
                 <button
                   type="button"
                   onClick={() => setSideOpen(false)}
-                  className="rounded-md p-1 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                  className="rounded-md p-1 text-slate-600 transition hover:bg-slate-100 hover:text-slate-800"
                   title="Stäng panel"
                 >
                   <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
@@ -1673,7 +1673,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
               <button
                 type="button"
                 onClick={() => setSideOpen(true)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-slate-800"
                 title="Öppna panel"
               >
                 <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
@@ -1689,7 +1689,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   <span className={`text-base font-semibold uppercase ${actionClass(activeDecision.action)}`}>
                     {activeDecision.action}
                   </span>
-                  <span className="text-[10px] text-slate-300">
+                  <span className="text-xs text-slate-600">
                     {localTime(activeDecision.time)}
                   </span>
                 </div>
@@ -1703,17 +1703,17 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                     value={activeDecision.risk_reason ?? "—"}
                     valueClass={
                       activeDecision.risk_approved === false
-                        ? "text-rose-300"
-                        : "text-emerald-300"
+                        ? "text-[#c2585a]"
+                        : "text-emerald-700"
                     }
                   />
                 </div>
 
-                <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300">
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-600">
                     {t.tradingChart.why}
                   </p>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
                     {activeDecision.rationale || "—"}
                   </p>
                 </div>
@@ -1721,49 +1721,49 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 <div className="space-y-1.5">
                   {Object.entries(activeDecision.components ?? {}).map(([key, value]) => (
                     <div key={key} className="flex items-center justify-between text-xs">
-                      <span className="capitalize text-slate-300">{key}</span>
-                      <span className={numberValue(value) !== null && Number(value) >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                      <span className="capitalize text-slate-600">{key}</span>
+                      <span className={numberValue(value) !== null && Number(value) >= 0 ? "text-emerald-700" : "text-[#c2585a]"}>
                         {score(value)}
                       </span>
                     </div>
                   ))}
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-300">Event risk</span>
-                    <span className="text-slate-300">{score(activeDecision.event_risk)}</span>
+                    <span className="text-slate-600">Event risk</span>
+                    <span className="text-slate-600">{score(activeDecision.event_risk)}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-300">Critic</span>
-                    <span className={activeDecision.critic_block_entry ? "text-rose-300" : "text-slate-300"}>
+                    <span className="text-slate-600">Critic</span>
+                    <span className={activeDecision.critic_block_entry ? "text-[#c2585a]" : "text-slate-600"}>
                       {activeDecision.critic_risk_level ?? "—"}
                     </span>
                   </div>
                 </div>
               </div>
             ) : (
-              <p className="mt-3 text-xs text-slate-300">
+              <p className="mt-3 text-xs text-slate-600">
                 {t.tradingChart.noDecision}
               </p>
             )}
 
-            <div className="mt-5 border-t border-white/[0.06] pt-4">
-              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+            <div className="mt-5 border-t border-slate-200 pt-4">
+              <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-600">
                 {mode === "live" ? t.tradingChart.openPositions : t.tradingChart.tradeResult}
               </p>
 
               {mode === "live" ? (
                 <div className="mt-3 space-y-2">
                   {livePositions.length === 0 && (
-                    <p className="text-xs text-slate-300">{t.tradingChart.noOpenPositions}</p>
+                    <p className="text-xs text-slate-600">{t.tradingChart.noOpenPositions}</p>
                   )}
                   {livePositions.map((position) => (
-                    <div key={position.agent_id} className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                    <div key={position.agent_id} className="rounded-xl border border-slate-200 bg-white p-3">
                       <div className="flex justify-between text-xs">
-                        <span className="font-medium text-white">{position.agent_label}</span>
-                        <span className="text-cyan-300">{price(position.entry_price_usd)}</span>
+                        <span className="font-medium text-slate-800">{position.agent_label}</span>
+                        <span className="text-[#0891b2]">{price(position.entry_price_usd)}</span>
                       </div>
-                      <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
-                        <span className="text-slate-300">SL <strong className="text-rose-300">{price(position.stop_loss_price_usd)}</strong></span>
-                        <span className="text-slate-300">TP <strong className="text-emerald-300">{price(position.take_profit_price_usd)}</strong></span>
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                        <span className="text-slate-600">SL <strong className="text-[#c2585a]">{price(position.stop_loss_price_usd)}</strong></span>
+                        <span className="text-slate-600">TP <strong className="text-emerald-700">{price(position.take_profit_price_usd)}</strong></span>
                       </div>
                     </div>
                   ))}
@@ -1781,30 +1781,30 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   <Metric
                     label="SL"
                     value={price(replayPriceLines?.actual_stop_loss_usd)}
-                    valueClass="text-rose-300"
+                    valueClass="text-[#c2585a]"
                   />
                   <Metric
                     label="TP"
                     value={price(replayPriceLines?.actual_take_profit_usd)}
-                    valueClass="text-emerald-300"
+                    valueClass="text-emerald-700"
                   />
                 </div>
               ) : null}
 
               {mode === "replay" && researchTarget && (
-                <div className="mt-3 rounded-xl border border-cyan-300/15 bg-cyan-300/[0.05] p-3">
+                <div className="mt-3 rounded-xl border border-[#0891b2]/20 bg-[#eef7f9] p-3">
                   <div className="flex items-center justify-between">
-                    <p className="text-[10px] font-semibold text-cyan-100">
+                    <p className="text-xs font-semibold text-[#0891b2]">
                       Research · {researchTarget.variant_id}
                     </p>
-                    <span className="rounded-full border border-cyan-300/20 px-2 py-0.5 text-[9px] text-cyan-200">
+                    <span className="rounded-full border border-[#0891b2]/25 px-2 py-0.5 text-xs text-[#0891b2]">
                       {t.tradingChart.researchOnly}
                     </span>
                   </div>
-                  <p className="mt-2 text-xl font-semibold text-cyan-200">
+                  <p className="mt-2 text-xl font-semibold text-[#0891b2]">
                     {price(researchTarget.target_price_usd)}
                   </p>
-                  <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
                     {pct(researchTarget.target_return_pct)} från entry-fill. {t.tradingChart.notProductionTp}
                   </p>
                 </div>
@@ -1818,10 +1818,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
       <div className="glass-panel p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
-            <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+            <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-600">
               {t.tradingChart.timeline}
             </p>
-            <p className="mt-1 text-xs text-slate-300">
+            <p className="mt-1 text-xs text-slate-600">
               {t.tradingChart.timelineHint}
             </p>
           </div>
@@ -1833,16 +1833,16 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   type="button"
                   onClick={() => setTimelineFilter(f)}
                   className={
-                    "rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition " +
+                    "rounded-md px-2 py-0.5 text-xs font-medium uppercase transition " +
                     (timelineFilter === f
                       ? f === "buy"
-                        ? "bg-emerald-400/[0.12] text-emerald-200"
+                        ? "bg-emerald-100 text-emerald-700"
                         : f === "sell"
-                          ? "bg-rose-400/[0.12] text-rose-200"
+                          ? "bg-[#f6e8e8] text-[#c2585a]"
                           : f === "hold"
-                            ? "bg-amber-400/[0.12] text-amber-200"
-                            : "bg-white/[0.10] text-white"
-                      : "text-slate-300 hover:text-white")
+                            ? "bg-[#f7f0df] text-[#9a6a00]"
+                            : "bg-slate-200 text-slate-800"
+                      : "text-slate-600 hover:text-slate-800")
                   }
                 >
                   {f}
@@ -1852,9 +1852,9 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           </div>
         </div>
 
-        <div className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.05]">
+        <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200">
           {timelineRows.length === 0 ? (
-            <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
+            <p className="p-4 text-xs text-slate-600">{t.tradingChart.noDecision}</p>
           ) : (
             timelineRows.slice().reverse().filter((d) => timelineFilter === "all" || d.action === timelineFilter).map((decision) => {
               const consequence = decisionConsequence(decision);
@@ -1865,63 +1865,63 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   key={decision.id}
                   onClick={() => setActiveDecision(decision)}
                   className={
-                    "w-full cursor-pointer border-b border-white/[0.04] px-3 py-3 text-left transition last:border-0 " +
+                    "w-full cursor-pointer border-b border-slate-200 px-3 py-3 text-left transition last:border-0 " +
                     (activeDecision?.id === decision.id
-                      ? "bg-white/[0.07]"
+                      ? "bg-slate-100"
                       : isHold
-                        ? "bg-black/10 hover:bg-white/[0.025]"
-                        : "hover:bg-white/[0.04]")
+                        ? "bg-slate-50 hover:bg-slate-50"
+                        : "hover:bg-white")
                   }
                 >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                    <span className="w-[82px] shrink-0 text-slate-300">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span className="w-[82px] shrink-0 text-slate-600">
                       {localTime(decision.time)}
                     </span>
                     <span className={`min-w-[54px] font-semibold uppercase ${actionClass(decision.action)}`}>
                       {decision.action}
                     </span>
-                    <span className="font-mono text-slate-300">
+                    <span className="font-mono text-slate-600">
                       score {score(decision.strategy_score)}
                     </span>
-                    <span className="text-slate-300">
+                    <span className="text-slate-600">
                       {decision.regime ?? "—"}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-slate-300">
+                    <span className="min-w-0 flex-1 truncate text-slate-600">
                       {decision.rationale ?? "—"}
                     </span>
                   </div>
 
                   {consequence && (
-                    <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                    <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-xs">
                       <span
                         className={
                           "rounded-full border px-2 py-1 font-semibold uppercase tracking-[0.08em] " +
                           (consequence.tone === "blocked"
-                            ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-200"
+                            ? "border-[#c2585a]/25 bg-[#f6e8e8] text-[#c2585a]"
                             : consequence.tone === "entry"
-                              ? "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-200"
+                              ? "border-[#0891b2]/25 bg-[#e0f2f6] text-[#0891b2]"
                               : consequence.tone === "exit"
-                                ? "border-violet-300/20 bg-violet-300/[0.08] text-violet-200"
-                                : "border-amber-300/20 bg-amber-300/[0.08] text-amber-200")
+                                ? "border-[#7c3aed]/25 bg-[#f0eafa] text-[#7c3aed]"
+                                : "border-[#9a6a00]/25 bg-[#f7f0df] text-[#9a6a00]")
                         }
                       >
                         {consequence.label}
                       </span>
 
                       {consequence.detail && (
-                        <span className="text-slate-300">
+                        <span className="text-slate-600">
                           → {consequence.detail}
                         </span>
                       )}
 
                       {consequence.price && (
-                        <span className="font-mono font-semibold text-white">
+                        <span className="font-mono font-semibold text-slate-800">
                           @ {price(consequence.price)}
                         </span>
                       )}
 
                       {consequence.executionReferenceSide && consequence.executionReferencePrice && (
-                        <span className="text-slate-300">
+                        <span className="text-slate-600">
                           · {t.tradingChart.executionReference}{" "}
                           {consequence.executionReferenceSide.toUpperCase()}{" "}
                           <span className="font-mono">{price(consequence.executionReferencePrice)}</span>
@@ -1929,14 +1929,14 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                       )}
 
                       {consequence.fee && (
-                        <span className="text-slate-300">
+                        <span className="text-slate-600">
                           · {t.tradingChart.executionFee}{" "}
                           <span className="font-mono">{price(consequence.fee)}</span>
                         </span>
                       )}
 
                       {consequence.slippage && (
-                        <span className="text-slate-300">
+                        <span className="text-slate-600">
                           · {t.tradingChart.executionSlippage}{" "}
                           <span className="font-mono">{price(consequence.slippage)}</span>
                         </span>
@@ -1964,9 +1964,9 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
     </section>
 
     {fullscreen && (<>
-      <div className="fixed inset-0 z-50 flex flex-col bg-[#060d1f] text-white">
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-white/[0.06] px-4 py-2">
-          <p className="mr-8 text-xs font-semibold text-white">{t.tradingChart.title}</p>
+      <div className="fixed inset-0 z-50 flex flex-col bg-white text-slate-800">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-slate-200 px-4 py-2">
+          <p className="mr-8 text-xs font-semibold text-slate-800">{t.tradingChart.title}</p>
 
           {(["live", "replay"] as const).map((item) => (
             <button
@@ -1978,7 +1978,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 }
                 setMode(item);
               }}
-              className={"rounded-md px-2 py-0.5 text-[10px] font-medium transition " + (mode === item ? "bg-cyan-400/[0.12] text-cyan-100" : "text-slate-300 hover:text-white")}
+              className={"rounded-md px-2 py-0.5 text-xs font-medium transition " + (mode === item ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:text-slate-800")}
             >
               {item === "live" ? (
                 <span className="flex items-center gap-1">
@@ -2001,8 +2001,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           ))}
 
           <span className="mx-1 flex self-center">
-            <span className="h-3.5 w-px bg-slate-600/60" />
-            <span className="h-3.5 w-px bg-white/[0.18]" />
+            <span className="h-3.5 w-px bg-slate-200" />
+            <span className="h-3.5 w-px bg-slate-200" />
           </span>
 
           <Select
@@ -2033,8 +2033,8 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           )}
 
           <span className="mx-1 flex self-center">
-            <span className="h-3.5 w-px bg-slate-600/60" />
-            <span className="h-3.5 w-px bg-white/[0.18]" />
+            <span className="h-3.5 w-px bg-slate-200" />
+            <span className="h-3.5 w-px bg-slate-200" />
           </span>
 
           {TIMEFRAMES.map((item) => {
@@ -2045,7 +2045,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                 type="button"
                 disabled={disabled}
                 onClick={() => setTimeframe(item)}
-                className={"rounded-md px-2 py-0.5 text-[10px] font-medium transition " + (timeframe === item ? "bg-white/[0.10] text-white" : disabled ? "cursor-not-allowed text-slate-600" : "text-slate-300 hover:text-white")}
+                className={"rounded-md px-2 py-0.5 text-xs font-medium transition " + (timeframe === item ? "bg-slate-200 text-slate-800" : disabled ? "cursor-not-allowed text-slate-600" : "text-slate-600 hover:text-slate-800")}
               >
                 {item < 60 ? `${item}m` : "1h"}
               </button>
@@ -2053,7 +2053,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           })}
 
           {mode === "live" && (<>
-            <span className="mx-0.5 h-3.5 w-px self-center bg-white/[0.12]" />
+            <span className="mx-0.5 h-3.5 w-px self-center bg-slate-200" />
             {RANGE_OPTIONS.map((item) => (
               <button
                 key={item.minutes}
@@ -2063,7 +2063,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                   if (Math.ceil(item.minutes / timeframe) > MAX_LIVE_CANDLES) setTimeframe(compatibleTimeframe);
                   setRangeMinutes(item.minutes);
                 }}
-                className={"rounded-md px-2 py-0.5 text-[10px] font-medium transition " + (rangeMinutes === item.minutes ? "bg-cyan-400/[0.10] text-cyan-100" : "text-slate-300 hover:text-white")}
+                className={"rounded-md px-2 py-0.5 text-xs font-medium transition " + (rangeMinutes === item.minutes ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:text-slate-800")}
               >
                 {item.label}
               </button>
@@ -2071,19 +2071,19 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           </>)}
 
           {activeDecision && (<>
-            <span className="mx-1 h-3.5 w-px self-center bg-white/[0.12]" />
-            <span className="rounded-full border border-cyan-300/20 bg-cyan-300/[0.08] px-2 py-0.5 text-[10px] text-cyan-200">
+            <span className="mx-1 h-3.5 w-px self-center bg-slate-200" />
+            <span className="rounded-full border border-[#0891b2]/25 bg-[#e0f2f6] px-2 py-0.5 text-xs text-[#0891b2]">
               {activeDecision.lineage ?? activeDecision.agent_id.slice(0, 8)}
               {activeDecision.generation != null && ` · G${activeDecision.generation}`}
             </span>
           </>)}
 
-          <span className="mx-1 h-3.5 w-px self-center bg-white/[0.12]" />
+          <span className="mx-1 h-3.5 w-px self-center bg-slate-200" />
 
           <button
             type="button"
             onClick={() => setPositionToolMode((c) => c === "long" ? "off" : "long")}
-            className={"rounded-md px-2 py-0.5 text-[10px] font-semibold transition " + (positionToolMode === "long" ? "bg-emerald-400/[0.12] text-emerald-200" : "text-slate-300 hover:text-white")}
+            className={"rounded-md px-2 py-0.5 text-xs font-semibold transition " + (positionToolMode === "long" ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:text-slate-800")}
             title="Long Position"
           >
             LONG
@@ -2091,7 +2091,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           <button
             type="button"
             onClick={() => setPositionToolMode((c) => c === "short" ? "off" : "short")}
-            className={"rounded-md px-2 py-0.5 text-[10px] font-semibold transition " + (positionToolMode === "short" ? "bg-rose-400/[0.12] text-rose-200" : "text-slate-300 hover:text-white")}
+            className={"rounded-md px-2 py-0.5 text-xs font-semibold transition " + (positionToolMode === "short" ? "bg-[#f6e8e8] text-[#c2585a]" : "text-slate-600 hover:text-slate-800")}
             title="Short Position"
           >
             SHORT
@@ -2100,7 +2100,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           <button
             type="button"
             onClick={() => { setFullscreen(false); setPositionToolMode("off"); }}
-            className="ml-auto rounded-md p-1 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            className="ml-auto rounded-md p-1 text-slate-600 transition hover:bg-slate-100 hover:text-slate-800"
             title="Stäng fullskärm"
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
@@ -2109,19 +2109,19 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
           </button>
         </div>
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-white/[0.06]">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-slate-200">
             {chartPayload?.candles.length ? (
               <AgentChart payload={chartPayload} activeDecision={activeDecision} fillHeight positionToolMode={positionToolMode} />
             ) : (
-              <div className="flex h-full items-center justify-center text-sm text-slate-300">
+              <div className="flex h-full items-center justify-center text-sm text-slate-600">
                 {loading ? t.tradingChart.loading : t.tradingChart.noCandles}
               </div>
             )}
           </div>
-          <div className="flex w-[380px] shrink-0 flex-col overflow-hidden bg-white/[0.04] text-white">
-            <div className="border-b border-white/[0.08] bg-white/[0.03] px-4 py-3">
+          <div className="flex w-[380px] shrink-0 flex-col overflow-hidden bg-white text-slate-800">
+            <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-300">
+                <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-600">
                   {t.tradingChart.timeline}
                 </p>
                 <div className="flex gap-0.5">
@@ -2131,16 +2131,16 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                       type="button"
                       onClick={() => setTimelineFilter(f)}
                       className={
-                        "rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition " +
+                        "rounded-md px-2 py-0.5 text-xs font-medium uppercase transition " +
                         (timelineFilter === f
                           ? f === "buy"
-                            ? "bg-emerald-400/[0.12] text-emerald-200"
+                            ? "bg-emerald-100 text-emerald-700"
                             : f === "sell"
-                              ? "bg-rose-400/[0.12] text-rose-200"
+                              ? "bg-[#f6e8e8] text-[#c2585a]"
                               : f === "hold"
-                                ? "bg-amber-400/[0.12] text-amber-200"
-                                : "bg-white/[0.10] text-white"
-                          : "text-slate-300 hover:text-white")
+                                ? "bg-[#f7f0df] text-[#9a6a00]"
+                                : "bg-slate-200 text-slate-800"
+                          : "text-slate-600 hover:text-slate-800")
                       }
                     >
                       {f}
@@ -2151,7 +2151,7 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             </div>
             <div className="flex-1 overflow-y-auto">
               {timelineRows.length === 0 ? (
-                <p className="p-4 text-xs text-slate-300">{t.tradingChart.noDecision}</p>
+                <p className="p-4 text-xs text-slate-600">{t.tradingChart.noDecision}</p>
               ) : (
                 timelineRows
                   .slice()
@@ -2165,78 +2165,78 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                       key={decision.id}
                       onClick={() => setActiveDecision(decision)}
                       className={
-                        "w-full cursor-pointer border-b border-white/[0.04] px-3 py-3 text-left transition last:border-0 " +
+                        "w-full cursor-pointer border-b border-slate-200 px-3 py-3 text-left transition last:border-0 " +
                         (activeDecision?.id === decision.id
-                          ? "bg-white/[0.07]"
+                          ? "bg-slate-100"
                           : isHold
-                            ? "bg-black/10 hover:bg-white/[0.025]"
-                            : "hover:bg-white/[0.04]")
+                            ? "bg-slate-50 hover:bg-slate-50"
+                            : "hover:bg-white")
                       }
                     >
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                        <span className="w-[82px] shrink-0 text-slate-300">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                        <span className="w-[82px] shrink-0 text-slate-600">
                           {localTime(decision.time)}
                         </span>
                         <span className={`min-w-[54px] font-semibold uppercase ${actionClass(decision.action)}`}>
                           {decision.action}
                         </span>
-                        <span className="font-mono text-slate-300">
+                        <span className="font-mono text-slate-600">
                           score {score(decision.strategy_score)}
                         </span>
-                        <span className="text-slate-300">
+                        <span className="text-slate-600">
                           {decision.regime ?? "—"}
                         </span>
                       </div>
                       {decision.rationale && (
-                        <div className="mt-1.5 pl-[94px] text-[11px] leading-snug text-slate-300">
+                        <div className="mt-1.5 pl-[94px] text-xs leading-snug text-slate-600">
                           {decision.rationale}
                         </div>
                       )}
                       {consequence && (
-                        <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                        <div className="ml-[94px] mt-2 flex flex-wrap items-center gap-2 text-xs">
                           <span
                             className={
                               "rounded-full border px-2 py-1 font-semibold uppercase tracking-[0.08em] " +
                               (consequence.tone === "blocked"
-                                ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-200"
+                                ? "border-[#c2585a]/25 bg-[#f6e8e8] text-[#c2585a]"
                                 : consequence.tone === "entry"
-                                  ? "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-200"
+                                  ? "border-[#0891b2]/25 bg-[#e0f2f6] text-[#0891b2]"
                                   : consequence.tone === "exit"
-                                    ? "border-violet-300/20 bg-violet-300/[0.08] text-violet-200"
-                                    : "border-amber-300/20 bg-amber-300/[0.08] text-amber-200")
+                                    ? "border-[#7c3aed]/25 bg-[#f0eafa] text-[#7c3aed]"
+                                    : "border-[#9a6a00]/25 bg-[#f7f0df] text-[#9a6a00]")
                             }
                           >
                             {consequence.label}
                           </span>
                           {consequence.detail && (
-                            <span className="text-slate-300">→ {consequence.detail}</span>
+                            <span className="text-slate-600">→ {consequence.detail}</span>
                           )}
                           {consequence.price && (
-                            <span className="font-mono font-semibold text-white">@ {price(consequence.price)}</span>
+                            <span className="font-mono font-semibold text-slate-800">@ {price(consequence.price)}</span>
                           )}
                           {consequence.executionReferenceSide && consequence.executionReferencePrice && (
-                            <span className="text-slate-300">
+                            <span className="text-slate-600">
                               · {t.tradingChart.executionReference} {consequence.executionReferenceSide.toUpperCase()}{" "}
                               <span className="font-mono">{price(consequence.executionReferencePrice)}</span>
                             </span>
                           )}
                           {consequence.fee && (
-                            <span className="text-slate-300">
+                            <span className="text-slate-600">
                               · {t.tradingChart.executionFee} <span className="font-mono">{price(consequence.fee)}</span>
                             </span>
                           )}
                           {consequence.slippage && (
-                            <span className="text-slate-300">
+                            <span className="text-slate-600">
                               · {t.tradingChart.executionSlippage} <span className="font-mono">{price(consequence.slippage)}</span>
                             </span>
                           )}
                           {consequence.result && (
                             <>
-                              <span className="text-slate-300">→</span>
+                              <span className="text-slate-600">→</span>
                               <span className={`font-semibold ${outcomeClass(consequence.result.outcome)}`}>
                                 {t.tradingChart.result} {pct(consequence.result.returnPct)}
                               </span>
-                              <span className="text-slate-300">· {consequence.result.exitReason}</span>
+                              <span className="text-slate-600">· {consequence.result.exitReason}</span>
                             </>
                           )}
                         </div>

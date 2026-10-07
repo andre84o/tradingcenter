@@ -256,6 +256,46 @@ body {
   border-radius: 1.65rem;
 }
 
+/* ---------------------------------------------------------------------------
+   Sage light dashboard theme (scoped to .sage-dashboard)
+   Centrally flips shared card chrome to the light "Sage Garden" look while
+   each component migrates its own text/border utilities. Applied on the
+   dashboard root wrapper only, so marketing/auth pages keep the dark theme.
+   --------------------------------------------------------------------------- */
+.sage-dashboard {
+  color: #1f2937;
+  background: #ffffff;
+}
+.sage-dashboard .glass-panel,
+.sage-dashboard .glass-card,
+.sage-dashboard .glass-panel-strong {
+  border: 1px solid #dce7dd;
+  background: #f2f7f3;
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.04),
+    0 6px 16px rgba(16, 24, 40, 0.03);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 1rem;
+}
+.sage-dashboard .glass-panel::before,
+.sage-dashboard .glass-card::before,
+.sage-dashboard .glass-panel::after,
+.sage-dashboard .glass-card::after {
+  display: none;
+}
+.sage-dashboard .eyebrow {
+  color: #64748b;
+}
+.sage-dashboard .status-pill {
+  border-color: #dce7dd;
+  background: #ffffff;
+  color: #475569;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .glass-panel-strong {
   border-color: rgba(186, 230, 253, 0.34);
   background:

@@ -1,26 +1,48 @@
 "use client";
 
-import { type ReactNode, useState, useEffect, createContext, useContext } from "react";
+import { type ReactNode, useState, useEffect, useRef, createContext, useContext } from "react";
 import { useRouter } from "next/navigation";
 import { PanelsProvider, usePanels, type PanelId } from "./panels-context";
 import { LanguageProvider, useLang } from "@/app/i18n/context";
 import { useT } from "@/app/i18n/useT";
 import { logout } from "@/app/actions";
+import {
+  ConsolidatedDashboard,
+  type ConsolidatedHandle,
+  type SectionId,
+} from "./consolidated-dashboard";
+
+// Legacy deep-link / menu view ids map onto the consolidated section ids.
+type DashboardView = "overview" | "research" | "chart" | "accuracy" | "quant" | "decisions";
+
+function viewToSection(view: DashboardView): SectionId {
+  switch (view) {
+    case "accuracy":
+    case "decisions":
+      return "signals";
+    case "quant":
+      return "market";
+    case "research":
+      return "research";
+    case "chart":
+      return "chart";
+    default:
+      return "overview";
+  }
+}
 
 type DashboardNavContextType = { navigate: (view: DashboardView) => void; activeView: string };
 const DashboardNavContext = createContext<DashboardNavContextType>({ navigate: () => {}, activeView: "overview" });
 export function useDashboardNav() { return useContext(DashboardNavContext); }
 
-type DashboardView = "overview" | "research" | "agents" | "chart" | "accuracy" | "quant" | "decisions";
-
 type DashboardViewShellProps = {
-  children: ReactNode;
-  research: ReactNode;
-  agents: ReactNode;
+  /** Consolidated stacked sections. */
+  overview: ReactNode;
+  market: ReactNode;
+  signals: ReactNode;
   chart: ReactNode;
-  accuracy?: ReactNode;
-  quant?: ReactNode;
-  decisions?: ReactNode;
+  research: ReactNode;
+  system: ReactNode;
   sidebar?: ReactNode;
   panels?: ReactNode;
   headerLeft: ReactNode;
@@ -30,13 +52,12 @@ type DashboardViewShellProps = {
 };
 
 function ShellInner({
-  children,
-  research,
-  agents,
+  overview,
+  market,
+  signals,
   chart,
-  accuracy,
-  quant,
-  decisions,
+  research,
+  system,
   sidebar,
   panels,
   headerLeft,
@@ -45,6 +66,7 @@ function ShellInner({
   initialView = "overview",
 }: DashboardViewShellProps) {
   const router = useRouter();
+  const consolidatedRef = useRef<ConsolidatedHandle>(null);
   const [activeView, setActiveView] = useState<DashboardView>(initialView);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [researchNavOpen, setResearchNavOpen] = useState(false);
@@ -79,7 +101,9 @@ function ShellInner({
         .catch((e) => console.warn("Tauri menu-panel:", e));
 
       listen<string>("menu-view", (e) => {
-        navigate(e.payload as DashboardView);
+        // "agents" view was removed — fall back to overview instead of crashing.
+        const target = e.payload === "agents" ? "overview" : (e.payload as DashboardView);
+        navigate(target);
       })
         .then((fn) => unlisteners.push(fn))
         .catch((e) => console.warn("Tauri menu-view:", e));
@@ -96,6 +120,7 @@ function ShellInner({
   function navigate(view: DashboardView) {
     setActiveView(view);
     setMobileMenuOpen(false);
+    consolidatedRef.current?.goToSection(viewToSection(view));
     const url = view === "overview" ? "/dashboard" : `/dashboard?view=${view}`;
     router.replace(url, { scroll: false });
   }
@@ -104,13 +129,14 @@ function ShellInner({
     setActiveView("research");
     setResearchTab(tab);
     setMobileMenuOpen(false);
+    consolidatedRef.current?.goToSection("research");
     router.replace(`/dashboard?view=research&tab=${tab}`, { scroll: false });
   }
 
   return (
     <DashboardNavContext.Provider value={{ navigate, activeView }}>
     <div className="flex min-h-screen flex-col">
-      <header className={`tauri-header mb-0 overflow-hidden${isTauri ? "" : " glass-panel"}`}>
+      <header className={`tauri-header mb-0 overflow-hidden${isTauri ? "" : " border-b border-slate-200 bg-slate-50"}`}>
         {/* Top row: brand + nav + right */}
         <div className="relative flex items-center px-4 py-3 sm:gap-3 sm:px-5">
           {/* Mobile sidebar toggle — left side */}
@@ -120,8 +146,8 @@ function ShellInner({
             aria-label={researchNavOpen ? t.sidebar.closePanel : t.nav.research}
             className={`flex sm:hidden items-center justify-center h-9 w-9 shrink-0 rounded-xl border transition-all ${
               researchNavOpen
-                ? "border-cyan-400/30 bg-cyan-400/[0.10] text-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.18)]"
-                : "border-white/[0.08] bg-black/25 text-slate-400 hover:text-slate-200"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-slate-200 bg-white text-slate-600 hover:text-slate-900"
             }`}
           >
             <svg viewBox="0 0 16 16" className={`h-3.5 w-3.5 transition-transform duration-200 ${researchNavOpen ? "rotate-180" : ""}`} fill="none">
@@ -142,7 +168,7 @@ function ShellInner({
           </div>
 
           <nav
-            className="hidden sm:flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-black/25 p-1"
+            className="hidden sm:flex items-center gap-1 rounded-full border border-slate-200 bg-white p-1"
             aria-label="Dashboard sections"
           >
             {!isTauri && (
@@ -151,10 +177,10 @@ function ShellInner({
                 onClick={() => navigate("overview")}
                 aria-pressed={activeView === "overview"}
                 className={
-                  "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
+                  "flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-all " +
                   (activeView === "overview"
-                    ? "bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")
                 }
               >
                 <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
@@ -170,34 +196,13 @@ function ShellInner({
             {!isTauri && (
               <button
                 type="button"
-                onClick={() => navigate("agents")}
-                aria-pressed={activeView === "agents"}
-                className={
-                  "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
-                  (activeView === "agents"
-                    ? "bg-violet-400/[0.12] text-violet-100 shadow-[inset_0_1px_0_rgba(167,139,250,0.10)]"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
-                }
-              >
-                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                  <rect x="4" y="3" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
-                  <path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                  <circle cx="6.5" cy="6.5" r="1" fill="currentColor" />
-                </svg>
-                {t.nav.agents}
-              </button>
-            )}
-
-            {!isTauri && (
-              <button
-                type="button"
                 onClick={() => navigate("chart")}
                 aria-pressed={activeView === "chart"}
                 className={
-                  "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-all " +
+                  "flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-all " +
                   (activeView === "chart"
-                    ? "bg-emerald-400/[0.12] text-emerald-100 shadow-[inset_0_1px_0_rgba(52,211,153,0.10)]"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200")
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")
                 }
               >
                 <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
@@ -214,7 +219,7 @@ function ShellInner({
             <button
               type="button"
               onClick={() => setMobileMenuOpen((o) => !o)}
-              className="flex sm:hidden items-center justify-center h-9 w-9 rounded-xl border border-white/[0.08] bg-black/25 text-slate-300 transition hover:text-white"
+              className="flex sm:hidden items-center justify-center h-9 w-9 rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:text-slate-900"
               aria-label="Open menu"
             >
               {mobileMenuOpen ? (
@@ -232,15 +237,15 @@ function ShellInner({
                 <button
                   onClick={() => setLang("sv")}
                   title="Svenska"
-                  className={"transition-colors " + (lang === "sv" ? "text-white" : "text-slate-500 hover:text-slate-300")}
+                  className={"transition-colors " + (lang === "sv" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900")}
                 >
                   SV
                 </button>
-                <span className="h-3 w-px bg-white/[0.15]" />
+                <span className="h-3 w-px bg-slate-200" />
                 <button
                   onClick={() => setLang("en")}
                   title="English"
-                  className={"transition-colors " + (lang === "en" ? "text-white" : "text-slate-500 hover:text-slate-300")}
+                  className={"transition-colors " + (lang === "en" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900")}
                 >
                   EN
                 </button>
@@ -253,7 +258,7 @@ function ShellInner({
         {/* Inset groove divider — 3D instrument-panel effect */}
         {statusBar && (
           <>
-            <div className="h-px bg-black/40 shadow-[0_1px_0_rgba(255,255,255,0.06)]" />
+            <div className="h-px bg-slate-200" />
             <div className="flex w-full items-center gap-2 px-4 py-2.5">
               {statusBar}
             </div>
@@ -278,18 +283,18 @@ function ShellInner({
           {/* Panel */}
           <div
             className={
-              "absolute right-0 top-0 h-full w-72 border-l border-white/[0.08] bg-[rgba(4,12,28,0.97)] backdrop-blur-xl transition-transform duration-300 ease-out " +
+              "absolute right-0 top-0 h-full w-72 border-l border-slate-200 bg-white backdrop-blur-xl transition-transform duration-300 ease-out " +
               (mobileMenuOpen ? "translate-x-0" : "translate-x-full")
             }
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header row */}
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <span className="text-xs font-semibold uppercase tracking-widest text-slate-500">Navigation</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 hover:text-white transition"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 transition"
               >
                 <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
                   <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -301,11 +306,9 @@ function ShellInner({
             <div className="py-2">
               {(
                 [
-                  { view: "overview" as DashboardView, label: t.nav.overview, activeColor: "bg-white/[0.08] text-white",
+                  { view: "overview" as DashboardView, label: t.nav.overview, activeColor: "bg-emerald-50 text-emerald-700",
                     icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><rect x="1" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="7.5" y="1" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="1" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /></svg> },
-                  { view: "agents" as DashboardView, label: t.nav.agents, activeColor: "bg-violet-400/[0.10] text-violet-100",
-                    icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><rect x="4" y="3" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.3" /><path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /><circle cx="6.5" cy="6.5" r="1" fill="currentColor" /></svg> },
-                  { view: "chart" as DashboardView, label: t.nav.chart, activeColor: "bg-emerald-400/[0.10] text-emerald-100",
+                  { view: "chart" as DashboardView, label: t.nav.chart, activeColor: "bg-emerald-50 text-emerald-700",
                     icon: <svg width="15" height="15" viewBox="0 0 13 13" fill="none"><path d="M1 9.5l2.3-2.2 2 1.2 2.2-4 1.8 1.2L12 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /><path d="M1 11.5h11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" opacity=".55" /></svg> },
                 ] as const
               ).map((item) => (
@@ -315,7 +318,7 @@ function ShellInner({
                   onClick={() => navigate(item.view)}
                   className={
                     "flex w-full items-center gap-3.5 px-5 py-3 text-sm font-medium transition " +
-                    (activeView === item.view ? item.activeColor : "text-slate-400 hover:text-slate-200")
+                    (activeView === item.view ? item.activeColor : "text-slate-600 hover:text-slate-900")
                   }
                 >
                   {item.icon}
@@ -333,7 +336,7 @@ function ShellInner({
               <form action={logout}>
                 <button
                   type="submit"
-                  className="flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm font-medium text-slate-400 transition hover:bg-rose-400/[0.08] hover:text-rose-300"
+                  className="flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-rose-50 hover:text-rose-600"
                 >
                   <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
                     <path d="M9 2H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h6M11 10l3-3-3-3M14 7H6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -344,11 +347,11 @@ function ShellInner({
             </div>
 
             {/* Language */}
-            <div className="absolute bottom-0 left-0 right-0 flex items-center gap-3 border-t border-white/[0.06] px-5 py-4">
-              <span className="text-[10px] uppercase tracking-widest text-slate-600">Lang</span>
-              <button onClick={() => setLang("sv")} className={"text-xs font-medium transition " + (lang === "sv" ? "text-white" : "text-slate-500 hover:text-slate-300")}>SV</button>
-              <span className="text-slate-700">·</span>
-              <button onClick={() => setLang("en")} className={"text-xs font-medium transition " + (lang === "en" ? "text-white" : "text-slate-500 hover:text-slate-300")}>EN</button>
+            <div className="absolute bottom-0 left-0 right-0 flex items-center gap-3 border-t border-slate-200 px-5 py-4">
+              <span className="text-xs uppercase tracking-widest text-slate-500">Lang</span>
+              <button onClick={() => setLang("sv")} className={"text-xs font-medium transition " + (lang === "sv" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900")}>SV</button>
+              <span className="text-slate-400">·</span>
+              <button onClick={() => setLang("en")} className={"text-xs font-medium transition " + (lang === "en" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900")}>EN</button>
             </div>
           </div>
         </div>
@@ -360,18 +363,18 @@ function ShellInner({
       <div className="tauri-content-row flex min-h-0 flex-1 gap-0">
         {/* Left Research Sidebar — hidden in Tauri (uses native menu instead) */}
         <aside
-          className={`flex shrink-0 flex-col border-r border-white/[0.06] transition-[width] duration-200 overflow-hidden ${isTauri ? "hidden" : researchNavOpen ? "w-56" : "w-0 sm:w-10"}`}
-          style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
+          className={`flex shrink-0 flex-col border-r border-slate-200 transition-[width] duration-200 overflow-hidden ${isTauri ? "hidden" : researchNavOpen ? "w-56" : "w-0 sm:w-10"}`}
+          style={{ background: "linear-gradient(180deg, #f2f7f3 0%, #ffffff 100%)" }}
         >
           {researchNavOpen ? (
             <div className="flex h-full w-full flex-col py-4">
               <div className="flex items-center justify-between px-4 pb-2">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">{t.nav.research}</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">{t.nav.research}</p>
                 <button
                   type="button"
                   onClick={() => setResearchNavOpen(false)}
                   title={t.sidebar.closePanel}
-                  className="flex h-5 w-5 items-center justify-center text-white/60 drop-shadow-[0_0_8px_rgba(255,255,255,0.9)] hover:text-white hover:drop-shadow-[0_0_14px_rgba(255,255,255,1)] transition-all"
+                  className="flex h-5 w-5 items-center justify-center text-slate-500 hover:text-slate-900 transition-all"
                 >
                   <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                     <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -420,8 +423,8 @@ function ShellInner({
                       className={
                         "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-all " +
                         (isActive
-                          ? "bg-white/[0.07] text-white"
-                          : "text-slate-300 hover:bg-white/[0.05] hover:text-white")
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")
                       }
                     >
                       {item.icon}
@@ -430,7 +433,7 @@ function ShellInner({
                   );
                 })}
 
-                <div className="mx-1 my-2 border-t border-white/[0.06]" />
+                <div className="mx-1 my-2 border-t border-slate-200" />
 
                 {(
                   [
@@ -458,8 +461,8 @@ function ShellInner({
                     className={
                       "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-all " +
                       (activeView === item.id
-                        ? "bg-white/[0.07] text-white"
-                        : "text-slate-300 hover:bg-white/[0.05] hover:text-white")
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")
                     }
                   >
                     {item.icon}
@@ -474,20 +477,20 @@ function ShellInner({
                 type="button"
                 onClick={() => setResearchNavOpen(true)}
                 title={t.nav.research}
-                className="flex h-8 w-8 items-center justify-center text-white/60 drop-shadow-[0_0_8px_rgba(255,255,255,0.9)] hover:text-white hover:drop-shadow-[0_0_14px_rgba(255,255,255,1)] transition-all"
+                className="flex h-8 w-8 items-center justify-center text-slate-500 hover:text-slate-900 transition-all"
               >
                 <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                   <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
 
-              <div className="mx-2 w-5 border-t border-white/[0.07]" />
+              <div className="mx-2 w-5 border-t border-slate-200" />
 
               <button
                 type="button"
                 title={t.sidebar.tipAccuracy}
                 onClick={() => navigate("accuracy")}
-                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "accuracy" ? "text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.7)]" : "text-slate-600 hover:text-slate-300"}`}
+                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "accuracy" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900"}`}
               >
                 <svg viewBox="0 0 18 18" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
                   <path d="M2.5 13.5l4-4.5 3 3 4-5.5 2 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -498,7 +501,7 @@ function ShellInner({
                 type="button"
                 title={t.sidebar.tipQuant}
                 onClick={() => navigate("quant")}
-                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "quant" ? "text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.7)]" : "text-slate-600 hover:text-slate-300"}`}
+                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "quant" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900"}`}
               >
                 <svg viewBox="0 0 18 18" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
                   <rect x="2" y="10" width="3.5" height="6" rx="1" stroke="currentColor" strokeWidth="1.4"/>
@@ -511,7 +514,7 @@ function ShellInner({
                 type="button"
                 title={t.sidebar.tipDecisions}
                 onClick={() => navigate("decisions")}
-                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "decisions" ? "text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.7)]" : "text-slate-600 hover:text-slate-300"}`}
+                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "decisions" ? "text-emerald-700" : "text-slate-500 hover:text-slate-900"}`}
               >
                 <svg viewBox="0 0 18 18" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
                   <path d="M3 5h12M3 9h8M3 13h6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
@@ -523,27 +526,11 @@ function ShellInner({
         </aside>
 
         <div className="flex-1 min-w-0 px-4 pt-4 pb-12 sm:pb-6">
-          {activeView === "overview" && (
-            <div data-dashboard-view="overview">{children}</div>
-          )}
-          {activeView === "research" && (
-            <div data-dashboard-view="research" className="pt-5">{research}</div>
-          )}
-          {activeView === "agents" && (
-            <div data-dashboard-view="agents">{agents}</div>
-          )}
-          {activeView === "chart" && (
-            <div data-dashboard-view="chart">{chart}</div>
-          )}
-          {activeView === "accuracy" && (
-            <div data-dashboard-view="accuracy">{accuracy}</div>
-          )}
-          {activeView === "quant" && (
-            <div data-dashboard-view="quant">{quant}</div>
-          )}
-          {activeView === "decisions" && (
-            <div data-dashboard-view="decisions">{decisions}</div>
-          )}
+          <ConsolidatedDashboard
+            ref={consolidatedRef}
+            initialSection={viewToSection(initialView)}
+            sections={{ overview, market, signals, chart, research, system }}
+          />
         </div>
         {sidebar}
       </div>

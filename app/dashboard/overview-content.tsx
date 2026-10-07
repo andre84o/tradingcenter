@@ -7,6 +7,18 @@ import { useRouter } from "next/navigation";
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
 import type { GenomeCapabilityStatus, PaperMonitoring } from "./paper-monitoring-section";
+import {
+  SAGE,
+  Tile,
+  TileTitle,
+  Label,
+  Chip,
+  Stat,
+  num,
+  usd,
+  signUsd,
+  toneColor,
+} from "./sage-ui";
 
 type OverviewSummary = {
   active_agents: number;
@@ -78,6 +90,32 @@ type EvolutionPolicy = {
   swing_max_hold_minutes: number;
 };
 
+type Position = {
+  agent_id: string;
+  symbol: string;
+  quantity: string;
+  average_entry_price_usd: string;
+  stop_loss_price_usd: string | null;
+  take_profit_price_usd: string | null;
+  opened_at: string;
+  max_exit_at: string | null;
+  updated_at: string;
+};
+
+type RecentTrade = {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  symbol: string;
+  side: string;
+  quantity: string;
+  average_price: string;
+  realized_pnl_usd: string;
+  exchange_fee_usd: string;
+  slippage_cost_usd: string;
+  created_at: string;
+};
+
 function money(value: string | number | null | undefined) {
   const parsed = Number(value ?? 0);
   return new Intl.NumberFormat("en-US", {
@@ -118,6 +156,34 @@ function multiplier(value: string | number | null | undefined) {
   return Number.isFinite(parsed) ? `${parsed.toFixed(2)}×` : "—";
 }
 
+/** Derived R:R from (tp - entry) / (entry - stop) when fully computable. */
+function riskReward(
+  entry: number | null,
+  stop: number | null,
+  takeProfit: number | null,
+): string {
+  if (entry === null || stop === null || takeProfit === null) return "—";
+  const reward = takeProfit - entry;
+  const risk = entry - stop;
+  if (risk === 0) return "—";
+  const rr = reward / risk;
+  if (!Number.isFinite(rr)) return "—";
+  return `${rr.toFixed(1)}`;
+}
+
+/** Formats a price that may arrive as a string, trimming trailing noise. */
+function price(value: string | number | null | undefined) {
+  const parsed = num(value);
+  if (parsed === null) return "—";
+  return parsed.toLocaleString("en-US", { maximumFractionDigits: 6 });
+}
+
+function quantityText(value: string | number | null | undefined) {
+  const parsed = num(value);
+  if (parsed === null) return "—";
+  return parsed.toLocaleString("en-US", { maximumFractionDigits: 6 });
+}
+
 function relativeTime(
   value: string | null | undefined,
   nowMs: number,
@@ -136,6 +202,20 @@ function relativeTime(
   return `${diffDay}d ago`;
 }
 
+/** Time remaining until max_exit_at, as "Xm left" / "Xh left" / "expired". */
+function timeLeft(value: string | null | undefined, nowMs: number): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  const diffMs = parsed.getTime() - nowMs;
+  if (diffMs <= 0) return "expired";
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 60) return `${diffMin}m left`;
+  const diffHr = Math.floor(diffMin / 60);
+  const rem = diffMin % 60;
+  return rem === 0 ? `${diffHr}h left` : `${diffHr}h ${rem}m left`;
+}
+
 function RelativeTime({ value }: { value: string }) {
   const [nowMs, setNowMs] = useState<number | null>(null);
 
@@ -148,6 +228,20 @@ function RelativeTime({ value }: { value: string }) {
 
   if (nowMs === null) return null;
   return <>{relativeTime(value, nowMs)}</>;
+}
+
+function TimeLeft({ value }: { value: string }) {
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const update = () => setNowMs(Date.now());
+    update();
+    const intervalId = window.setInterval(update, 30_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  if (nowMs === null) return null;
+  return <>{timeLeft(value, nowMs)}</>;
 }
 
 function dateTime(value: string | null | undefined) {
@@ -175,13 +269,13 @@ export function HeaderRight() {
   }, []);
   return (
     <div className="flex items-center gap-2">
-      <span className="status-pill border-emerald-400/50 text-white" style={{ background: "rgba(34,197,94,0.35)" }}>
-        <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+      <span className="status-pill !border-emerald-200 !bg-emerald-50 !text-emerald-700">
+        <span className="h-2 w-2 rounded-full bg-emerald-500" />
         {t.overview.paperMode}
       </span>
       {!isDesktop && (
         <form action={logout} className="hidden sm:block">
-          <button type="submit" className="status-pill cursor-pointer transition-all hover:border-rose-400/40 hover:bg-rose-400/10 hover:text-rose-300 active:scale-95 active:bg-rose-400/20 active:text-rose-200 active:border-rose-400/60">{t.overview.signOut}</button>
+          <button type="submit" className="status-pill cursor-pointer transition-all hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 active:scale-95">{t.overview.signOut}</button>
         </form>
       )}
     </div>
@@ -192,15 +286,24 @@ export function HeaderLeft() {
   const t = useT();
   return (
     <Link href="/dashboard" className="flex items-center gap-2.5 transition-opacity hover:opacity-80">
-      <div className="brand-mark brand-mark-small shrink-0" aria-hidden="true">
+      <div
+        className="brand-mark brand-mark-small shrink-0"
+        aria-hidden="true"
+        style={{
+          background: SAGE.SURFACE_ALT,
+          border: `1px solid ${SAGE.BORDER}`,
+          color: SAGE.ACCENT,
+          boxShadow: "none",
+        }}
+      >
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
           <path d="M3 14.5 7.2 10l3.1 3 5.2-7 5.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M18 6h3v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </div>
       <div className="min-w-0">
-        <p className="truncate text-sm font-semibold tracking-tight text-white">TradingCenter</p>
-        <p className="hidden text-[11px] text-slate-300 sm:block">{t.overview.subtitle}</p>
+        <p className="truncate text-sm font-semibold tracking-tight text-slate-800">TradingCenter</p>
+        <p className="hidden text-xs text-slate-500 sm:block">{t.overview.subtitle}</p>
       </div>
     </Link>
   );
@@ -216,16 +319,12 @@ function capabilityStatusLabel(
   return "INCOMPATIBLE WITH RUNTIME";
 }
 
-function capabilityDotClass(
+function capabilityDotColor(
   status: GenomeCapabilityStatus["status"],
 ) {
-  if (status === "READY") {
-    return "bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]";
-  }
-  if (status === "CURRENTLY_UNREACHABLE") {
-    return "bg-amber-400 shadow-[0_0_6px_3px_rgba(251,191,36,0.45)]";
-  }
-  return "bg-rose-500 shadow-[0_0_6px_3px_rgba(244,63,94,0.5)]";
+  if (status === "READY") return SAGE.POS;
+  if (status === "CURRENTLY_UNREACHABLE") return SAGE.AMBER;
+  return SAGE.NEG;
 }
 
 function scoreText(value: number | null | undefined) {
@@ -248,7 +347,8 @@ function CapabilityStatusLight({
   if (!capability) {
     return (
       <span
-        className={`${dotClass} rounded-full bg-slate-500`}
+        className={`${dotClass} rounded-full`}
+        style={{ background: "#94a3b8" }}
         title="Runtime capability status unavailable"
       />
     );
@@ -274,21 +374,30 @@ function CapabilityStatusLight({
       aria-label={label + ". " + capability.reason}
     >
       <span
-        className={`${dotClass} rounded-full ${capabilityDotClass(capability.status)}`}
+        className={`${dotClass} rounded-full`}
+        style={{ background: capabilityDotColor(capability.status) }}
         aria-hidden="true"
       />
       {pos && (
         <span
-          className="pointer-events-none fixed z-[9999] w-64 -translate-x-1/2 rounded-xl border border-white/10 bg-slate-950/95 px-3 py-2.5 text-left shadow-2xl backdrop-blur-xl"
-          style={{ left: `max(14rem, min(${pos.x}px, calc(100vw - 8rem)))`, top: pos.y }}
+          className="pointer-events-none fixed z-[9999] w-64 -translate-x-1/2 rounded-xl border px-3 py-2.5 text-left shadow-xl"
+          style={{
+            left: `max(14rem, min(${pos.x}px, calc(100vw - 8rem)))`,
+            top: pos.y,
+            background: SAGE.PAGE,
+            borderColor: SAGE.BORDER,
+          }}
         >
-          <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white">
+          <span className="block text-xs font-semibold uppercase tracking-wide text-slate-800">
             {label}
           </span>
-          <span className="mt-1 block text-[11px] leading-relaxed text-slate-300">
+          <span className="mt-1 block text-xs leading-relaxed text-slate-600">
             {capability.reason}
           </span>
-          <span className="mt-2 block border-t border-white/[0.08] pt-2 text-[10px] text-slate-400">
+          <span
+            className="mt-2 block border-t pt-2 text-xs text-slate-500"
+            style={{ borderColor: SAGE.BORDER }}
+          >
             Current max {scoreText(capability.current_state_max_score)} · Threshold{" "}
             {scoreText(capability.entry_threshold)}
           </span>
@@ -303,12 +412,16 @@ export function OverviewContent({
   agents,
   evolutionPolicy,
   monitoring,
+  positions = [],
+  recentTrades = [],
   hasOverview,
 }: {
   summary: OverviewSummary;
   agents: Agent[];
   evolutionPolicy: EvolutionPolicy | undefined;
   monitoring: PaperMonitoring | null | undefined;
+  positions?: Position[];
+  recentTrades?: RecentTrade[];
   hasOverview: boolean;
 }) {
   const t = useT();
@@ -323,6 +436,9 @@ export function OverviewContent({
   }, [router]);
   const agentNumberById = new Map(
     agents.map((agent) => [agent.id, agent.agent_number]),
+  );
+  const agentLabelById = new Map(
+    agents.map((agent) => [agent.id, `${agent.lineage} #${agent.agent_number}`]),
   );
   const capabilityByLineage = new Map(
     (monitoring?.genome_capability_statuses ?? []).map(
@@ -342,48 +458,50 @@ export function OverviewContent({
     DEAD: t.overview.lifecycleDead,
   };
 
-  const lifecycleStyles: Record<string, string> = {
-    ACTIVE: "border-emerald-300/30 bg-emerald-400/15 text-emerald-100",
-    PROBATION: "border-amber-300/30 bg-amber-400/15 text-amber-100",
-    RETIRED: "border-slate-300/20 bg-slate-400/10 text-slate-200",
-    DEAD: "border-rose-300/30 bg-rose-400/15 text-rose-100",
+  const lifecycleChipTone: Record<string, "pos" | "warn" | "neutral" | "neg"> = {
+    ACTIVE: "pos",
+    PROBATION: "warn",
+    RETIRED: "neutral",
+    DEAD: "neg",
   };
 
-  const stats = [
+  const policyStats = [
     {
       label: t.overview.deathThreshold,
       value: evolutionPolicy ? pct(evolutionPolicy.death_threshold_pct, 0) : "—",
-      tag: t.overview.netEquity,
+      hint: t.overview.netEquity,
     },
     {
       label: t.overview.cloneThreshold,
       value: evolutionPolicy ? pct(evolutionPolicy.clone_threshold_pct, 0) : "—",
-      tag: evolutionPolicy ? `${pct(evolutionPolicy.mutation_rate_pct, 0)} ${t.overview.mutation}` : t.overview.mutation,
+      hint: evolutionPolicy ? `${pct(evolutionPolicy.mutation_rate_pct, 0)} ${t.overview.mutation}` : t.overview.mutation,
     },
     {
       label: t.overview.dayMaxHold,
       value: durationFromMinutes(evolutionPolicy?.day_max_hold_minutes),
-      tag: t.overview.position,
+      hint: t.overview.position,
     },
     {
       label: t.overview.swingMaxHold,
       value: durationFromMinutes(evolutionPolicy?.swing_max_hold_minutes),
-      tag: t.overview.position,
+      hint: t.overview.position,
     },
   ];
 
+  const dailyPnl = Number(monitoring?.risk.daily_pnl_usd ?? 0);
+
   return (
-    <>
-      {/* Evolution policy */}
-      <section className="mt-4">
-        <div className="glass-panel px-4 py-3">
-          <div className="flex items-center gap-3 mb-3">
-            <p className="eyebrow">{t.overview.evolutionPolicy}</p>
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_3px_rgba(52,211,153,0.5)]" />
+    <div className="mt-4 flex flex-col gap-4" style={{ color: "#1f2937" }}>
+      {/* ---------- PORTFOLIO OVERVIEW ---------- */}
+      <Tile>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <TileTitle>{t.overview.colonyState}</TileTitle>
+          <div className="flex items-center gap-2">
+            <Chip tone="accent">{summary.active_agents} {t.overview.activeAgents.toLowerCase()}</Chip>
             <button
               onClick={handleRefresh}
               title="Refresh"
-              className="ml-auto flex h-6 w-6 items-center justify-center rounded-lg text-slate-500 transition-all hover:text-slate-300"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition-colors hover:text-slate-800"
             >
               <svg
                 viewBox="0 0 16 16"
@@ -395,219 +513,281 @@ export function OverviewContent({
               </svg>
             </button>
           </div>
-          <div>
-              <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
-                {stats.map((stat) => (
-                  <div key={stat.label} className="relative flex items-center gap-3 overflow-hidden rounded-[1.4rem] border border-white/[0.09] px-3 py-2 2xl:px-5 2xl:py-3 3xl:px-6 3xl:py-4" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}>
-                    <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.4rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
-                    <div className="min-w-0">
-                      <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-300 truncate">{stat.label}</p>
-                      <div className="flex items-baseline gap-1.5">
-                        <p className="text-sm 2xl:text-base 3xl:text-lg font-semibold text-white">{stat.value}</p>
-                        <p className="text-[10px] 2xl:text-xs 3xl:text-sm text-slate-300">{stat.tag}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-          </div>
         </div>
-      </section>
 
-      {/* Colony stats */}
-      <section className="mt-4">
-        <div className="glass-panel overflow-hidden">
-          <div className="grid grid-cols-2 divide-x divide-emerald-400/[0.10] sm:grid-cols-4">
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.activeAgents}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{summary.active_agents}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">
-                  {summary.total_agents_created} {t.overview.totalCreated} · {summary.reproductions} {t.overview.births}
-                </span>
-              </div>
-            </div>
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.colonyNetEquity}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{money(summary.total_net_equity_usd)}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.paper}</span>
-              </div>
-            </div>
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.aiCostAllocated}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{money(summary.total_ai_cost_usd)}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.lifetime}</span>
-              </div>
-            </div>
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.openPositions}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{summary.open_positions}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{summary.dead_agents} {t.overview.dead}</span>
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 divide-x divide-emerald-400/[0.10] border-t border-emerald-400/[0.10] sm:grid-cols-4">
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.todayPnl}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.risk.available ? money(monitoring.risk.daily_pnl_usd) : "—"}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{(Number(monitoring?.risk.daily_pnl_usd ?? 0)) >= 0 ? t.overview.above : t.overview.below}</span>
-              </div>
-            </div>
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.colonyExposure}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.risk.available ? money(monitoring.risk.total_exposure_usd) : "—"}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{monitoring?.risk.available ? pct(monitoring.risk.exposure_pct) : ""}</span>
-              </div>
-            </div>
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.aiSpend1h}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.ai_budget.available ? money(monitoring.ai_budget.hourly_spend_usd) : "—"}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">/ {money(monitoring?.ai_budget.hourly_limit_usd)}</span>
-              </div>
-            </div>
-            <div className="px-3 py-2.5 sm:px-5 sm:py-3">
-              <p className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">{t.overview.aiSpendToday}</p>
-              <div className="mt-0.5 flex items-baseline gap-1.5">
-                <p className="text-lg font-semibold text-white sm:text-2xl">{monitoring?.ai_budget.available ? money(monitoring.ai_budget.daily_spend_usd) : "—"}</p>
-                <span className="text-[10px] text-slate-400 sm:text-[11px] sm:text-slate-300">/ {money(monitoring?.ai_budget.daily_limit_usd)}</span>
-              </div>
-            </div>
-          </div>
+        {/* headline summary stats */}
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 xl:grid-cols-4">
+          <Stat
+            label={t.overview.activeAgents}
+            value={summary.active_agents}
+            hint={`${summary.total_agents_created} ${t.overview.totalCreated} · ${summary.dead_agents} ${t.overview.dead}`}
+          />
+          <Stat
+            label={t.overview.colonyNetEquity}
+            value={money(summary.total_net_equity_usd)}
+            hint={t.overview.paper}
+          />
+          <Stat
+            label={t.overview.aiCostAllocated}
+            value={money(summary.total_ai_cost_usd)}
+            hint={t.overview.lifetime}
+          />
+          <Stat
+            label={t.overview.openPositions}
+            value={summary.open_positions}
+            hint={`${summary.generations} gen · ${summary.reproductions} ${t.overview.births}`}
+          />
+          <Stat
+            label={t.overview.todayPnl}
+            value={monitoring?.risk.available ? money(monitoring.risk.daily_pnl_usd) : "—"}
+            tone={monitoring?.risk.available ? dailyPnl : undefined}
+            hint={monitoring?.risk.available ? (dailyPnl >= 0 ? t.overview.above : t.overview.below) : undefined}
+          />
+          <Stat
+            label={t.overview.colonyExposure}
+            value={monitoring?.risk.available ? money(monitoring.risk.total_exposure_usd) : "—"}
+            hint={monitoring?.risk.available ? pct(monitoring.risk.exposure_pct) : undefined}
+          />
+          <Stat
+            label={t.overview.aiSpend1h}
+            value={monitoring?.ai_budget.available ? money(monitoring.ai_budget.hourly_spend_usd) : "—"}
+            hint={`/ ${money(monitoring?.ai_budget.hourly_limit_usd)}`}
+          />
+          <Stat
+            label={t.overview.aiSpendToday}
+            value={monitoring?.ai_budget.available ? money(monitoring.ai_budget.daily_spend_usd) : "—"}
+            hint={`/ ${money(monitoring?.ai_budget.daily_limit_usd)}`}
+          />
         </div>
-      </section>
 
-      {/* Colony state — agent cards */}
-      <section className="mt-4">
-        <article className="glass-panel p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <p className="eyebrow">{t.overview.colonyState}</p>
-              <h3 className="mt-0.5 text-base font-semibold text-white">{t.overview.agents}</h3>
+        {/* evolution policy strip */}
+        <div
+          className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 rounded-xl p-4 sm:grid-cols-4"
+          style={{ background: SAGE.SURFACE_ALT }}
+        >
+          {policyStats.map((s) => (
+            <div key={s.label} className="min-w-0">
+              <Label>{s.label}</Label>
+              <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-800">{s.value}</p>
+              <p className="mt-0.5 text-xs text-slate-500">{s.hint}</p>
             </div>
-            <p className="text-xs text-slate-300">{t.overview.livePaperState}</p>
+          ))}
+        </div>
+      </Tile>
+
+      {/* ---------- OPEN POSITIONS ---------- */}
+      <Tile>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <TileTitle>{t.overview.openPositions}</TileTitle>
+          <Chip tone="neutral">{positions.length}</Chip>
+        </div>
+        {positions.length === 0 ? (
+          <p className="text-sm text-slate-500">No open positions.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="text-xs uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-3 text-left font-medium">Symbol</th>
+                  <th className="px-3 py-2 text-left font-medium">Agent</th>
+                  <th className="px-3 py-2 text-right font-medium">Qty</th>
+                  <th className="px-3 py-2 text-right font-medium">Entry</th>
+                  <th className="px-3 py-2 text-right font-medium">Stop</th>
+                  <th className="px-3 py-2 text-right font-medium">Take-profit</th>
+                  <th className="px-3 py-2 text-right font-medium">R:R</th>
+                  <th className="px-3 py-2 text-right font-medium">Opened</th>
+                  <th className="pl-3 py-2 text-right font-medium">Max hold</th>
+                </tr>
+              </thead>
+              <tbody>
+                {positions.map((p, i) => {
+                  const entry = num(p.average_entry_price_usd);
+                  const stop = num(p.stop_loss_price_usd);
+                  const tp = num(p.take_profit_price_usd);
+                  return (
+                    <tr key={`${p.agent_id}-${p.symbol}-${i}`} className="border-t" style={{ borderColor: SAGE.BORDER }}>
+                      <td className="py-2.5 pr-3 font-semibold text-slate-800">{p.symbol}</td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {agentLabelById.get(p.agent_id) ?? p.agent_id.slice(0, 8)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{quantityText(p.quantity)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">{price(p.average_entry_price_usd)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: SAGE.NEG }}>{price(p.stop_loss_price_usd)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: SAGE.POS }}>{price(p.take_profit_price_usd)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-slate-800">{riskReward(entry, stop, tp)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">
+                        <RelativeTime value={p.opened_at} />
+                      </td>
+                      <td className="pl-3 py-2.5 text-right tabular-nums text-slate-500">
+                        {p.max_exit_at ? <TimeLeft value={p.max_exit_at} /> : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+        )}
+      </Tile>
 
-          <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:gap-3 sm:overflow-x-auto sm:px-0.5 sm:pb-1.5 sm:pt-1 sm:[scrollbar-width:thin] sm:[scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-            {agents.map((agent) => {
-              const birth = Number(agent.birth_capital_usd);
-              const net = Number(agent.net_equity_usd);
-              const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
-              const state = (agent.lifecycle_state || agent.status || "ACTIVE").toUpperCase();
-              const stateLabel = lifecycleLabels[state] ?? state;
-              const stateStyle = lifecycleStyles[state] ?? lifecycleStyles.RETIRED;
+      {/* ---------- TRADE BLOTTER ---------- */}
+      <Tile>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <TileTitle>Trade blotter</TileTitle>
+          <Chip tone="neutral">{recentTrades.length}</Chip>
+        </div>
+        {recentTrades.length === 0 ? (
+          <p className="text-sm text-slate-500">No recent trades.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="text-xs uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-3 text-left font-medium">Symbol</th>
+                  <th className="px-3 py-2 text-left font-medium">Agent</th>
+                  <th className="px-3 py-2 text-left font-medium">Side</th>
+                  <th className="px-3 py-2 text-right font-medium">Qty</th>
+                  <th className="px-3 py-2 text-right font-medium">Avg price</th>
+                  <th className="px-3 py-2 text-right font-medium">Realized</th>
+                  <th className="px-3 py-2 text-right font-medium">Fee</th>
+                  <th className="px-3 py-2 text-right font-medium">Slip</th>
+                  <th className="pl-3 py-2 text-right font-medium">Filled</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentTrades.map((tr) => {
+                  const realized = Number(tr.realized_pnl_usd ?? 0);
+                  const sideUp = tr.side?.toUpperCase() === "BUY" || tr.side?.toLowerCase() === "long";
+                  return (
+                    <tr key={tr.id} className="border-t" style={{ borderColor: SAGE.BORDER }}>
+                      <td className="py-2.5 pr-3 font-semibold text-slate-800">{tr.symbol}</td>
+                      <td className="px-3 py-2.5 text-slate-600">{tr.agent_name}</td>
+                      <td className="px-3 py-2.5">
+                        <Chip tone={sideUp ? "pos" : "neg"}>{tr.side}</Chip>
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{quantityText(tr.quantity)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">{price(tr.average_price)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold" style={{ color: toneColor(realized) }}>
+                        {signUsd(realized, 2)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{usd(Number(tr.exchange_fee_usd ?? 0), 2)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{usd(Number(tr.slippage_cost_usd ?? 0), 2)}</td>
+                      <td className="pl-3 py-2.5 text-right tabular-nums text-slate-500">
+                        <RelativeTime value={tr.created_at} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Tile>
 
-              return (
-                <button
-                  type="button"
-                  key={agent.id}
-                  onClick={() => setSelectedAgent(agent)}
-                  className="relative flex w-full flex-col gap-2 overflow-hidden rounded-[1.35rem] border border-white/[0.09] p-3 text-left transition hover:border-white/[0.18] hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-cyan-300/40 sm:w-44 sm:shrink-0 sm:gap-3"
-                  style={{background:"linear-gradient(180deg,rgba(255,255,255,0.11) 0%,rgba(255,255,255,0.04) 45%,rgba(255,255,255,0.015) 100%)"}}
-                >
-                  <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%] rounded-t-[1.35rem]" style={{background:"linear-gradient(180deg,rgba(255,255,255,0.18) 0%,transparent 100%)"}} />
+      {/* ---------- AGENTS / FLEET ---------- */}
+      <Tile>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <TileTitle>{t.overview.agents}</TileTitle>
+          <span className="text-xs text-slate-500">{t.overview.livePaperState}</span>
+        </div>
 
-                  <div className="relative flex items-center justify-between gap-2">
-                    {state === "ACTIVE" ? (
-                      <CapabilityStatusLight
-                        capability={capabilityByLineage.get(agent.lineage)}
-                      />
-                    ) : (
-                      <span className={`status-pill px-2 py-0.5 text-[9px] ${stateStyle}`}>
-                        {stateLabel}
-                      </span>
-                    )}
-                    <span className="text-[9px] font-mono text-slate-300">#{agent.agent_number} · G{agent.generation}</span>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          {agents.map((agent) => {
+            const birth = Number(agent.birth_capital_usd);
+            const net = Number(agent.net_equity_usd);
+            const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
+            const state = (agent.lifecycle_state || agent.status || "ACTIVE").toUpperCase();
+            const stateLabel = lifecycleLabels[state] ?? state;
+            const stateTone = lifecycleChipTone[state] ?? "neutral";
+
+            return (
+              <button
+                type="button"
+                key={agent.id}
+                onClick={() => setSelectedAgent(agent)}
+                className="flex w-full flex-col gap-2 rounded-xl border p-3 text-left transition-colors hover:bg-white"
+                style={{ background: SAGE.SURFACE_ALT, borderColor: SAGE.BORDER }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  {state === "ACTIVE" ? (
+                    <CapabilityStatusLight capability={capabilityByLineage.get(agent.lineage)} />
+                  ) : (
+                    <Chip tone={stateTone}>{stateLabel}</Chip>
+                  )}
+                  <span className="text-xs tabular-nums text-slate-500">#{agent.agent_number} · G{agent.generation}</span>
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-sm font-semibold text-slate-800">{agent.lineage}</p>
+                    {agent.execution_halted && <Chip tone="neg">HALT</Chip>}
+                    {agent.stalled && <Chip tone="warn">STALLED</Chip>}
                   </div>
-
-                  <div className="relative">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <p className="truncate text-[11px] font-semibold text-white">{agent.lineage}</p>
-                        {agent.execution_halted && (
-                          <span className="rounded-full border border-rose-300/30 bg-rose-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-rose-100">
-                            HALT
-                          </span>
-                        )}
-                        {agent.stalled && (
-                          <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-amber-100">
-                            STALLED
-                          </span>
-                        )}
-                      </div>
-                      <span className="shrink-0 whitespace-nowrap text-[9px] text-slate-400">
-                        {agent.last_trade_at ? (
-                          <>
-                            <span className={agent.last_trade_side === "BUY" ? "text-emerald-300" : "text-rose-300"}>
-                              {agent.last_trade_side ?? "TRADE"}
-                            </span>
-                            {" · "}
-                            <RelativeTime value={agent.last_trade_at} />
-                          </>
-                        ) : (
-                          "NO TRADES"
-                        )}
-                      </span>
-                    </div>
-                    {agent.parent_id && (
-                      <p className="mt-0.5 text-[9px] text-slate-400">
-                        {t.overview.childOf} #{agentNumberById.get(agent.parent_id) ?? "?"}
-                      </p>
-                    )}
-                    <p className={`mt-0.5 text-sm font-semibold tabular-nums ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
-                      {pct(ret)}
+                  {agent.parent_id && (
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {t.overview.childOf} #{agentNumberById.get(agent.parent_id) ?? "?"}
                     </p>
+                  )}
+                  <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: toneColor(ret) }}>
+                    {pct(ret)}
+                  </p>
+                </div>
+
+                <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-2">
+                  <div>
+                    <Label>{t.overview.equity}</Label>
+                    <p className="truncate text-xs font-medium tabular-nums text-slate-700">{money(agent.net_equity_usd)}</p>
                   </div>
-
-                  <div className="relative grid grid-cols-2 gap-x-3 gap-y-2">
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.equity}</p>
-                      <p className="truncate text-[10px] font-medium text-slate-200">{money(agent.net_equity_usd)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.drawdown}</p>
-                      <p className="text-[10px] font-medium text-slate-200">{optionalPct(agent.current_drawdown_pct)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.riskCap}</p>
-                      <p className="text-[10px] font-medium text-slate-200">{multiplier(agent.risk_multiplier)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.expectancy}</p>
-                      <p className="text-[10px] font-medium text-slate-200">{rValue(agent.expectancy_r)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.episodes}</p>
-                      <p className="text-[10px] font-medium text-slate-200">{agent.completed_episodes ?? 0}</p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] uppercase tracking-wide text-slate-300">{t.overview.children}</p>
-                      <p className="text-[10px] font-medium text-slate-200">{agent.reproduction_count}</p>
-                    </div>
+                  <div>
+                    <Label>{t.overview.drawdown}</Label>
+                    <p className="text-xs font-medium tabular-nums text-slate-700">{optionalPct(agent.current_drawdown_pct)}</p>
                   </div>
+                  <div>
+                    <Label>{t.overview.riskCap}</Label>
+                    <p className="text-xs font-medium tabular-nums text-slate-700">{multiplier(agent.risk_multiplier)}</p>
+                  </div>
+                  <div>
+                    <Label>{t.overview.expectancy}</Label>
+                    <p className="text-xs font-medium tabular-nums text-slate-700">{rValue(agent.expectancy_r)}</p>
+                  </div>
+                  <div>
+                    <Label>{t.overview.episodes}</Label>
+                    <p className="text-xs font-medium tabular-nums text-slate-700">{agent.completed_episodes ?? 0}</p>
+                  </div>
+                  <div>
+                    <Label>{t.overview.children}</Label>
+                    <p className="text-xs font-medium tabular-nums text-slate-700">{agent.reproduction_count}</p>
+                  </div>
+                </div>
 
+                <div className="mt-1 text-xs text-slate-500">
+                  {agent.last_trade_at ? (
+                    <>
+                      <span style={{ color: agent.last_trade_side === "BUY" ? SAGE.POS : SAGE.NEG }}>
+                        {agent.last_trade_side ?? "TRADE"}
+                      </span>
+                      {" · "}
+                      <RelativeTime value={agent.last_trade_at} />
+                    </>
+                  ) : (
+                    "NO TRADES"
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
 
-                </button>
-              );
-            })}
+        {!hasOverview && (
+          <div className="mt-3 text-sm text-slate-500">
+            {t.overview.backendUnavailable}
           </div>
-
-          {!hasOverview && (
-            <div className="mt-3 text-sm text-slate-300">
-              {t.overview.backendUnavailable}
-            </div>
-          )}
-        </article>
-      </section>
+        )}
+      </Tile>
 
       {selectedAgent && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
           role="presentation"
           onMouseDown={() => setSelectedAgent(null)}
         >
@@ -616,13 +796,13 @@ export function OverviewContent({
             aria-modal="true"
             aria-label={`${selectedAgent.lineage} ${t.overview.agentDetails}`}
             onMouseDown={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-[0_0_60px_rgba(52,211,153,0.10),0_32px_80px_rgba(0,0,0,0.6)]"
-            style={{ border: "1px solid rgba(52,211,153,0.18)", background: "linear-gradient(160deg,rgba(5,20,40,0.97),rgba(2,12,28,0.99))" }}
+            className="w-full max-w-3xl overflow-hidden rounded-2xl border shadow-2xl"
+            style={{ background: SAGE.PAGE, borderColor: SAGE.BORDER }}
           >
             {(() => {
               const state = (selectedAgent.lifecycle_state || selectedAgent.status || "ACTIVE").toUpperCase();
               const stateLabel = lifecycleLabels[state] ?? state;
-              const stateStyle = lifecycleStyles[state] ?? lifecycleStyles.RETIRED;
+              const stateTone = lifecycleChipTone[state] ?? "neutral";
               const birth = Number(selectedAgent.birth_capital_usd);
               const net = Number(selectedAgent.net_equity_usd);
               const ret = birth > 0 ? ((net / birth) - 1) * 100 : 0;
@@ -631,13 +811,11 @@ export function OverviewContent({
                 .map((agent) => agent.agent_number)
                 .sort((a, b) => a - b);
 
-              const stripeColor = state === "ACTIVE"
-                ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
-                : state === "DEAD"
-                ? "linear-gradient(90deg,transparent,rgba(244,63,94,0.7),rgba(251,113,133,0.5),transparent)"
-                : state === "PROBATION"
-                ? "linear-gradient(90deg,transparent,rgba(251,191,36,0.7),rgba(252,211,77,0.5),transparent)"
-                : "linear-gradient(90deg,transparent,rgba(148,163,184,0.5),transparent)";
+              const stripeColor =
+                state === "ACTIVE" ? SAGE.POS
+                : state === "DEAD" ? SAGE.NEG
+                : state === "PROBATION" ? SAGE.AMBER
+                : "#94a3b8";
 
               return (
                 <>
@@ -655,25 +833,17 @@ export function OverviewContent({
                               size="lg"
                             />
                           )}
-                          <h3 className="text-xl font-bold tracking-tight text-white">{selectedAgent.lineage}</h3>
-                          <span className="rounded-full border border-cyan-300/20 bg-cyan-400/[0.08] px-2.5 py-0.5 text-[10px] font-semibold text-cyan-100">#{selectedAgent.agent_number}</span>
-                          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-slate-300">G{selectedAgent.generation}</span>
-                          {state === "ACTIVE" ? (
-                            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">{stateLabel}</span>
-                          ) : (
-                            <span className={`status-pill ${stateStyle}`}>{stateLabel}</span>
-                          )}
-                          {selectedAgent.execution_halted && (
-                            <span className="status-pill border-rose-300/30 bg-rose-400/15 text-rose-100">HALT</span>
-                          )}
-                          {selectedAgent.stalled && (
-                            <span className="status-pill border-amber-300/30 bg-amber-400/15 text-amber-100">STALLED</span>
-                          )}
+                          <h3 className="text-lg font-bold tracking-tight text-slate-800">{selectedAgent.lineage}</h3>
+                          <Chip tone="accent">#{selectedAgent.agent_number}</Chip>
+                          <Chip tone="neutral">G{selectedAgent.generation}</Chip>
+                          <Chip tone={stateTone}>{stateLabel}</Chip>
+                          {selectedAgent.execution_halted && <Chip tone="neg">HALT</Chip>}
+                          {selectedAgent.stalled && <Chip tone="warn">STALLED</Chip>}
                         </div>
                         {selectedAgent.latest_lifecycle_reason && (
-                          <p className="mt-1.5 text-[11px] text-slate-400">{selectedAgent.latest_lifecycle_reason}</p>
+                          <p className="mt-1.5 text-xs text-slate-500">{selectedAgent.latest_lifecycle_reason}</p>
                         )}
-                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
                           <span>{t.overview.agentNumber} #{selectedAgent.agent_number}</span>
                           <span>{t.overview.birthDate} {birthDate(selectedAgent.born_at)}</span>
                           <span>
@@ -691,8 +861,9 @@ export function OverviewContent({
                       <button
                         type="button"
                         onClick={() => setSelectedAgent(null)}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
-                        aria-label="Stäng"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-slate-500 transition-colors hover:text-slate-800"
+                        style={{ borderColor: SAGE.BORDER }}
+                        aria-label={t.overview.close}
                       >
                         <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                           <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
@@ -701,27 +872,30 @@ export function OverviewContent({
                     </div>
 
                     {/* Big 3 */}
-                    <div className="mt-5 grid grid-cols-3 gap-3 rounded-2xl border border-white/[0.06] p-4" style={{ background: "rgba(255,255,255,0.025)" }}>
+                    <div
+                      className="mt-5 grid grid-cols-3 gap-3 rounded-2xl p-4"
+                      style={{ background: SAGE.SURFACE_ALT }}
+                    >
                       <div className="text-center">
-                        <p className="text-[10px] uppercase tracking-widest text-slate-400">{t.overview.equity}</p>
-                        <p className="mt-1 text-xl font-bold text-white">{money(selectedAgent.net_equity_usd)}</p>
+                        <Label>{t.overview.equity}</Label>
+                        <p className="mt-1 text-lg font-bold tabular-nums text-slate-800">{money(selectedAgent.net_equity_usd)}</p>
                       </div>
-                      <div className="text-center border-x border-white/[0.06]">
-                        <p className="text-[10px] uppercase tracking-widest text-slate-400">{t.overview.returnLabel}</p>
-                        <p className={`mt-1 text-xl font-bold ${ret >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(ret)}</p>
-                        <div className="mx-auto mt-1.5 h-1 w-20 overflow-hidden rounded-full bg-white/[0.08]">
-                          <div className={`h-full rounded-full ${ret >= 0 ? "bg-emerald-400" : "bg-rose-400"}`} style={{ width: `${Math.min(Math.abs(ret) * 10, 100)}%` }} />
+                      <div className="text-center" style={{ borderLeft: `1px solid ${SAGE.BORDER}`, borderRight: `1px solid ${SAGE.BORDER}` }}>
+                        <Label>{t.overview.returnLabel}</Label>
+                        <p className="mt-1 text-lg font-bold tabular-nums" style={{ color: toneColor(ret) }}>{pct(ret)}</p>
+                        <div className="mx-auto mt-1.5 h-1 w-20 overflow-hidden rounded-full" style={{ background: SAGE.BORDER }}>
+                          <div className="h-full rounded-full" style={{ width: `${Math.min(Math.abs(ret) * 10, 100)}%`, background: toneColor(ret) }} />
                         </div>
                       </div>
                       <div className="text-center">
-                        <p className="text-[10px] uppercase tracking-widest text-slate-400">{t.overview.drawdown}</p>
-                        <p className="mt-1 text-xl font-bold text-rose-300">{pct(selectedAgent.current_drawdown_pct)}</p>
+                        <Label>{t.overview.drawdown}</Label>
+                        <p className="mt-1 text-lg font-bold tabular-nums" style={{ color: SAGE.NEG }}>{pct(selectedAgent.current_drawdown_pct)}</p>
                       </div>
                     </div>
 
-                    {/* Metric cards with glass gradient */}
+                    {/* Metric cards */}
                     <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      {[
+                      {([
                         [t.overview.birthCapital, money(selectedAgent.birth_capital_usd)],
                         [t.overview.peakEquity, money(selectedAgent.peak_net_equity_usd)],
                         [t.overview.riskCap, multiplier(selectedAgent.risk_multiplier)],
@@ -730,32 +904,38 @@ export function OverviewContent({
                         [t.overview.reliableEpisodes, `${selectedAgent.reliable_lifecycle_episodes ?? 0}/${selectedAgent.completed_episodes ?? 0}`],
                         ["10 ep", rValue(selectedAgent.expectancy_r_10)],
                         ["20 ep / 40 ep", `${rValue(selectedAgent.expectancy_r_20)} / ${rValue(selectedAgent.expectancy_r_40)}`],
-                      ].map(([label, value]) => (
-                        <div key={label} className="relative overflow-hidden rounded-2xl border border-white/[0.09] px-3 py-2.5" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.10) 0%,rgba(255,255,255,0.03) 100%)" }}>
-                          <span className="pointer-events-none absolute inset-x-0 top-0 h-[40%] rounded-t-2xl" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.14),transparent)" }} />
-                          <p className="text-[9px] uppercase tracking-[0.14em] text-slate-400">{label}</p>
-                          <p className="mt-0.5 text-sm font-semibold text-white">{value}</p>
+                      ] as [string, string][]).map(([label, value]) => (
+                        <div
+                          key={label}
+                          className="rounded-xl border px-3 py-2.5"
+                          style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+                        >
+                          <Label>{label}</Label>
+                          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-800">{value}</p>
                         </div>
                       ))}
                     </div>
 
                     {/* Lifecycle status */}
-                    <div className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
-                      <p className="eyebrow mb-3">{t.overview.lifecycleStatus}</p>
-                      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
-                        {[
+                    <div
+                      className="mt-4 rounded-2xl border p-4"
+                      style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+                    >
+                      <Label>{t.overview.lifecycleStatus}</Label>
+                      <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                        {([
                           [t.overview.lifecyclePolicy, selectedAgent.lifecycle_policy_version ?? "—"],
                           [t.overview.riskPolicy, selectedAgent.risk_policy_version ?? "—"],
                           [t.overview.probationStarted, dateTime(selectedAgent.probation_started_at)],
                           [t.overview.probationEvidence, selectedAgent.probation_evidence_status ?? "—"],
                           [t.overview.reactivated, dateTime(selectedAgent.reactivated_at)],
-                          [t.overview.recoveryEpisodes, selectedAgent.reactivation_completed_episodes ?? "—"],
+                          [t.overview.recoveryEpisodes, String(selectedAgent.reactivation_completed_episodes ?? "—")],
                           [t.overview.haltReason, selectedAgent.execution_halt_reason ?? "—"],
                           [t.overview.deathReason, selectedAgent.death_reason ?? "—"],
-                        ].map(([k, v]) => (
+                        ] as [string, string][]).map(([k, v]) => (
                           <div key={k} className="flex justify-between gap-2">
-                            <dt className="text-slate-400">{k}</dt>
-                            <dd className="text-right text-slate-200">{v}</dd>
+                            <dt className="text-slate-500">{k}</dt>
+                            <dd className="text-right text-slate-700">{v}</dd>
                           </div>
                         ))}
                       </dl>
@@ -763,25 +943,31 @@ export function OverviewContent({
 
                     {/* Lifecycle history — timeline */}
                     <div className="mt-4">
-                      <p className="eyebrow mb-3">{t.overview.lifecycleHistory}</p>
+                      <Label>{t.overview.lifecycleHistory}</Label>
                       {(selectedAgent.lifecycle_history ?? []).length === 0 ? (
-                        <p className="text-xs text-slate-300">{t.overview.noLifecycleTransitions}</p>
+                        <p className="mt-2 text-xs text-slate-500">{t.overview.noLifecycleTransitions}</p>
                       ) : (
-                        <div className="relative pl-5">
-                          <div className="absolute left-[7px] top-2 bottom-2 w-px bg-white/[0.08]" />
+                        <div className="relative mt-3 pl-5">
+                          <div className="absolute left-[7px] top-2 bottom-2 w-px" style={{ background: SAGE.BORDER }} />
                           {(selectedAgent.lifecycle_history ?? []).map((item, i) => (
-                            <div key={item.id} className={`relative mb-3 last:mb-0 ${i > 0 ? "opacity-60" : ""}`}>
-                              <div className={`absolute -left-5 top-1.5 h-2.5 w-2.5 rounded-full ${i === 0 ? "border border-emerald-400/60 bg-emerald-400/25 shadow-[0_0_6px_rgba(52,211,153,0.5)]" : "border border-white/15 bg-white/[0.04]"}`} />
-                              <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2">
+                            <div key={item.id} className={`relative mb-3 last:mb-0 ${i > 0 ? "opacity-70" : ""}`}>
+                              <div
+                                className="absolute -left-5 top-1.5 h-2.5 w-2.5 rounded-full"
+                                style={{ background: i === 0 ? SAGE.ACCENT : SAGE.BORDER }}
+                              />
+                              <div
+                                className="rounded-xl border px-3 py-2"
+                                style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+                              >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5 text-xs">
-                                    <span className="text-slate-400">{item.from_state ?? "—"}</span>
-                                    <span className="text-slate-600">→</span>
-                                    <span className="font-semibold text-white">{item.to_state}</span>
+                                    <span className="text-slate-500">{item.from_state ?? "—"}</span>
+                                    <span className="text-slate-400">→</span>
+                                    <span className="font-semibold text-slate-800">{item.to_state}</span>
                                   </div>
-                                  <span className="text-[10px] text-slate-500">{dateTime(item.created_at)}</span>
+                                  <span className="text-xs text-slate-400">{dateTime(item.created_at)}</span>
                                 </div>
-                                <p className="mt-0.5 text-[11px] text-slate-400">{item.reason}</p>
+                                <p className="mt-0.5 text-xs text-slate-500">{item.reason}</p>
                               </div>
                             </div>
                           ))}
@@ -795,6 +981,6 @@ export function OverviewContent({
           </section>
         </div>
       )}
-    </>
+    </div>
   );
 }

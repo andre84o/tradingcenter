@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
+import { SAGE, toneColor } from "@/app/dashboard/sage-ui";
 
 type EvidenceQuality = "insufficient" | "weak" | "medium" | "strong";
 type DataSource =
@@ -256,16 +257,16 @@ function shortId(value: string | null | undefined) {
 }
 
 function evidenceClass(value: EvidenceQuality) {
-  if (value === "strong")  return "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200";
-  if (value === "medium")  return "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-100";
-  if (value === "weak")    return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
-  return "border-slate-300/15 bg-slate-300/[0.06] text-slate-200";
+  if (value === "strong")  return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (value === "medium")  return "border-emerald-200 bg-emerald-50/60 text-emerald-700";
+  if (value === "weak")    return "border-amber-200 bg-amber-50 text-amber-700";
+  return "border-slate-200 bg-slate-100 text-slate-600";
 }
 
 function policyStatusClass(value: EvidencePolicyStatus) {
-  if (value === "EVIDENCE_SUPPORTED")   return "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200";
-  if (value === "DATA_QUALITY_BLOCKED") return "border-rose-300/20 bg-rose-300/[0.08] text-rose-200";
-  return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
+  if (value === "EVIDENCE_SUPPORTED")   return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (value === "DATA_QUALITY_BLOCKED") return "border-rose-200 bg-rose-50 text-rose-700";
+  return "border-amber-200 bg-amber-50 text-amber-700";
 }
 
 function evidenceSwedish(v: EvidenceQuality) {
@@ -276,17 +277,17 @@ function evidenceSwedish(v: EvidenceQuality) {
 }
 
 function evidenceDotClass(v: EvidenceQuality) {
-  if (v === "strong") return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
-  if (v === "medium") return "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.45)]";
-  if (v === "weak")   return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
-  return "bg-slate-500";
+  if (v === "strong") return "bg-emerald-500";
+  if (v === "medium") return "bg-emerald-400";
+  if (v === "weak")   return "bg-amber-400";
+  return "bg-slate-400";
 }
 
 function evidenceTextClass(v: EvidenceQuality) {
-  if (v === "strong") return "text-emerald-300";
-  if (v === "medium") return "text-cyan-300";
-  if (v === "weak")   return "text-amber-300";
-  return "text-slate-300";
+  if (v === "strong") return "text-emerald-700";
+  if (v === "medium") return "text-emerald-600";
+  if (v === "weak")   return "text-amber-700";
+  return "text-slate-600";
 }
 
 function dataSourceSwedish(v: DataSource) {
@@ -297,9 +298,9 @@ function dataSourceSwedish(v: DataSource) {
 }
 
 function findingDotClass(status: Finding["status"]) {
-  if (status === "signal")    return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
-  if (status === "no_signal") return "bg-slate-600";
-  return "bg-slate-700";
+  if (status === "signal")    return "bg-emerald-500";
+  if (status === "no_signal") return "bg-slate-400";
+  return "bg-slate-300";
 }
 
 function directionSwedish(v: string | null | undefined) {
@@ -357,11 +358,11 @@ function FilterSelect({
         ref={buttonRef}
         type="button"
         onClick={handleOpen}
-        className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2 text-xs text-slate-100 transition hover:bg-white/[0.04]"
+        className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 transition hover:bg-slate-50"
       >
         <span className="truncate">{currentLabel}</span>
         <svg
-          className={`ml-2 h-3 w-3 shrink-0 text-slate-300 transition-transform ${open ? "rotate-180" : ""}`}
+          className={`ml-2 h-3 w-3 shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
@@ -371,15 +372,15 @@ function FilterSelect({
         <div
           ref={dropdownRef}
           style={{ position: "fixed", top: rect.bottom + 4, left: rect.left, width: rect.width, zIndex: 9999 }}
-          className="overflow-hidden rounded-xl border border-white/[0.10] bg-[#0d0f1a] shadow-xl"
+          className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
         >
           {options.map((option) => (
             <button
               key={option.value}
               type="button"
               onClick={() => { onChange(option.value); setOpen(false); }}
-              className={`w-full px-3 py-2 text-left text-xs transition hover:bg-white/[0.06] ${
-                value === option.value ? "font-medium text-white" : "text-slate-300"
+              className={`w-full px-3 py-2 text-left text-xs transition hover:bg-slate-50 ${
+                value === option.value ? "font-medium text-emerald-700" : "text-slate-600"
               }`}
             >
               {option.label}
@@ -404,8 +405,8 @@ function ProvenancePanel({
   if (!provenance) {
     return (
       <div className="p-5">
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4">
-          <p className="text-xs text-slate-400">
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <p className="text-xs text-slate-600">
             No persisted provenance chain is available for this analysis yet.
           </p>
         </div>
@@ -416,11 +417,11 @@ function ProvenancePanel({
   const chains = provenance.decision_chains ?? [];
   return (
     <div className="space-y-4 p-5">
-      <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.035] p-4">
-        <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-cyan-200">
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-700">
           Provenance semantics
         </p>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+        <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
           Knowledge is shown as Strategy Version provenance only when the
           persisted source link is exact. Direct Knowledge → runtime AI
           consumption is not claimed because that interaction is not currently
@@ -444,12 +445,12 @@ function ProvenancePanel({
         ].map((item) => (
           <div
             key={item.label}
-            className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
+            className="rounded-xl border border-slate-200 bg-slate-50 p-3"
           >
-            <p className="text-[9px] uppercase tracking-[0.12em] text-slate-600">
+            <p className="text-xs uppercase tracking-[0.12em] text-slate-500">
               {item.label}
             </p>
-            <p className="mt-1 text-base font-semibold tabular-nums text-white">
+            <p className="mt-1 text-base font-semibold tabular-nums text-slate-800">
               {item.value}
             </p>
           </div>
@@ -457,7 +458,7 @@ function ProvenancePanel({
       </div>
 
       {chains.length === 0 ? (
-        <p className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 text-xs text-slate-500">
+        <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
           No linked runtime decision has been observed yet.
         </p>
       ) : (
@@ -546,20 +547,20 @@ function ProvenancePanel({
             return (
               <div
                 key={chain.decision.id ?? index}
-                className="rounded-2xl border border-white/[0.07] bg-black/15 p-4"
+                className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs font-semibold text-white">
+                    <p className="text-xs font-semibold text-slate-800">
                       Decision {shortId(chain.decision.id)}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-500">
+                    <p className="mt-0.5 text-xs text-slate-500">
                       {chain.decision.lineage ?? "—"} ·{" "}
                       {dateTime(chain.decision.created_at)}
                     </p>
                   </div>
                   {experiment && (
-                    <span className="rounded-full border border-violet-300/20 bg-violet-400/[0.08] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-violet-200">
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.1em] text-emerald-700">
                       {experiment.variant_key ?? "experiment"}
                     </span>
                   )}
@@ -569,25 +570,25 @@ function ProvenancePanel({
                   {steps.map((step) => (
                     <div
                       key={step.label}
-                      className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
+                      className="rounded-xl border border-slate-200 bg-white p-3"
                     >
                       <div className="flex items-center gap-2">
                         <span
                           className={
                             "h-1.5 w-1.5 rounded-full " +
                             (step.proven
-                              ? "bg-emerald-400"
-                              : "bg-slate-600")
+                              ? "bg-emerald-500"
+                              : "bg-slate-300")
                           }
                         />
-                        <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
                           {step.label}
                         </p>
                       </div>
-                      <p className="mt-1.5 break-words text-xs font-medium text-white">
+                      <p className="mt-1.5 break-words text-xs font-medium text-slate-800">
                         {step.value}
                       </p>
-                      <p className="mt-0.5 break-words text-[10px] text-slate-500">
+                      <p className="mt-0.5 break-words text-xs text-slate-500">
                         {step.detail || "—"}
                       </p>
                     </div>
@@ -595,7 +596,7 @@ function ProvenancePanel({
                 </div>
 
                 {!chain.integrity.knowledge_runtime_consumption_proven && (
-                  <p className="mt-3 text-[10px] text-slate-600">
+                  <p className="mt-3 text-xs text-slate-500">
                     Runtime AI ↔ Knowledge consumption: not recorded.
                   </p>
                 )}
@@ -651,21 +652,21 @@ function AnalysisPopup({
   const policyMetrics  = policy?.result_json?.metrics;
 
   const stripeColor = detail?.evidence_quality === "strong"
-    ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
+    ? "linear-gradient(90deg,transparent,rgba(5,150,105,0.7),rgba(4,120,87,0.5),transparent)"
     : detail?.evidence_quality === "medium"
-    ? "linear-gradient(90deg,transparent,rgba(34,211,238,0.8),rgba(52,211,153,0.5),transparent)"
+    ? "linear-gradient(90deg,transparent,rgba(5,150,105,0.5),rgba(4,120,87,0.35),transparent)"
     : detail?.evidence_quality === "weak"
-    ? "linear-gradient(90deg,transparent,rgba(251,191,36,0.7),rgba(252,211,77,0.5),transparent)"
-    : "linear-gradient(90deg,transparent,rgba(148,163,184,0.5),transparent)";
+    ? "linear-gradient(90deg,transparent,rgba(154,106,0,0.5),rgba(180,120,0,0.35),transparent)"
+    : "linear-gradient(90deg,transparent,rgba(148,163,184,0.4),transparent)";
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
       onMouseDown={onClose}
     >
       <div
-        className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-[0_0_60px_rgba(52,211,153,0.10),0_32px_80px_rgba(0,0,0,0.6)]"
-        style={{ border: "1px solid rgba(52,211,153,0.18)", background: "linear-gradient(160deg,rgba(5,20,40,0.97),rgba(2,12,28,0.99))" }}
+        className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-[0_24px_70px_rgba(15,23,42,0.18)]"
+        style={{ border: `1px solid ${SAGE.BORDER}`, background: SAGE.PAGE }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Colored top stripe */}
@@ -678,13 +679,13 @@ function AnalysisPopup({
               <div className="flex flex-wrap items-center gap-2">
                 <p className="eyebrow">{detail ? dataSourceSwedish(detail.data_source) : "inlärningsanalys"}</p>
                 {detail && (
-                  <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.10em] ${evidenceClass(detail.evidence_quality)}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.10em] ${evidenceClass(detail.evidence_quality)}`}>
                     {evidenceSwedish(detail.evidence_quality)}
                   </span>
                 )}
               </div>
-              <h3 className="mt-1 truncate text-xl font-bold tracking-tight text-white">{detail?.lineage ?? "—"}</h3>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-400">
+              <h3 className="mt-1 truncate text-xl font-bold tracking-tight text-slate-800">{detail?.lineage ?? "—"}</h3>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-600">
                 <span>{detail?.symbol ?? "—"}</span>
                 {detail?.observation_start && detail?.observation_end && (
                   <span suppressHydrationWarning>{dateTime(detail.observation_start)} → {dateTime(detail.observation_end)}</span>
@@ -695,7 +696,7 @@ function AnalysisPopup({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-800"
               aria-label="Stäng"
             >
               <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
@@ -705,7 +706,7 @@ function AnalysisPopup({
           </div>
 
           {/* Tab bar */}
-          <div className="shrink-0 flex gap-0.5 border-b border-white/[0.07] px-6">
+          <div className="shrink-0 flex gap-0.5 border-b border-slate-200 px-6">
             {tabs.map((t) => (
               <button
                 key={t.id}
@@ -713,26 +714,26 @@ function AnalysisPopup({
                 onClick={() => onTabChange(t.id)}
                 className={
                   "relative px-3 py-2.5 text-xs font-medium transition-colors " +
-                  (tab === t.id ? "text-white" : "text-slate-500 hover:text-slate-300")
+                  (tab === t.id ? "text-emerald-700" : "text-slate-500 hover:text-slate-800")
                 }
               >
                 {t.label}
                 {tab === t.id && (
-                  <span className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-cyan-400/70" />
+                  <span className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full" style={{ background: SAGE.ACCENT }} />
                 )}
               </button>
             ))}
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <div className="flex-1 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(148,163,184,0.4)_transparent]">
           {loading ? (
             <div className="flex items-center justify-center py-16">
-              <span className="text-[10px] text-slate-600">Laddar…</span>
+              <span className="text-xs text-slate-500">Laddar…</span>
             </div>
           ) : !detail ? (
             <div className="flex items-center justify-center py-16">
-              <span className="text-[10px] text-slate-600">Välj en analys</span>
+              <span className="text-xs text-slate-500">Välj en analys</span>
             </div>
 
           ) : tab === "resultat" ? (
@@ -745,16 +746,16 @@ function AnalysisPopup({
                   { label: "Tidsfönster",        value: detail.windows_observed },
                   { label: "Jämförelser",        value: detail.comparisons_performed },
                 ].map((m) => (
-                  <div key={m.label} className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
-                    <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">{m.label}</p>
-                    <p className="mt-1.5 text-base font-bold tabular-nums text-white">{m.value}</p>
+                  <div key={m.label} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{m.label}</p>
+                    <p className="mt-1.5 text-base font-bold tabular-nums text-slate-800">{m.value}</p>
                   </div>
                 ))}
               </div>
 
               {/* Origin */}
-              <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4">
-                <p className="mb-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Ursprung</p>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Ursprung</p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {[
                     { label: "Forskningsexperiment", value: detail.research_experiment_name ?? shortId(detail.research_experiment_id), hint: detail.research_experiment_status ?? "Ej kopplat" },
@@ -763,34 +764,34 @@ function AnalysisPopup({
                     { label: "Fynd",                 value: `${detail.comparisons_performed} jämförelser`, hint: `${detail.features_tested} registrerade features` },
                   ].map((step, i) => (
                     <div key={step.label} className="flex items-start gap-2">
-                      <span className="mt-0.5 shrink-0 text-[9px] font-semibold text-cyan-400/70">{i + 1}</span>
+                      <span className="mt-0.5 shrink-0 text-xs font-semibold text-emerald-600">{i + 1}</span>
                       <div className="min-w-0">
-                        <p className="text-[9px] uppercase tracking-[0.10em] text-slate-500">{step.label}</p>
-                        <p className="break-words text-xs font-medium text-white">{step.value}</p>
-                        <p className="text-[10px] text-slate-500">{step.hint}</p>
+                        <p className="text-xs uppercase tracking-[0.10em] text-slate-500">{step.label}</p>
+                        <p className="break-words text-xs font-medium text-slate-800">{step.value}</p>
+                        <p className="text-xs text-slate-500">{step.hint}</p>
                       </div>
                     </div>
                   ))}
                 </div>
                 {detail.research_experiment_id && (
-                  <p className="mt-3 break-all text-[10px] text-slate-600">ID: {detail.research_experiment_id}</p>
+                  <p className="mt-3 break-all text-xs text-slate-500">ID: {detail.research_experiment_id}</p>
                 )}
               </div>
 
               {/* Evidence gate */}
-              <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Evidensport</p>
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Evidensport</p>
                   {policy ? (
-                    <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.10em] ${policyStatusClass(policy.status)}`}>
+                    <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.10em] ${policyStatusClass(policy.status)}`}>
                       {policyLabelSwedish(policy.status)}
                     </span>
                   ) : (
-                    <span className="text-[9px] text-slate-600">Ej utvärderad</span>
+                    <span className="text-xs text-slate-500">Ej utvärderad</span>
                   )}
                 </div>
                 {!policy ? (
-                  <p className="text-xs text-slate-400">Ingen bedömning har körts ännu.</p>
+                  <p className="text-xs text-slate-600">Ingen bedömning har körts ännu.</p>
                 ) : (
                   <>
                     <div className="mb-3 grid grid-cols-3 gap-2">
@@ -799,20 +800,20 @@ function AnalysisPopup({
                         { label: "Korsymbol",         value: policyMetrics?.cross_symbol_confirmations ?? 0 },
                         { label: "Godkända features", value: policyMetrics?.supported_feature_count ?? 0 },
                       ].map((m) => (
-                        <div key={m.label} className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-2.5 text-center">
-                          <p className="text-[9px] text-slate-500">{m.label}</p>
-                          <p className="mt-1 text-sm font-bold text-white">{m.value}</p>
+                        <div key={m.label} className="rounded-lg border border-slate-200 bg-white p-2.5 text-center">
+                          <p className="text-xs text-slate-500">{m.label}</p>
+                          <p className="mt-1 text-sm font-bold text-slate-800">{m.value}</p>
                         </div>
                       ))}
                     </div>
                     {policyReasons.length > 0 && (
                       <div className="space-y-1.5">
                         {policyReasons.map((reason) => (
-                          <div key={reason.code} className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
-                            <p className="text-[9px] font-semibold uppercase tracking-[0.10em] text-slate-400">
+                          <div key={reason.code} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                            <p className="text-xs font-semibold uppercase tracking-[0.10em] text-slate-500">
                               {reason.code.replaceAll("_", " ")}
                             </p>
-                            <p className="mt-0.5 text-xs text-slate-300">{reason.message}</p>
+                            <p className="mt-0.5 text-xs text-slate-600">{reason.message}</p>
                           </div>
                         ))}
                       </div>
@@ -822,16 +823,16 @@ function AnalysisPopup({
               </div>
 
               {/* Version info */}
-              <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3">
-                <p className="text-[10px] text-slate-500">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-xs text-slate-500">
                   Analyzer: {detail.analyzer_version} · Policy: {detail.analysis_policy_version} · Registry: {detail.feature_registry_version}
                 </p>
-                <p className="mt-1 text-[10px] text-slate-500">
+                <p className="mt-1 text-xs text-slate-500">
                   Strategi: {detail.strategy_version} · Jämförelsemetod: {detail.multiple_comparisons_method}
                 </p>
                 {warnings.length > 0 && (
-                  <div className="mt-2 rounded-lg border border-amber-300/15 bg-amber-300/[0.04] p-2">
-                    <ul className="space-y-0.5 text-[10px] text-slate-400">
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+                    <ul className="space-y-0.5 text-xs text-amber-700">
                       {warnings.map((w) => <li key={w}>• {w}</li>)}
                     </ul>
                   </div>
@@ -846,51 +847,51 @@ function AnalysisPopup({
               ) : (
                 <>
                   {/* Desktop table */}
-                  <div className="hidden overflow-x-auto rounded-xl border border-white/[0.07] sm:block [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
+                  <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block [scrollbar-width:thin] [scrollbar-color:rgba(148,163,184,0.4)_transparent]">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-white/[0.025] text-slate-400">
+                      <thead className="bg-slate-50 text-slate-500">
                         <tr>
                           {["Feature", "Status", "Effekt", "Riktning", "Konst.", "W-medel", "L-medel", "W/L"].map((h) => (
                             <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/[0.05]">
+                      <tbody className="divide-y divide-slate-200">
                         {findings.map((f) => (
-                          <tr key={f.id} className="hover:bg-white/[0.02]">
-                            <td className="px-3 py-2 font-medium capitalize text-white">
+                          <tr key={f.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 font-medium capitalize text-slate-800">
                               <div className="flex items-center gap-1.5">
                                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${findingDotClass(f.status)}`} />
                                 {f.feature_name.replaceAll("_", " ")}
                               </div>
                             </td>
-                            <td className={`px-3 py-2 ${f.status === "signal" ? "font-medium text-emerald-300" : "text-slate-500"}`}>
+                            <td className={`px-3 py-2 ${f.status === "signal" ? "font-medium text-emerald-700" : "text-slate-500"}`}>
                               {f.status === "signal" ? "Signal" : f.status === "no_signal" ? "Ingen" : f.status}
                             </td>
-                            <td className="px-3 py-2 tabular-nums text-slate-300">{fixed(f.effect_size, 3)}</td>
-                            <td className="px-3 py-2 text-[10px] text-slate-300">{directionSwedish(f.direction)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-300">{consistency(f.direction_consistency)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-300">{fixed(f.winner_mean, 4)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-300">{fixed(f.loser_mean, 4)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-400">{f.winner_samples}/{f.loser_samples}</td>
+                            <td className="px-3 py-2 tabular-nums" style={{ color: numeric(f.effect_size) === null ? undefined : toneColor(numeric(f.effect_size) as number) }}>{fixed(f.effect_size, 3)}</td>
+                            <td className="px-3 py-2 text-xs text-slate-600">{directionSwedish(f.direction)}</td>
+                            <td className="px-3 py-2 tabular-nums text-slate-600">{consistency(f.direction_consistency)}</td>
+                            <td className="px-3 py-2 tabular-nums text-slate-600">{fixed(f.winner_mean, 4)}</td>
+                            <td className="px-3 py-2 tabular-nums text-slate-600">{fixed(f.loser_mean, 4)}</td>
+                            <td className="px-3 py-2 tabular-nums text-slate-500">{f.winner_samples}/{f.loser_samples}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                   {/* Mobile list */}
-                  <div className="overflow-hidden rounded-xl border border-white/[0.07] sm:hidden">
+                  <div className="overflow-hidden rounded-xl border border-slate-200 sm:hidden">
                     {findings.map((f) => (
-                      <div key={f.id} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                      <div key={f.id} className="border-b border-slate-200 px-4 py-3 last:border-0">
                         <div className="mb-1 flex items-center gap-2">
                           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${findingDotClass(f.status)}`} />
-                          <span className="truncate text-[11px] font-semibold capitalize text-white">{f.feature_name.replaceAll("_", " ")}</span>
+                          <span className="truncate text-xs font-semibold capitalize text-slate-800">{f.feature_name.replaceAll("_", " ")}</span>
                           <span className="flex-1" />
-                          <span className={`shrink-0 text-[10px] font-medium ${f.status === "signal" ? "text-emerald-300" : "text-slate-500"}`}>
+                          <span className={`shrink-0 text-xs font-medium ${f.status === "signal" ? "text-emerald-700" : "text-slate-500"}`}>
                             {f.status === "signal" ? "Signal" : "Ingen"}
                           </span>
                         </div>
-                        <div className="flex items-center gap-3 pl-3 text-[10px] text-slate-500">
+                        <div className="flex items-center gap-3 pl-3 text-xs text-slate-500">
                           <span>eff. {fixed(f.effect_size, 3)}</span>
                           <span>{consistency(f.direction_consistency)} kons.</span>
                           <span className="ml-auto">{f.winner_samples}W/{f.loser_samples}L</span>
@@ -907,46 +908,46 @@ function AnalysisPopup({
             <div className="space-y-5 p-5">
               {/* Failure modes */}
               <div>
-                <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Varningszoner</p>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Varningszoner</p>
                 {failureModes.length === 0 ? (
                   <p className="text-xs text-slate-500">Inga varningszoner identifierade</p>
                 ) : (
                   <>
-                    <div className="hidden overflow-hidden rounded-xl border border-white/[0.07] sm:block">
+                    <div className="hidden overflow-hidden rounded-xl border border-slate-200 sm:block">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-white/[0.025] text-slate-400">
+                        <thead className="bg-slate-50 text-slate-500">
                           <tr>
                             {["Trend", "Volatilitet", "Smp.", "W", "L", "W%", "Avk."].map((h) => (
                               <th key={h} className="px-3 py-2 font-medium">{h}</th>
                             ))}
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-white/[0.05]">
+                        <tbody className="divide-y divide-slate-200">
                           {failureModes.map((row, i) => (
-                            <tr key={i} className="hover:bg-white/[0.02]">
-                              <td className="px-3 py-2 font-medium text-white">{row.primary_regime ?? "—"}</td>
-                              <td className="px-3 py-2 text-slate-300">{row.volatility_state ?? "—"}</td>
-                              <td className="px-3 py-2 tabular-nums text-slate-300">{row.samples ?? 0}</td>
-                              <td className="px-3 py-2 tabular-nums text-emerald-300">{row.wins ?? 0}</td>
-                              <td className="px-3 py-2 tabular-nums text-rose-300">{row.losses ?? 0}</td>
-                              <td className="px-3 py-2 tabular-nums text-rose-300">{pct(row.win_rate_pct)}</td>
-                              <td className="px-3 py-2 tabular-nums text-rose-300">{pct(row.mean_return_pct)}</td>
+                            <tr key={i} className="hover:bg-slate-50">
+                              <td className="px-3 py-2 font-medium text-slate-800">{row.primary_regime ?? "—"}</td>
+                              <td className="px-3 py-2 text-slate-600">{row.volatility_state ?? "—"}</td>
+                              <td className="px-3 py-2 tabular-nums text-slate-600">{row.samples ?? 0}</td>
+                              <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.POS }}>{row.wins ?? 0}</td>
+                              <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.NEG }}>{row.losses ?? 0}</td>
+                              <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.NEG }}>{pct(row.win_rate_pct)}</td>
+                              <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.NEG }}>{pct(row.mean_return_pct)}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                    <div className="overflow-hidden rounded-xl border border-white/[0.07] sm:hidden">
+                    <div className="overflow-hidden rounded-xl border border-slate-200 sm:hidden">
                       {failureModes.map((row, i) => (
-                        <div key={i} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                        <div key={i} className="border-b border-slate-200 px-4 py-3 last:border-0">
                           <div className="mb-1 flex items-center justify-between">
-                            <span className="text-[11px] font-semibold text-white">{row.primary_regime ?? "—"}</span>
-                            <span className="text-[10px] tabular-nums text-rose-300">{pct(row.win_rate_pct)}</span>
+                            <span className="text-xs font-semibold text-slate-800">{row.primary_regime ?? "—"}</span>
+                            <span className="text-xs tabular-nums" style={{ color: SAGE.NEG }}>{pct(row.win_rate_pct)}</span>
                           </div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="text-xs text-slate-500">
                             {row.volatility_state ?? "—"} · {row.samples ?? 0} smp ·{" "}
-                            <span className="text-emerald-300">{row.wins ?? 0}W</span>
-                            /<span className="text-rose-300">{row.losses ?? 0}L</span>
+                            <span style={{ color: SAGE.POS }}>{row.wins ?? 0}W</span>
+                            /<span style={{ color: SAGE.NEG }}>{row.losses ?? 0}L</span>
                             {" "}· avk. {pct(row.mean_return_pct)}
                           </div>
                         </div>
@@ -958,61 +959,61 @@ function AnalysisPopup({
 
               {/* Regime overview */}
               <div>
-                <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Regimöversikt</p>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Regimöversikt</p>
                 {regimes.length === 0 ? (
                   <p className="text-xs text-slate-500">Inga regimer observerade</p>
                 ) : (
                   <>
-                    <div className="hidden overflow-hidden rounded-xl border border-white/[0.07] sm:block">
+                    <div className="hidden overflow-hidden rounded-xl border border-slate-200 sm:block">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-white/[0.025] text-slate-400">
+                        <thead className="bg-slate-50 text-slate-500">
                           <tr>
                             {["Trend", "Volatilitet", "Smp.", "W/L", "W%", "Avk.", "Bäst", "Sämst"].map((h) => (
                               <th key={h} className="px-3 py-2 font-medium">{h}</th>
                             ))}
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-white/[0.05]">
+                        <tbody className="divide-y divide-slate-200">
                           {regimes.map((row, i) => {
                             const wr = numeric(row.win_rate_pct);
                             const mr = numeric(row.mean_return_pct);
                             return (
-                              <tr key={i} className="hover:bg-white/[0.02]">
-                                <td className="px-3 py-2 font-medium text-white">{row.primary_regime ?? "—"}</td>
-                                <td className="px-3 py-2 text-slate-300">{row.volatility_state ?? "—"}</td>
-                                <td className="px-3 py-2 tabular-nums text-slate-300">{row.samples ?? 0}</td>
+                              <tr key={i} className="hover:bg-slate-50">
+                                <td className="px-3 py-2 font-medium text-slate-800">{row.primary_regime ?? "—"}</td>
+                                <td className="px-3 py-2 text-slate-600">{row.volatility_state ?? "—"}</td>
+                                <td className="px-3 py-2 tabular-nums text-slate-600">{row.samples ?? 0}</td>
                                 <td className="px-3 py-2 tabular-nums">
-                                  <span className="text-emerald-300">{row.wins ?? 0}</span>
-                                  <span className="text-slate-600">/</span>
-                                  <span className="text-rose-300">{row.losses ?? 0}</span>
+                                  <span style={{ color: SAGE.POS }}>{row.wins ?? 0}</span>
+                                  <span className="text-slate-400">/</span>
+                                  <span style={{ color: SAGE.NEG }}>{row.losses ?? 0}</span>
                                 </td>
-                                <td className={`px-3 py-2 tabular-nums font-medium ${wr !== null && wr >= 50 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.win_rate_pct)}</td>
-                                <td className={`px-3 py-2 tabular-nums font-medium ${mr !== null && mr >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.mean_return_pct)}</td>
-                                <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.mean_mfe_pct)}</td>
-                                <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.mean_mae_pct)}</td>
+                                <td className="px-3 py-2 tabular-nums font-medium" style={{ color: wr !== null && wr >= 50 ? SAGE.POS : SAGE.NEG }}>{pct(row.win_rate_pct)}</td>
+                                <td className="px-3 py-2 tabular-nums font-medium" style={{ color: mr !== null && mr >= 0 ? SAGE.POS : SAGE.NEG }}>{pct(row.mean_return_pct)}</td>
+                                <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.POS }}>{pct(row.mean_mfe_pct)}</td>
+                                <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.NEG }}>{pct(row.mean_mae_pct)}</td>
                               </tr>
                             );
                           })}
                         </tbody>
                       </table>
                     </div>
-                    <div className="overflow-hidden rounded-xl border border-white/[0.07] sm:hidden">
+                    <div className="overflow-hidden rounded-xl border border-slate-200 sm:hidden">
                       {regimes.map((row, i) => {
                         const wr = numeric(row.win_rate_pct);
                         const mr = numeric(row.mean_return_pct);
                         return (
-                          <div key={i} className="border-b border-white/[0.04] px-4 py-3 last:border-0">
+                          <div key={i} className="border-b border-slate-200 px-4 py-3 last:border-0">
                             <div className="mb-1 grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3">
-                              <span className="truncate text-[11px] font-semibold text-white">{row.primary_regime ?? "—"}</span>
-                              <span className="text-[10px] tabular-nums">
-                                <span className="text-emerald-300">{row.wins ?? 0}</span>
-                                <span className="text-slate-600">/</span>
-                                <span className="text-rose-300">{row.losses ?? 0}</span>
+                              <span className="truncate text-xs font-semibold text-slate-800">{row.primary_regime ?? "—"}</span>
+                              <span className="text-xs tabular-nums">
+                                <span style={{ color: SAGE.POS }}>{row.wins ?? 0}</span>
+                                <span className="text-slate-400">/</span>
+                                <span style={{ color: SAGE.NEG }}>{row.losses ?? 0}</span>
                               </span>
-                              <span className={`text-[10px] tabular-nums ${wr !== null && wr >= 50 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.win_rate_pct)}</span>
-                              <span className={`text-right text-[10px] tabular-nums ${mr !== null && mr >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{pct(row.mean_return_pct)}</span>
+                              <span className="text-xs tabular-nums" style={{ color: wr !== null && wr >= 50 ? SAGE.POS : SAGE.NEG }}>{pct(row.win_rate_pct)}</span>
+                              <span className="text-right text-xs tabular-nums" style={{ color: mr !== null && mr >= 0 ? SAGE.POS : SAGE.NEG }}>{pct(row.mean_return_pct)}</span>
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-xs text-slate-500">
                               {row.volatility_state ?? "—"} · {row.samples ?? 0} smp · bäst {pct(row.mean_mfe_pct)} / sämst {pct(row.mean_mae_pct)}
                             </div>
                           </div>
@@ -1180,7 +1181,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="flex flex-col gap-4">
       {listError && (
-        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
           {listError}
         </div>
       )}
@@ -1210,21 +1211,21 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
       </div>
 
       {/* List */}
-      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20 shadow-[0_20px_80px_rgba(0,0,0,1),0_8px_30px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.22),0_0_50px_rgba(255,255,255,0.14)]">
+      <div className="overflow-hidden rounded-2xl border shadow-[0_12px_40px_rgba(15,23,42,0.08)]" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
-          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
             {la.sidebarHeading}
           </p>
           <div className="flex items-center gap-2">
-            <span className="text-[9px] text-slate-600">
+            <span className="text-xs text-slate-500">
               {visibleAnalyses.length}{analyses.length !== visibleAnalyses.length ? `/${analyses.length}` : ""}
             </span>
             <button
               type="button"
               onClick={() => fetchList(false)}
               disabled={listLoading}
-              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-600 transition-all hover:text-slate-300 disabled:opacity-40"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-500 transition-all hover:text-slate-800 disabled:opacity-40"
             >
               <svg
                 viewBox="0 0 16 16"
@@ -1239,7 +1240,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
         </div>
 
         {/* Column labels — desktop */}
-        <div className="hidden items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:flex">
+        <div className="hidden items-center gap-3 border-b border-slate-200 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.14em] text-slate-500 sm:flex">
           <span className="h-1.5 w-1.5 shrink-0" />
           <span className="min-w-0 flex-1">Strategi</span>
           <div className="flex shrink-0 items-center gap-5">
@@ -1250,21 +1251,21 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
           </div>
         </div>
         {/* Column labels — mobile */}
-        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:hidden">
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-slate-200 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.14em] text-slate-500 sm:hidden">
           <span>Strategi</span>
           <span className="text-right">Evidens</span>
         </div>
 
         {/* Scrollable list */}
-        <div className="h-[calc(100svh-260px)] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
+        <div className="h-[calc(100svh-260px)] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(148,163,184,0.4)_transparent]">
           {listLoading && visibleAnalyses.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-600">{la.loadingTitle}</span>
+              <span className="text-xs text-slate-500">{la.loadingTitle}</span>
             </div>
           )}
           {!listLoading && visibleAnalyses.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-600">{la.noMatchTitle}</span>
+              <span className="text-xs text-slate-500">{la.noMatchTitle}</span>
             </div>
           )}
 
@@ -1273,24 +1274,24 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
               key={analysis.id}
               type="button"
               onClick={() => openAnalysis(analysis.id)}
-              className="group w-full border-b border-white/[0.04] px-4 py-3 text-left transition-colors hover:bg-white/[0.04] last:border-0"
+              className="group w-full border-b border-slate-200 px-4 py-3 text-left transition-colors hover:bg-slate-50 last:border-0"
             >
               {/* Desktop row */}
               <div className="hidden items-center gap-3 sm:flex">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${evidenceDotClass(analysis.evidence_quality)}`} />
                 <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <span className="truncate text-xs font-medium text-slate-200 transition-colors group-hover:text-white">
+                  <span className="truncate text-xs font-medium text-slate-700 transition-colors group-hover:text-slate-900">
                     {analysis.lineage ?? la.noStrategy}
                   </span>
-                  <span className="shrink-0 text-[10px] text-slate-600">{analysis.symbol ?? "—"}</span>
+                  <span className="shrink-0 text-xs text-slate-500">{analysis.symbol ?? "—"}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-5">
                   <span className={`w-28 text-xs font-medium ${evidenceTextClass(analysis.evidence_quality)}`}>
                     {evidenceSwedish(analysis.evidence_quality)}
                   </span>
-                  <span className="w-28 text-[10px] text-slate-400">{dataSourceSwedish(analysis.data_source)}</span>
-                  <span className="w-12 text-right text-xs tabular-nums text-white">{analysis.winner_count}</span>
-                  <span suppressHydrationWarning className="w-[4.5rem] text-right text-[10px] text-slate-600">
+                  <span className="w-28 text-xs text-slate-600">{dataSourceSwedish(analysis.data_source)}</span>
+                  <span className="w-12 text-right text-xs tabular-nums text-slate-800">{analysis.winner_count}</span>
+                  <span suppressHydrationWarning className="w-[4.5rem] text-right text-xs text-slate-500">
                     {shortDate(analysis.created_at)}
                   </span>
                 </div>
@@ -1299,15 +1300,15 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
               <div className="sm:hidden">
                 <div className="mb-1 flex items-center gap-2">
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${evidenceDotClass(analysis.evidence_quality)}`} />
-                  <span className="truncate text-[11px] font-medium text-slate-200 transition-colors group-hover:text-white">
+                  <span className="truncate text-xs font-medium text-slate-700 transition-colors group-hover:text-slate-900">
                     {analysis.lineage ?? la.noStrategy}
                   </span>
                   <span className="flex-1" />
-                  <span className={`shrink-0 text-[11px] font-medium ${evidenceTextClass(analysis.evidence_quality)}`}>
+                  <span className={`shrink-0 text-xs font-medium ${evidenceTextClass(analysis.evidence_quality)}`}>
                     {evidenceSwedish(analysis.evidence_quality)}
                   </span>
                 </div>
-                <div className="flex items-center gap-3 pl-3 text-[10px] text-slate-500">
+                <div className="flex items-center gap-3 pl-3 text-xs text-slate-500">
                   <span>{analysis.symbol ?? "—"}</span>
                   <span>{dataSourceSwedish(analysis.data_source)}</span>
                   <span>{analysis.winner_count} {la.signals}</span>

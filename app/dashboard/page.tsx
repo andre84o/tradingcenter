@@ -1,19 +1,20 @@
 import { redirect } from "next/navigation";
 
-import { logout } from "@/app/actions";
 import { createClient } from "@/lib/supabase/server";
-import { DashboardViewShell } from "./dashboard-view-shell";
 import { ResearchSection } from "./research-section";
-import { AgentsSection } from "./agents-section";
 import { TradingChartSection } from "./trading-chart-section";
-import { PaperMonitoringSection, type PaperMonitoring } from "./paper-monitoring-section";
+import { ChallengerHistorySection } from "./challenger-history-section";
+import { LearningAnalysisSection } from "./learning-analysis-section";
+import { ResearchLearningSection } from "./research-learning-section";
+import { CapabilityCenterSection } from "./capability-center-section";
+import { type PaperMonitoring } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
 import type { RuntimeStatus } from "./runtime-status";
-import { CombinedPanelsCard, AccuracyContent, QuantContent, DecisionsContent } from "./combined-panels-card";
 import { BacktestSection } from "./backtest-section";
 import { OverviewContent, HeaderLeft, HeaderRight } from "./overview-content";
+import { SageDashboardShell } from "./sage-dashboard-shell";
+import { SageDashboard } from "./sage-dashboard";
 import {
-  MarketIntelligenceCard,
   type MarketIntelligenceSnapshot,
 } from "./market-intelligence-card";
 
@@ -140,6 +141,30 @@ type Overview = {
     strategy_score: string | null;
     created_at: string;
   }>;
+  positions?: Array<{
+    agent_id: string;
+    symbol: string;
+    quantity: string;
+    average_entry_price_usd: string;
+    stop_loss_price_usd: string | null;
+    take_profit_price_usd: string | null;
+    opened_at: string;
+    max_exit_at: string | null;
+    updated_at: string;
+  }>;
+  recent_trades?: Array<{
+    id: string;
+    agent_id: string;
+    agent_name: string;
+    symbol: string;
+    side: string;
+    quantity: string;
+    average_price: string;
+    realized_pnl_usd: string;
+    exchange_fee_usd: string;
+    slippage_cost_usd: string;
+    created_at: string;
+  }>;
   latest_intelligence: {
     id: string;
     status: string;
@@ -188,18 +213,7 @@ type ResearchStatus = {
   experiment: RunningResearchExperiment | null;
 };
 
-const VALID_VIEWS = ["overview", "research", "agents", "chart", "accuracy", "quant", "decisions"] as const;
-type DashboardView = (typeof VALID_VIEWS)[number];
-
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ view?: string }>;
-}) {
-  const { view } = await searchParams;
-  const initialView: DashboardView = VALID_VIEWS.includes(view as DashboardView)
-    ? (view as DashboardView)
-    : "overview";
+export default async function DashboardPage() {
   const supabase = await createClient();
   const { data: claimsData } = await supabase.auth.getClaims();
 
@@ -299,63 +313,62 @@ export default async function DashboardPage({
     (row) => [15, 60, 1440].includes(row.horizon_minutes),
   );
 
+  const apiUrlResolved = apiUrl ?? "";
+
   return (
-    <main className="relative min-h-screen overflow-hidden">
-
+    <main className="sage-dashboard relative min-h-screen">
       <div className="dashboard-outer relative z-10 w-full">
-        <DashboardViewShell
-          initialView={initialView}
-          research={<ResearchSection key="research" apiUrl={apiUrl ?? ""} />}
-          agents={<AgentsSection key="agents" />}
-          chart={<TradingChartSection key="chart" apiUrl={apiUrl ?? ""} />}
-          accuracy={<AccuracyContent key="accuracy" rows={shadowRows} />}
-          quant={<QuantContent key="quant" rows={overview?.latest_quant ?? []} />}
-          decisions={<DecisionsContent key="decisions" decisions={overview?.recent_decisions ?? []} />}
-          sidebar={
-            <SystemSidebar key="sidebar"
-              monitoring={overview?.monitoring}
-              runtime={runtime}
-              researchStatus={researchStatus}
-              intelligenceStatus={overview?.latest_intelligence?.status}
-              generations={summary.generations}
-              modules={modules}
-            />
-          }
-          headerLeft={<HeaderLeft key="hl" />}
-          headerRight={<HeaderRight key="hr" />}
-          panels={
-            <CombinedPanelsCard
-              key="panels"
-              shadowRows={shadowRows}
-              quantRows={overview?.latest_quant ?? []}
-              decisions={overview?.recent_decisions ?? []}
-            />
-          }
-        >
-        <OverviewContent
-          key="overview"
-          summary={summary}
-          agents={overview?.agents ?? []}
-          evolutionPolicy={overview?.evolution_policy}
-          monitoring={overview?.monitoring}
-          hasOverview={!!overview}
-        />
-
-        {marketIntelligence && (
-          <MarketIntelligenceCard
-            key="market-intelligence"
-            snapshot={marketIntelligence}
+        <SageDashboardShell>
+          <SageDashboard
+            summary={summary}
+            monitoring={overview?.monitoring}
+            positions={overview?.positions ?? []}
+            recentTrades={overview?.recent_trades ?? []}
+            quantRows={overview?.latest_quant ?? []}
+            decisions={overview?.recent_decisions ?? []}
+            shadowRows={shadowRows}
+            marketIntelligence={marketIntelligence}
+            headerLeft={<HeaderLeft />}
+            headerRight={<HeaderRight />}
+            systemSidebar={
+              <SystemSidebar
+                key="system-sidebar"
+                monitoring={overview?.monitoring}
+                runtime={runtime}
+                researchStatus={researchStatus}
+                intelligenceStatus={overview?.latest_intelligence?.status}
+                generations={summary.generations}
+                modules={modules}
+              />
+            }
+            overviewSlot={
+              <OverviewContent
+                summary={summary}
+                agents={overview?.agents ?? []}
+                evolutionPolicy={overview?.evolution_policy}
+                monitoring={overview?.monitoring}
+                positions={overview?.positions ?? []}
+                recentTrades={overview?.recent_trades ?? []}
+                hasOverview={!!overview}
+              />
+            }
+            backtestSlot={
+              (overview?.recent_backtests?.length ?? 0) > 0 ? (
+                <BacktestSection runs={overview!.recent_backtests} />
+              ) : undefined
+            }
+            chartSlot={<TradingChartSection apiUrl={apiUrlResolved} />}
+            researchSlot={<ResearchSection apiUrl={apiUrlResolved} />}
+            learningSlot={
+              <div className="space-y-6">
+                <LearningAnalysisSection apiUrl={apiUrlResolved} />
+                <ResearchLearningSection apiUrl={apiUrlResolved} />
+                <CapabilityCenterSection apiUrl={apiUrlResolved} />
+              </div>
+            }
+            challengerSlot={<ChallengerHistorySection apiUrl={apiUrlResolved} />}
           />
-        )}
-
-        <PaperMonitoringSection key="paper" monitoring={overview?.monitoring} />
-
-        {(overview?.recent_backtests?.length ?? 0) > 0 && (
-          <BacktestSection key="backtest" runs={overview!.recent_backtests} />
-        )}
-
-
-        </DashboardViewShell>
+        </SageDashboardShell>
       </div>
     </main>
   );

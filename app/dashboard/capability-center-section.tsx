@@ -52,46 +52,46 @@ const ui = translations.sv.capabilityCenter;
 function stateClasses(state: CapabilityNoticeState) {
   if (state === "decision") {
     return {
-      dot: "bg-amber-300 shadow-[0_0_7px_rgba(252,211,77,0.55)]",
-      border: "border-amber-300/20",
-      bg: "bg-amber-300/[0.045]",
-      label: "text-amber-200",
-      count: "text-amber-100",
+      dot: "bg-amber-400",
+      border: "border-amber-200",
+      bg: "bg-amber-50",
+      label: "text-amber-700",
+      count: "text-amber-700",
     };
   }
   if (state === "definition") {
     return {
-      dot: "bg-violet-300 shadow-[0_0_7px_rgba(196,181,253,0.5)]",
-      border: "border-violet-300/20",
-      bg: "bg-violet-300/[0.045]",
-      label: "text-violet-200",
-      count: "text-violet-100",
+      dot: "bg-amber-400",
+      border: "border-amber-200",
+      bg: "bg-amber-50",
+      label: "text-amber-700",
+      count: "text-amber-700",
     };
   }
   if (state === "internal") {
     return {
-      dot: "bg-rose-400 shadow-[0_0_7px_rgba(251,113,133,0.45)]",
-      border: "border-rose-300/20",
-      bg: "bg-rose-300/[0.045]",
-      label: "text-rose-200",
-      count: "text-rose-100",
+      dot: "bg-rose-400",
+      border: "border-rose-200",
+      bg: "bg-rose-50",
+      label: "text-rose-600",
+      count: "text-rose-600",
     };
   }
   if (state === "working") {
     return {
-      dot: "bg-cyan-300 shadow-[0_0_7px_rgba(103,232,249,0.5)]",
-      border: "border-cyan-300/20",
-      bg: "bg-cyan-300/[0.045]",
-      label: "text-cyan-200",
-      count: "text-cyan-100",
+      dot: "bg-emerald-400",
+      border: "border-emerald-200",
+      bg: "bg-emerald-50",
+      label: "text-emerald-700",
+      count: "text-emerald-700",
     };
   }
   return {
-    dot: "bg-emerald-300 shadow-[0_0_7px_rgba(110,231,183,0.5)]",
-    border: "border-emerald-300/20",
-    bg: "bg-emerald-300/[0.045]",
-    label: "text-emerald-200",
-    count: "text-emerald-100",
+    dot: "bg-emerald-500",
+    border: "border-emerald-200",
+    bg: "bg-emerald-50",
+    label: "text-emerald-700",
+    count: "text-emerald-700",
   };
 }
 
@@ -274,45 +274,45 @@ export function CapabilityCenterSection({
 
   return (
     <section>
-      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20 shadow-[0_20px_80px_rgba(0,0,0,1),0_8px_30px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.22),0_0_50px_rgba(255,255,255,0.14)]">
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
 
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
-          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
             {ui.eyebrow}
           </p>
           <div className="flex items-center gap-1.5">
             {(
               [
-                { state: "decision"   as const, count: summary.needs_decision,   dot: "bg-amber-300 shadow-[0_0_5px_rgba(252,211,77,0.5)]",   text: "text-amber-300"   },
-                { state: "definition" as const, count: summary.needs_definition, dot: "bg-violet-300 shadow-[0_0_5px_rgba(196,181,253,0.5)]",  text: "text-violet-300"  },
-                { state: "internal"   as const, count: summary.internal_error,   dot: "bg-rose-400 shadow-[0_0_6px_rgba(251,113,133,0.45)]",   text: "text-rose-300"    },
-                { state: "working"    as const, count: summary.system_working,   dot: "bg-cyan-300 shadow-[0_0_5px_rgba(103,232,249,0.5)]",    text: "text-cyan-300"    },
-                { state: "done"       as const, count: summary.done,             dot: "bg-emerald-300 shadow-[0_0_5px_rgba(110,231,183,0.5)]", text: "text-emerald-300" },
+                { state: "decision"   as const, count: summary.needs_decision,   dot: "bg-amber-400",   text: "text-amber-700",   activeBg: "bg-amber-50 ring-amber-200"   },
+                { state: "definition" as const, count: summary.needs_definition, dot: "bg-amber-400",   text: "text-amber-700",   activeBg: "bg-amber-50 ring-amber-200"   },
+                { state: "internal"   as const, count: summary.internal_error,   dot: "bg-rose-400",    text: "text-rose-600",    activeBg: "bg-rose-50 ring-rose-200"     },
+                { state: "working"    as const, count: summary.system_working,   dot: "bg-emerald-400", text: "text-emerald-700", activeBg: "bg-emerald-50 ring-emerald-200" },
+                { state: "done"       as const, count: summary.done,             dot: "bg-emerald-500", text: "text-emerald-700", activeBg: "bg-emerald-50 ring-emerald-200" },
               ] as const
             )
               .filter((c) => c.count > 0)
-              .map(({ state, count, dot, text }) => {
+              .map(({ state, count, dot, text, activeBg }) => {
                 const active = activeFilter === state;
                 return (
                   <button
                     key={state}
                     type="button"
                     onClick={() => setActiveFilter(active ? null : state)}
-                    className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] tabular-nums transition-all ${
+                    className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs tabular-nums transition-all ${
                       active
-                        ? `${text} bg-white/[0.10] ring-1 ring-white/[0.14]`
-                        : `${text}/60 hover:${text}/90 hover:bg-white/[0.05]`
+                        ? `${text} ${activeBg} ring-1`
+                        : `${text} hover:bg-slate-50`
                     }`}
                   >
                     <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
                     <span className="font-medium uppercase tracking-[0.1em]">{stateLabel(state)}</span>
-                    <span className="opacity-60">{count}</span>
+                    <span className="opacity-70">{count}</span>
                   </button>
                 );
               })}
-            <span className="mx-1 h-3 w-px bg-white/[0.08]" />
-            <span className="text-[9px] text-slate-300">
+            <span className="mx-1 h-3 w-px bg-slate-200" />
+            <span className="text-xs text-slate-600">
               {activeFilter ? `${filteredNotices.length}/${notices.length}` : notices.length}
             </span>
             <button
@@ -320,7 +320,7 @@ export function CapabilityCenterSection({
               onClick={() => void load(false)}
               disabled={loading}
               title={loading ? ui.refreshing : ui.refresh}
-              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-300 transition-all hover:text-white disabled:opacity-40"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-600 transition-all hover:bg-slate-50 hover:text-slate-800 disabled:opacity-40"
             >
               <svg
                 viewBox="0 0 16 16"
@@ -335,7 +335,7 @@ export function CapabilityCenterSection({
         </div>
 
         {/* Column labels — desktop */}
-        <div className="hidden items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-300 sm:flex">
+        <div className="hidden items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.14em] text-slate-500 sm:flex">
           <span className="h-1.5 w-1.5 shrink-0" />
           <span className="flex-1 min-w-0">Feature</span>
           <div className="flex shrink-0 items-center gap-5">
@@ -345,31 +345,31 @@ export function CapabilityCenterSection({
           </div>
         </div>
         {/* Column labels — mobile */}
-        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-300 sm:hidden">
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.14em] text-slate-500 sm:hidden">
           <span>Feature</span>
           <span className="text-right">{ui.status}</span>
         </div>
 
         {/* Rows */}
-        <div className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]">
+        <div className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin] [scrollbar-color:rgba(100,116,139,0.25)_transparent]">
           {loading && notices.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-300">{ui.loading}</span>
+              <span className="text-xs text-slate-600">{ui.loading}</span>
             </div>
           )}
           {!loading && notices.length === 0 && !error && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-300">{ui.emptyTitle}</span>
+              <span className="text-xs text-slate-600">{ui.emptyTitle}</span>
             </div>
           )}
           {!loading && notices.length > 0 && filteredNotices.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-300">Inga resultat för valt filter</span>
+              <span className="text-xs text-slate-600">Inga resultat för valt filter</span>
             </div>
           )}
 
           {error && (
-            <div className="px-4 py-3 text-[10px] text-rose-300">{error}</div>
+            <div className="px-4 py-3 text-xs text-rose-600">{error}</div>
           )}
 
           {visibleNotices.map((notice) => {
@@ -380,28 +380,28 @@ export function CapabilityCenterSection({
             return (
               <div
                 key={notice.id}
-                className="w-full border-b border-white/[0.04] px-4 py-3 last:border-0 shadow-[0_4px_12px_rgba(0,0,0,0.1),0_1px_0_rgba(255,255,255,0.09)]"
+                className="w-full border-b border-slate-200 px-4 py-3 last:border-0 transition-colors hover:bg-slate-50"
               >
                 {/* Desktop row */}
                 <div className="hidden items-start gap-3 sm:flex">
                   <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex items-baseline gap-2">
-                      <span className="truncate text-xs font-medium text-slate-200">
+                      <span className="truncate text-xs font-medium text-slate-800">
                         {capabilityTitle(notice)}
                       </span>
                       {count > 1 && (
-                        <span className="shrink-0 text-[10px] text-slate-300">{ruleUsage(count)}</span>
+                        <span className="shrink-0 text-xs text-slate-500">{ruleUsage(count)}</span>
                       )}
                     </div>
-                    <span className="text-[10px] leading-5 text-slate-400">{notice.message_sv}</span>
+                    <span className="text-xs leading-5 text-slate-600">{notice.message_sv}</span>
                   </div>
                   <div className="flex shrink-0 items-start gap-5 pt-0.5">
-                    <span className={`w-20 text-[10px] font-semibold uppercase tracking-wide ${style.label}`}>
+                    <span className={`w-20 text-xs font-semibold uppercase tracking-wide ${style.label}`}>
                       {stateLabel(notice.state)}
                     </span>
-                    <span aria-label={ui.source} className="w-28 text-right text-[10px] text-slate-500 truncate">{sources}</span>
-                    <span suppressHydrationWarning className="w-28 text-right text-[10px] tabular-nums text-slate-300">
+                    <span aria-label={ui.source} className="w-28 text-right text-xs text-slate-500 truncate">{sources}</span>
+                    <span suppressHydrationWarning className="w-28 text-right text-xs tabular-nums text-slate-500">
                       {formattedTime(notice.updated_at)}
                     </span>
                   </div>
@@ -411,16 +411,16 @@ export function CapabilityCenterSection({
                 <div className="sm:hidden">
                   <div className="mb-1 flex items-center gap-2">
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />
-                    <span className="truncate text-[11px] font-medium text-slate-200">
+                    <span className="truncate text-xs font-medium text-slate-800">
                       {capabilityTitle(notice)}
                     </span>
-                    <span className={`ml-auto shrink-0 text-[10px] font-semibold uppercase tracking-wide ${style.label}`}>
+                    <span className={`ml-auto shrink-0 text-xs font-semibold uppercase tracking-wide ${style.label}`}>
                       {stateLabel(notice.state)}
                     </span>
                   </div>
-                  <p className="pl-3.5 text-[10px] leading-5 text-slate-400">{notice.message_sv}</p>
+                  <p className="pl-3.5 text-xs leading-5 text-slate-600">{notice.message_sv}</p>
                   {sources && (
-                    <p aria-label={ui.source} className="pl-3.5 mt-0.5 text-[10px] text-slate-300">{sources}</p>
+                    <p aria-label={ui.source} className="pl-3.5 mt-0.5 text-xs text-slate-500">{sources}</p>
                   )}
                 </div>
               </div>

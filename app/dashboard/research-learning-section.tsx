@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
+import { Tile } from "@/app/dashboard/sage-ui";
 
 type SourceMode = "upload" | "url";
 
@@ -357,34 +358,34 @@ export function ResearchLearningSection({
     <section className="mt-1">
 
       <div className="mb-5 flex flex-wrap items-center gap-2 px-1">
-        <span className="status-pill border-violet-300/20 bg-violet-400/10 text-violet-200">
+        <span className="inline-flex items-center rounded-full bg-[#e2f1ea] px-2.5 py-0.5 text-xs font-medium text-[#059669]">
           {t.learningSource.researchOnly}
         </span>
-        <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.04] px-3 py-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-slate-400/70" />
-          <span className="text-[10px] font-medium text-slate-300">{t.learningSource.sourceRetentionValue}</span>
+        <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+          <span className="text-xs font-medium text-slate-600">{t.learningSource.sourceRetentionValue}</span>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.04] px-3 py-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/70" />
-          <span className="text-[10px] font-medium text-amber-200">{t.learningSource.failedJobsValue}</span>
+        <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+          <span className="text-xs font-medium text-[#9a6a00]">{t.learningSource.failedJobsValue}</span>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/[0.12] bg-cyan-300/[0.04] px-3 py-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400/70" />
-          <span className="text-[10px] font-medium text-cyan-100">{t.learningSource.knowledgeValue}</span>
+        <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          <span className="text-xs font-medium text-[#059669]">{t.learningSource.knowledgeValue}</span>
         </div>
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
-        <div className="glass-panel p-5 sm:p-6">
-          <div className="flex rounded-2xl border border-white/[0.08] bg-black/15 p-1">
+        <Tile>
+          <div className="flex rounded-2xl border border-slate-200 bg-slate-50 p-1">
             <button
               type="button"
               onClick={() => setMode("upload")}
               className={
                 "flex-1 rounded-xl px-4 py-2.5 text-xs font-medium transition sm:text-sm " +
                 (mode === "upload"
-                  ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
-                  : "text-slate-300 hover:text-slate-200")
+                  ? "bg-[#e2f1ea] text-[#059669]"
+                  : "text-slate-600 hover:bg-slate-50")
               }
             >
               {t.learningSource.uploadTab}
@@ -395,8 +396,8 @@ export function ResearchLearningSection({
               className={
                 "flex-1 rounded-xl px-4 py-2.5 text-xs font-medium transition sm:text-sm " +
                 (mode === "url"
-                  ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
-                  : "text-slate-300 hover:text-slate-200")
+                  ? "bg-[#e2f1ea] text-[#059669]"
+                  : "text-slate-600 hover:bg-slate-50")
               }
             >
               {t.learningSource.urlTab}
@@ -406,7 +407,7 @@ export function ResearchLearningSection({
           <div className="mt-5">
             {mode === "upload" ? (
               <div className="space-y-4">
-                <label className="group flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-cyan-200/20 bg-cyan-300/[0.025] px-6 py-8 text-center transition hover:border-cyan-200/35 hover:bg-cyan-300/[0.045]">
+                <label className="group flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center transition hover:border-emerald-400 hover:bg-[#e2f1ea]">
                   <input
                     type="file"
                     accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v,image/jpeg,image/png,image/webp"
@@ -415,7 +416,7 @@ export function ResearchLearningSection({
                       setSelectedFile(event.target.files?.[0] ?? null)
                     }
                   />
-                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-200/15 bg-cyan-300/[0.08] text-cyan-200">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-200 bg-[#e2f1ea] text-[#059669]">
                     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
                       <path
                         d="M12 16V5m0 0L8.5 8.5M12 5l3.5 3.5M5 15.5v2A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5v-2"
@@ -426,18 +427,18 @@ export function ResearchLearningSection({
                       />
                     </svg>
                   </span>
-                  <p className="mt-4 text-xs font-medium text-white sm:text-sm">
+                  <p className="mt-4 text-xs font-medium text-slate-800 sm:text-sm">
                     {selectedFile?.name || t.learningSource.dropzoneLabel}
                   </p>
-                  <p className="mt-1 text-xs leading-5 text-slate-300">
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
                     {t.learningSource.dropzoneHint}
                   </p>
                 </label>
 
-                <div className="rounded-2xl border border-white/[0.08] bg-black/15 p-5">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
                   <label
                     htmlFor="research-source-notes"
-                    className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300"
+                    className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500"
                   >
                     {t.learningSource.notesLabel}
                   </label>
@@ -448,19 +449,19 @@ export function ResearchLearningSection({
                     maxLength={12000}
                     rows={6}
                     placeholder={t.learningSource.notesPlaceholder}
-                    className="mt-3 w-full resize-y rounded-xl border border-white/[0.06] bg-white/[0.06] px-4 py-3 text-sm text-white outline-none transition shadow-[inset_0_2px_10px_rgba(0,0,0,0.5),inset_0_1px_3px_rgba(0,0,0,0.3)] placeholder:italic placeholder:text-slate-400/60 focus:border-cyan-300/30 focus:bg-white/[0.08] focus:ring-2 focus:ring-cyan-300/10"
+                    className="mt-3 w-full resize-y rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:italic placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/15"
                   />
-                  <div className="mt-3 flex items-start justify-between gap-4 text-xs leading-5 text-slate-300">
+                  <div className="mt-3 flex items-start justify-between gap-4 text-xs leading-5 text-slate-600">
                     <p>{t.learningSource.notesHint}</p>
-                    <span className="shrink-0">{sourceNotes.length.toLocaleString()}/12,000</span>
+                    <span className="shrink-0 tabular-nums">{sourceNotes.length.toLocaleString()}/12,000</span>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border border-white/[0.08] bg-black/15 p-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5">
                 <label
                   htmlFor="research-video-url"
-                  className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300"
+                  className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500"
                 >
                   {t.learningSource.urlLabel}
                 </label>
@@ -470,9 +471,9 @@ export function ResearchLearningSection({
                   value={sourceUrl}
                   onChange={(event) => setSourceUrl(event.target.value)}
                   placeholder="Klistra in YouTube-länk…"
-                  className="mt-3 w-full rounded-xl border border-white/[0.09] bg-black/15 px-4 py-3 text-sm text-white outline-none transition shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)] placeholder:italic placeholder:text-slate-400/60 focus:border-cyan-300/30 focus:ring-2 focus:ring-cyan-300/10"
+                  className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:italic placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/15"
                 />
-                <p className="mt-3 text-xs leading-5 text-slate-300">
+                <p className="mt-3 text-xs leading-5 text-slate-600">
                   {t.learningSource.urlHint}
                 </p>
               </div>
@@ -480,28 +481,28 @@ export function ResearchLearningSection({
           </div>
 
           {error && (
-            <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] px-4 py-3 text-xs text-rose-100 sm:text-sm">
+            <div className="mt-4 rounded-xl border border-[#e4c3c3] bg-[#f6e8e8] px-4 py-3 text-xs text-[#c2585a] sm:text-sm">
               {error}
             </div>
           )}
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-4 py-3.5">
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5">
             <div className="flex items-center gap-2.5">
               <span
                 className={
-                  "status-dot " +
-                  (sourceReady ? "bg-cyan-300" : "bg-slate-600")
+                  "inline-block h-2 w-2 rounded-full " +
+                  (sourceReady ? "bg-emerald-500" : "bg-slate-300")
                 }
               />
               <div>
-                <p className="text-xs font-medium text-white sm:text-sm">
+                <p className="text-xs font-medium text-slate-800 sm:text-sm">
                   {enabled === false
                     ? t.learningSource.backendDisabled
                     : sourceReady
                       ? t.learningSource.sourceReady
                       : t.learningSource.addSource}
                 </p>
-                <p className="text-xs text-slate-300">
+                <p className="text-xs text-slate-600">
                   {t.learningSource.uploadsNote}
                 </p>
               </div>
@@ -513,8 +514,8 @@ export function ResearchLearningSection({
               className={
                 "rounded-xl border px-4 py-2.5 text-xs font-medium transition sm:text-sm " +
                 (!sourceReady || busy || enabled === false
-                  ? "cursor-not-allowed border-white/[0.08] bg-white/[0.04] text-slate-300"
-                  : "border-cyan-300/20 bg-cyan-300/[0.10] text-cyan-100 hover:bg-cyan-300/[0.15]")
+                  ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
+                  : "border-emerald-200 bg-[#e2f1ea] text-[#059669] hover:bg-[#d6ebe0]")
               }
             >
               {busy ? t.learningSource.queuing : t.learningSource.startResearch}
@@ -523,7 +524,7 @@ export function ResearchLearningSection({
 
           {jobs.length > 0 && (
             <div className="mt-5">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
                 {t.learningSource.recentSources}
               </p>
               <div className="space-y-2">
@@ -536,15 +537,17 @@ export function ResearchLearningSection({
                       refreshJob(job.id).catch(() => undefined);
                     }}
                     className={
-                      "environment-row w-full text-left" +
-                      (activeJob?.id === job.id ? " environment-row-selected" : "")
+                      "flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition " +
+                      (activeJob?.id === job.id
+                        ? "border-emerald-200 bg-[#e2f1ea]"
+                        : "border-slate-200 bg-white hover:bg-slate-50")
                     }
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-white sm:text-sm">
+                      <p className="truncate text-xs font-medium text-slate-800 sm:text-sm">
                         {jobLabel(job)}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-300">
+                      <p className="mt-0.5 text-xs text-slate-600">
                         {job.source_type} · {job.status}
                         {job.created_at && (
                           <span suppressHydrationWarning>
@@ -554,7 +557,7 @@ export function ResearchLearningSection({
                         )}
                       </p>
                     </div>
-                    <span className="text-xs font-medium text-cyan-200">
+                    <span className="text-xs font-medium tabular-nums text-[#059669]">
                       {job.progress_pct ?? 0}%
                     </span>
                   </button>
@@ -562,16 +565,16 @@ export function ResearchLearningSection({
               </div>
             </div>
           )}
-        </div>
+        </Tile>
 
-        <div className="glass-panel p-5 sm:p-6">
+        <Tile>
           <div>
-            <p className="eyebrow">{t.learningSource.pipelineEyebrow}</p>
-            <h3 className="mt-1 text-sm font-semibold tracking-tight text-white sm:text-lg">
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{t.learningSource.pipelineEyebrow}</p>
+            <h3 className="mt-1 text-sm font-semibold tracking-tight text-slate-800 sm:text-lg">
               {t.learningSource.pipelineTitle}
             </h3>
             {activeJob && (
-              <p className="mt-2 text-xs text-slate-300">
+              <p className="mt-2 text-xs text-slate-600">
                 {jobLabel(activeJob)} · {activeJob.status}
               </p>
             )}
@@ -592,21 +595,21 @@ export function ResearchLearningSection({
                 !["completed", "failed"].includes(activeJob?.status ?? "");
 
               const dotClass = done
-                ? "bg-emerald-400 shadow-[0_0_6px_2px_rgba(52,211,153,0.45)]"
+                ? "bg-emerald-500"
                 : active
-                  ? "bg-cyan-400 shadow-[0_0_6px_2px_rgba(34,211,238,0.45)]"
+                  ? "bg-[#059669]"
                   : next
-                    ? "bg-[#FFE46B] shadow-[0_0_6px_2px_rgba(255,228,107,0.4)]"
-                    : "bg-slate-600";
+                    ? "bg-amber-500"
+                    : "bg-slate-300";
 
               return (
                 <div
                   key={step}
                   title={step}
-                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5"
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                 >
-                  <span className="text-[11px] font-semibold text-slate-300">{index + 1}</span>
-                  <span className="text-[11px] font-light text-slate-300">{step}</span>
+                  <span className="text-xs font-semibold tabular-nums text-slate-500">{index + 1}</span>
+                  <span className="text-xs font-light text-slate-600">{step}</span>
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
                 </div>
               );
@@ -614,18 +617,18 @@ export function ResearchLearningSection({
           </div>
 
           {activeJob && (
-            <div className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4">
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex items-center justify-between gap-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
                   {t.learningSource.validationProgress}
                 </p>
-                <span className="text-xs font-semibold tabular-nums text-cyan-100 sm:text-sm">
+                <span className="text-xs font-semibold tabular-nums text-[#059669] sm:text-sm">
                   {activeJob.progress_pct ?? 0}%
                 </span>
               </div>
-              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#e9f1ea]">
                 <div
-                  className="h-full rounded-full bg-cyan-300/80 transition-[width] duration-500"
+                  className="h-full rounded-full bg-[#059669] transition-[width] duration-500"
                   style={{
                     width: `${Math.max(
                       0,
@@ -636,8 +639,8 @@ export function ResearchLearningSection({
               </div>
 
               {activeJob.progress_detail?.phase && (
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
-                  <span className="font-medium text-white">
+                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <span className="font-medium text-slate-800">
                     {activeJob.progress_detail.phase === "historical_preflight"
                       ? t.learningSource.validationPreflight
                       : activeJob.progress_detail.phase === "historical_preflight_complete"
@@ -655,7 +658,7 @@ export function ResearchLearningSection({
                   {activeJob.progress_detail.symbol && (
                     <span>
                       {t.learningSource.validationSymbol}:{" "}
-                      <span className="font-medium text-slate-100">
+                      <span className="font-medium text-slate-700">
                         {activeJob.progress_detail.symbol}
                       </span>
                     </span>
@@ -664,7 +667,7 @@ export function ResearchLearningSection({
                     activeJob.progress_detail.window_total != null && (
                       <span>
                         {t.learningSource.validationWindow}:{" "}
-                        <span className="font-medium tabular-nums text-slate-100">
+                        <span className="font-medium tabular-nums text-slate-700">
                           {activeJob.progress_detail.window_index} /{" "}
                           {activeJob.progress_detail.window_total}
                         </span>
@@ -674,14 +677,14 @@ export function ResearchLearningSection({
                     activeJob.progress_detail.candidate_total != null && (
                       <span>
                         {t.learningSource.validationCandidate}:{" "}
-                        <span className="font-medium tabular-nums text-slate-100">
+                        <span className="font-medium tabular-nums text-slate-700">
                           {activeJob.progress_detail.candidate_index} /{" "}
                           {activeJob.progress_detail.candidate_total}
                         </span>
                       </span>
                     )}
                   {activeJob.progress_detail.resumed_from_checkpoint && (
-                    <span className="font-medium text-emerald-200">
+                    <span className="font-medium text-[#059669]">
                       {t.learningSource.validationResumed}
                       {activeJob.progress_detail.checkpoint_count != null && (
                         <span className="ml-1 tabular-nums">
@@ -698,7 +701,7 @@ export function ResearchLearningSection({
                           ? t.learningSource.validationReplay
                           : activeJob.progress_detail.engine_phase}
                       {activeJob.progress_detail.engine_percent != null && (
-                        <span className="ml-1 font-medium tabular-nums text-slate-100">
+                        <span className="ml-1 font-medium tabular-nums text-slate-700">
                           {Math.round(activeJob.progress_detail.engine_percent)}%
                         </span>
                       )}
@@ -710,17 +713,17 @@ export function ResearchLearningSection({
           )}
 
           {activeJob?.error && (
-            <div className="mt-4 rounded-xl border border-rose-300/15 bg-rose-300/[0.05] p-4 text-xs text-rose-100 sm:text-sm">
+            <div className="mt-4 rounded-xl border border-[#e4c3c3] bg-[#f6e8e8] p-4 text-xs text-[#c2585a] sm:text-sm">
               {activeJob.error}
             </div>
           )}
 
           {(activeJob?.candidates?.length ?? 0) > 0 && (
             <div className="mt-5">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
                 {t.learningSource.strategyCandidates}
               </p>
-              <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-1">
+              <div className="rounded-xl border border-slate-200 bg-white px-3 py-1">
                 {activeJob?.candidates?.map((candidate) => {
                   const summary = candidate.validation_summary;
                   const eligibility = summary?.challenger_eligibility;
@@ -748,35 +751,35 @@ export function ResearchLearningSection({
 
                   const statusDot =
                     candidate.status === "validated"
-                      ? "bg-emerald-400 shadow-[0_0_6px_2px_rgba(52,211,153,0.45)]"
+                      ? "bg-emerald-500"
                       : candidate.status === "rejected"
-                        ? "bg-rose-400 shadow-[0_0_6px_2px_rgba(251,113,133,0.4)]"
-                        : "bg-[#FFE46B] shadow-[0_0_6px_2px_rgba(255,228,107,0.4)]";
+                        ? "bg-[#c2585a]"
+                        : "bg-amber-500";
 
                   return (
                     <div
                       key={candidate.id}
-                      className="flex items-start gap-3 border-b border-white/[0.05] py-2.5 last:border-0"
+                      className="flex items-start gap-3 border-b border-slate-200 py-2.5 last:border-0"
                     >
                       <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                          <p className="text-xs font-medium text-white">
+                          <p className="text-xs font-medium text-slate-800">
                             {candidate.strategy_type || "Research strategy"}
-                            <span className="ml-1.5 font-light text-slate-300">{direction.toUpperCase()}</span>
+                            <span className="ml-1.5 font-light text-slate-600">{direction.toUpperCase()}</span>
                           </p>
                           {candidate.created_at && (
-                            <span className="text-[10px] text-slate-300" suppressHydrationWarning>
+                            <span className="text-xs text-slate-500" suppressHydrationWarning>
                               {new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short" }).format(new Date(candidate.created_at))}
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-[11px] text-slate-300">
+                        <p className="mt-0.5 text-xs text-slate-600">
                           {reason}
                         </p>
                         {candidate.status === "needs_feature" && (
-                          <div className="mt-2 rounded-lg border border-amber-300/15 bg-amber-300/[0.05] p-2.5">
-                            <p className="text-[11px] leading-5 text-amber-100">
+                          <div className="mt-2 rounded-lg border border-[#ecdcb0] bg-[#f7f0df] p-2.5">
+                            <p className="text-xs leading-5 text-[#9a6a00]">
                               {t.learningSource.needsFeatureBody}
                             </p>
                             {requiredFeatures.length > 0 && (
@@ -784,7 +787,7 @@ export function ResearchLearningSection({
                                 {requiredFeatures.map((feature) => (
                                   <span
                                     key={feature}
-                                    className="rounded border border-amber-300/15 bg-amber-300/[0.07] px-1.5 py-0.5 text-[10px] font-medium text-amber-100"
+                                    className="rounded border border-[#ecdcb0] bg-white px-1.5 py-0.5 text-xs font-medium text-[#9a6a00]"
                                   >
                                     {feature}
                                   </span>
@@ -796,9 +799,9 @@ export function ResearchLearningSection({
                                 {featureGap?.concept_evidence?.map((item) => (
                                   <p
                                     key={item.name || item.description}
-                                    className="text-[10px] leading-4 text-slate-300"
+                                    className="text-xs leading-4 text-slate-600"
                                   >
-                                    <span className="font-medium text-slate-200">
+                                    <span className="font-medium text-slate-700">
                                       {item.name || t.learningSource.featureConcept}:
                                     </span>{" "}
                                     {item.description}
@@ -807,15 +810,15 @@ export function ResearchLearningSection({
                               </div>
                             )}
                             {featureBuilder?.status && (
-                              <div className="mt-2 rounded-md border border-white/[0.06] bg-black/10 px-2 py-1.5">
-                                <p className="text-[10px] text-slate-300">
-                                  <span className="font-medium text-slate-100">
+                              <div className="mt-2 rounded-md border border-slate-200 bg-white px-2 py-1.5">
+                                <p className="text-xs text-slate-600">
+                                  <span className="font-medium text-slate-700">
                                     {t.learningSource.featureBuilder}:
                                   </span>{" "}
                                   {featureBuilder.status}
                                 </p>
                                 {featureBuilder.resolved_adapter_count != null && (
-                                  <p className="mt-0.5 text-[10px] text-slate-400">
+                                  <p className="mt-0.5 text-xs text-slate-500">
                                     {t.learningSource.featureAdapters}:{" "}
                                     {featureBuilder.resolved_adapter_count}
                                   </p>
@@ -827,12 +830,12 @@ export function ResearchLearningSection({
                                 {featureResolutions.map((resolution, index) => (
                                   <div
                                     key={`${resolution.feature_key ?? "feature"}-${index}`}
-                                    className="flex flex-wrap items-center gap-1.5 text-[10px]"
+                                    className="flex flex-wrap items-center gap-1.5 text-xs"
                                   >
-                                    <span className="font-medium text-slate-200">
+                                    <span className="font-medium text-slate-700">
                                       {resolution.feature_key ?? t.learningSource.featureConcept}
                                     </span>
-                                    <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-slate-300">
+                                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-slate-600">
                                       {resolution.status ?? "pending"}
                                     </span>
                                     {resolution.kind && (
@@ -844,7 +847,7 @@ export function ResearchLearningSection({
                                 ))}
                               </div>
                             )}
-                            <p className="mt-2 text-[10px] text-slate-400">
+                            <p className="mt-2 text-xs text-slate-500">
                               {t.learningSource.featureNextAction}:{" "}
                               {featureGap?.next_action ??
                                 "run_feature_builder"}
@@ -859,7 +862,7 @@ export function ResearchLearningSection({
                               return (
                                 <span
                                   key={name}
-                                  className="rounded border border-rose-300/10 bg-rose-300/[0.05] px-1.5 py-0.5 text-[10px] text-rose-200"
+                                  className="rounded border border-[#e4c3c3] bg-[#f6e8e8] px-1.5 py-0.5 text-xs text-[#c2585a]"
                                 >
                                   {name}: {String(actual)}/{String(target)}
                                 </span>
@@ -875,15 +878,15 @@ export function ResearchLearningSection({
             </div>
           )}
 
-          <div className="mt-5 rounded-2xl border border-emerald-300/10 bg-emerald-300/[0.035] p-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-200">
+          <div className="mt-5 rounded-2xl border border-emerald-200 bg-[#e2f1ea] p-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#059669]">
               {t.learningSource.safetyGateTitle}
             </p>
-            <p className="mt-2 text-xs leading-5 text-slate-300 sm:text-sm sm:leading-6">
+            <p className="mt-2 text-xs leading-5 text-slate-600 sm:text-sm sm:leading-6">
               {t.learningSource.safetyGateBody}
             </p>
           </div>
-        </div>
+        </Tile>
       </div>
     </section>
   );

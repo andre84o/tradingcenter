@@ -1,3 +1,5 @@
+import { SAGE, Chip } from "./sage-ui";
+
 type MarketIntelligenceEvent = {
   headline?: string;
   source?: string;
@@ -74,23 +76,16 @@ export function MarketIntelligenceCard({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="eyebrow">Market intelligence</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">
+            <h3 className="mt-0.5 text-base font-semibold text-slate-800">
               Persisted snapshot
             </h3>
-            <p className="mt-1 text-[11px] text-slate-400">
+            <p className="mt-1 text-xs text-slate-500">
               Read-only event and point-in-time macro context used by Intelligence.
             </p>
           </div>
-          <span
-            className={
-              "rounded-full border px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] " +
-              (snapshot.is_fresh
-                ? "border-emerald-300/25 bg-emerald-400/10 text-emerald-200"
-                : "border-amber-300/25 bg-amber-400/10 text-amber-200")
-            }
-          >
+          <Chip tone={snapshot.is_fresh ? "pos" : "warn"}>
             {snapshot.is_fresh ? "Fresh" : "Stale"} · {age(snapshot.freshness_seconds)}
-          </span>
+          </Chip>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -118,12 +113,13 @@ export function MarketIntelligenceCard({
           ].map((item) => (
             <div
               key={item.label}
-              className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
+              className="rounded-xl border border-slate-200 p-3"
+              style={{ background: SAGE.SURFACE_ALT }}
             >
-              <p className="text-[9px] uppercase tracking-[0.12em] text-slate-600">
+              <p className="text-xs uppercase tracking-[0.12em] text-slate-500">
                 {item.label}
               </p>
-              <p className="mt-1 break-words text-sm font-semibold capitalize text-white">
+              <p className="mt-1 break-words text-sm font-semibold capitalize text-slate-800 tabular-nums">
                 {item.value}
               </p>
             </div>
@@ -135,20 +131,27 @@ export function MarketIntelligenceCard({
             {events.slice(0, 4).map((event, index) => (
               <div
                 key={`${event.headline ?? "event"}-${index}`}
-                className="rounded-xl border border-white/[0.06] bg-black/10 p-3"
+                className="rounded-xl border border-slate-200 p-3"
+                style={{ background: SAGE.SURFACE_ALT }}
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[9px] font-semibold uppercase tracking-[0.1em] text-cyan-200">
-                    {event.category ?? "event"}
-                  </span>
-                  <span className="text-[9px] uppercase tracking-[0.1em] text-slate-600">
+                  <Chip tone="accent">{event.category ?? "event"}</Chip>
+                  <Chip
+                    tone={
+                      (event.impact ?? "neutral") === "bullish"
+                        ? "pos"
+                        : (event.impact ?? "neutral") === "bearish"
+                          ? "neg"
+                          : "neutral"
+                    }
+                  >
                     {event.severity ?? "—"} · {event.impact ?? "neutral"}
-                  </span>
+                  </Chip>
                 </div>
-                <p className="mt-1.5 text-xs font-medium text-slate-200">
+                <p className="mt-1.5 text-xs font-medium text-slate-700">
                   {event.headline ?? "Untitled market event"}
                 </p>
-                <p className="mt-1 text-[10px] text-slate-600">
+                <p className="mt-1 text-xs text-slate-500 tabular-nums">
                   {event.source ?? "unknown"} · {dateTime(event.event_time)}
                 </p>
               </div>
@@ -156,11 +159,11 @@ export function MarketIntelligenceCard({
           </div>
         )}
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] pt-3 text-[10px] text-slate-600">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-500">
           <span suppressHydrationWarning>
             Observed {dateTime(snapshot.observed_at)} UTC
           </span>
-          <span className="font-mono">
+          <span className="font-mono tabular-nums">
             {snapshot.snapshot_fingerprint.slice(0, 12)}
           </span>
         </div>

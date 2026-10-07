@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
+import { SAGE, Tile, Chip, toneColor, type Tone } from "@/app/dashboard/sage-ui";
 
 type VariantMetric = {
   variant_key: string;
@@ -78,18 +79,12 @@ function parameterSummary(
     .join(" · ");
 }
 
-function statusClass(status: string) {
+function statusTone(status: string): Tone {
   const value = status.toUpperCase();
-  if (value === "RUNNING") {
-    return "border-emerald-300/25 bg-emerald-400/10 text-emerald-200";
-  }
-  if (value === "COMPLETED") {
-    return "border-sky-300/25 bg-sky-400/10 text-sky-200";
-  }
-  if (value === "FAILED" || value === "STOPPED") {
-    return "border-rose-300/25 bg-rose-400/10 text-rose-200";
-  }
-  return "border-white/[0.08] bg-white/[0.04] text-slate-300";
+  if (value === "RUNNING") return "accent";
+  if (value === "COMPLETED") return "pos";
+  if (value === "FAILED" || value === "STOPPED") return "neg";
+  return "neutral";
 }
 
 export function PaperExperimentsPanel({
@@ -152,29 +147,27 @@ export function PaperExperimentsPanel({
   }, [apiUrl, supabase]);
 
   return (
-    <div className="glass-panel p-4">
+    <Tile>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="eyebrow">PAPER experiments</p>
-          <h3 className="mt-0.5 text-base font-semibold text-white">
+          <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-800">
             Control vs Treatment
           </h3>
-          <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-400">
+          <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">
             Stable agent assignment and observed PAPER outcomes. This layer has
             no execution, Risk Guard, promotion or LIVE authority.
           </p>
         </div>
-        <span className="rounded-full border border-violet-300/20 bg-violet-400/[0.08] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-violet-200">
-          Observation only
-        </span>
+        <Chip tone="neutral">Observation only</Chip>
       </div>
 
       {loading ? (
-        <p className="mt-4 text-xs text-slate-400">
+        <p className="mt-4 text-xs text-slate-600">
           Loading PAPER experiments…
         </p>
       ) : error ? (
-        <p className="mt-4 text-xs text-rose-300">{error}</p>
+        <p className="mt-4 text-xs" style={{ color: SAGE.NEG }}>{error}</p>
       ) : experiments.length === 0 ? (
         <p className="mt-4 text-xs text-slate-500">
           No PAPER experiment has been defined yet.
@@ -184,28 +177,24 @@ export function PaperExperimentsPanel({
           {experiments.map((experiment) => (
             <div
               key={experiment.id}
-              className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4"
+              className="rounded-2xl border bg-white p-4"
+              style={{ borderColor: SAGE.BORDER }}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-semibold text-white">
+                    <p className="truncate text-sm font-semibold text-slate-800">
                       {experiment.name}
                     </p>
-                    <span
-                      className={
-                        "rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] " +
-                        statusClass(experiment.status)
-                      }
-                    >
+                    <Chip tone={statusTone(experiment.status)}>
                       {experiment.status}
-                    </span>
+                    </Chip>
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                  <p className="mt-1 text-xs text-slate-600">
                     {experiment.hypothesis}
                   </p>
                 </div>
-                <p className="font-mono text-[9px] text-slate-600">
+                <p className="font-mono text-xs text-slate-500">
                   {experiment.definition_fingerprint.slice(0, 10)}
                 </p>
               </div>
@@ -221,49 +210,44 @@ export function PaperExperimentsPanel({
                   return (
                     <div
                       key={variant.variant_key}
-                      className="rounded-xl border border-white/[0.06] bg-black/10 p-3"
+                      className="rounded-xl border p-3"
+                      style={{ background: SAGE.SURFACE_ALT, borderColor: SAGE.BORDER }}
                     >
                       <div className="flex items-center justify-between gap-3">
-                        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-200">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
                           {variant.variant_key}
                         </p>
-                        <span className="text-[10px] tabular-nums text-slate-500">
+                        <span className="text-xs tabular-nums text-slate-500">
                           {variant.assignments} agents · {variant.exposures} exposures
                         </span>
                       </div>
-                      <p className="mt-2 break-words font-mono text-[9px] text-slate-500">
+                      <p className="mt-2 break-words font-mono text-xs text-slate-500">
                         {parameterSummary(definition?.parameters)}
                       </p>
                       <div className="mt-3 grid grid-cols-3 gap-3">
                         <div>
-                          <p className="text-[9px] uppercase tracking-[0.1em] text-slate-600">
+                          <p className="text-xs uppercase tracking-wide text-slate-500">
                             Outcomes
                           </p>
-                          <p className="mt-1 text-sm font-semibold tabular-nums text-white">
+                          <p className="mt-1 text-sm font-semibold tabular-nums text-slate-800">
                             {variant.outcomes}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[9px] uppercase tracking-[0.1em] text-slate-600">
+                          <p className="text-xs uppercase tracking-wide text-slate-500">
                             Win rate
                           </p>
-                          <p className="mt-1 text-sm font-semibold tabular-nums text-white">
+                          <p className="mt-1 text-sm font-semibold tabular-nums text-slate-800">
                             {pct(variant.win_rate_pct)}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[9px] uppercase tracking-[0.1em] text-slate-600">
+                          <p className="text-xs uppercase tracking-wide text-slate-500">
                             Economic PnL
                           </p>
                           <p
-                            className={
-                              "mt-1 text-sm font-semibold tabular-nums " +
-                              (pnl === null
-                                ? "text-slate-400"
-                                : pnl >= 0
-                                  ? "text-emerald-300"
-                                  : "text-rose-300")
-                            }
+                            className="mt-1 text-sm font-semibold tabular-nums"
+                            style={pnl === null ? { color: "#94a3b8" } : { color: toneColor(pnl) }}
                           >
                             {money(
                               variant.economic_pnl_after_entry_ai_cost_usd,
@@ -271,7 +255,7 @@ export function PaperExperimentsPanel({
                           </p>
                         </div>
                       </div>
-                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-500">
+                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
                         <span>
                           Mean return {pct(variant.mean_net_return_pct)}
                         </span>
@@ -292,6 +276,6 @@ export function PaperExperimentsPanel({
           ))}
         </div>
       )}
-    </div>
+    </Tile>
   );
 }

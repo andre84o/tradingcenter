@@ -1,6 +1,7 @@
 "use client";
 
 import { useT } from "@/app/i18n/useT";
+import { SAGE } from "./sage-ui";
 
 type AgentColor = "emerald" | "sky" | "cyan" | "amber" | "violet";
 
@@ -183,36 +184,33 @@ const ARCHETYPES: Archetype[] = [
 
 const MAX_WEIGHT = 1.7;
 
-const colorMap: Record<AgentColor, { badge: string; source: string; bar: string; text: string }> = {
+// Light Sage tints: each agent color keeps a subtle hue identity on a soft
+// background with darker text (legible on white), never saturated dark fills.
+const colorMap: Record<AgentColor, { badge: string; source: string; code: string }> = {
   emerald: {
-    badge: "border-emerald-300/30 bg-emerald-400/15 text-emerald-100",
-    source: "bg-emerald-400/15 text-emerald-100 border border-emerald-300/30",
-    bar: "bg-emerald-400",
-    text: "text-emerald-200",
+    badge: "border border-emerald-200 bg-emerald-50 text-emerald-700",
+    source: "border border-emerald-200 bg-emerald-50 text-emerald-700",
+    code: "border border-emerald-200 bg-emerald-50 text-emerald-700",
   },
   sky: {
-    badge: "border-sky-300/30 bg-sky-400/15 text-sky-100",
-    source: "bg-sky-400/15 text-sky-100 border border-sky-300/30",
-    bar: "bg-sky-400",
-    text: "text-sky-200",
+    badge: "border border-sky-200 bg-sky-50 text-sky-700",
+    source: "border border-sky-200 bg-sky-50 text-sky-700",
+    code: "border border-sky-200 bg-sky-50 text-sky-700",
   },
   cyan: {
-    badge: "border-cyan-300/30 bg-cyan-400/15 text-cyan-100",
-    source: "bg-cyan-400/15 text-cyan-100 border border-cyan-300/30",
-    bar: "bg-cyan-400",
-    text: "text-cyan-200",
+    badge: "border border-cyan-200 bg-cyan-50 text-cyan-700",
+    source: "border border-cyan-200 bg-cyan-50 text-cyan-700",
+    code: "border border-cyan-200 bg-cyan-50 text-cyan-700",
   },
   amber: {
-    badge: "border-amber-300/30 bg-amber-400/15 text-amber-100",
-    source: "bg-amber-400/15 text-amber-100 border border-amber-300/30",
-    bar: "bg-amber-400",
-    text: "text-amber-200",
+    badge: "border border-amber-200 bg-amber-50 text-amber-700",
+    source: "border border-amber-200 bg-amber-50 text-amber-700",
+    code: "border border-amber-200 bg-amber-50 text-amber-700",
   },
   violet: {
-    badge: "border-violet-300/30 bg-violet-400/15 text-violet-100",
-    source: "bg-violet-400/15 text-violet-100 border border-violet-300/30",
-    bar: "bg-violet-400",
-    text: "text-violet-200",
+    badge: "border border-violet-200 bg-violet-50 text-violet-700",
+    source: "border border-violet-200 bg-violet-50 text-violet-700",
+    code: "border border-violet-200 bg-violet-50 text-violet-700",
   },
 };
 
@@ -225,33 +223,37 @@ function AgentCard({ node, index }: { node: SystemAgent; index: number }) {
     <article className="glass-card no-lift flex h-[340px] w-56 flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className={`module-code ${c.text}`}>{node.code}</span>
+          <span
+            className={`inline-flex h-9 min-w-9 items-center justify-center rounded-xl px-2 text-xs font-bold tracking-wider ${c.code}`}
+          >
+            {node.code}
+          </span>
           <div>
-            <p className="text-sm font-semibold leading-tight text-white">{node.name}</p>
-            <p className="text-xs text-slate-200">{role}</p>
+            <p className="text-sm font-semibold leading-tight text-slate-800">{node.name}</p>
+            <p className="text-xs text-slate-600">{role}</p>
           </div>
         </div>
       </div>
 
-      <p className="flex-1 text-xs leading-relaxed text-white/90">{description}</p>
+      <p className="flex-1 text-xs leading-relaxed text-slate-600">{description}</p>
 
       <div className="flex flex-wrap gap-1.5">
         {node.sources.map((s) => (
-          <span key={s} className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${c.source}`}>
+          <span key={s} className={`rounded-md px-2 py-0.5 text-xs font-medium ${c.source}`}>
             {s}
           </span>
         ))}
       </div>
 
       {node.feeds.length > 0 && (
-        <div className="flex items-center gap-1.5 border-t border-white/[0.08] pt-2.5">
-          <span className="text-[11px] uppercase tracking-[0.1em] text-slate-300">{t.agentsSection.feedsLabel}</span>
-          <svg width="10" height="8" viewBox="0 0 10 8" fill="none" className="shrink-0 text-slate-300" aria-hidden="true">
+        <div className="flex items-center gap-1.5 border-t border-slate-200 pt-2.5">
+          <span className="text-xs uppercase tracking-[0.1em] text-slate-500">{t.agentsSection.feedsLabel}</span>
+          <svg width="10" height="8" viewBox="0 0 10 8" fill="none" className="shrink-0 text-slate-400" aria-hidden="true">
             <path d="M1 4h8M6 1l3 3-3 3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <div className="flex flex-wrap gap-1">
             {node.feeds.map((f) => (
-              <span key={f} className="text-[11px] font-semibold text-white">{f}</span>
+              <span key={f} className="text-xs font-semibold text-slate-700">{f}</span>
             ))}
           </div>
         </div>
@@ -262,17 +264,17 @@ function AgentCard({ node, index }: { node: SystemAgent; index: number }) {
 
 function WeightBar({ label, value, color }: { label: string; value: number; color: AgentColor }) {
   const pct = Math.round((value / MAX_WEIGHT) * 100);
-  const c = colorMap[color];
+  void color;
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] uppercase tracking-[0.1em] text-slate-200">{label}</span>
-        <span className="text-[11px] font-semibold text-white">{value.toFixed(1)}×</span>
+        <span className="text-xs uppercase tracking-[0.1em] text-slate-600">{label}</span>
+        <span className="text-xs font-semibold tabular-nums text-slate-800">{value.toFixed(1)}×</span>
       </div>
-      <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+      <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200">
         <div
-          className={`h-full rounded-full ${c.bar} opacity-80`}
-          style={{ width: `${pct}%` }}
+          className="h-full rounded-full"
+          style={{ width: `${pct}%`, background: SAGE.ACCENT }}
         />
       </div>
     </div>
@@ -287,18 +289,18 @@ function ArchetypeCard({ a, index }: { a: Archetype; index: number }) {
   return (
     <article className="glass-card no-lift flex flex-col gap-4 p-4">
       <div className="flex items-start justify-between gap-2">
-        <p className="text-sm font-semibold text-white">{a.name}</p>
+        <p className="text-sm font-semibold text-slate-800">{a.name}</p>
         <div className="flex shrink-0 gap-1.5">
           <span className={`status-pill ${c.badge}`}>{style}</span>
-          <span className="status-pill border-white/10 bg-white/[0.04] text-slate-200">
+          <span className="status-pill border-slate-200 bg-white text-slate-600">
             {a.timeframes}
           </span>
         </div>
       </div>
 
-      <p className="text-xs leading-relaxed text-white/90">{description}</p>
+      <p className="text-xs leading-relaxed text-slate-600">{description}</p>
 
-      <div className="space-y-2 border-t border-white/[0.06] pt-3">
+      <div className="space-y-2 border-t border-slate-200 pt-3">
         <WeightBar label={t.agentsSection.quantLabel} value={a.weights.quant} color={a.color} />
         <WeightBar label={t.agentsSection.newsLabel} value={a.weights.news} color={a.color} />
         <WeightBar label={t.agentsSection.macroLabel} value={a.weights.macro} color={a.color} />
@@ -316,8 +318,8 @@ export function AgentsSection() {
       <section className="pt-4">
         <div className="mb-8 px-1">
           <p className="eyebrow">{t.agentsSection.dataFlowEyebrow}</p>
-          <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">{t.agentsSection.systemAgentsTitle}</h2>
-          <p className="mt-1.5 text-sm text-slate-300">
+          <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-800">{t.agentsSection.systemAgentsTitle}</h2>
+          <p className="mt-1.5 text-sm text-slate-600">
             {t.agentsSection.systemAgentsDescription}
           </p>
         </div>
@@ -333,8 +335,8 @@ export function AgentsSection() {
       <section className="mt-10">
         <div className="mb-5 px-1">
           <p className="eyebrow">{t.agentsSection.genomesEyebrow}</p>
-          <h2 className="mt-1 text-xl font-semibold tracking-tight text-white">{t.agentsSection.archetypesTitle}</h2>
-          <p className="mt-1.5 text-sm text-slate-400">
+          <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-800">{t.agentsSection.archetypesTitle}</h2>
+          <p className="mt-1.5 text-sm text-slate-600">
             {t.agentsSection.archetypesDescription}
           </p>
         </div>

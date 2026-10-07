@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
+import { SAGE, Chip, type Tone } from "@/app/dashboard/sage-ui";
 
 type ChallengerSummary = {
   id: string;
@@ -131,40 +132,38 @@ function shortId(value?: string | null) {
   return value ? value.slice(0, 8) : "—";
 }
 
-function statusClass(status: string) {
-  if (status === "promoted" || status === "eligible")
-    return "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200";
-  if (status === "rejected" || status === "archived")
-    return "border-rose-300/20 bg-rose-300/[0.08] text-rose-100";
+function statusTone(status: string): Tone {
+  if (status === "promoted" || status === "eligible") return "pos";
+  if (status === "rejected" || status === "archived") return "neg";
   if (
     status.includes("shadow") ||
     status === "validating" ||
     status === "deferred" ||
     status === "invalidated"
   )
-    return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
-  return "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-100";
+    return "warn";
+  return "accent";
 }
 
-function statusDot(status: string) {
-  if (status === "promoted" || status === "eligible") return "bg-emerald-400";
-  if (status === "rejected" || status === "archived") return "bg-rose-400";
+function statusDotColor(status: string) {
+  if (status === "promoted" || status === "eligible") return SAGE.POS;
+  if (status === "rejected" || status === "archived") return SAGE.NEG;
   if (
     status.includes("shadow") ||
     status === "validating" ||
     status === "deferred" ||
     status === "invalidated"
   )
-    return "bg-amber-400";
-  return "bg-cyan-400";
+    return SAGE.AMBER;
+  return SAGE.ACCENT;
 }
 
-function eventDot(eventType: string) {
-  if (eventType.includes("promot")) return "bg-emerald-400";
-  if (eventType.includes("reject") || eventType.includes("invalid")) return "bg-rose-400";
-  if (eventType.includes("shadow")) return "bg-violet-400";
-  if (eventType.includes("valid")) return "bg-cyan-400";
-  return "bg-slate-500";
+function eventDotColor(eventType: string) {
+  if (eventType.includes("promot")) return SAGE.POS;
+  if (eventType.includes("reject") || eventType.includes("invalid")) return SAGE.NEG;
+  if (eventType.includes("shadow")) return SAGE.AMBER;
+  if (eventType.includes("valid")) return SAGE.ACCENT;
+  return "#94a3b8";
 }
 
 function metric(source: Record<string, unknown> | undefined, key: string) {
@@ -247,13 +246,13 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
 
   if (loading) {
     return (
-      <div className="glass-panel p-6 text-sm text-slate-300">{t.challenger.status.loading}</div>
+      <div className="rounded-2xl border p-6 text-sm text-slate-600" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>{t.challenger.status.loading}</div>
     );
   }
 
   if (error) {
     return (
-      <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
+      <div className="rounded-2xl border px-4 py-3 text-sm" style={{ background: "#f6e8e8", borderColor: "#e9cccc", color: SAGE.NEG }}>
         {error}
       </div>
     );
@@ -264,15 +263,15 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
   if (challengers.length === 0) {
     return (
       <div className="space-y-4">
-        <div className="glass-panel p-6">
+        <div className="rounded-2xl border p-6" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
           <p className="eyebrow">{t.challenger.observationOnly}</p>
-          <h2 className="mt-1 text-lg font-semibold text-white">{t.challenger.observationTitle}</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">{t.challenger.observationBody}</p>
+          <h2 className="mt-1 text-lg font-semibold tracking-tight text-slate-800">{t.challenger.observationTitle}</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">{t.challenger.observationBody}</p>
           <div className="mt-5 flex flex-wrap gap-2">
             {t.challenger.detail.pipelineSteps.map((step, i) => (
-              <div key={step} className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-400/[0.12] text-[10px] font-bold text-cyan-300">{i + 1}</span>
-                <span className="text-sm font-medium text-white">{step}</span>
+              <div key={step} className="flex items-center gap-2.5 rounded-xl border bg-white px-4 py-3" style={{ borderColor: SAGE.BORDER }}>
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold" style={{ background: "#e2f1ea", color: SAGE.ACCENT }}>{i + 1}</span>
+                <span className="text-sm font-medium text-slate-800">{step}</span>
               </div>
             ))}
           </div>
@@ -289,17 +288,17 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="eyebrow">{t.challenger.eyebrow}</p>
-          <h2 className="mt-0.5 text-lg font-semibold text-white">{t.challenger.title}</h2>
+          <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-800">{t.challenger.title}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {currentChampion && (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-300/15 bg-emerald-300/[0.06] px-3 py-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              <span className="text-xs font-semibold text-emerald-200">{currentChampion.strategy_version}</span>
-              <span className="text-xs text-slate-300">{currentChampion.lineage}</span>
+            <div className="flex items-center gap-2 rounded-xl border px-3 py-2" style={{ background: "#e4f0ea", borderColor: "#cfe4d9" }}>
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: SAGE.POS }} />
+              <span className="text-xs font-semibold" style={{ color: SAGE.POS }}>{currentChampion.strategy_version}</span>
+              <span className="text-xs text-slate-600">{currentChampion.lineage}</span>
             </div>
           )}
-          <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-100">
+          <div className="rounded-xl border px-3 py-2 text-xs" style={{ background: "#f7f0df", borderColor: "#ece0c0", color: SAGE.AMBER }}>
             {t.challenger.executionDisabled}
           </div>
         </div>
@@ -308,8 +307,8 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
       {/* Main layout: left list + right detail */}
       <div className="flex gap-4 min-h-0">
         {/* Left: Challenger list */}
-        <aside className="glass-panel w-56 shrink-0 self-start p-2">
-          <p className="px-2 pb-2 pt-1 text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+        <aside className="w-56 shrink-0 self-start rounded-2xl border p-2" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
+          <p className="px-2 pb-2 pt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
             {t.challenger.detail.challengers} ({challengers.length})
           </p>
           <div className="space-y-0.5">
@@ -325,16 +324,16 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
                   });
                 }}
                 className={
-                  "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-all " +
+                  "flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2.5 text-left transition-all " +
                   (selectedId === item.id
-                    ? "bg-cyan-400/[0.08] shadow-[inset_0_0_0_1px_rgba(34,211,238,0.12)]"
-                    : "hover:bg-white/[0.04]")
+                    ? "border-emerald-200 bg-emerald-50"
+                    : "border-transparent hover:bg-slate-50")
                 }
               >
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(item.current_status)}`} />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: statusDotColor(item.current_status) }} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-white">{item.strategy_version}</p>
-                  <p className="truncate text-[10px] text-slate-400">{item.lineage}</p>
+                  <p className="truncate text-xs font-medium text-slate-800">{item.strategy_version}</p>
+                  <p className="truncate text-xs text-slate-500">{item.lineage}</p>
                 </div>
               </button>
             ))}
@@ -344,23 +343,23 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
         {/* Right: Detail panel */}
         <div className="min-w-0 flex-1">
           {detailLoading || !detail ? (
-            <div className="glass-panel p-6 text-sm text-slate-300">
+            <div className="rounded-2xl border p-6 text-sm text-slate-600" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
               {t.challenger.detail.loadingProvenance}
             </div>
           ) : (
             <div className="space-y-4">
               {/* Detail header */}
-              <div className="glass-panel p-4">
+              <div className="rounded-2xl border p-4" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] ${statusClass(detail.current_status)}`}>
+                      <Chip tone={statusTone(detail.current_status)}>
                         {detail.current_status.replaceAll("_", " ")}
-                      </span>
-                      <span className="text-xs text-slate-400">{detail.source_kind.replaceAll("_", " ")}</span>
+                      </Chip>
+                      <span className="text-xs text-slate-500">{detail.source_kind.replaceAll("_", " ")}</span>
                     </div>
-                    <h3 className="mt-2 text-base font-semibold text-white">{detail.strategy_version}</h3>
-                    <p className="text-sm text-slate-300">{detail.lineage} · {detail.strategy_type}</p>
+                    <h3 className="mt-2 text-base font-semibold text-slate-800">{detail.strategy_version}</h3>
+                    <p className="text-sm text-slate-600">{detail.lineage} · {detail.strategy_type}</p>
                   </div>
                   <div className="shrink-0 text-right text-xs text-slate-500">
                     <p>#{shortId(detail.id)}</p>
@@ -378,12 +377,12 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
               {/* Two-column: timeline + right panel */}
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
                 {/* Timeline + experiments */}
-                <div className="glass-panel overflow-hidden">
+                <div className="overflow-hidden rounded-2xl border" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
                   <SectionHeader eyebrow={t.challenger.detail.lifecycleEyebrow} title={t.challenger.detail.lifecycleTitle} />
                   <LifecycleTimeline events={detail.events} />
                   {detail.research_experiments.length > 0 && (
                     <>
-                      <div className="border-t border-white/[0.06]" />
+                      <div className="border-t" style={{ borderColor: SAGE.BORDER }} />
                       <SectionHeader eyebrow={t.challenger.detail.provenanceEyebrow} title={t.challenger.detail.provenanceTitle} />
                       <ExperimentsTable experiments={detail.research_experiments} />
                     </>
@@ -392,12 +391,12 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
 
                 {/* Shadow runs + Promotion gate */}
                 <div className="space-y-4">
-                  <div className="glass-panel overflow-hidden">
+                  <div className="overflow-hidden rounded-2xl border" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
                     <SectionHeader eyebrow={t.challenger.detail.shadowEyebrow} title={t.challenger.detail.shadowTitle} />
                     {detail.paper_shadow_runs.length === 0 ? (
                       <EmptyText text={t.challenger.detail.noShadowRuns} />
                     ) : (
-                      <div className="divide-y divide-white/[0.06]">
+                      <div className="divide-y divide-slate-200">
                         {detail.paper_shadow_runs.map((run) => (
                           <ShadowRunCard key={run.id} run={run} />
                         ))}
@@ -422,13 +421,13 @@ export function ChallengerHistorySection({ apiUrl }: { apiUrl: string }) {
 function ChampionBanner({ champion }: { champion: ChampionHistory }) {
   const t = useT();
   return (
-    <div className="glass-panel flex items-center justify-between gap-4 px-5 py-4">
+    <div className="flex items-center justify-between gap-4 rounded-2xl border px-5 py-4" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
       <div className="flex items-center gap-3">
-        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+        <span className="h-2 w-2 rounded-full" style={{ background: SAGE.POS }} />
         <div>
-          <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">{t.challenger.detail.currentChampionEyebrow}</p>
-          <p className="mt-0.5 text-sm font-semibold text-white">{champion.strategy_version}</p>
-          <p className="text-xs text-slate-300">{champion.lineage}</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t.challenger.detail.currentChampionEyebrow}</p>
+          <p className="mt-0.5 text-sm font-semibold text-slate-800">{champion.strategy_version}</p>
+          <p className="text-xs text-slate-600">{champion.lineage}</p>
         </div>
       </div>
       <div className="text-right text-xs text-slate-500">
@@ -443,26 +442,26 @@ function LifecycleTimeline({ events }: { events: ChallengerEvent[] }) {
   if (events.length === 0) return <EmptyText text="No lifecycle events" />;
   return (
     <div className="relative px-5 py-4">
-      <div className="absolute left-[28px] top-6 bottom-6 w-px bg-white/[0.07]" />
+      <div className="absolute left-[28px] top-6 bottom-6 w-px" style={{ background: SAGE.BORDER }} />
       <div className="space-y-1">
         {events.map((event) => (
           <div key={event.id} className="flex gap-4">
-            <div className="relative z-10 mt-1.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: "#060d1a" }}>
-              <div className={`h-2 w-2 rounded-full ${eventDot(event.event_type)}`} />
+            <div className="relative z-10 mt-1.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: SAGE.SURFACE }}>
+              <div className="h-2 w-2 rounded-full" style={{ background: eventDotColor(event.event_type) }} />
             </div>
             <div className="min-w-0 flex-1 pb-4 last:pb-0">
               <div className="flex items-start justify-between gap-2">
-                <p className="text-sm font-medium text-white">{event.event_type.replaceAll("_", " ")}</p>
-                <span className="shrink-0 text-[10px] text-slate-500 whitespace-nowrap">{dateTime(event.created_at)}</span>
+                <p className="text-sm font-medium text-slate-800">{event.event_type.replaceAll("_", " ")}</p>
+                <span className="shrink-0 text-xs text-slate-500 whitespace-nowrap">{dateTime(event.created_at)}</span>
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-400">
+              <p className="mt-0.5 text-xs text-slate-600">
                 {event.source}
                 {event.reason_code ? ` · ${event.reason_code.replaceAll("_", " ")}` : ""}
               </p>
               {Object.keys(event.reason_details ?? {}).length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {Object.entries(event.reason_details).slice(0, 5).map(([k, v]) => (
-                    <span key={k} className="rounded-lg border border-white/[0.06] bg-black/20 px-2 py-0.5 text-[10px] text-slate-300">
+                    <span key={k} className="rounded-lg border px-2 py-0.5 text-xs text-slate-600" style={{ background: "#ffffff", borderColor: SAGE.BORDER }}>
                       <span className="text-slate-500">{k.replaceAll("_", " ")}:</span> {String(v)}
                     </span>
                   ))}
@@ -478,18 +477,16 @@ function LifecycleTimeline({ events }: { events: ChallengerEvent[] }) {
 
 function ExperimentsTable({ experiments }: { experiments: ResearchExperiment[] }) {
   return (
-    <div className="divide-y divide-white/[0.04] px-1 py-2">
+    <div className="divide-y divide-slate-200 px-1 py-2">
       {experiments.map((exp) => (
         <div key={exp.research_experiment_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
           <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-white">{exp.name}</p>
-            <p className="text-[10px] text-slate-400">{exp.purpose.replaceAll("_", " ")} · {exp.symbol}</p>
+            <p className="truncate text-xs font-medium text-slate-800">{exp.name}</p>
+            <p className="text-xs text-slate-500">{exp.purpose.replaceAll("_", " ")} · {exp.symbol}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="text-[10px] text-slate-500">{exp.strategy_version ?? "—"}</span>
-            <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[9px] font-medium text-slate-300">
-              {exp.status}
-            </span>
+            <span className="text-xs text-slate-500">{exp.strategy_version ?? "—"}</span>
+            <Chip tone="neutral">{exp.status}</Chip>
           </div>
         </div>
       ))}
@@ -508,57 +505,55 @@ function ShadowRunCard({ run }: { run: ShadowRun }) {
   return (
     <div className="p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-slate-300">
-          {run.current_status}
-        </span>
-        <span className="text-[10px] text-slate-500">{dateTime(run.created_at)}</span>
+        <Chip tone="neutral">{run.current_status}</Chip>
+        <span className="text-xs text-slate-500">{dateTime(run.created_at)}</span>
       </div>
 
       <div className="mb-3">
-        <div className="mb-1 flex items-center justify-between text-[10px]">
-          <span className="text-slate-400">{t.challenger.detail.shadowProgress}</span>
-          <span className="font-semibold tabular-nums text-white">{observations} / {target}</span>
+        <div className="mb-1 flex items-center justify-between text-xs">
+          <span className="text-slate-600">{t.challenger.detail.shadowProgress}</span>
+          <span className="font-semibold tabular-nums text-slate-800">{observations} / {target}</span>
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-white/[0.06]">
-          <div className="h-full rounded-full bg-cyan-400 transition-[width]" style={{ width: `${progress}%` }} />
+        <div className="h-1.5 overflow-hidden rounded-full" style={{ background: SAGE.SURFACE_ALT }}>
+          <div className="h-full rounded-full transition-[width]" style={{ width: `${progress}%`, background: SAGE.ACCENT }} />
         </div>
       </div>
 
       {result && (
         <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5">
-            <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">Champion</p>
-            <p className="mb-2 truncate text-[10px] text-slate-300">{run.champion_strategy_version}</p>
+          <div className="rounded-xl border bg-white p-2.5" style={{ borderColor: SAGE.BORDER }}>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Champion</p>
+            <p className="mb-2 truncate text-xs text-slate-600">{run.champion_strategy_version}</p>
             <div className="space-y-1">
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-xs">
                 <span className="text-slate-500">Quality</span>
-                <span className="font-medium text-white">{metric(result.champion_metrics, "mean_action_quality_pct")}</span>
+                <span className="font-medium tabular-nums text-slate-800">{metric(result.champion_metrics, "mean_action_quality_pct")}</span>
               </div>
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-xs">
                 <span className="text-slate-500">Positive</span>
-                <span className="font-medium text-white">{metric(result.champion_metrics, "positive_action_rate_pct")}</span>
+                <span className="font-medium tabular-nums text-slate-800">{metric(result.champion_metrics, "positive_action_rate_pct")}</span>
               </div>
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-xs">
                 <span className="text-slate-500">Signals</span>
-                <span className="font-medium text-white">{metric(result.champion_metrics, "actionable_signals")}</span>
+                <span className="font-medium tabular-nums text-slate-800">{metric(result.champion_metrics, "actionable_signals")}</span>
               </div>
             </div>
           </div>
-          <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.04] p-2.5">
-            <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-cyan-400/70">Challenger</p>
-            <p className="mb-2 truncate text-[10px] text-slate-300">{run.challenger_strategy_version}</p>
+          <div className="rounded-xl border p-2.5" style={{ background: "#e2f1ea", borderColor: "#cfe4d9" }}>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: SAGE.ACCENT }}>Challenger</p>
+            <p className="mb-2 truncate text-xs text-slate-600">{run.challenger_strategy_version}</p>
             <div className="space-y-1">
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-xs">
                 <span className="text-slate-500">Quality</span>
-                <span className="font-medium text-white">{metric(result.challenger_metrics, "mean_action_quality_pct")}</span>
+                <span className="font-medium tabular-nums text-slate-800">{metric(result.challenger_metrics, "mean_action_quality_pct")}</span>
               </div>
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-xs">
                 <span className="text-slate-500">Positive</span>
-                <span className="font-medium text-white">{metric(result.challenger_metrics, "positive_action_rate_pct")}</span>
+                <span className="font-medium tabular-nums text-slate-800">{metric(result.challenger_metrics, "positive_action_rate_pct")}</span>
               </div>
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-xs">
                 <span className="text-slate-500">Signals</span>
-                <span className="font-medium text-white">{metric(result.challenger_metrics, "actionable_signals")}</span>
+                <span className="font-medium tabular-nums text-slate-800">{metric(result.challenger_metrics, "actionable_signals")}</span>
               </div>
             </div>
           </div>
@@ -571,12 +566,12 @@ function ShadowRunCard({ run }: { run: ShadowRun }) {
 function PromotionGatePanel({ decisions }: { decisions: PromotionGateDecision[] }) {
   const t = useT();
   return (
-    <div className="glass-panel overflow-hidden">
+    <div className="overflow-hidden rounded-2xl border" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
       <SectionHeader eyebrow={t.challenger.detail.promotionEyebrow} title={t.challenger.detail.promotionTitle} />
       {decisions.length === 0 ? (
         <EmptyText text={t.challenger.detail.noPromotionDecision} />
       ) : (
-        <div className="divide-y divide-white/[0.06]">
+        <div className="divide-y divide-slate-200">
           {decisions.map((decision) => {
             const checks =
               (decision.provenance?.policy_result as { checks?: Record<string, unknown> } | undefined)?.checks ?? {};
@@ -584,32 +579,32 @@ function PromotionGatePanel({ decisions }: { decisions: PromotionGateDecision[] 
               <div key={decision.id} className="p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] ${
+                    <Chip tone={
                       decision.decision === "PROMOTED"
-                        ? "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200"
+                        ? "pos"
                         : decision.decision === "REJECTED"
-                          ? "border-rose-300/20 bg-rose-300/[0.08] text-rose-100"
-                          : "border-amber-300/20 bg-amber-300/[0.08] text-amber-100"
-                    }`}>
+                          ? "neg"
+                          : "warn"
+                    }>
                       {decision.decision}
-                    </span>
-                    <p className="mt-2 text-xs font-medium text-white">
+                    </Chip>
+                    <p className="mt-2 text-xs font-medium text-slate-800">
                       {(decision.primary_reason_code ?? decision.reason_code).replaceAll("_", " ")}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-400">
+                    <p className="mt-0.5 text-xs text-slate-500">
                       {decision.evaluation_sequence_number ? `#${decision.evaluation_sequence_number} · ` : ""}
                       {decision.policy_version}
                     </p>
                   </div>
-                  <span className="shrink-0 text-[10px] text-slate-500 whitespace-nowrap">{dateTime(decision.created_at)}</span>
+                  <span className="shrink-0 text-xs text-slate-500 whitespace-nowrap">{dateTime(decision.created_at)}</span>
                 </div>
 
                 {Object.keys(checks).length > 0 && (
                   <div className="mt-3 grid grid-cols-2 gap-1.5">
                     {Object.entries(checks).slice(0, 6).map(([k, v]) => (
-                      <div key={k} className="rounded-lg border border-white/[0.05] bg-black/15 px-2.5 py-2">
-                        <p className="text-[9px] uppercase tracking-[0.08em] text-slate-500">{k.replaceAll("_", " ")}</p>
-                        <p className="mt-0.5 text-[10px] font-medium text-slate-300">
+                      <div key={k} className="rounded-lg border bg-white px-2.5 py-2" style={{ borderColor: SAGE.BORDER }}>
+                        <p className="text-xs uppercase tracking-wide text-slate-500">{k.replaceAll("_", " ")}</p>
+                        <p className="mt-0.5 text-xs font-medium text-slate-700">
                           {typeof v === "object" ? JSON.stringify(v) : String(v)}
                         </p>
                       </div>
@@ -628,7 +623,7 @@ function PromotionGatePanel({ decisions }: { decisions: PromotionGateDecision[] 
 function ChampionHistoryTable({ history }: { history: ChampionHistory[] }) {
   const t = useT();
   return (
-    <div className="glass-panel overflow-hidden">
+    <div className="overflow-hidden rounded-2xl border" style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}>
       <SectionHeader eyebrow={t.challenger.detail.rollbackEyebrow} title={t.challenger.detail.rollbackTitle} />
       {history.length === 0 ? (
         <EmptyText text={t.challenger.detail.noChampionHistory} />
@@ -636,7 +631,7 @@ function ChampionHistoryTable({ history }: { history: ChampionHistory[] }) {
         <>
           <div className="hidden overflow-x-auto sm:block">
             <table className="w-full text-left text-xs">
-              <thead className="bg-white/[0.025]">
+              <thead className="bg-white">
                 <tr>
                   {[
                     t.challenger.detail.championHistoryCols.action,
@@ -646,32 +641,32 @@ function ChampionHistoryTable({ history }: { history: ChampionHistory[] }) {
                     t.challenger.detail.championHistoryCols.reason,
                     t.challenger.detail.championHistoryCols.time,
                   ].map((h) => (
-                    <th key={h} className="px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">{h}</th>
+                    <th key={h} className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.05]">
+              <tbody className="divide-y divide-slate-200">
                 {history.map((row) => (
-                  <tr key={row.id} className="transition-colors hover:bg-white/[0.02]">
-                    <td className="px-4 py-3 text-slate-300">{row.action}</td>
-                    <td className="px-4 py-3 font-medium text-white">{row.strategy_version}</td>
-                    <td className="px-4 py-3 text-slate-300">{row.previous_champion_version ?? "—"}</td>
-                    <td className="px-4 py-3 text-slate-300">{row.lineage}</td>
-                    <td className="px-4 py-3 text-slate-300">{row.reason_code?.replaceAll("_", " ") ?? "—"}</td>
-                    <td className="px-4 py-3 text-slate-400">{dateTime(row.created_at)}</td>
+                  <tr key={row.id} className="transition-colors hover:bg-slate-50">
+                    <td className="px-4 py-3 text-slate-600">{row.action}</td>
+                    <td className="px-4 py-3 font-medium text-slate-800">{row.strategy_version}</td>
+                    <td className="px-4 py-3 text-slate-600">{row.previous_champion_version ?? "—"}</td>
+                    <td className="px-4 py-3 text-slate-600">{row.lineage}</td>
+                    <td className="px-4 py-3 text-slate-600">{row.reason_code?.replaceAll("_", " ") ?? "—"}</td>
+                    <td className="px-4 py-3 text-slate-500">{dateTime(row.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="divide-y divide-white/[0.04] sm:hidden">
+          <div className="divide-y divide-slate-200 sm:hidden">
             {history.map((row) => (
               <div key={row.id} className="px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-semibold text-white">{row.strategy_version}</span>
-                  <span suppressHydrationWarning className="shrink-0 text-[10px] text-slate-500">{dateTime(row.created_at)}</span>
+                  <span className="truncate text-xs font-semibold text-slate-800">{row.strategy_version}</span>
+                  <span suppressHydrationWarning className="shrink-0 text-xs text-slate-500">{dateTime(row.created_at)}</span>
                 </div>
-                <p className="mt-0.5 text-[10px] text-slate-400">
+                <p className="mt-0.5 text-xs text-slate-600">
                   {row.action} · {row.lineage} · {row.reason_code?.replaceAll("_", " ") ?? "—"}
                 </p>
               </div>
@@ -685,22 +680,22 @@ function ChampionHistoryTable({ history }: { history: ChampionHistory[] }) {
 
 function Metric({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
-      <p className="text-[9px] uppercase tracking-[0.12em] text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-xs font-semibold text-white">{value}</p>
+    <div className="rounded-xl border bg-white p-3" style={{ borderColor: SAGE.BORDER }}>
+      <p className="text-xs uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-1 break-words text-xs font-semibold text-slate-800">{value}</p>
     </div>
   );
 }
 
 function SectionHeader({ eyebrow, title }: { eyebrow: string; title: string }) {
   return (
-    <div className="border-b border-white/[0.06] px-4 py-3">
-      <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">{eyebrow}</p>
-      <p className="mt-0.5 text-sm font-semibold text-white">{title}</p>
+    <div className="border-b px-4 py-3" style={{ borderColor: SAGE.BORDER }}>
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{eyebrow}</p>
+      <p className="mt-0.5 text-sm font-semibold text-slate-800">{title}</p>
     </div>
   );
 }
 
 function EmptyText({ text }: { text: string }) {
-  return <div className="px-4 py-5 text-xs text-slate-400">{text}</div>;
+  return <div className="px-4 py-5 text-xs text-slate-600">{text}</div>;
 }

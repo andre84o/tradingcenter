@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { providerDotClass } from "./provider-colors";
 import { useT } from "@/app/i18n/useT";
+import { SAGE } from "./sage-ui";
 
 function LabelTip({ label, tip }: { label: string; tip: string }) {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
@@ -28,7 +29,7 @@ function LabelTip({ label, tip }: { label: string; tip: string }) {
       </svg>
       {pos && (
         <span
-          className="pointer-events-none fixed z-[9999] w-64 rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] font-normal leading-relaxed text-gray-800 shadow-xl"
+          className="pointer-events-none fixed z-[9999] w-64 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal leading-relaxed text-slate-800 shadow-xl"
           style={{ left: pos.x, top: pos.y - 8, transform: "translateY(-100%)" }}
         >
           {tip}
@@ -202,9 +203,9 @@ function providerLabel(provider: string) {
 }
 
 function providerStatusClass(status: string) {
-  if (status === "hard_limit") return "text-rose-300";
-  if (status === "soft_limit") return "text-amber-300";
-  if (status === "ok") return "text-emerald-300";
+  if (status === "hard_limit") return "text-rose-600";
+  if (status === "soft_limit") return "text-amber-600";
+  if (status === "ok") return "text-emerald-600";
   return "text-slate-500";
 }
 
@@ -221,6 +222,14 @@ function utilizationWidth(value: string | undefined) {
   return `${Math.max(0, Math.min(100, parsed))}%`;
 }
 
+function utilizationFillClass(value: string | undefined) {
+  const parsed = Number(value ?? 0);
+  if (!Number.isFinite(parsed)) return "bg-emerald-500";
+  if (parsed >= 90) return "bg-rose-500";
+  if (parsed >= 70) return "bg-amber-500";
+  return "bg-emerald-500";
+}
+
 export function PaperMonitoringSection({
   monitoring,
 }: {
@@ -230,12 +239,15 @@ export function PaperMonitoringSection({
 
   if (!monitoring) {
     return (
-      <section className="mt-6 glass-panel p-6">
-        <p className="eyebrow">{t.paperMonitoring.eyebrow}</p>
-        <h2 className="mt-1 text-xl font-semibold text-white">
+      <section
+        className="mt-6 rounded-2xl border p-6"
+        style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+      >
+        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{t.paperMonitoring.eyebrow}</p>
+        <h2 className="mt-1 text-lg font-semibold text-slate-800">
           {t.paperMonitoring.unavailableTitle}
         </h2>
-        <p className="mt-3 text-sm text-slate-400">
+        <p className="mt-3 text-sm text-slate-600">
           {t.paperMonitoring.unavailableBody}
         </p>
       </section>
@@ -248,13 +260,16 @@ export function PaperMonitoringSection({
   return (
     <section className="mt-4 space-y-4">
 
-      <article className="glass-panel p-4 space-y-4">
+      <article
+        className="rounded-2xl border p-4 space-y-4"
+        style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+      >
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="eyebrow">{t.paperMonitoring.riskEyebrow}</p>
-            <h3 className="mt-0.5 text-base font-semibold text-white">{t.paperMonitoring.riskTitle}</h3>
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{t.paperMonitoring.riskEyebrow}</p>
+            <h3 className="mt-0.5 text-base font-semibold text-slate-800">{t.paperMonitoring.riskTitle}</h3>
           </div>
-          <span className="status-pill border-emerald-300/20 bg-emerald-400/10 text-emerald-200">
+          <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-600">
             {t.paperMonitoring.enforced}
           </span>
         </div>
@@ -263,13 +278,13 @@ export function PaperMonitoringSection({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="text-slate-400">{t.paperMonitoring.dailyLoss}</span>
-                <span className="font-medium text-white">{money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}</span>
+                <span className="text-slate-600">{t.paperMonitoring.dailyLoss}</span>
+                <span className="font-medium text-slate-800 tabular-nums">{money(risk.daily_loss_usd)} / {money(risk.daily_loss_limit_usd)}</span>
               </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-                <div className="h-full rounded-full bg-amber-300/70" style={{ width: utilizationWidth(risk.daily_loss_utilization_pct) }} />
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
+                <div className={`h-full rounded-full ${utilizationFillClass(risk.daily_loss_utilization_pct)}`} style={{ width: utilizationWidth(risk.daily_loss_utilization_pct) }} />
               </div>
-              <div className="mt-1 flex justify-between text-[10px] text-slate-400">
+              <div className="mt-1 flex justify-between text-xs text-slate-600 tabular-nums">
                 <span>{pct(risk.daily_loss_pct)} {t.paperMonitoring.currentLoss}</span>
                 <span>{pct(risk.daily_loss_utilization_pct)} {t.paperMonitoring.used}</span>
               </div>
@@ -277,82 +292,82 @@ export function PaperMonitoringSection({
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <LabelTip label={t.paperMonitoring.totalExposure} tip={t.paperMonitoring.totalExposureTip} />
-                <span className="font-medium text-white">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
+                <span className="font-medium text-slate-800 tabular-nums">{money(risk.total_exposure_usd)} / {money(risk.exposure_limit_usd)}</span>
               </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-                <div className="h-full rounded-full bg-cyan-300/70" style={{ width: utilizationWidth(risk.exposure_utilization_pct) }} />
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
+                <div className={`h-full rounded-full ${utilizationFillClass(risk.exposure_utilization_pct)}`} style={{ width: utilizationWidth(risk.exposure_utilization_pct) }} />
               </div>
-              <div className="mt-1 flex justify-between text-[10px] text-slate-400">
+              <div className="mt-1 flex justify-between text-xs text-slate-600 tabular-nums">
                 <span>{pct(risk.exposure_pct)} {t.paperMonitoring.ofNetEquity}</span>
                 <span>{pct(risk.exposure_utilization_pct)} {t.paperMonitoring.used}</span>
               </div>
             </div>
           </div>
         ) : (
-          <p className="text-sm text-rose-200">
+          <p className="text-sm text-rose-600">
             {t.paperMonitoring.riskUnavailable} {risk.error ?? "unknown error"}
           </p>
         )}
 
-        <div className="border-t border-white/[0.05] pt-3 space-y-1">
+        <div className="border-t border-slate-200 pt-3 space-y-1">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t.paperMonitoring.agentsLabel}</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{t.paperMonitoring.agentsLabel}</p>
             <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]" />
+              <span className="flex items-center gap-1.5 text-xs text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-cyan-500" />
                 DeepSeek
               </span>
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.4)]" />
+              <span className="flex items-center gap-1.5 text-xs text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
                 Claude
               </span>
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#000000,#ffffff,#000000)] shadow-[0_0_6px_2px_rgba(255,255,255,0.3)]" />
+              <span className="flex items-center gap-1.5 text-xs text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#000000,#ffffff,#000000)]" />
                 OpenAI
               </span>
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#000000,#3b82f6,#ffffff,#3b82f6,#000000)] shadow-[0_0_6px_2px_rgba(59,130,246,0.4)]" />
+              <span className="flex items-center gap-1.5 text-xs text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#000000,#3b82f6,#ffffff,#3b82f6,#000000)]" />
                 Kimi
               </span>
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)] shadow-[0_0_6px_2px_rgba(66,133,244,0.4)]" />
+              <span className="flex items-center gap-1.5 text-xs text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full [background:conic-gradient(from_0deg,#4285F4,#EA4335,#FBBC05,#34A853,#4285F4)]" />
                 Gemini
               </span>
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400 shadow-[0_0_5px_2px_rgba(232,121,249,0.4)]" />
+              <span className="flex items-center gap-1.5 text-xs text-slate-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-500" />
                 Python
               </span>
             </div>
           </div>
           {monitoring.ai_agents.map((agent) => {
             const dotCls = agent.model === "kill-switch-v1"
-              ? "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]"
+              ? "bg-rose-500"
               : agent.model === "budget-guard-v1"
-                ? "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]"
+                ? "bg-amber-500"
                 : providerDotClass(agent.provider);
-            const statusCls = agent.model === "kill-switch-v1" ? "text-rose-300" : agent.model === "budget-guard-v1" ? "text-amber-300" : agent.reused_cache ? "text-amber-300" : "text-emerald-300";
+            const statusCls = agent.model === "kill-switch-v1" ? "text-rose-600" : agent.model === "budget-guard-v1" ? "text-amber-600" : agent.reused_cache ? "text-amber-600" : "text-emerald-600";
             const statusLabel = agent.model === "kill-switch-v1" ? t.paperMonitoring.disabled : agent.model === "budget-guard-v1" ? t.paperMonitoring.budgetBlocked : agent.reused_cache ? t.paperMonitoring.cached : t.paperMonitoring.fresh;
             return (
-              <div key={agent.role} className="rounded-xl px-3 py-2 hover:bg-white/[0.03] transition-colors">
+              <div key={agent.role} className="rounded-xl px-3 py-2 hover:bg-slate-50 transition-colors">
                 {/* Desktop: single line */}
                 <div className="hidden sm:flex items-center gap-3">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${dotCls}`} />
-                  <span className="w-36 shrink-0 text-xs font-medium text-white">{roleLabel(agent.role)}</span>
-                  <span className="flex-1 text-[10px] text-slate-400 truncate">{agent.provider} · {agent.model}</span>
-                  <span className={`text-[10px] font-medium ${statusCls}`}>{statusLabel}</span>
-                  <span className="w-16 text-right text-[11px] font-mono text-slate-300">{money(agent.estimated_cost_usd)}</span>
+                  <span className="w-36 shrink-0 text-xs font-medium text-slate-800">{roleLabel(agent.role)}</span>
+                  <span className="flex-1 text-xs text-slate-600 truncate">{agent.provider} · {agent.model}</span>
+                  <span className={`text-xs font-medium ${statusCls}`}>{statusLabel}</span>
+                  <span className="w-16 text-right text-xs font-mono tabular-nums text-slate-600">{money(agent.estimated_cost_usd)}</span>
                 </div>
                 {/* Mobile: 2-line */}
                 <div className="sm:hidden flex items-start gap-2">
                   <span className={`mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full ${dotCls}`} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-white truncate">{roleLabel(agent.role)}</span>
-                      <span className={`text-[10px] font-medium shrink-0 ${statusCls}`}>{statusLabel}</span>
+                      <span className="text-xs font-medium text-slate-800 truncate">{roleLabel(agent.role)}</span>
+                      <span className={`text-xs font-medium shrink-0 ${statusCls}`}>{statusLabel}</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-0.5">
-                      <span className="text-[10px] text-slate-500 truncate">{agent.provider} · {agent.model}</span>
-                      <span className="text-[10px] font-mono text-slate-300 shrink-0">{money(agent.estimated_cost_usd)}</span>
+                      <span className="text-xs text-slate-500 truncate">{agent.provider} · {agent.model}</span>
+                      <span className="text-xs font-mono tabular-nums text-slate-600 shrink-0">{money(agent.estimated_cost_usd)}</span>
                     </div>
                   </div>
                 </div>
@@ -361,40 +376,40 @@ export function PaperMonitoringSection({
           })}
         </div>
 
-        <div className="border-t border-white/[0.05] pt-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
-            <span>{t.paperMonitoring.globalHour} <strong className="text-slate-300">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
-            <span>{t.paperMonitoring.globalDay} <strong className="text-slate-300">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
+        <div className="border-t border-slate-200 pt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+            <span>{t.paperMonitoring.globalHour} <strong className="text-slate-700 tabular-nums">{money(budget.hourly_spend_usd)}</strong> / {money(budget.hourly_limit_usd)}</span>
+            <span>{t.paperMonitoring.globalDay} <strong className="text-slate-700 tabular-nums">{money(budget.daily_spend_usd)}</strong> / {money(budget.daily_limit_usd)}</span>
             {budget.blocked_reason && (
-              <span className="text-rose-300">{budget.blocked_reason}</span>
+              <span className="text-rose-600">{budget.blocked_reason}</span>
             )}
           </div>
 
           {(budget.providers ?? []).some((item) => item.enabled) ? (
             <div className="mt-3 space-y-1">
-              <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
                 {t.paperMonitoring.providerBudgets}
               </p>
               {(budget.providers ?? [])
                 .filter((item) => item.enabled)
                 .map((item) => (
-                  <div key={item.provider} className="rounded-xl px-3 py-2 hover:bg-white/[0.02]">
+                  <div key={item.provider} className="rounded-xl px-3 py-2 hover:bg-slate-50">
                     {/* Desktop */}
-                    <div className="hidden sm:grid gap-1 text-[10px] sm:grid-cols-[90px_1fr_1fr_90px]">
-                      <span className="font-medium text-white">{providerLabel(item.provider)}</span>
-                      <span className="text-slate-400">Hour {money(item.hourly_spend_usd)} · warn {money(item.hourly_soft_limit_usd)} · stop {money(item.hourly_hard_limit_usd)}</span>
-                      <span className="text-slate-400">Day {money(item.daily_spend_usd)} · warn {money(item.daily_soft_limit_usd)} · stop {money(item.daily_hard_limit_usd)}</span>
+                    <div className="hidden sm:grid gap-1 text-xs sm:grid-cols-[90px_1fr_1fr_90px]">
+                      <span className="font-medium text-slate-800">{providerLabel(item.provider)}</span>
+                      <span className="text-slate-600 tabular-nums">Hour {money(item.hourly_spend_usd)} · warn {money(item.hourly_soft_limit_usd)} · stop {money(item.hourly_hard_limit_usd)}</span>
+                      <span className="text-slate-600 tabular-nums">Day {money(item.daily_spend_usd)} · warn {money(item.daily_soft_limit_usd)} · stop {money(item.daily_hard_limit_usd)}</span>
                       <span className={"text-right font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
                     </div>
                     {/* Mobile */}
                     <div className="sm:hidden">
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-[11px] font-medium text-white">{providerLabel(item.provider)}</span>
-                        <span className={"text-[10px] font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
+                        <span className="text-xs font-medium text-slate-800">{providerLabel(item.provider)}</span>
+                        <span className={"text-xs font-semibold " + providerStatusClass(item.status)}>{providerStatusLabel(item.status)}</span>
                       </div>
-                      <div className="grid grid-cols-2 gap-x-3 text-[10px] text-slate-500">
-                        <span>H: <span className="text-slate-300">{money(item.hourly_spend_usd)}</span> / {money(item.hourly_hard_limit_usd)}</span>
-                        <span>D: <span className="text-slate-300">{money(item.daily_spend_usd)}</span> / {money(item.daily_hard_limit_usd)}</span>
+                      <div className="grid grid-cols-2 gap-x-3 text-xs text-slate-500">
+                        <span>H: <span className="text-slate-700 tabular-nums">{money(item.hourly_spend_usd)}</span> / {money(item.hourly_hard_limit_usd)}</span>
+                        <span>D: <span className="text-slate-700 tabular-nums">{money(item.daily_spend_usd)}</span> / {money(item.daily_hard_limit_usd)}</span>
                       </div>
                     </div>
                   </div>

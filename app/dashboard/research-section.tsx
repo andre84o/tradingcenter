@@ -302,7 +302,7 @@ function RowNameTip({ label, tip }: { label: string; tip: string }) {
       </svg>
       {pos && (
         <div
-          className="pointer-events-none fixed z-[9999] max-w-[220px] rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] leading-relaxed text-gray-800 shadow-xl"
+          className="pointer-events-none fixed z-[9999] max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-800 shadow-lg"
           style={{ left: pos.x, top: pos.y - 8, transform: "translate(-50%, -100%)" }}
         >
           {tip}
@@ -335,7 +335,7 @@ function ThTip({ label, tip }: { label: string; tip: string }) {
       </span>
       {pos && (
         <div
-          className="pointer-events-none fixed z-[9999] max-w-[220px] rounded-xl border border-black/10 bg-white px-3 py-2 text-[11px] leading-relaxed text-gray-800 shadow-xl"
+          className="pointer-events-none fixed z-[9999] max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-800 shadow-lg"
           style={{ left: pos.x, top: pos.y + 6, transform: "translateX(-50%)" }}
         >
           {tip}
@@ -362,16 +362,16 @@ function dateRange(start: string, end: string) {
 }
 
 function statusDot(status: ResearchExperiment["status"]) {
-  if (status === "completed")   return "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]";
-  if (status === "running")     return "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.45)]";
-  if (status === "interrupted") return "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.4)]";
-  return "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]";
+  if (status === "completed")   return "bg-emerald-500";
+  if (status === "running")     return "bg-emerald-400";
+  if (status === "interrupted") return "bg-amber-500";
+  return "bg-rose-500";
 }
 
 function returnColor(value: string | number | null | undefined) {
   const n = numberValue(value);
-  if (n === null) return "text-slate-300";
-  return n >= 0 ? "text-emerald-300" : "text-rose-300";
+  if (n === null) return "text-slate-500";
+  return n >= 0 ? "text-emerald-700" : "text-[#c2585a]";
 }
 
 function returnBarWidth(value: string | number | null | undefined) {
@@ -380,10 +380,10 @@ function returnBarWidth(value: string | number | null | undefined) {
 }
 
 function statusClass(status: ResearchExperiment["status"]) {
-  if (status === "completed")   return "border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-200";
-  if (status === "running")     return "border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-100";
-  if (status === "interrupted") return "border-amber-300/20 bg-amber-300/[0.08] text-amber-100";
-  return "border-rose-300/20 bg-rose-300/[0.08] text-rose-100";
+  if (status === "completed")   return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (status === "running")     return "border-emerald-200 bg-emerald-50 text-emerald-600";
+  if (status === "interrupted") return "border-amber-200 bg-amber-50 text-amber-700";
+  return "border-rose-200 bg-rose-50 text-[#c2585a]";
 }
 
 function aggregateRegimes(windows: ResearchWindow[]): RegimeRow[] {
@@ -425,13 +425,13 @@ function Metric({ label, value, hint, tooltip, valueColor }: {
   label: string; value: string | number; hint?: string; tooltip?: string; valueColor?: string;
 }) {
   return (
-    <div className="glass-card glass-card-static relative px-4 py-3">
+    <div className="relative rounded-xl border border-slate-200 bg-white px-4 py-3">
       <div className="flex items-center gap-1.5">
-        <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">{label}</p>
-        {tooltip && <span className="flex h-3 w-3 shrink-0 cursor-default items-center justify-center rounded-full border border-white/[0.10] text-[7px] text-slate-500">?</span>}
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+        {tooltip && <span className="flex h-3 w-3 shrink-0 cursor-default items-center justify-center rounded-full border border-slate-200 text-[7px] text-slate-500">?</span>}
       </div>
-      <p className={`mt-1.5 text-xl font-bold tabular-nums tracking-tight ${valueColor ?? "text-white"}`}>{value}</p>
-      {hint ? <p className="mt-0.5 text-[10px] text-slate-500">{hint}</p> : null}
+      <p className={`mt-1.5 text-lg font-bold tabular-nums tracking-tight ${valueColor ?? "text-slate-800"}`}>{value}</p>
+      {hint ? <p className="mt-0.5 text-xs text-slate-500">{hint}</p> : null}
     </div>
   );
 }
@@ -445,8 +445,8 @@ function CountBreakdownCard({
 }) {
   const rows = Object.entries(values ?? {}).sort((a, b) => b[1] - a[1]);
   return (
-    <div className="glass-card glass-card-static p-4">
-      <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
         {title}
       </p>
       {rows.length === 0 ? (
@@ -455,10 +455,10 @@ function CountBreakdownCard({
         <div className="mt-3 space-y-2">
           {rows.map(([key, value]) => (
             <div key={key} className="flex items-center justify-between gap-3 text-xs">
-              <span className="min-w-0 truncate text-slate-300">
+              <span className="min-w-0 truncate text-slate-600">
                 {humanizeKey(key)}
               </span>
-              <span className="shrink-0 font-semibold tabular-nums text-white">
+              <span className="shrink-0 font-semibold tabular-nums text-slate-800">
                 {value}
               </span>
             </div>
@@ -488,7 +488,7 @@ function DirectionalResultPanel({
 
   return (
     <>
-      <p className="text-[11px] leading-relaxed text-slate-500">
+      <p className="text-xs leading-relaxed text-slate-500">
         Single-window directional research. Trade-level evidence and strategy
         diagnostics are separated into dedicated tabs instead of showing empty
         walk-forward benchmark fields.
@@ -505,8 +505,8 @@ function DirectionalResultPanel({
           value={pct(strategy.worst_max_drawdown_pct)}
           valueColor={
             numberValue(strategy.worst_max_drawdown_pct) === null
-              ? "text-slate-300"
-              : "text-rose-300"
+              ? "text-slate-500"
+              : "text-[#c2585a]"
           }
         />
         <Metric label="Trades" value={strategy.trade_count ?? 0} />
@@ -539,10 +539,10 @@ function DirectionalTradesPanel({
   const trades = directionalTrades(windows);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.07]">
-      <div className="border-b border-white/[0.07] px-4 py-3">
-        <h3 className="text-sm font-semibold text-white">Trades</h3>
-        <p className="mt-0.5 text-[11px] text-slate-500">
+    <div className="overflow-hidden rounded-xl border border-slate-200">
+      <div className="border-b border-slate-200 px-4 py-3">
+        <h3 className="text-sm font-semibold text-slate-800">Trades</h3>
+        <p className="mt-0.5 text-xs text-slate-500">
           Persisted trade outcomes from this strategy experiment.
         </p>
       </div>
@@ -551,9 +551,9 @@ function DirectionalTradesPanel({
           No persisted trades are available for this experiment.
         </p>
       ) : (
-        <div className="max-h-[360px] overflow-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+        <div className="max-h-[360px] overflow-auto [scrollbar-width:thin]">
           <table className="w-full min-w-[720px] text-left text-xs">
-            <thead className="sticky top-0 bg-[rgba(4,12,28,0.97)] text-slate-500">
+            <thead className="sticky top-0 bg-slate-50 text-slate-500">
               <tr>
                 <th className="px-3 py-2.5 font-medium">#</th>
                 <th className="px-3 py-2.5 font-medium">Direction</th>
@@ -564,29 +564,29 @@ function DirectionalTradesPanel({
                 <th className="px-3 py-2.5 font-medium">Exit reason</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.05]">
+            <tbody className="divide-y divide-slate-200">
               {trades.map((trade, index) => {
                 const returnPct = metricInput(trade.net_return_pct);
                 const direction = String(trade.direction ?? "—");
                 return (
-                  <tr key={`${String(trade.opened_at ?? index)}-${index}`} className="hover:bg-white/[0.025]">
-                    <td className="px-3 py-2.5 text-slate-600">{index + 1}</td>
-                    <td className="px-3 py-2.5 font-semibold uppercase text-slate-200">
+                  <tr key={`${String(trade.opened_at ?? index)}-${index}`} className="hover:bg-slate-50">
+                    <td className="px-3 py-2.5 text-slate-500">{index + 1}</td>
+                    <td className="px-3 py-2.5 font-semibold uppercase text-slate-700">
                       {direction}
                     </td>
-                    <td className="px-3 py-2.5 tabular-nums text-slate-400">
+                    <td className="px-3 py-2.5 tabular-nums text-slate-600">
                       {formatTradeTime(trade.opened_at)}
                     </td>
-                    <td className="px-3 py-2.5 tabular-nums text-slate-400">
+                    <td className="px-3 py-2.5 tabular-nums text-slate-600">
                       {formatTradeTime(trade.closed_at)}
                     </td>
                     <td className={`px-3 py-2.5 font-semibold tabular-nums ${returnColor(returnPct)}`}>
                       {pct(returnPct)}
                     </td>
-                    <td className="px-3 py-2.5 tabular-nums text-slate-300">
+                    <td className="px-3 py-2.5 tabular-nums text-slate-700">
                       {money(metricInput(trade.net_pnl_usd))}
                     </td>
-                    <td className="px-3 py-2.5 text-slate-400">
+                    <td className="px-3 py-2.5 text-slate-600">
                       {trade.exit_reason
                         ? humanizeKey(String(trade.exit_reason))
                         : "—"}
@@ -616,14 +616,14 @@ function DirectionalDiagnosticsPanel({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         {summary.policy_version ? (
-          <span className="rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 py-1">
+          <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1">
             {summary.policy_version}
           </span>
         ) : null}
         {summary.synthetic_short ? (
-          <span className="rounded-full border border-amber-300/15 bg-amber-300/[0.05] px-2.5 py-1 text-amber-100">
+          <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-700">
             Synthetic short research
           </span>
         ) : null}
@@ -648,10 +648,10 @@ function DirectionalDiagnosticsPanel({
 
 function EmptyState({ title, body }: { title: string; body: string }) {
   return (
-    <div className="glass-panel flex min-h-64 items-center justify-center p-8 text-center">
+    <div className="flex min-h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
       <div className="max-w-lg">
-        <p className="text-sm font-semibold text-white">{title}</p>
-        <p className="mt-2 text-sm leading-6 text-slate-300">{body}</p>
+        <p className="text-sm font-semibold text-slate-800">{title}</p>
+        <p className="mt-2 text-sm leading-6 text-slate-600">{body}</p>
       </div>
     </div>
   );
@@ -709,21 +709,21 @@ function ExperimentPopup({
       ];
 
   const stripeColor = detail?.status === "completed"
-    ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
+    ? "linear-gradient(90deg,transparent,rgba(5,150,105,0.65),rgba(4,120,87,0.5),transparent)"
     : detail?.status === "running"
-    ? "linear-gradient(90deg,transparent,rgba(34,211,238,0.8),rgba(52,211,153,0.5),transparent)"
+    ? "linear-gradient(90deg,transparent,rgba(5,150,105,0.55),rgba(52,211,153,0.4),transparent)"
     : detail?.status === "interrupted"
-    ? "linear-gradient(90deg,transparent,rgba(251,191,36,0.7),rgba(252,211,77,0.5),transparent)"
-    : "linear-gradient(90deg,transparent,rgba(244,63,94,0.7),rgba(251,113,133,0.5),transparent)";
+    ? "linear-gradient(90deg,transparent,rgba(154,106,0,0.55),rgba(217,169,74,0.4),transparent)"
+    : "linear-gradient(90deg,transparent,rgba(194,88,90,0.6),rgba(217,129,131,0.4),transparent)";
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
       onMouseDown={onClose}
     >
       <div
-        className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-[0_0_60px_rgba(52,211,153,0.10),0_32px_80px_rgba(0,0,0,0.6)]"
-        style={{ border: "1px solid rgba(52,211,153,0.18)", background: "linear-gradient(160deg,rgba(5,20,40,0.97),rgba(2,12,28,0.99))" }}
+        className="w-full max-w-3xl overflow-hidden rounded-3xl shadow-xl"
+        style={{ border: "1px solid #dce7dd", background: "#f2f7f3" }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Colored top stripe */}
@@ -736,13 +736,13 @@ function ExperimentPopup({
               <div className="flex flex-wrap items-center gap-2">
                 <p className="eyebrow">{detail?.experiment_type?.replaceAll("_", " ") ?? "walk forward"}</p>
                 {detail && (
-                  <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.10em] ${statusClass(detail.status)}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${statusClass(detail.status)}`}>
                     {detail.status}
                   </span>
                 )}
               </div>
-              <h3 className="mt-1 truncate text-xl font-bold tracking-tight text-white">{detail?.lineage ?? "—"}</h3>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-400">
+              <h3 className="mt-1 truncate text-lg font-bold tracking-tight text-slate-800">{detail?.lineage ?? "—"}</h3>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-600">
                 <span>{detail?.symbol ?? "—"}</span>
                 {detail && <span>{dateRange(detail.evaluation_start, detail.evaluation_end)}</span>}
                 {detail?.strategy_type && <span>{detail.strategy_type}</span>}
@@ -752,7 +752,7 @@ function ExperimentPopup({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:border-slate-300 hover:text-slate-800"
               aria-label="Close"
             >
               <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
@@ -762,7 +762,7 @@ function ExperimentPopup({
           </div>
 
           {/* Tab bar */}
-          <div className="shrink-0 flex gap-0.5 border-b border-white/[0.07] px-6">
+          <div className="shrink-0 flex gap-0.5 border-b border-slate-200 px-6">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -770,19 +770,19 @@ function ExperimentPopup({
                 onClick={() => onTabChange(tab.id)}
                 className={
                   "relative px-3 py-2.5 text-xs font-medium transition-colors " +
-                  (detailTab === tab.id ? "text-white" : "text-slate-500 hover:text-slate-300")
+                  (detailTab === tab.id ? "text-slate-800" : "text-slate-500 hover:text-slate-700")
                 }
               >
                 {tab.label}
                 {detailTab === tab.id && (
-                  <span className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-cyan-400/70" />
+                  <span className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full" style={{ background: "#059669" }} />
                 )}
               </button>
             ))}
           </div>
 
           {/* Content */}
-          <div className="min-h-0 flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin]">
           {loading || !detail ? (
             <div className="flex items-center justify-center py-16">
               <p className="text-xs text-slate-500">{t.research.status.loadingExperiment}</p>
@@ -794,9 +794,9 @@ function ExperimentPopup({
                   <DirectionalResultPanel detail={detail} apiUrl={apiUrl} />
                 ) : (
                   <>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-xs text-slate-500">
                       {t.research.detail.summaryPre}
-                      <span className="font-semibold text-slate-300">
+                      <span className="font-semibold text-slate-700">
                         {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
                       </span>
                       {t.research.detail.summarySuffix}
@@ -823,27 +823,27 @@ function ExperimentPopup({
               )}
 
               {detailTab === "perioder" && (
-                <div className="overflow-hidden rounded-xl border border-white/[0.07]">
-                  <div className="overflow-y-auto max-h-80 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+                <div className="overflow-hidden rounded-xl border border-slate-200">
+                  <div className="overflow-y-auto max-h-80 [scrollbar-width:thin]">
                     <table className="w-full text-left text-xs">
-                      <thead className="sticky top-0 bg-[rgba(4,12,28,0.96)] text-slate-500 border-b border-white/[0.07]">
+                      <thead className="sticky top-0 bg-slate-50 text-slate-500 border-b border-slate-200">
                         <tr>
                           {[t.research.detail.perioder.cols.num, t.research.detail.perioder.cols.date, t.research.detail.perioder.cols.ret, t.research.detail.perioder.cols.trades, t.research.detail.perioder.cols.wonLost].map((h) => (
                             <th key={h} className="px-3 py-2 font-medium">{h}</th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/[0.05]">
+                      <tbody className="divide-y divide-slate-200">
                         {windows.map((w) => (
-                          <tr key={w.id} className="hover:bg-white/[0.025]">
-                            <td className="px-3 py-2 text-slate-600">{w.window_index}</td>
-                            <td className="px-3 py-2 text-slate-400">{dateRange(w.test_start, w.test_end)}</td>
+                          <tr key={w.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 text-slate-500">{w.window_index}</td>
+                            <td className="px-3 py-2 text-slate-600">{dateRange(w.test_start, w.test_end)}</td>
                             <td className={`px-3 py-2 font-semibold tabular-nums ${returnColor(w.strategy_return_pct)}`}>{pct(w.strategy_return_pct)}</td>
-                            <td className="px-3 py-2 tabular-nums text-slate-400">{w.trade_count}</td>
+                            <td className="px-3 py-2 tabular-nums text-slate-600">{w.trade_count}</td>
                             <td className="px-3 py-2 tabular-nums">
-                              <span className="text-emerald-300">{w.wins}</span>
-                              <span className="text-slate-600"> / </span>
-                              <span className="text-rose-300">{w.losses}</span>
+                              <span className="text-emerald-700">{w.wins}</span>
+                              <span className="text-slate-400"> / </span>
+                              <span className="text-[#c2585a]">{w.losses}</span>
                             </td>
                           </tr>
                         ))}
@@ -854,10 +854,10 @@ function ExperimentPopup({
               )}
 
               {detailTab === "jämförelse" && (
-                <div className="overflow-hidden rounded-xl border border-white/[0.07]">
+                <div className="overflow-hidden rounded-xl border border-slate-200">
                   {/* Desktop */}
                   <table className="hidden w-full text-left text-xs sm:table">
-                    <thead className="bg-white/[0.02] text-slate-500 border-b border-white/[0.07]">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                       <tr>
                         <th className="px-3 py-2 font-medium" />
                         <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
@@ -866,24 +866,24 @@ function ExperimentPopup({
                         <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/[0.05]">
+                    <tbody className="divide-y divide-slate-200">
                       {[
                         { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
                         { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
                         { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
                       ].map((row) => (
-                        <tr key={row.name} className="hover:bg-white/[0.02]">
-                          <td className="px-3 py-2 font-semibold text-slate-200">{row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}</td>
+                        <tr key={row.name} className="hover:bg-slate-50">
+                          <td className="px-3 py-2 font-semibold text-slate-700">{row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}</td>
                           <td className={`px-3 py-2 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
-                          <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.data.win_rate_pct)}</td>
-                          <td className="px-3 py-2 tabular-nums text-slate-400">{pct(row.data.worst_max_drawdown_pct)}</td>
-                          <td className={`px-3 py-2 tabular-nums ${row.rawDelta === null ? "text-slate-600" : returnColor(row.rawDelta)}`}>{row.rawDelta === null ? "—" : pct(row.rawDelta)}</td>
+                          <td className="px-3 py-2 tabular-nums text-slate-600">{pct(row.data.win_rate_pct)}</td>
+                          <td className="px-3 py-2 tabular-nums text-slate-600">{pct(row.data.worst_max_drawdown_pct)}</td>
+                          <td className={`px-3 py-2 tabular-nums ${row.rawDelta === null ? "text-slate-500" : returnColor(row.rawDelta)}`}>{row.rawDelta === null ? "—" : pct(row.rawDelta)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                   {/* Mobile */}
-                  <div className="sm:hidden divide-y divide-white/[0.05]">
+                  <div className="sm:hidden divide-y divide-slate-200">
                     {[
                       { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
                       { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
@@ -891,10 +891,10 @@ function ExperimentPopup({
                     ].map((row) => (
                       <div key={row.name} className="px-4 py-3">
                         <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="text-[11px] font-semibold text-slate-200">{row.name}</span>
-                          <span className={`text-[11px] font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</span>
+                          <span className="text-xs font-semibold text-slate-700">{row.name}</span>
+                          <span className={`text-xs font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</span>
                         </div>
-                        <div className="flex items-center gap-3 text-[10px] text-slate-500">
+                        <div className="flex items-center gap-3 text-xs text-slate-500">
                           <span>W% {pct(row.data.win_rate_pct)}</span>
                           <span>DD {pct(row.data.worst_max_drawdown_pct)}</span>
                           {row.rawDelta !== null && <span className={returnColor(row.rawDelta)}>Fördel {pct(row.rawDelta)}</span>}
@@ -1046,25 +1046,25 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="flex flex-col gap-4">
       {listError && (
-        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-[#c2585a]">
           {listError}
         </div>
       )}
 
       {/* List container — always rendered so cached data shows immediately */}
-      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20 shadow-[0_20px_80px_rgba(0,0,0,1),0_8px_30px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.22),0_0_50px_rgba(255,255,255,0.14)]">
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
-          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             {t.research.list.walkForwardTitle}
           </p>
           <div className="flex items-center gap-2">
-            <span className="text-[9px] text-slate-600">{items.length}{hasMore ? "+" : ""}</span>
+            <span className="text-xs text-slate-500">{items.length}{hasMore ? "+" : ""}</span>
             <button
               type="button"
               onClick={() => fetchPage(0, false)}
               disabled={listLoading}
-              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-600 transition-all hover:text-slate-300 disabled:opacity-40"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-500 transition-all hover:text-slate-700 disabled:opacity-40"
             >
               <svg
                 viewBox="0 0 16 16"
@@ -1079,7 +1079,7 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
         </div>
 
         {/* Column labels — desktop */}
-        <div className="hidden items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:flex">
+        <div className="hidden items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-500 sm:flex">
           <span className="h-1.5 w-1.5 shrink-0" />
           <span className="flex-1 min-w-0">Strategy</span>
           <div className="flex shrink-0 items-center gap-5">
@@ -1091,7 +1091,7 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
           </div>
         </div>
         {/* Column labels — mobile */}
-        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:hidden">
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-500 sm:hidden">
           <span>Strategy</span>
           <span className="text-right">Return</span>
         </div>
@@ -1099,19 +1099,19 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
         {/* Scrollable list */}
         <div
           ref={scrollContainerRef}
-          className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]"
+          className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin]"
         >
           {/* First-time loading — only when cache is empty */}
           {listLoading && items.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+              <span className="text-xs text-slate-500">{t.research.status.loading}</span>
             </div>
           )}
 
           {/* Empty state — no runs exist */}
           {!listLoading && items.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-600">{t.research.status.noWalkForward}</span>
+              <span className="text-xs text-slate-500">{t.research.status.noWalkForward}</span>
             </div>
           )}
 
@@ -1125,34 +1125,34 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
                 key={exp.id}
                 type="button"
                 onClick={() => openExperiment(exp.id)}
-                className="w-full px-4 py-3 text-left transition-colors hover:bg-white/[0.04] border-b border-white/[0.04] last:border-0 group"
+                className="w-full px-4 py-3 text-left transition-colors hover:bg-slate-50 border-b border-slate-200 last:border-0 group"
               >
                 {/* Desktop row */}
                 <div className="hidden items-center gap-3 sm:flex">
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
                   <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                    <span className="truncate text-xs font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
-                    <span className="shrink-0 text-[10px] text-slate-600">{exp.symbol}</span>
+                    <span className="truncate text-xs font-medium text-slate-700 group-hover:text-slate-900 transition-colors">{exp.lineage}</span>
+                    <span className="shrink-0 text-xs text-slate-500">{exp.symbol}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-5">
                     <span className={`w-[4.5rem] text-right text-xs font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
-                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
-                      <div className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`} style={{ width: returnBarWidth(ret) }} />
+                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-200">
+                      <div className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-500" : "bg-[#c2585a]"}`} style={{ width: returnBarWidth(ret) }} />
                     </div>
-                    <span className="w-10 text-right text-[10px] tabular-nums text-slate-400">{pct(winRate)}</span>
-                    <span className="w-6 text-center text-[10px] tabular-nums text-slate-500">{exp.window_count}</span>
-                    <span suppressHydrationWarning className="w-[4.5rem] text-right text-[10px] text-slate-600 truncate">{dateStr}</span>
+                    <span className="w-10 text-right text-xs tabular-nums text-slate-600">{pct(winRate)}</span>
+                    <span className="w-6 text-center text-xs tabular-nums text-slate-500">{exp.window_count}</span>
+                    <span suppressHydrationWarning className="w-[4.5rem] text-right text-xs text-slate-500 truncate">{dateStr}</span>
                   </div>
                 </div>
                 {/* Mobile row — 2-line */}
                 <div className="sm:hidden">
                   <div className="flex items-center gap-2 mb-1">
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
-                    <span className="truncate text-[11px] font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
+                    <span className="truncate text-xs font-medium text-slate-700 group-hover:text-slate-900 transition-colors">{exp.lineage}</span>
                     <span className="flex-1" />
-                    <span className={`shrink-0 text-[11px] font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
+                    <span className={`shrink-0 text-xs font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
                   </div>
-                  <div className="pl-3 flex items-center gap-3 text-[10px] text-slate-500">
+                  <div className="pl-3 flex items-center gap-3 text-xs text-slate-500">
                     <span>{exp.symbol}</span>
                     <span>W% {pct(winRate)}</span>
                     <span>{exp.window_count} per.</span>
@@ -1169,7 +1169,7 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
           {/* Loading indicator */}
           {listLoading && (
             <div className="flex items-center justify-center py-3">
-              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+              <span className="text-xs text-slate-500">{t.research.status.loading}</span>
             </div>
           )}
         </div>
@@ -1306,24 +1306,24 @@ function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="flex flex-col gap-4">
       {listError && (
-        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-[#c2585a]">
           {listError}
         </div>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20 shadow-[0_20px_80px_rgba(0,0,0,1),0_8px_30px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.22),0_0_50px_rgba(255,255,255,0.14)]">
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
-          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             {t.research.list.experimentsTitle}
           </p>
           <div className="flex items-center gap-2">
-            <span className="text-[9px] text-slate-600">{items.length}{hasMore ? "+" : ""}</span>
+            <span className="text-xs text-slate-500">{items.length}{hasMore ? "+" : ""}</span>
             <button
               type="button"
               onClick={() => fetchPage(0, false)}
               disabled={listLoading}
-              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-600 transition-all hover:text-slate-300 disabled:opacity-40"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-500 transition-all hover:text-slate-700 disabled:opacity-40"
             >
               <svg
                 viewBox="0 0 16 16"
@@ -1338,7 +1338,7 @@ function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
         </div>
 
         {/* Column labels — desktop */}
-        <div className="hidden items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:flex">
+        <div className="hidden items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-500 sm:flex">
           <span className="h-1.5 w-1.5 shrink-0" />
           <span className="flex-1 min-w-0">Strategy</span>
           <div className="flex shrink-0 items-center gap-5">
@@ -1351,7 +1351,7 @@ function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
           </div>
         </div>
         {/* Column labels — mobile */}
-        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:hidden">
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-500 sm:hidden">
           <span>Strategy</span>
           <span className="text-right">Return</span>
         </div>
@@ -1359,17 +1359,17 @@ function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
         {/* Scrollable list */}
         <div
           ref={scrollContainerRef}
-          className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]"
+          className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin]"
         >
           {listLoading && items.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+              <span className="text-xs text-slate-500">{t.research.status.loading}</span>
             </div>
           )}
 
           {!listLoading && items.length === 0 && (
             <div className="flex items-center justify-center py-10">
-              <span className="text-[10px] text-slate-600">{t.research.status.noExperiments}</span>
+              <span className="text-xs text-slate-500">{t.research.status.noExperiments}</span>
             </div>
           )}
 
@@ -1387,35 +1387,35 @@ function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
                 key={exp.id}
                 type="button"
                 onClick={() => openExperiment(exp.id)}
-                className="w-full px-4 py-3 text-left transition-colors hover:bg-white/[0.04] border-b border-white/[0.04] last:border-0 group"
+                className="w-full px-4 py-3 text-left transition-colors hover:bg-slate-50 border-b border-slate-200 last:border-0 group"
               >
                 {/* Desktop row */}
                 <div className="hidden items-center gap-3 sm:flex">
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
                   <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                    <span className="truncate text-xs font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
-                    <span className="shrink-0 text-[10px] text-slate-600">{exp.symbol}</span>
+                    <span className="truncate text-xs font-medium text-slate-700 group-hover:text-slate-900 transition-colors">{exp.lineage}</span>
+                    <span className="shrink-0 text-xs text-slate-500">{exp.symbol}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-5">
-                    <span className="w-[5.5rem] text-[9px] text-slate-500 truncate">{typeLabel}</span>
+                    <span className="w-[5.5rem] text-xs text-slate-500 truncate">{typeLabel}</span>
                     <span className={`w-[4.5rem] text-right text-xs font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
-                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
-                      <div className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`} style={{ width: returnBarWidth(ret) }} />
+                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-200">
+                      <div className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-500" : "bg-[#c2585a]"}`} style={{ width: returnBarWidth(ret) }} />
                     </div>
-                    <span className="w-10 text-right text-[10px] tabular-nums text-slate-400">{pct(winRate)}</span>
-                    <span className="w-6 text-center text-[10px] tabular-nums text-slate-500">{exp.window_count}</span>
-                    <span suppressHydrationWarning className="w-[4.5rem] text-right text-[10px] text-slate-600 truncate">{dateStr}</span>
+                    <span className="w-10 text-right text-xs tabular-nums text-slate-600">{pct(winRate)}</span>
+                    <span className="w-6 text-center text-xs tabular-nums text-slate-500">{exp.window_count}</span>
+                    <span suppressHydrationWarning className="w-[4.5rem] text-right text-xs text-slate-500 truncate">{dateStr}</span>
                   </div>
                 </div>
                 {/* Mobile row */}
                 <div className="sm:hidden">
                   <div className="flex items-center gap-2 mb-1">
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
-                    <span className="truncate text-[11px] font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
+                    <span className="truncate text-xs font-medium text-slate-700 group-hover:text-slate-900 transition-colors">{exp.lineage}</span>
                     <span className="flex-1" />
-                    <span className={`shrink-0 text-[11px] font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
+                    <span className={`shrink-0 text-xs font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
                   </div>
-                  <div className="pl-3 flex items-center gap-3 text-[10px] text-slate-500">
+                  <div className="pl-3 flex items-center gap-3 text-xs text-slate-500">
                     <span>{exp.symbol}</span>
                     <span>{typeLabel}</span>
                     <span>W% {pct(winRate)}</span>
@@ -1430,7 +1430,7 @@ function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
 
           {listLoading && items.length > 0 && (
             <div className="flex items-center justify-center py-3">
-              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+              <span className="text-xs text-slate-500">{t.research.status.loading}</span>
             </div>
           )}
         </div>

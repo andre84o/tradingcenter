@@ -6,6 +6,7 @@ import type { PaperMonitoring } from "./paper-monitoring-section";
 import type { RuntimeStatus } from "./runtime-status";
 
 import { useT } from "@/app/i18n/useT";
+import { SAGE } from "./sage-ui";
 
 type Module = {
   name: string;
@@ -44,20 +45,20 @@ type Indicator = {
 };
 
 const dotColor: Record<string, string> = {
-  green:  "bg-emerald-400 shadow-[0_0_5px_2px_rgba(52,211,153,0.45)]",
-  amber:  "bg-amber-400 shadow-[0_0_5px_2px_rgba(251,191,36,0.35)]",
-  orange: "bg-orange-400 shadow-[0_0_5px_2px_rgba(251,146,60,0.4)]",
-  yellow: "bg-[#FFE46B] shadow-[0_0_5px_2px_rgba(255,228,107,0.4)]",
-  red:    "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]",
-  rose:   "bg-rose-400/70 shadow-[0_0_5px_2px_rgba(251,113,133,0.3)]",
-  cyan:   "bg-cyan-400 shadow-[0_0_5px_2px_rgba(34,211,238,0.4)]",
-  violet: "bg-violet-400 shadow-[0_0_5px_2px_rgba(167,139,250,0.4)]",
-  slate:  "bg-slate-500",
+  green:  "bg-emerald-500",
+  amber:  "bg-amber-500",
+  orange: "bg-amber-500",
+  yellow: "bg-amber-500",
+  red:    "bg-[#c2585a]",
+  rose:   "bg-[#c2585a]",
+  cyan:   "bg-emerald-500",
+  violet: "bg-slate-400",
+  slate:  "bg-slate-400",
 };
 
 const freshnessColor: Record<string, string> = {
   healthy:  dotColor.green,
-  observed: "bg-[#EFA8B8] shadow-[0_0_5px_2px_rgba(239,168,184,0.4)]",
+  observed: "bg-[#EFA8B8]",
   delayed:  dotColor.amber,
   stale:    dotColor.red,
 };
@@ -135,9 +136,9 @@ function Tip({ text, children }: { text: string; children: React.ReactNode }) {
     >
       {children}
       {show && (
-        <div className="pointer-events-none absolute right-full top-1/2 z-50 mr-2.5 -translate-y-1/2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0f1117] px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl">
+        <div className="pointer-events-none absolute right-full top-1/2 z-50 mr-2.5 -translate-y-1/2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 shadow-lg">
           {text}
-          <div className="absolute left-full top-1/2 -translate-y-1/2 border-4 border-transparent border-l-[#0f1117]" />
+          <div className="absolute left-full top-1/2 -translate-y-1/2 border-4 border-transparent border-l-white" />
         </div>
       )}
     </div>
@@ -145,14 +146,14 @@ function Tip({ text, children }: { text: string; children: React.ReactNode }) {
 }
 
 const dotColorFixed: Record<string, string> = {
-  green:  "bg-emerald-400",
-  amber:  "bg-amber-400",
-  orange: "bg-orange-400",
-  red:    "bg-rose-500",
-  rose:   "bg-rose-400/70 shadow-[0_0_5px_2px_rgba(251,113,133,0.3)]",
-  cyan:   "bg-cyan-400",
-  violet: "bg-violet-400",
-  slate:  "bg-slate-500",
+  green:  "bg-emerald-500",
+  amber:  "bg-amber-500",
+  orange: "bg-amber-500",
+  red:    "bg-[#c2585a]",
+  rose:   "bg-[#c2585a]",
+  cyan:   "bg-emerald-500",
+  violet: "bg-slate-400",
+  slate:  "bg-slate-400",
 };
 
 function SectionLegendTip({ legend }: { legend: readonly (readonly [string, string])[] }) {
@@ -163,7 +164,7 @@ function SectionLegendTip({ legend }: { legend: readonly (readonly [string, stri
       <svg
         ref={ref}
         viewBox="0 0 12 12"
-        className="h-2.5 w-2.5 shrink-0 cursor-default text-slate-600 hover:text-slate-400 transition-colors"
+        className="h-2.5 w-2.5 shrink-0 cursor-default text-slate-500 hover:text-slate-700 transition-colors"
         fill="none"
         onMouseEnter={() => {
           if (!ref.current) return;
@@ -177,7 +178,7 @@ function SectionLegendTip({ legend }: { legend: readonly (readonly [string, stri
       </svg>
       {pos && (
         <div
-          className="pointer-events-none fixed z-[9999] space-y-1.5 rounded-xl border border-white/[0.1] bg-[#0f1117] px-3 py-2.5 shadow-xl"
+          className="pointer-events-none fixed z-[9999] space-y-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-lg"
           style={{ left: pos.x - 8, top: pos.y, transform: "translate(-100%, -50%)" }}
         >
           {legend.map(([color, label], i) => (
@@ -186,7 +187,7 @@ function SectionLegendTip({ legend }: { legend: readonly (readonly [string, stri
                 ? <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
                 : <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColorFixed[color]}`} />
               }
-              <span className="text-[10px] text-slate-300 whitespace-nowrap">{label}</span>
+              <span className="text-xs text-slate-600 whitespace-nowrap">{label}</span>
             </div>
           ))}
         </div>
@@ -199,7 +200,7 @@ function Section({ title, children, legend }: { title: string; children: React.R
   return (
     <div>
       <div className="mb-1.5 flex items-center gap-1.5 px-2">
-        <p className="text-[8px] font-semibold uppercase tracking-[0.16em] text-slate-600">{title}</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">{title}</p>
         {legend && <SectionLegendTip legend={legend} />}
       </div>
       <div className="space-y-0.5">{children}</div>
@@ -209,13 +210,13 @@ function Section({ title, children, legend }: { title: string; children: React.R
 
 function SidebarRow({ dot, label, right, detail }: { dot: string; label: string; right?: string; detail?: string }) {
   return (
-    <div className="group flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-white/[0.04]">
+    <div className="group flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-slate-50">
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[10px] text-slate-300 group-hover:text-white transition-colors">{label}</p>
-        {detail && <p className="truncate text-[9px] text-slate-600">{detail}</p>}
+        <p className="truncate text-xs text-slate-600 group-hover:text-slate-800 transition-colors">{label}</p>
+        {detail && <p className="truncate text-xs text-slate-500">{detail}</p>}
       </div>
-      {right && <span className="shrink-0 text-[9px] tabular-nums text-slate-600">{right}</span>}
+      {right && <span className="shrink-0 text-xs tabular-nums text-slate-500">{right}</span>}
     </div>
   );
 }
@@ -403,7 +404,7 @@ export function SystemSidebar({
       <button
         onClick={() => setMobileOpen(true)}
         title={`${primaryIndicator.label} — ${primaryIndicator.detail}`}
-        className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/[0.05] transition-colors"
+        className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-slate-100 transition-colors"
       >
         <span className={`h-2 w-2 rounded-full ${dotColor[primaryIndicator.dot]}`} />
       </button>
@@ -415,13 +416,13 @@ export function SystemSidebar({
     <button
       onClick={() => setMobileOpen((v) => !v)}
       title={t.sidebar.systemPanel}
-      className="pointer-events-auto flex items-center gap-10 rounded-xl border border-white/[0.07] bg-black/20 px-16 py-3.5 transition-all hover:bg-black/30 hover:border-white/[0.12]"
+      className="pointer-events-auto flex items-center gap-10 rounded-xl border border-slate-200 bg-slate-50 px-16 py-3.5 transition-all hover:bg-slate-100 hover:border-slate-300"
     >
       {indicators.filter((ind) => ind.dot !== "slate").map((ind) => (
         <span
           key={ind.key}
           title={`${ind.label} — ${ind.detail}`}
-          className={`h-2 w-2 shrink-0 rounded-full ${ind.dot === "rose" ? "bg-rose-400 shadow-[0_0_6px_2px_rgba(251,113,133,0.45)]" : dotColor[ind.dot]}`}
+          className={`h-2 w-2 shrink-0 rounded-full ${dotColor[ind.dot]}`}
         />
       ))}
     </button>
@@ -437,16 +438,16 @@ export function SystemSidebar({
         className={`fixed inset-0 z-50 transition-all duration-300 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"} ${isTauri ? "" : "sm:hidden"}`}
         onClick={() => setMobileOpen(false)}
       >
-        <div className={`absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity duration-300 ${mobileOpen ? "opacity-100" : "opacity-0"}`} />
+        <div className={`absolute inset-0 bg-slate-900/30 backdrop-blur-sm transition-opacity duration-300 ${mobileOpen ? "opacity-100" : "opacity-0"}`} />
         <div
-          className={`absolute right-0 top-0 h-full border-l border-white/[0.08] bg-[rgba(4,12,28,0.97)] backdrop-blur-xl transition-transform duration-300 ease-out overflow-y-auto ${isTauri ? "w-72" : "w-full"} ${mobileOpen ? "translate-x-0" : "translate-x-full"}`}
+          className={`absolute right-0 top-0 h-full border-l border-slate-200 bg-white backdrop-blur-xl transition-transform duration-300 ease-out overflow-y-auto ${isTauri ? "w-72" : "w-full"} ${mobileOpen ? "translate-x-0" : "translate-x-full"}`}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">{t.sidebar.systemPanel}</span>
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <span className="text-xs font-semibold uppercase tracking-widest text-slate-500">{t.sidebar.systemPanel}</span>
             <button
               onClick={() => setMobileOpen(false)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 hover:text-white transition shadow-[0_0_8px_rgba(255,255,255,0.12)] hover:shadow-[0_0_14px_rgba(255,255,255,0.25)]"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition"
             >
               <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
                 <path d="M10 4l-4 4 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -459,15 +460,15 @@ export function SystemSidebar({
 
       {/* DESKTOP aside — hidden in Tauri (indicator pill in header takes over) */}
       <aside
-        className={`shrink-0 border-l border-white/[0.06] transition-all duration-200 ${isTauri ? "hidden" : `hidden sm:sticky sm:top-0 sm:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}`}
-        style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)" }}
+        className={`shrink-0 border-l border-slate-200 transition-all duration-200 ${isTauri ? "hidden" : `hidden sm:sticky sm:top-0 sm:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}`}
+        style={{ background: SAGE.SURFACE }}
       >
         {/* icon strip */}
         <div className="flex w-10 shrink-0 flex-col items-center gap-2.5 py-4">
           <Tip text={open ? t.sidebar.closePanel : t.sidebar.systemPanel}>
             <button
               onClick={() => setOpen((v) => !v)}
-              className="flex h-6 w-6 items-center justify-center text-white/60 drop-shadow-[0_0_8px_rgba(255,255,255,0.9)] hover:text-white hover:drop-shadow-[0_0_14px_rgba(255,255,255,1)] transition-all"
+              className="flex h-6 w-6 items-center justify-center text-slate-500 hover:text-slate-800 transition-all"
             >
               <svg viewBox="0 0 16 16" className={`h-3.5 w-3.5 transition-transform duration-200 ${open ? "" : "rotate-180"}`} fill="none">
                 <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -479,7 +480,7 @@ export function SystemSidebar({
             <Tip key={ind.key} text={`${ind.label} — ${ind.detail}`}>
               <button
                 onClick={() => setOpen(true)}
-                className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-white/[0.06] transition-colors"
+                className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-slate-100 transition-colors"
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${dotColor[ind.dot]}`} />
               </button>
@@ -491,7 +492,7 @@ export function SystemSidebar({
 
         {/* expanded panel */}
         {open && (
-          <div className="min-w-0 flex-1 overflow-y-auto border-l border-white/[0.04] pr-1">
+          <div className="min-w-0 flex-1 overflow-y-auto border-l border-slate-200 pr-1">
             {expandedContent}
           </div>
         )}
