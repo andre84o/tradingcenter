@@ -2199,7 +2199,7 @@ class PostgresColonyRepository(_PostgresBase):
                     approval.reason,
                     approval.confidence,
                     approval.drawdown_pct,
-                    approval.approved_notional_usd,
+                    approval.requested_notional_usd,
                     approval.approved_notional_usd,
                     approval.stop_loss_price_usd,
                     approval.take_profit_price_usd,
