@@ -643,7 +643,7 @@ class SupabaseColonyRepository:
                     approval.drawdown_pct
                 ),
                 "requested_notional_usd": str(
-                    approval.approved_notional_usd
+                    approval.requested_notional_usd
                 ),
                 "approved_notional_usd": str(
                     approval.approved_notional_usd
