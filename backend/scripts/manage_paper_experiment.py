@@ -26,8 +26,10 @@ def _json_array(value: str) -> list:
 async def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Create and explicitly start an observation-only PAPER experiment. "
-            "This tool never changes genomes, Risk Guard or execution authority."
+            "Create and explicitly start a bounded PAPER sizing experiment. "
+            "Runtime variants may change only approved ephemeral sizing inputs; "
+            "the tool never mutates stored genomes or bypasses Risk Guard, "
+            "Champion or execution authority."
         )
     )
     parser.add_argument("--key", required=True)
@@ -44,10 +46,12 @@ async def main() -> None:
     parser.add_argument(
         "--variants-json",
         type=_json_array,
-        default=[
-            {"key": "control", "weight": 1},
-            {"key": "treatment", "weight": 1},
-        ],
+        required=True,
+        help=(
+            "Explicit Control/Treatment variants. Runtime v1 supports "
+            "bounded entry_cash_pct only and requires every variant "
+            "to define the same parameter keys with different values."
+        ),
     )
     parser.add_argument(
         "--metrics-json",
@@ -110,6 +114,7 @@ async def main() -> None:
             details={
                 "operator_explicit": True,
                 "treatment_execution_authority": False,
+                "runtime_effect_scope": "risk_sizing_only",
             },
         )
 
