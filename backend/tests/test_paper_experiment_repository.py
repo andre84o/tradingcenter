@@ -1,6 +1,6 @@
 import asyncio
 import os
-from uuid import uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import pytest
 from psycopg import AsyncConnection
@@ -8,8 +8,10 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.services.paper_experiment_repository import (
+    PaperExperimentRepositoryError,
     PostgresPaperExperimentRepository,
 )
+from app.services.paper_experiments import choose_variant
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -28,11 +30,13 @@ async def _insert_agent(
     conn: AsyncConnection,
     *,
     suffix: str,
+    agent_id: UUID | None = None,
 ):
     async with conn.cursor() as cur:
         await cur.execute(
             """
             insert into public.agents (
+              id,
               lineage,
               model_provider,
               model_name,
@@ -42,10 +46,11 @@ async def _insert_agent(
               peak_net_equity_usd,
               genome
             )
-            values (%s, 'python', 'ci', 1000, 1000, 1000, 1000, %s)
+            values (%s, %s, 'python', 'ci', 1000, 1000, 1000, 1000, %s)
             returning id
             """,
             (
+                agent_id or uuid4(),
                 f"ci-paper-experiment-{suffix}",
                 Jsonb({"strategy_type": "weighted_signal_v1"}),
             ),
@@ -129,17 +134,56 @@ async def _exercise_paper_experiment_repository() -> None:
         row_factory=dict_row,
     )
     try:
-        agent_id = await _insert_agent(conn, suffix=suffix)
-        other_agent_id = await _insert_agent(
+        selected_ids: dict[str, UUID] = {}
+        for index in range(1, 500):
+            candidate_id = uuid5(
+                NAMESPACE_URL,
+                f"{experiment['id']}:{index}",
+            )
+            variant_key, _ = choose_variant(
+                experiment_id=experiment["id"],
+                definition_fingerprint=(
+                    experiment["definition_fingerprint"]
+                ),
+                assignment_salt=experiment["assignment_salt"],
+                agent_id=candidate_id,
+                variants=experiment["variants"],
+            )
+            selected_ids.setdefault(variant_key, candidate_id)
+            if {"control", "treatment"} <= set(selected_ids):
+                break
+
+        assert {"control", "treatment"} <= set(selected_ids)
+
+        control_agent_id = await _insert_agent(
             conn,
-            suffix=f"{suffix}-other",
+            suffix=f"{suffix}-control",
+            agent_id=selected_ids["control"],
+        )
+        treatment_agent_id = await _insert_agent(
+            conn,
+            suffix=f"{suffix}-treatment",
+            agent_id=selected_ids["treatment"],
+        )
+        late_agent_id = await _insert_agent(
+            conn,
+            suffix=f"{suffix}-late",
         )
         await conn.commit()
 
-        assignment = await repository.assign_agent(
+        control_assignment = await repository.assign_agent(
             experiment_id=experiment["id"],
-            agent_id=agent_id,
+            agent_id=control_agent_id,
         )
+        treatment_assignment = await repository.assign_agent(
+            experiment_id=experiment["id"],
+            agent_id=treatment_agent_id,
+        )
+        assert control_assignment["variant_key"] == "control"
+        assert treatment_assignment["variant_key"] == "treatment"
+
+        agent_id = control_agent_id
+        assignment = control_assignment
         repeated = await repository.assign_agent(
             experiment_id=experiment["id"],
             agent_id=agent_id,
@@ -161,6 +205,16 @@ async def _exercise_paper_experiment_repository() -> None:
         )
         assert running is not None
         assert running["status"] == "RUNNING"
+        assert running["enrollment_policy"] == "fixed_pre_start_v1"
+
+        with pytest.raises(
+            PaperExperimentRepositoryError,
+            match="assignments are frozen",
+        ):
+            await repository.assign_agent(
+                experiment_id=experiment["id"],
+                agent_id=late_agent_id,
+            )
 
         decision_id = await _insert_decision(
             conn,
@@ -210,7 +264,7 @@ async def _exercise_paper_experiment_repository() -> None:
                     """,
                     (
                         experiment["id"],
-                        other_agent_id,
+                        late_agent_id,
                         "f" * 64,
                     ),
                 )
