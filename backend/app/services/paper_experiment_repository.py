@@ -92,11 +92,12 @@ class PostgresPaperExperimentRepository:
                           hypothesis,
                           policy_version,
                           assignment_salt,
+                          enrollment_policy,
                           variants,
                           metrics_contract,
                           definition_fingerprint
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s, %s)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                         on conflict (experiment_key) do nothing
                         returning *
                         """,
@@ -106,6 +107,7 @@ class PostgresPaperExperimentRepository:
                             definition["hypothesis"],
                             definition["policy_version"],
                             definition["assignment_salt"],
+                            definition["enrollment_policy"],
                             Jsonb(definition["variants"]),
                             Jsonb(definition["metrics_contract"]),
                             definition["definition_fingerprint"],
