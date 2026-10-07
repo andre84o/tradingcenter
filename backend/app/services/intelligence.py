@@ -1433,17 +1433,18 @@ async def run_intelligence_cycle(
         ],
         quant_context=quant_context,
     )
-    if (
-        market_intel_snapshot is not None
-        and snapshot_repository is not None
-    ):
-        await snapshot_repository.link_intelligence_run(
-            intelligence_run_id=run_id,
-            snapshot_id=market_intel_snapshot["id"],
-        )
     now = datetime.now(timezone.utc).isoformat()
 
     try:
+        if (
+            market_intel_snapshot is not None
+            and snapshot_repository is not None
+        ):
+            await snapshot_repository.link_intelligence_run(
+                intelligence_run_id=run_id,
+                snapshot_id=market_intel_snapshot["id"],
+            )
+
         news = await _get_news_context(
             settings=settings,
             symbols=symbols,
