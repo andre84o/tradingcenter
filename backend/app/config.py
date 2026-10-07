@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     colony_max_total_exposure_pct: Decimal = Decimal("0")
 
     learning_enabled: bool = False
+    learning_auto_paper_analysis_enabled: bool = False
     learning_poll_seconds: int = 300
     learning_horizons_minutes: str = "15,30,60,240,1440"
     learning_decision_batch_size: int = 200
@@ -761,6 +762,14 @@ class Settings(BaseSettings):
         if self.learning_enabled and backend != "postgres":
             raise ValueError(
                 "LEARNING_ENABLED requires DATABASE_BACKEND=postgres"
+            )
+        if (
+            self.learning_auto_paper_analysis_enabled
+            and not self.learning_enabled
+        ):
+            raise ValueError(
+                "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED requires "
+                "LEARNING_ENABLED=true"
             )
 
         if (
