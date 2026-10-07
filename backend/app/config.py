@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     realtime_price_persist_seconds: float = 1.0
     realtime_position_refresh_seconds: float = 1.0
     realtime_price_stale_seconds: int = 5
+    entry_market_reference_max_age_seconds: int = 10
 
     quant_poll_seconds: int = 60
     quant_history_candles: int = 120
@@ -576,6 +577,10 @@ class Settings(BaseSettings):
             raise ValueError("REALTIME_POSITION_REFRESH_SECONDS must be positive")
         if self.realtime_price_stale_seconds < 2:
             raise ValueError("REALTIME_PRICE_STALE_SECONDS must be at least 2")
+        if not 2 <= self.entry_market_reference_max_age_seconds <= 300:
+            raise ValueError(
+                "ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS must be between 2 and 300"
+            )
         if self.realtime_execution_enabled:
             if backend != "postgres":
                 raise ValueError("REALTIME_EXECUTION_ENABLED requires DATABASE_BACKEND=postgres")
