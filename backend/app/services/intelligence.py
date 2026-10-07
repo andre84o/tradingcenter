@@ -1156,6 +1156,41 @@ async def _get_macro_context(
             reason=reason,
         )
 
+    if (
+        settings.market_intel_snapshot_enabled
+        and market_intel_snapshot is None
+    ):
+        reason = (
+            "Required market intelligence snapshot is unavailable; "
+            "Macro context is neutral and no provider fallback is allowed."
+        )
+        parsed_output = {
+            **neutral_macro_context(reason=reason),
+            "deterministic_macro_context": {
+                "fred": {
+                    "schema_version": "fred-macro-pit-v1",
+                    "provider": "fred",
+                    "enabled": settings.fred_macro_enabled,
+                    "point_in_time": True,
+                    "available": False,
+                    "partial": False,
+                    "series_count": 0,
+                    "series": {},
+                    "errors": {},
+                    "snapshot_missing": True,
+                },
+                "market_intel_snapshot_id": None,
+                "market_intel_snapshot_fingerprint": None,
+            },
+        }
+        return await _save_disabled_role_output(
+            run_id=run_id,
+            role="macro",
+            parsed_output=parsed_output,
+            repository=repository,
+            reason=reason,
+        )
+
     macro_spec = get_model_spec("macro")
     macro_as_of_date = (
         as_of_date
