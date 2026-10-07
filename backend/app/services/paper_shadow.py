@@ -62,8 +62,9 @@ def evaluate_shadow_signal(
     genome: dict[str, Any],
     symbol: str,
     intelligence_run: dict[str, Any],
+    feature_history_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a strategy without granting execution authority."""
+    """Evaluate a strategy on the same point-in-time inputs as PAPER."""
 
     quant_context = intelligence_run.get("quant_context") or {}
     snapshots = quant_context.get(symbol) or {}
@@ -78,6 +79,43 @@ def evaluate_shadow_signal(
             f"Shadow evaluation has no positive reference price for {symbol}"
         )
 
+    history_result = feature_history_result or {
+        "ok": True,
+        "required": False,
+        "feature_history": {},
+        "audit": None,
+    }
+    if (
+        history_result.get("required") is True
+        and history_result.get("ok") is not True
+    ):
+        return {
+            "action": "HOLD",
+            "confidence": "0.00000000",
+            "score": "0.00000000",
+            "rationale": (
+                "PAPER Shadow feature_history blocked="
+                f"{history_result.get('reason') or 'unknown'}"
+            ),
+            "snapshot": {
+                "strategy_type": str(
+                    genome.get("strategy_type")
+                    or WEIGHTED_SIGNAL_V1.strategy_type
+                ),
+                "entry_allowed": False,
+                "failed_gate": "feature_history",
+                "paper_shadow_feature_history": (
+                    history_result.get("audit")
+                ),
+            },
+            "reference_price_usd": _metric(reference_price),
+        }
+
+    feature_history = (
+        history_result.get("feature_history")
+        if history_result.get("ok") is True
+        else None
+    )
     definition = get_strategy_definition(genome)
     if definition.strategy_type == WEIGHTED_SIGNAL_V1.strategy_type:
         signal = evaluate_agent_signal(
@@ -90,13 +128,21 @@ def evaluate_shadow_signal(
             genome=genome,
             snapshots=snapshots,
             current_price=reference_price,
+            feature_history=feature_history,
         )
         if signal is None:
             raise PaperShadowError(
                 f"No shadow evaluator for {definition.strategy_type}"
             )
 
-    return _signal_payload(signal, reference_price)
+    payload = _signal_payload(signal, reference_price)
+    audit = history_result.get("audit")
+    if isinstance(audit, dict):
+        payload["snapshot"] = {
+            **payload["snapshot"],
+            "paper_shadow_feature_history": audit,
+        }
+    return payload
 
 
 def _mean(values: list[Decimal]) -> Decimal | None:
