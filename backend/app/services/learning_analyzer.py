@@ -9,10 +9,11 @@ from math import sqrt
 from statistics import mean, stdev
 from typing import Any, Iterable
 
-ANALYZER_VERSION = "learning-analyzer-v1.1"
+ANALYZER_VERSION = "learning-analyzer-v1.2"
 ANALYSIS_POLICY_VERSION = "descriptive-v1"
 FEATURE_REGISTRY_VERSION = "decision-features-v1"
 MULTIPLE_COMPARISONS_METHOD = "none_v1"
+COST_DRAG_ATTRIBUTION_VERSION = "cost-drag-attribution-v1"
 
 
 @dataclass(frozen=True)
@@ -333,6 +334,61 @@ def _regime_summaries(
             )
             is not None
         ]
+        cost_attributed = [
+            item
+            for item in items
+            if bool(item.get("cost_drag_attribution_available"))
+        ]
+        market_reference_returns = [
+            value
+            for item in cost_attributed
+            if (
+                value := _decimal(
+                    item.get("market_reference_return_pct")
+                )
+            )
+            is not None
+        ]
+        slippage_drags = [
+            value
+            for item in cost_attributed
+            if (
+                value := _decimal(item.get("slippage_drag_pct"))
+            )
+            is not None
+        ]
+        fee_drags = [
+            value
+            for item in cost_attributed
+            if (
+                value := _decimal(item.get("fee_drag_pct"))
+            )
+            is not None
+        ]
+        ai_drags = [
+            value
+            for item in cost_attributed
+            if (
+                value := _decimal(item.get("ai_drag_pct"))
+            )
+            is not None
+        ]
+        economic_returns = [
+            value
+            for item in cost_attributed
+            if (
+                value := _decimal(item.get("economic_return_pct"))
+            )
+            is not None
+        ]
+        total_frictions = [
+            value
+            for item in cost_attributed
+            if (
+                value := _decimal(item.get("total_friction_pct"))
+            )
+            is not None
+        ]
         rows.append(
             {
                 "primary_regime": regime,
@@ -359,6 +415,25 @@ def _regime_summaries(
                     _mean_decimal(excess_returns)
                 ),
                 "return_attribution_samples": len(attributed),
+                "cost_drag_attribution_samples": len(cost_attributed),
+                "mean_market_reference_return_pct": _metric(
+                    _mean_decimal(market_reference_returns)
+                ),
+                "mean_slippage_drag_pct": _metric(
+                    _mean_decimal(slippage_drags)
+                ),
+                "mean_fee_drag_pct": _metric(
+                    _mean_decimal(fee_drags)
+                ),
+                "mean_ai_drag_pct": _metric(
+                    _mean_decimal(ai_drags)
+                ),
+                "mean_economic_return_pct": _metric(
+                    _mean_decimal(economic_returns)
+                ),
+                "mean_total_friction_pct": _metric(
+                    _mean_decimal(total_frictions)
+                ),
                 "mean_mfe_pct": _metric(_mean_decimal(mfe)),
                 "mean_mae_pct": _metric(_mean_decimal(mae)),
             }
@@ -459,6 +534,75 @@ def _return_attribution_summary(
             else None
         ),
         "versions": versions,
+    }
+
+
+def _cost_drag_attribution_summary(
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    attributed = [
+        item
+        for item in rows
+        if bool(item.get("cost_drag_attribution_available"))
+        and _decimal(item.get("market_reference_return_pct")) is not None
+        and _decimal(item.get("slippage_drag_pct")) is not None
+        and _decimal(item.get("fee_drag_pct")) is not None
+        and _decimal(item.get("ai_drag_pct")) is not None
+        and _decimal(item.get("economic_return_pct")) is not None
+        and _decimal(item.get("total_friction_pct")) is not None
+    ]
+
+    def values(name: str) -> list[Decimal]:
+        return [
+            value
+            for item in attributed
+            if (value := _decimal(item.get(name))) is not None
+        ]
+
+    market_reference = values("market_reference_return_pct")
+    slippage_drag = values("slippage_drag_pct")
+    fee_drag = values("fee_drag_pct")
+    ai_drag = values("ai_drag_pct")
+    economic_return = values("economic_return_pct")
+    total_friction = values("total_friction_pct")
+
+    return {
+        "version": COST_DRAG_ATTRIBUTION_VERSION,
+        "descriptive_only": True,
+        "feature_registry_input": False,
+        "execution_authority": False,
+        "semantics": (
+            "market_reference=reconstructed_pre_slippage_execution_market_return;"
+            "slippage_drag=market_reference_minus_raw_return;"
+            "fee_drag=raw_return_minus_net_return;"
+            "ai_drag=net_return_minus_economic_return;"
+            "total_friction=market_reference_minus_economic_return"
+        ),
+        "sample_count": len(rows),
+        "available_count": len(attributed),
+        "coverage_pct": (
+            _metric(
+                Decimal(len(attributed))
+                / Decimal(len(rows))
+                * Decimal("100")
+            )
+            if rows
+            else None
+        ),
+        "mean_market_reference_return_pct": _metric(
+            _mean_decimal(market_reference)
+        ),
+        "mean_slippage_drag_pct": _metric(
+            _mean_decimal(slippage_drag)
+        ),
+        "mean_fee_drag_pct": _metric(_mean_decimal(fee_drag)),
+        "mean_ai_drag_pct": _metric(_mean_decimal(ai_drag)),
+        "mean_economic_return_pct": _metric(
+            _mean_decimal(economic_return)
+        ),
+        "mean_total_friction_pct": _metric(
+            _mean_decimal(total_friction)
+        ),
     }
 
 
@@ -604,6 +748,7 @@ def analyze_learning_observations(
         "evidence_quality": evidence_quality,
         "feature_findings": findings,
         "return_attribution": _return_attribution_summary(rows),
+        "cost_drag_attribution": _cost_drag_attribution_summary(rows),
         "regime_summaries": regimes,
         "failure_modes": failure_modes,
         "positive_patterns": [],
