@@ -694,7 +694,7 @@ function ExperimentPopup({
 
   const tabs: Array<{ id: DetailTab; label: string }> = directional
     ? [
-        { id: "resultat", label: t.research.detail.tabs.resultat },
+        { id: "resultat", label: "Results" },
         { id: "trades", label: "Trades" },
         { id: "diagnostics", label: "Diagnostics" },
       ]
@@ -780,7 +780,7 @@ function ExperimentPopup({
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
           {loading || !detail ? (
             <div className="flex items-center justify-center py-16">
               <p className="text-xs text-slate-500">{t.research.status.loadingExperiment}</p>
@@ -1420,7 +1420,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         </div>
                         <div className="mt-2 flex items-center justify-between text-[10px] text-slate-300">
                           <span>{t.research.list.won}{pct(winRate)}</span>
-                          <span>{experiment.window_count}{t.research.list.testPeriods}</span>
+                          <span>
+                            {experiment.experiment_type === "strategy_experiment"
+                              ? `${metrics.trade_count ?? 0} trades`
+                              : `${experiment.window_count}${t.research.list.testPeriods}`}
+                          </span>
                         </div>
                         <p className="mt-1 text-[10px] text-slate-300">{dateRange(experiment.evaluation_start, experiment.evaluation_end)}</p>
                         <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-300">
@@ -1448,7 +1452,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                           <p className="mt-1 text-sm text-slate-300">{detail.symbol} · {dateRange(detail.evaluation_start, detail.evaluation_end)}</p>
                         </div>
                         <div className="text-right text-xs text-slate-300">
-                          <p>{detail.strategy_type}</p>
+                          <p>{humanizeKey(detail.strategy_type)}</p>
                           <p className="mt-1">{t.research.detail.mode}: {detail.mode.toUpperCase()}</p>
                         </div>
                       </div>
