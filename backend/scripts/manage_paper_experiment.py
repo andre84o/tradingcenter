@@ -29,7 +29,8 @@ async def main() -> None:
             "Create and explicitly start a bounded PAPER sizing experiment. "
             "Runtime variants may change only approved ephemeral sizing inputs; "
             "the tool never mutates stored genomes or bypasses Risk Guard, "
-            "Champion or execution authority."
+            "Champion or execution authority. Runtime effects require "
+            "PAPER_EXPERIMENT_RUNTIME_ENABLED=true."
         )
     )
     parser.add_argument("--key", required=True)
