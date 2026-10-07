@@ -4,9 +4,18 @@
 // Visual structure is ported from app/design-demos/variants/sage-garden.tsx;
 // demo fields that the backend does not serve are omitted rather than faked.
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 
 import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
@@ -3414,6 +3423,15 @@ export function ColonyTile({
 }) {
   const [filter, setFilter] = useState<ColonyFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Soft refresh: re-fetch server data (overview) without reloading the page or losing UI state.
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
+  const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
+  const refresh = () =>
+    startRefresh(() => {
+      router.refresh();
+      setRefreshedAt(Date.now());
+    });
   const [nowMs, setNowMs] = useState<number | null>(null);
   useEffect(() => {
     setNowMs(Date.now());
@@ -3445,7 +3463,37 @@ export function ColonyTile({
   return (
     <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <TileTitle>Agent colony</TileTitle>
+        <span className="flex items-center gap-2">
+          <TileTitle>Agent colony</TileTitle>
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={refreshing}
+            title="Uppdatera agentdata"
+            aria-label="Uppdatera agentdata"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-black/[0.05] disabled:opacity-60"
+            style={{ color: ACCENT }}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+              <path d="M13.5 2.5v3h-3" />
+            </svg>
+          </button>
+          {refreshedAt !== null && !refreshing && (
+            <span className="text-xs tabular-nums text-slate-400">
+              {new Date(refreshedAt).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+            </span>
+          )}
+        </span>
         <div className="flex flex-wrap items-center gap-1">
           {filters.map((f) => (
             <button
