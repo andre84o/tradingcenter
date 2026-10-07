@@ -88,28 +88,38 @@ def test_default_runtime_distinguishes_disabled_news_from_neutral_macro() -> Non
     assert chief["retained_in_denominator"] is True
 
 
-def test_default_runtime_v2_keeps_all_seed_lineages_reachable() -> None:
+def test_default_runtime_finds_conservative_day_structurally_unreachable() -> None:
     report = build_component_reachability_audit(
         settings=Settings(),
         intelligence_run=_intelligence_run(),
     )
     by_lineage = _by_lineage(report)
 
-    assert report["unreachable_lineages"] == []
+    assert report["unreachable_lineages"] == [
+        "conservative-day",
+    ]
 
-    for item in by_lineage.values():
-        assert (
-            item["score_normalization_policy"]
-            == SCORE_NORMALIZATION_ACTIVE_V2
-        )
-        assert item["max_reachable_buy_score"] == pytest.approx(1.0)
-        assert item["buy_reachable"] is True
-        assert item["blocking_components"] == []
+    assert by_lineage["momentum-day"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(0.5625)
+    assert by_lineage["balanced-day"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(1.7 / 3.7)
+    assert by_lineage["news-reactive-day"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(1.3 / 3.7)
 
     conservative = by_lineage["conservative-day"]
     assert conservative["entry_threshold"] == 0.48
-    assert conservative["denominator_weight"] == pytest.approx(1.5)
+    assert conservative["max_reachable_buy_score"] == pytest.approx(
+        1.5 / 3.4
+    )
+    assert conservative["buy_reachable"] is False
     assert conservative["blocked_components"] == ["news"]
+
+    assert by_lineage["macro-swing"][
+        "max_reachable_buy_score"
+    ] == pytest.approx(2.3 / 4.0)
 
 
 def test_enabling_news_restores_conservative_day_reachability() -> None:
@@ -120,8 +130,9 @@ def test_enabling_news_restores_conservative_day_reachability() -> None:
     conservative = _by_lineage(report)["conservative-day"]
 
     assert report["components"]["news"]["availability"] == "available"
-    assert conservative["max_reachable_buy_score"] == pytest.approx(1.0)
-    assert conservative["denominator_weight"] == pytest.approx(2.0)
+    assert conservative["max_reachable_buy_score"] == pytest.approx(
+        2.0 / 3.4
+    )
     assert conservative["buy_reachable"] is True
     assert conservative["blocked_components"] == []
 
@@ -133,9 +144,12 @@ def test_disabling_macro_exposes_quant_only_reachability() -> None:
     )
 
     assert report["components"]["macro"]["availability"] == "disabled"
-    assert report["unreachable_lineages"] == []
-    for item in report["genomes"]:
-        assert item["max_reachable_buy_score"] == pytest.approx(1.0)
+    assert report["unreachable_lineages"] == [
+        "balanced-day",
+        "news-reactive-day",
+        "conservative-day",
+        "macro-swing",
+    ]
 
 
 def test_audit_does_not_mutate_seed_genomes() -> None:
@@ -146,11 +160,7 @@ def test_audit_does_not_mutate_seed_genomes() -> None:
         intelligence_run=_intelligence_run(),
     )
 
-    assert report["normalization_policy"]["score_behavior_changed"] is True
-    assert (
-        report["normalization_policy"]["seed_policy"]
-        == SCORE_NORMALIZATION_ACTIVE_V2
-    )
+    assert report["normalization_policy"]["score_behavior_changed"] is False
     assert report["authority"] == {
         "genome_mutation": False,
         "threshold_mutation": False,
@@ -187,47 +197,73 @@ def test_empty_macro_output_fails_closed_as_missing() -> None:
 
 
 
-def test_runtime_state_reachability_uses_active_denominator() -> None:
+def test_runtime_state_reachability_separates_structural_from_current() -> None:
     report = build_component_reachability_audit(
         settings=Settings(),
         intelligence_run=_intelligence_run(),
     )
     by_lineage = _by_lineage(report)
 
-    expected = {
-        "momentum-day": (1.8, 0.26 * 1.8 / 1.5, "CURRENTLY_REACHABLE"),
-        "balanced-day": (1.7, 0.34 * 1.7 / 1.0, "CURRENTLY_REACHABLE"),
-        "news-reactive-day": (
-            1.3,
-            0.31 * 1.3 / 0.7,
-            "CURRENTLY_REACHABLE",
-        ),
-        "conservative-day": (
-            1.5,
-            0.48 * 1.5 / 1.0,
-            "CURRENTLY_REACHABLE",
-        ),
-        "macro-swing": (
-            2.3,
-            0.30 * 2.3 / 0.6,
-            "CURRENTLY_UNREACHABLE",
-        ),
-    }
-    for lineage, (
-        denominator,
-        required_quant,
-        status,
-    ) in expected.items():
-        item = by_lineage[lineage]
-        assert item["denominator_weight"] == pytest.approx(denominator)
-        assert item["required_quant_score"] == pytest.approx(required_quant)
-        assert item["reachability_status"] == status
-        assert item["buy_reachable"] is True
+    momentum = by_lineage["momentum-day"]
+    assert momentum["reachability_status"] == "CURRENTLY_REACHABLE"
+    assert momentum["current_state_max_score"] == pytest.approx(
+        1.5 / 3.2
+    )
+    assert momentum["required_quant_score"] == pytest.approx(
+        (0.26 * 3.2) / 1.5
+    )
+    assert momentum["required_macro_state"] == "current"
 
+    balanced = by_lineage["balanced-day"]
+    assert balanced["buy_reachable"] is True
+    assert balanced["reachability_status"] == "CURRENTLY_UNREACHABLE"
+    assert balanced["current_state_max_score"] == pytest.approx(
+        1.0 / 3.7
+    )
+    assert balanced["required_quant_score"] == pytest.approx(1.258)
+    assert balanced["required_macro_state"] == "bullish_or_risk_on"
+
+    news_reactive = by_lineage["news-reactive-day"]
+    assert news_reactive["buy_reachable"] is True
+    assert news_reactive["reachability_status"] == "CURRENTLY_UNREACHABLE"
+    assert news_reactive["current_state_max_score"] == pytest.approx(
+        0.7 / 3.7
+    )
+    assert news_reactive["required_quant_score"] == pytest.approx(
+        (0.31 * 3.7) / 0.7
+    )
     assert (
-        by_lineage["macro-swing"]["required_macro_state"]
+        news_reactive["required_macro_state"]
         == "bullish_or_risk_on"
     )
+
+    conservative = by_lineage["conservative-day"]
+    assert conservative["buy_reachable"] is False
+    assert (
+        conservative["reachability_status"]
+        == "STRUCTURALLY_UNREACHABLE"
+    )
+    assert conservative["current_state_max_score"] == pytest.approx(
+        1.0 / 3.4
+    )
+    assert conservative["required_quant_score"] == pytest.approx(1.632)
+    assert (
+        conservative["required_macro_state"]
+        == "insufficient_even_bullish"
+    )
+
+    macro_swing = by_lineage["macro-swing"]
+    assert macro_swing["buy_reachable"] is True
+    assert (
+        macro_swing["reachability_status"]
+        == "CURRENTLY_UNREACHABLE"
+    )
+    assert macro_swing["current_state_max_score"] == pytest.approx(
+        0.6 / 4.0
+    )
+    assert macro_swing["required_quant_score"] == pytest.approx(2.0)
+    assert macro_swing["required_macro_state"] == "bullish_or_risk_on"
+
 
 def test_runtime_state_reports_actual_pre_veto_score_by_symbol() -> None:
     run = _intelligence_run()
@@ -255,4 +291,36 @@ def test_runtime_state_reports_actual_pre_veto_score_by_symbol() -> None:
     assert report["normalization_policy"]["reachability_scope"] == (
         "pre_critic_pre_higher_timeframe_score_gate"
     )
-    assert report["normalization_policy"]["change_is_explicitly_versioned"] is True
+
+
+def test_active_v2_candidate_removes_unavailable_denominator_weight() -> None:
+    candidates = deepcopy(SEED_AGENT_GENOMES)
+    for genome in candidates:
+        genome["score_normalization_policy"] = (
+            SCORE_NORMALIZATION_ACTIVE_V2
+        )
+
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=_intelligence_run(),
+        genomes=candidates,
+    )
+    by_lineage = _by_lineage(report)
+
+    assert report["unreachable_lineages"] == []
+    conservative = by_lineage["conservative-day"]
+    assert (
+        conservative["score_normalization_policy"]
+        == SCORE_NORMALIZATION_ACTIVE_V2
+    )
+    assert conservative["denominator_weight"] == pytest.approx(1.5)
+    assert conservative["max_reachable_buy_score"] == pytest.approx(1.0)
+    assert conservative["buy_reachable"] is True
+    assert conservative["blocked_components"] == ["news"]
+    assert conservative["blocking_components"] == []
+    assert conservative["required_quant_score"] == pytest.approx(0.72)
+
+    macro_swing = by_lineage["macro-swing"]
+    assert macro_swing["denominator_weight"] == pytest.approx(2.3)
+    assert macro_swing["max_reachable_buy_score"] == pytest.approx(1.0)
+    assert macro_swing["buy_reachable"] is True
