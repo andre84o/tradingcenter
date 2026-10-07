@@ -44,6 +44,35 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
     assert result["integrity"]["trade_linked"] is True
     assert result["integrity"]["outcome_linked"] is True
 
+    relations = {
+        edge["relation"]
+        for edge in result["graph"]["edges"]
+    }
+    assert "strategy_version_used_by_decision" in relations
+    assert "shared_learning_analysis_provenance" in relations
+    assert "intelligence_run_linked_to_decision" in relations
+    assert "generated_trade" in relations
+    assert "decision_attributed_to_trade_outcome" in relations
+
+    knowledge_nodes = {
+        node["id"]
+        for node in result["graph"]["nodes"]
+        if node["kind"] == "knowledge"
+    }
+    ai_nodes = {
+        node["id"]
+        for node in result["graph"]["nodes"]
+        if node["kind"] in {
+            "intelligence_run",
+            "intelligence_output",
+        }
+    }
+    assert not any(
+        edge["source"] in knowledge_nodes
+        and edge["target"] in ai_nodes
+        for edge in result["graph"]["edges"]
+    )
+
 
 def test_legacy_decision_fails_closed_on_knowledge_link() -> None:
     result = build_decision_provenance(
@@ -75,3 +104,9 @@ def test_legacy_decision_fails_closed_on_knowledge_link() -> None:
             result["integrity"]["outcome_linked"],
         )
     )
+
+    assert {
+        node["kind"]
+        for node in result["graph"]["nodes"]
+    } == {"decision"}
+    assert result["graph"]["edges"] == []
