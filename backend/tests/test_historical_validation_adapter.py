@@ -188,6 +188,72 @@ def test_normalizer_maps_trade_audit_to_learning_observations() -> None:
     assert winner["net_return_pct"] == "2.00"
 
 
+def test_normalizer_maps_directional_swing_trades() -> None:
+    experiment = _experiment()
+    experiment["lineage"] = "momentum-day"
+    experiment["strategy_version"] = (
+        "support-resistance-directional-swing-v1.1"
+    )
+
+    windows = [
+        {
+            "id": 21,
+            "window_index": 1,
+            "result": {
+                "trades": [
+                    {
+                        "opened_at": "2026-04-10T00:00:00+00:00",
+                        "closed_at": "2026-04-10T02:00:00+00:00",
+                        "entry_fill_price_usd": "100",
+                        "entry_market_price_usd": "99.9",
+                        "quantity": "2",
+                        "net_pnl_usd": "4",
+                        "net_return_pct": "2",
+                        "holding_minutes": "120",
+                        "exit_reason": "profit_protection_exit",
+                        "setup": {
+                            "setup_score": 5,
+                            "confirmation_count": 4,
+                        },
+                    },
+                    {
+                        "opened_at": "2026-04-12T00:00:00+00:00",
+                        "closed_at": "2026-04-12T01:00:00+00:00",
+                        "entry_fill_price_usd": "100",
+                        "entry_market_price_usd": "100.1",
+                        "quantity": "2",
+                        "net_pnl_usd": "-2",
+                        "net_return_pct": "-1",
+                        "holding_minutes": "60",
+                        "exit_reason": "structural_stop_exit",
+                        "setup": {
+                            "setup_score": 3,
+                            "confirmation_count": 3,
+                        },
+                    },
+                ]
+            },
+        }
+    ]
+
+    normalized = normalize_historical_validation_observations(
+        experiment=experiment,
+        windows=windows,
+    )
+
+    assert normalized["windows_read"] == 1
+    assert normalized["trade_records_seen"] == 2
+    assert normalized["trade_records_normalized"] == 2
+    assert normalized["trade_records_skipped"] == 0
+    winner, loser = normalized["observations"]
+    assert winner["outcome"] == "win"
+    assert loser["outcome"] == "loss"
+    assert winner["opened_at"] == "2026-04-10T00:00:00+00:00"
+    assert winner["closed_at"] == "2026-04-10T02:00:00+00:00"
+    assert winner["entry_strategy_score"] == 5
+    assert winner["entry_strategy_snapshot"]["confirmation_count"] == 4
+
+
 def test_normalizer_blocks_non_completed_experiment() -> None:
     with pytest.raises(
         HistoricalValidationAdapterError,

@@ -169,6 +169,60 @@ def test_preflight_completed_experiment_is_ready_with_feature_warnings() -> None
     )
 
 
+def test_preflight_directional_swing_trades_are_recognized() -> None:
+    experiment = _experiment()
+    experiment["lineage"] = "momentum-day"
+    experiment["strategy_version"] = (
+        "support-resistance-directional-swing-v1.1"
+    )
+    windows = [
+        {
+            "id": 20,
+            "window_index": 1,
+            "result": {
+                "trades": [
+                    {
+                        "opened_at": "2026-04-10T00:00:00+00:00",
+                        "closed_at": "2026-04-10T02:00:00+00:00",
+                        "entry_fill_price_usd": "100",
+                        "quantity": "2",
+                        "net_pnl_usd": "4",
+                        "net_return_pct": "2",
+                        "setup": {"setup_score": 5},
+                    },
+                    {
+                        "opened_at": "2026-04-12T00:00:00+00:00",
+                        "closed_at": "2026-04-12T01:00:00+00:00",
+                        "entry_fill_price_usd": "100",
+                        "quantity": "2",
+                        "net_pnl_usd": "-2",
+                        "net_return_pct": "-1",
+                        "setup": {"setup_score": 3},
+                    },
+                ]
+            },
+        }
+    ]
+
+    result = evaluate_historical_validation_preflight(
+        experiment=experiment,
+        windows=windows,
+        existing_run_id=None,
+    )
+
+    assert result["status"] == "READY_WITH_WARNINGS"
+    assert result["can_run"] is True
+    assert result["metrics"]["trade_records_seen"] == 2
+    assert result["metrics"]["trade_records_normalized"] == 2
+    assert result["metrics"]["winner_count"] == 1
+    assert result["metrics"]["loser_count"] == 1
+    assert not any(
+        issue["code"] == "trade_audit_available"
+        and issue["severity"] == "blocking"
+        for issue in result["issues"]
+    )
+
+
 def test_preflight_running_experiment_is_not_ready() -> None:
     result = evaluate_historical_validation_preflight(
         experiment=_experiment(status="running"),
