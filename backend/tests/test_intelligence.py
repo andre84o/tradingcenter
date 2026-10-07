@@ -1076,3 +1076,253 @@ def test_macro_provider_budget_hard_limit_falls_back_without_failing() -> None:
     assert macro["agent_disabled"] is True
     assert repository.saved[0][0] == "python"
     assert repository.saved[0][1] == "budget-guard-v1"
+
+
+def test_snapshot_mode_news_never_calls_live_sources() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved = []
+
+        async def get_fresh_news_cache(self):
+            raise AssertionError(
+                "news cache must not be read in snapshot mode"
+            )
+
+        async def save_output(
+            self,
+            *,
+            run_id,
+            result,
+            parsed_output,
+        ):
+            self.saved.append(
+                (result.provider, result.model, parsed_output)
+            )
+
+    class NoProviderCalls:
+        async def call(self, **kwargs):
+            raise AssertionError(
+                "AI news discovery must not run in snapshot mode"
+            )
+
+    class NoLiveFeeds:
+        async def fetch_news_payload(self, *, symbols):
+            raise AssertionError(
+                "market-event feeds must not run in snapshot mode"
+            )
+
+    snapshot = {
+        "id": uuid4(),
+        "schema_version": "market-intel-snapshot-v1",
+        "snapshot_fingerprint": "a" * 64,
+        "observed_at": "2026-10-07T08:00:00+00:00",
+        "available_at": "2026-10-07T08:00:01+00:00",
+        "freshness_seconds": 10.0,
+        "source_manifest": [
+            {
+                "source_url": "https://example.test/event",
+            }
+        ],
+        "news_context": {
+            "market_regime": "risk_off",
+            "summary": "Persisted event context.",
+            "events": [
+                {
+                    "headline": "Persisted policy event",
+                    "category": "macro",
+                    "severity": "high",
+                    "impact": "bearish",
+                    "confidence": 1,
+                    "source_quality": "primary",
+                    "event_time": "2026-10-07T07:55:00+00:00",
+                    "symbols": ["BTC/USD", "ETH/USD"],
+                    "surprise": 0.5,
+                }
+            ],
+        },
+        "macro_context": {},
+    }
+
+    repository = FakeRepository()
+    result = asyncio.run(
+        _get_news_context(
+            settings=Settings(
+                database_backend="postgres",
+                database_url="postgresql://test",
+                market_intel_snapshot_enabled=True,
+                market_event_feeds_enabled=True,
+                news_research_enabled=True,
+            ),
+            symbols=["BTC/USD", "ETH/USD"],
+            now="2026-10-07T08:00:00+00:00",
+            run_id=uuid4(),
+            providers=NoProviderCalls(),
+            repository=repository,
+            event_feeds=NoLiveFeeds(),
+            market_intel_snapshot=snapshot,
+        )
+    )
+
+    assert result["market_regime"] == "risk_off"
+    assert (
+        result["market_intel_snapshot"]["snapshot_fingerprint"]
+        == "a" * 64
+    )
+    assert repository.saved[0][0] == "market_intel_snapshot"
+
+
+def test_snapshot_mode_missing_news_fails_soft_without_fallback() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved = []
+
+        async def get_fresh_news_cache(self):
+            raise AssertionError(
+                "news cache must not be read in snapshot mode"
+            )
+
+        async def save_output(
+            self,
+            *,
+            run_id,
+            result,
+            parsed_output,
+        ):
+            self.saved.append(
+                (result.provider, result.model, parsed_output)
+            )
+
+    class NoProviderCalls:
+        async def call(self, **kwargs):
+            raise AssertionError(
+                "snapshot miss must not fall back to AI discovery"
+            )
+
+    result = asyncio.run(
+        _get_news_context(
+            settings=Settings(
+                database_backend="postgres",
+                database_url="postgresql://test",
+                market_intel_snapshot_enabled=True,
+                market_event_feeds_enabled=True,
+                news_research_enabled=True,
+            ),
+            symbols=["BTC/USD", "ETH/USD"],
+            now="2026-10-07T08:00:00+00:00",
+            run_id=uuid4(),
+            providers=NoProviderCalls(),
+            repository=FakeRepository(),
+            market_intel_snapshot=None,
+        )
+    )
+
+    assert result["event_risk"] == 0.0
+    assert result["market_intel_snapshot"]["available"] is False
+
+
+def test_snapshot_mode_macro_never_calls_fred_directly() -> None:
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.saved = []
+
+        async def get_fresh_role_output(
+            self,
+            *,
+            role,
+            ttl_seconds,
+        ):
+            return None
+
+        async def record_usage(
+            self,
+            *,
+            run_id,
+            result,
+            purpose,
+        ):
+            return None
+
+        async def save_output(
+            self,
+            *,
+            run_id,
+            result,
+            parsed_output,
+        ):
+            self.saved.append(parsed_output)
+
+    class FakeProviders:
+        async def call(self, *, role, **kwargs):
+            assert role == "macro"
+            return ProviderResult(
+                role="macro",
+                provider="anthropic",
+                model="claude-sonnet-5",
+                text=(
+                    '{"macro_regime":"neutral","drivers":[],'
+                    '"btc_sensitivity":"neutral",'
+                    '"eth_sensitivity":"neutral",'
+                    '"uncertainties":[]}'
+                ),
+                input_tokens=10,
+                output_tokens=10,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0.001"),
+                finish_reason="end_turn",
+            )
+
+    class NoFredCalls:
+        async def fetch_context(self, **kwargs):
+            raise AssertionError(
+                "FRED must not be called directly in snapshot mode"
+            )
+
+    snapshot = {
+        "id": uuid4(),
+        "snapshot_fingerprint": "b" * 64,
+        "macro_context": {
+            "schema_version": "fred-macro-pit-v1",
+            "provider": "fred",
+            "point_in_time": True,
+            "requested_as_of_date": "2026-10-07",
+            "available": True,
+            "series_count": 1,
+            "series": {
+                "DGS10": {
+                    "date": "2026-10-06",
+                    "value": 4.1,
+                }
+            },
+            "errors": {},
+        },
+    }
+
+    repository = FakeRepository()
+    result = asyncio.run(
+        _get_macro_context(
+            settings=Settings(
+                database_backend="postgres",
+                database_url="postgresql://test",
+                market_intel_snapshot_enabled=True,
+                fred_macro_enabled=True,
+                fred_api_key="test-key",
+            ),
+            run_id=uuid4(),
+            news=neutral_news_context(),
+            quant_analysis={"symbols": {}},
+            providers=FakeProviders(),
+            repository=repository,
+            as_of_date="2026-10-07",
+            fred_client=NoFredCalls(),
+            market_intel_snapshot=snapshot,
+        )
+    )
+
+    deterministic = result["deterministic_macro_context"]
+    assert deterministic["fred"]["series_count"] == 1
+    assert (
+        deterministic["market_intel_snapshot_fingerprint"]
+        == "b" * 64
+    )
