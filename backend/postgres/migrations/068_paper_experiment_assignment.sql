@@ -12,6 +12,8 @@ create table public.paper_experiments (
     check (btrim(policy_version) <> ''),
   assignment_salt text not null
     check (btrim(assignment_salt) <> ''),
+  enrollment_policy text not null default 'fixed_pre_start_v1'
+    check (enrollment_policy = 'fixed_pre_start_v1'),
   variants jsonb not null
     check (
       jsonb_typeof(variants) = 'array'
