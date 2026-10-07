@@ -32,3 +32,22 @@ def test_hidden_research_learning_stops_polling() -> None:
     assert "active = true" in source
     assert "if (!active || !activeJob)" in source
     assert "[active, activeJob?.id, activeJob?.status, apiUrl]" in source
+
+
+def test_strategy_experiment_history_supports_flat_summary_shape() -> None:
+    source = (
+        _repo_root()
+        / "app/dashboard/research-section.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "function experimentSummaryMetric(" in source
+    assert "summary.return_pct ?? null" in source
+    assert "summary.max_drawdown_pct ?? null" in source
+    assert "summary.win_rate_pct ?? null" in source
+    assert "const metrics = experimentSummaryMetric(experiment);" in source
+    assert "const strategy = detail ? experimentSummaryMetric(detail) : {};" in source
+    assert (
+        '.filter((tab) => tab.id !== "jämförelse" || hasBenchmarkComparison)'
+        in source
+    )
+
