@@ -638,6 +638,14 @@ Feature Effectiveness is part of Learning Analyzer v1.3 and reuses the existing 
 
 The layer does not convert findings from `unscored` to actionable signals, does not perform automatic feature selection and does not create candidates, experiments, Strategy Versions or promotion decisions. Decay half-life remains `not_estimated_v1` until a fixed-forward-horizon factor dataset exists; inventing decay from trade-level holding-period outcomes would be false precision.
 
+## Champion Health v1
+
+Champion Health is a thin observational evaluator over the exact current Champion and its post-promotion `trade_learning_outcomes`. It reports `HEALTHY`, `WATCH`, `DEGRADED` or `INSUFFICIENT_EVIDENCE` from recent net return, excess return, economic PnL after entry AI cost, positive-return rate, prior-vs-recent deterioration and consecutive losses. It is evaluated by the existing PAPER Shadow worker and exposed read-only at `GET /v1/champion-health/current`. It does not change Risk Guard, halt execution, promote a challenger or trigger Automatic Champion Rollback.
+
+## Correlated Exposure Context v1
+
+The existing Colony Risk snapshot now adds observational cross-symbol concentration context from current PAPER exposure by symbol plus recent 60m market candles. Pairwise return correlation, highly correlated clusters and correlation-weighted overlap are stored in the existing Risk evaluation audit snapshot. Raw `colony_total_exposure_usd` remains the only exposure value used by the current Risk Guard; correlated exposure has `risk_guard_effect=false` and is deliberately not a second risk gate.
+
 ## Decision provenance read model
 
 Decision provenance is reconstructed read-only from persisted identities and foreign keys:
@@ -652,7 +660,7 @@ PAPER decision -> Risk evaluation -> fill -> learning outcome
 
 The read model explicitly distinguishes **strategy provenance** from **runtime consumption**. A Knowledge item may explain where a Strategy Version came from without proving that the Knowledge item was supplied to a runtime AI call. The API therefore reports runtime Knowledge consumption as unproven unless such a link is explicitly persisted.
 
-Decision Provenance v3 additionally reconstructs Runtime Experience Recall from the exact outcome IDs persisted in the decision snapshot. These edges mean “recalled before decision” and are explicitly non-causal in v1 because recall does not yet modify the signal. This is distinct from Knowledge-to-AI runtime consumption, which remains unproven.
+Decision Provenance additionally reconstructs Runtime Experience Recall from the exact outcome IDs persisted in the decision snapshot. These edges mean “recalled before decision” and are explicitly non-causal in v1 because recall does not yet modify the signal. Provenance v5 also adds AI source-grounding explanations from the exact Intelligence Run's quant snapshot IDs, Market Intelligence snapshot/source manifest and persisted source URLs. Grounding v1 proves evidence linkage only; it explicitly does not claim semantic fact-checking of every AI sentence. This is distinct from Knowledge-to-AI runtime consumption, which remains unproven.
 
 ## Risk and execution
 
