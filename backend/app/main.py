@@ -98,8 +98,16 @@ from app.services.lifecycle_v2 import (
     REPRODUCTION_MULTIPLIER,
 )
 from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
+from app.services.market_intelligence_snapshot_repository import (
+    MarketIntelligenceSnapshotRepositoryError,
+    PostgresMarketIntelligenceSnapshotRepository,
+)
 from app.services.monitoring import build_paper_monitoring_snapshot
 from app.services.paper import PaperTradeError, execute_paper_order
+from app.services.paper_experiment_repository import (
+    PaperExperimentRepositoryError,
+    PostgresPaperExperimentRepository,
+)
 from app.services.repository_factory import (
     create_backtest_repository,
     create_colony_repository,
@@ -242,6 +250,39 @@ async def intelligence_latest():
         )
 
     return result
+
+
+@protected_api.get("/market-intelligence/latest")
+async def market_intelligence_latest():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Market intelligence snapshots require PostgreSQL",
+        )
+    repository = PostgresMarketIntelligenceSnapshotRepository(
+        database_url=settings.database_url
+    )
+    try:
+        snapshot = await repository.get_latest(
+            max_age_seconds=(
+                settings.market_intel_snapshot_max_age_seconds
+            )
+        )
+    except MarketIntelligenceSnapshotRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Market intelligence snapshot unavailable",
+        ) from exc
+    if snapshot is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No market intelligence snapshot available",
+        )
+    return snapshot
 
 
 @protected_api.get("/dashboard/overview")
