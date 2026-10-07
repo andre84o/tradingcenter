@@ -2128,27 +2128,50 @@ class PostgresColonyRepository(_PostgresBase):
         *,
         agent_id: UUID | str,
         intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         allocated_ai_cost_usd: Decimal,
-    ) -> bool:
+    ) -> dict[str, Any] | None:
         try:
             row = await self._fetchone(
                 """
                 insert into public.agent_cycles (
                     agent_id, intelligence_run_id, status,
-                    allocated_ai_cost_usd
+                    allocated_ai_cost_usd,
+                    decision_context_fingerprint
                 )
-                values (%s, %s, 'processing', %s)
-                on conflict (agent_id, intelligence_run_id)
+                select
+                    %s,
+                    %s,
+                    'processing',
+                    case
+                      when exists (
+                        select 1
+                          from public.agent_cycles prior
+                         where prior.agent_id = %s
+                           and prior.intelligence_run_id = %s
+                           and prior.allocated_ai_cost_usd > 0
+                      )
+                      then 0
+                      else %s
+                    end,
+                    %s
+                on conflict (
+                    agent_id,
+                    decision_context_fingerprint
+                )
                 do nothing
-                returning id
+                returning id, allocated_ai_cost_usd
                 """,
                 (
                     agent_id,
                     intelligence_run_id,
+                    agent_id,
+                    intelligence_run_id,
                     allocated_ai_cost_usd,
+                    decision_context_fingerprint,
                 ),
             )
-            return row is not None
+            return dict(row) if row is not None else None
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres cycle claim failed: {exc}"
@@ -2158,7 +2181,7 @@ class PostgresColonyRepository(_PostgresBase):
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
     ) -> None:
         try:
             await self._execute(
@@ -2168,9 +2191,9 @@ class PostgresColonyRepository(_PostgresBase):
                        completed_at = now(),
                        error = null
                  where agent_id = %s
-                   and intelligence_run_id = %s
+                   and decision_context_fingerprint = %s
                 """,
-                (agent_id, intelligence_run_id),
+                (agent_id, decision_context_fingerprint),
             )
         except Exception as exc:
             raise ColonyRepositoryError(
@@ -2181,7 +2204,7 @@ class PostgresColonyRepository(_PostgresBase):
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         error: str,
     ) -> None:
         try:
@@ -2192,12 +2215,12 @@ class PostgresColonyRepository(_PostgresBase):
                        completed_at = now(),
                        error = %s
                  where agent_id = %s
-                   and intelligence_run_id = %s
+                   and decision_context_fingerprint = %s
                 """,
                 (
                     error[:1500],
                     agent_id,
-                    intelligence_run_id,
+                    decision_context_fingerprint,
                 ),
             )
         except Exception as exc:

@@ -22,7 +22,12 @@ class FakeColonyRepository:
         return [self.agent]
 
     async def claim_cycle(self, **kwargs):
-        return True
+        return {
+            "id": 1,
+            "allocated_ai_cost_usd": kwargs[
+                "allocated_ai_cost_usd"
+            ],
+        }
 
     async def allocate_ai_cost(self, **kwargs):
         return None
@@ -67,12 +72,31 @@ class FakeColonyRepository:
 
 
 class FakeIntelligenceRepository:
+    def __init__(self) -> None:
+        self.run_id = uuid4()
+
     async def get_latest_completed_run(self):
         return {
-            "id": uuid4(),
+            "id": self.run_id,
             "final_decisions": {},
             "total_ai_cost_usd": Decimal("0"),
             "quant_context": {"BTC/USD": {}},
+        }
+
+    async def get_latest_quant_snapshots(self, **kwargs):
+        return {
+            "BTC/USD": {
+                "1": {
+                    "id": 101,
+                    "interval_minutes": 1,
+                    "score": Decimal("0"),
+                    "bias": "neutral",
+                    "calculated_at": datetime.now(timezone.utc),
+                    "source_candle_open_time": datetime.now(
+                        timezone.utc
+                    ),
+                }
+            }
         }
 
 
@@ -136,6 +160,8 @@ def test_colony_persists_runtime_experience_recall_on_decision(
         swing_max_hold_minutes=4320,
         market_data_provider="kraken",
         market_data_symbol_list=["BTC/USD"],
+        quant_timeframe_list=[1],
+        analysis_timeframe_list=[1],
         colony_max_daily_loss_pct=Decimal("0"),
         colony_max_total_exposure_pct=Decimal("0"),
         paper_fee_bps=Decimal("0"),

@@ -474,48 +474,74 @@ class SupabaseColonyRepository:
         *,
         agent_id: UUID | str,
         intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         allocated_ai_cost_usd: Decimal,
-    ) -> bool:
+    ) -> dict[str, Any] | None:
         existing = await self._request(
             "GET",
             "agent_cycles",
             params={
                 "select": "id",
                 "agent_id": f"eq.{agent_id}",
-                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "decision_context_fingerprint": (
+                    f"eq.{decision_context_fingerprint}"
+                ),
                 "limit": "1",
             },
         )
         if existing:
-            return False
+            return None
 
-        await self._request(
+        prior_cost = await self._request(
+            "GET",
+            "agent_cycles",
+            params={
+                "select": "id",
+                "agent_id": f"eq.{agent_id}",
+                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "allocated_ai_cost_usd": "gt.0",
+                "limit": "1",
+            },
+        )
+        cycle_ai_cost = (
+            Decimal("0")
+            if prior_cost
+            else allocated_ai_cost_usd
+        )
+
+        rows = await self._request(
             "POST",
             "agent_cycles",
             json_body={
                 "agent_id": str(agent_id),
                 "intelligence_run_id": str(intelligence_run_id),
                 "status": "processing",
-                "allocated_ai_cost_usd": str(
-                    allocated_ai_cost_usd
+                "allocated_ai_cost_usd": str(cycle_ai_cost),
+                "decision_context_fingerprint": (
+                    decision_context_fingerprint
                 ),
             },
-            prefer="return=minimal",
+            prefer="return=representation",
         )
-        return True
+        return {
+            "id": rows[0]["id"],
+            "allocated_ai_cost_usd": cycle_ai_cost,
+        }
 
     async def complete_cycle(
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
     ) -> None:
         await self._request(
             "PATCH",
             "agent_cycles",
             params={
                 "agent_id": f"eq.{agent_id}",
-                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "decision_context_fingerprint": (
+                    f"eq.{decision_context_fingerprint}"
+                ),
             },
             json_body={
                 "status": "completed",
@@ -531,7 +557,7 @@ class SupabaseColonyRepository:
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         error: str,
     ) -> None:
         await self._request(
@@ -539,7 +565,9 @@ class SupabaseColonyRepository:
             "agent_cycles",
             params={
                 "agent_id": f"eq.{agent_id}",
-                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "decision_context_fingerprint": (
+                    f"eq.{decision_context_fingerprint}"
+                ),
             },
             json_body={
                 "status": "failed",
