@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.decision_grounding import build_decision_grounding
 
-DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v4"
+
+DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v5"
 
 
 
@@ -557,6 +559,11 @@ def build_decision_provenance(
     if not isinstance(recalled_outcomes, list):
         recalled_outcomes = []
 
+    grounding = build_decision_grounding(
+        decision=decision,
+        intelligence_outputs=intelligence_outputs,
+    )
+
     return {
         "provenance_version": DECISION_PROVENANCE_VERSION,
         "graph": graph,
@@ -633,6 +640,7 @@ def build_decision_provenance(
             if decision.get("market_intelligence_snapshot_id")
             else None,
             "outputs": intelligence_outputs,
+            "grounding": grounding,
         },
         "decision": {
             "id": decision.get("id"),
@@ -677,6 +685,9 @@ def build_decision_provenance(
             ),
             "runtime_intelligence_linked": bool(
                 decision.get("intelligence_run_id")
+            ),
+            "ai_grounding_linked": bool(
+                grounding.get("linked_output_count")
             ),
             "market_intelligence_snapshot_linked": bool(
                 decision.get("market_intelligence_snapshot_id")
