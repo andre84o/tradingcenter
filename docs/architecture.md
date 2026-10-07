@@ -10,6 +10,8 @@ TradingCenter is intentionally split into three concerns:
 2. **Deterministic trading code** combines configured evidence into BUY/SELL/HOLD, calculates position sizing/accounting and applies risk limits.
 3. **Execution** is isolated behind an exchange adapter and can never bypass the deterministic Risk Guard.
 
+The runtime boundary is implemented as `ExecutionVenue` in `app/services/execution.py`. PAPER is the only registered execution venue and reuses the existing deterministic PAPER fill/accounting path. A future private exchange adapter must implement this boundary rather than adding venue-specific branching to Colony or Risk Guard. Unimplemented providers fail closed; LIVE remains unavailable.
+
 ## Runtime architecture
 
 ~~~text
