@@ -77,6 +77,8 @@ class SupabaseColonyRepository:
                     ),
                     "lineage": f"eq.{lineage}",
                     "generation": "eq.0",
+                    "status": "neq.dead",
+                    "order": "status.asc,born_at.desc",
                     "limit": "1",
                 },
             )
