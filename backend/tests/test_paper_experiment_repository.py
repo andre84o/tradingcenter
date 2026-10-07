@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.services.paper_experiment_repository import (
     PostgresPaperExperimentRepository,
@@ -46,7 +47,7 @@ async def _insert_agent(
             """,
             (
                 f"ci-paper-experiment-{suffix}",
-                {"strategy_type": "weighted_signal_v1"},
+                Jsonb({"strategy_type": "weighted_signal_v1"}),
             ),
         )
         row = await cur.fetchone()
