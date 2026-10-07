@@ -173,13 +173,17 @@ async def build_paper_monitoring_snapshot(
                         if position.get("symbol")
                     }
                 )
-                heat_marks = {
-                    heat_symbol: await colony.get_latest_market_price(
-                        exchange=settings.market_data_provider.lower(),
-                        symbol=heat_symbol,
-                    )
-                    for heat_symbol in heat_symbols
-                }
+                heat_marks: dict[str, Decimal] = {}
+                for heat_symbol in heat_symbols:
+                    try:
+                        heat_marks[heat_symbol] = (
+                            await colony.get_latest_market_price(
+                                exchange=settings.market_data_provider.lower(),
+                                symbol=heat_symbol,
+                            )
+                        )
+                    except Exception:
+                        continue
                 portfolio_heat = build_portfolio_heat(
                     positions=heat_positions,
                     marks_by_symbol=heat_marks,
