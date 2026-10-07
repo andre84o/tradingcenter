@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     alpha_vantage_api_key: str = ""
     alpha_vantage_news_enabled: bool = False
     gdelt_news_enabled: bool = False
+    trading_economics_api_key: str = ""
+    trading_economics_calendar_enabled: bool = False
     sec_user_agent: str = ""
 
     execution_mode: ExecutionMode = ExecutionMode.PAPER
@@ -87,6 +89,7 @@ class Settings(BaseSettings):
     realtime_price_persist_seconds: float = 1.0
     realtime_position_refresh_seconds: float = 1.0
     realtime_price_stale_seconds: int = 5
+    entry_market_reference_max_age_seconds: int = 10
 
     quant_poll_seconds: int = 60
     quant_history_candles: int = 120
@@ -559,6 +562,12 @@ class Settings(BaseSettings):
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
             raise ValueError("Maximum holding time must be greater than zero")
 
+        self.market_data_provider = (
+            self.market_data_provider.strip().lower()
+        )
+        if not self.market_data_provider:
+            raise ValueError("MARKET_DATA_PROVIDER cannot be empty")
+
         if self.market_data_poll_seconds < 10:
             raise ValueError("MARKET_DATA_POLL_SECONDS must be at least 10")
 
@@ -568,13 +577,22 @@ class Settings(BaseSettings):
             raise ValueError("REALTIME_POSITION_REFRESH_SECONDS must be positive")
         if self.realtime_price_stale_seconds < 2:
             raise ValueError("REALTIME_PRICE_STALE_SECONDS must be at least 2")
+        if not 2 <= self.entry_market_reference_max_age_seconds <= 300:
+            raise ValueError(
+                "ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS must be between 2 and 300"
+            )
         if self.realtime_execution_enabled:
             if backend != "postgres":
                 raise ValueError("REALTIME_EXECUTION_ENABLED requires DATABASE_BACKEND=postgres")
-            if self.market_data_provider.lower() != "kraken":
-                raise ValueError("Realtime execution currently requires Kraken market data")
-            if not self.kraken_websocket_url.startswith(("ws://", "wss://")):
-                raise ValueError("KRAKEN_WEBSOCKET_URL must be a WebSocket URL")
+            if (
+                self.market_data_provider == "kraken"
+                and not self.kraken_websocket_url.startswith(
+                    ("ws://", "wss://")
+                )
+            ):
+                raise ValueError(
+                    "KRAKEN_WEBSOCKET_URL must be a WebSocket URL"
+                )
 
         if self.market_data_candle_interval_minutes not in {
             1,
@@ -587,7 +605,7 @@ class Settings(BaseSettings):
             10080,
             21600,
         }:
-            raise ValueError("Unsupported Kraken candle interval")
+            raise ValueError("Unsupported market-data candle interval")
 
         if self.market_data_candle_write_limit <= 0:
             raise ValueError("MARKET_DATA_CANDLE_WRITE_LIMIT must be positive")
@@ -665,6 +683,14 @@ class Settings(BaseSettings):
         if not 1 <= self.market_event_max_age_hours <= 168:
             raise ValueError(
                 "MARKET_EVENT_MAX_AGE_HOURS must be between 1 and 168"
+            )
+        if (
+            self.trading_economics_calendar_enabled
+            and not self.trading_economics_api_key.strip()
+        ):
+            raise ValueError(
+                "TRADING_ECONOMICS_CALENDAR_ENABLED requires "
+                "TRADING_ECONOMICS_API_KEY"
             )
         if self.market_intel_snapshot_poll_seconds < 60:
             raise ValueError(

@@ -17,6 +17,9 @@ from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.historical_data import HistoricalDataRepositoryError, _utc
 from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.execution_order_state import (
+    validate_execution_order_status_transition,
+)
 from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
@@ -1250,7 +1253,12 @@ class PostgresColonyRepository(_PostgresBase):
                         lineage = str(genome["lineage"])
                         await cur.execute(
                             """
-                            select id, genome, birth_capital_usd
+                            select
+                                id,
+                                genome,
+                                birth_capital_usd,
+                                execution_role,
+                                strategy_version_id
                               from public.agents
                              where lineage = %s and generation = 0
                              limit 1
@@ -1268,30 +1276,47 @@ class PostgresColonyRepository(_PostgresBase):
                         )
                         if existing:
                             agent_id = existing["id"]
-                            existing_genome = existing.get("genome") or {}
-                            synced_genome = dict(genome)
-                            if "entry_cash_pct" in existing_genome:
-                                synced_genome["entry_cash_pct"] = (
-                                    existing_genome["entry_cash_pct"]
-                                )
-                            else:
-                                synced_genome.pop("entry_cash_pct", None)
-                            await cur.execute(
-                                """
-                                update public.agents
-                                   set genome = %s,
-                                       trading_style = %s,
-                                       max_holding_minutes = %s,
-                                       updated_at = now()
-                                 where id = %s
-                                """,
-                                (
-                                    _json(synced_genome),
-                                    style,
-                                    max_hold,
-                                    agent_id,
-                                ),
+                            strategy_bound = (
+                                existing.get("strategy_version_id")
+                                is not None
                             )
+                            champion_bound = (
+                                str(
+                                    existing.get("execution_role")
+                                    or "evolution"
+                                )
+                                == "champion"
+                            )
+                            if not (strategy_bound or champion_bound):
+                                existing_genome = (
+                                    existing.get("genome") or {}
+                                )
+                                synced_genome = dict(genome)
+                                if "entry_cash_pct" in existing_genome:
+                                    synced_genome["entry_cash_pct"] = (
+                                        existing_genome["entry_cash_pct"]
+                                    )
+                                else:
+                                    synced_genome.pop(
+                                        "entry_cash_pct",
+                                        None,
+                                    )
+                                await cur.execute(
+                                    """
+                                    update public.agents
+                                       set genome = %s,
+                                           trading_style = %s,
+                                           max_holding_minutes = %s,
+                                           updated_at = now()
+                                     where id = %s
+                                    """,
+                                    (
+                                        _json(synced_genome),
+                                        style,
+                                        max_hold,
+                                        agent_id,
+                                    ),
+                                )
                             await cur.execute(
                                 """
                                 insert into public.paper_accounts (
@@ -1467,6 +1492,94 @@ class PostgresColonyRepository(_PostgresBase):
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres colony exposure read failed: {exc}"
+            ) from exc
+
+    async def get_colony_exposure_by_symbol_usd(
+        self,
+        *,
+        exchange: str,
+    ) -> dict[str, Decimal]:
+        try:
+            rows = await self._fetchall(
+                """
+                select symbol, sum(quantity) as quantity
+                  from public.paper_positions
+                 where quantity > 0
+                 group by symbol
+                """
+            )
+            result: dict[str, Decimal] = {}
+            for row in rows:
+                symbol = str(row["symbol"])
+                price = await self.get_latest_market_price(
+                    exchange=exchange,
+                    symbol=symbol,
+                )
+                result[symbol] = (
+                    Decimal(str(row["quantity"])) * price
+                )
+            return result
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres symbol exposure read failed: {exc}"
+            ) from exc
+
+    async def get_recent_market_closes(
+        self,
+        *,
+        exchange: str,
+        symbols: list[str],
+        interval_minutes: int = 60,
+        limit_per_symbol: int = 72,
+    ) -> dict[str, list[dict[str, Any]]]:
+        unique_symbols = sorted({
+            str(symbol).strip()
+            for symbol in symbols
+            if str(symbol).strip()
+        })
+        if not unique_symbols:
+            return {}
+        if interval_minutes < 1 or not 3 <= limit_per_symbol <= 500:
+            raise ValueError("invalid correlation candle request")
+        try:
+            rows = await self._fetchall(
+                """
+                select symbol, open_time, close
+                from (
+                    select
+                      symbol,
+                      open_time,
+                      close,
+                      row_number() over (
+                        partition by symbol
+                        order by open_time desc
+                      ) as row_number
+                    from public.market_candles
+                    where exchange = %s
+                      and interval_minutes = %s
+                      and symbol = any(%s::text[])
+                ) ranked
+                where row_number <= %s
+                order by symbol asc, open_time asc
+                """,
+                (
+                    exchange,
+                    interval_minutes,
+                    unique_symbols,
+                    limit_per_symbol,
+                ),
+            )
+            result = {symbol: [] for symbol in unique_symbols}
+            for row in rows:
+                result.setdefault(str(row["symbol"]), []).append(
+                    dict(row)
+                )
+            return result
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres correlation candle read failed: {exc}"
             ) from exc
 
     async def get_or_create_colony_daily_baseline(
@@ -2037,27 +2150,50 @@ class PostgresColonyRepository(_PostgresBase):
         *,
         agent_id: UUID | str,
         intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         allocated_ai_cost_usd: Decimal,
-    ) -> bool:
+    ) -> dict[str, Any] | None:
         try:
             row = await self._fetchone(
                 """
                 insert into public.agent_cycles (
                     agent_id, intelligence_run_id, status,
-                    allocated_ai_cost_usd
+                    allocated_ai_cost_usd,
+                    decision_context_fingerprint
                 )
-                values (%s, %s, 'processing', %s)
-                on conflict (agent_id, intelligence_run_id)
+                select
+                    %s,
+                    %s,
+                    'processing',
+                    case
+                      when exists (
+                        select 1
+                          from public.agent_cycles prior
+                         where prior.agent_id = %s
+                           and prior.intelligence_run_id = %s
+                           and prior.allocated_ai_cost_usd > 0
+                      )
+                      then 0
+                      else %s
+                    end,
+                    %s
+                on conflict (
+                    agent_id,
+                    decision_context_fingerprint
+                )
                 do nothing
-                returning id
+                returning id, allocated_ai_cost_usd
                 """,
                 (
                     agent_id,
                     intelligence_run_id,
+                    agent_id,
+                    intelligence_run_id,
                     allocated_ai_cost_usd,
+                    decision_context_fingerprint,
                 ),
             )
-            return row is not None
+            return dict(row) if row is not None else None
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres cycle claim failed: {exc}"
@@ -2067,7 +2203,7 @@ class PostgresColonyRepository(_PostgresBase):
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
     ) -> None:
         try:
             await self._execute(
@@ -2077,9 +2213,9 @@ class PostgresColonyRepository(_PostgresBase):
                        completed_at = now(),
                        error = null
                  where agent_id = %s
-                   and intelligence_run_id = %s
+                   and decision_context_fingerprint = %s
                 """,
-                (agent_id, intelligence_run_id),
+                (agent_id, decision_context_fingerprint),
             )
         except Exception as exc:
             raise ColonyRepositoryError(
@@ -2090,7 +2226,7 @@ class PostgresColonyRepository(_PostgresBase):
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         error: str,
     ) -> None:
         try:
@@ -2101,12 +2237,12 @@ class PostgresColonyRepository(_PostgresBase):
                        completed_at = now(),
                        error = %s
                  where agent_id = %s
-                   and intelligence_run_id = %s
+                   and decision_context_fingerprint = %s
                 """,
                 (
                     error[:1500],
                     agent_id,
-                    intelligence_run_id,
+                    decision_context_fingerprint,
                 ),
             )
         except Exception as exc:
@@ -2543,7 +2679,7 @@ class PostgresColonyRepository(_PostgresBase):
                             'paper', true,
                             %s, null,
                             %s, %s,
-                            'filled', %s, %s
+                            'submitted', %s, %s
                         )
                         """,
                         (
@@ -2557,6 +2693,25 @@ class PostgresColonyRepository(_PostgresBase):
                             fill.quantity,
                             fill.gross_notional_usd,
                             now,
+                            now,
+                        ),
+                    )
+
+                    await cur.execute(
+                        """
+                        insert into public.execution_order_events (
+                            order_id, status, source,
+                            source_event_id, details, occurred_at
+                        )
+                        values (
+                            %s, 'submitted', 'paper_execution',
+                            %s, %s, %s
+                        )
+                        """,
+                        (
+                            execution_order_id,
+                            f"{client_order_id}:submitted",
+                            _json({"simulated": True}),
                             now,
                         ),
                     )
@@ -2600,6 +2755,46 @@ class PostgresColonyRepository(_PostgresBase):
                             market_observation_id,
                             now,
                             now,
+                        ),
+                    )
+
+                    validate_execution_order_status_transition(
+                        "submitted",
+                        "filled",
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.execution_order_events (
+                            order_id, status, source,
+                            source_event_id, details, occurred_at
+                        )
+                        values (
+                            %s, 'filled', 'paper_execution',
+                            %s, %s, %s
+                        )
+                        """,
+                        (
+                            execution_order_id,
+                            f"{client_order_id}:filled",
+                            _json({
+                                "simulated": True,
+                                "execution_fill_id": str(
+                                    execution_fill_id
+                                ),
+                            }),
+                            now,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.execution_orders
+                           set status = 'filled',
+                               updated_at = %s
+                         where id = %s
+                        """,
+                        (
+                            now,
+                            execution_order_id,
                         ),
                     )
 

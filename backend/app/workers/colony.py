@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.config import get_settings
-from app.domain.models import ExecutionMode, PaperOrderRequest, TradeAction
+from app.domain.models import ExecutionMode, TradeAction
 from app.services.agent_strategy import (
     AgentSignal,
     SEED_AGENT_GENOMES,
@@ -21,13 +21,26 @@ from app.services.lifecycle_v2 import (
     evaluate_lifecycle_v1,
     reproduction_eligible_v1,
 )
+from app.services.execution import create_execution_venue
+from app.services.experience_recall import (
+    DEFAULT_CANDIDATE_LIMIT,
+    build_runtime_experience_recall,
+    unavailable_runtime_experience_recall,
+)
+from app.services.correlated_exposure import (
+    build_correlated_exposure_context,
+)
 from app.services.knowledge_bank import canonical_fingerprint
-from app.services.paper import execute_paper_order
+from app.services.learning_analysis_repository import (
+    LearningAnalysisRepositoryError,
+    PostgresLearningAnalysisRepository,
+)
 from app.services.paper_activation import paper_action_authorized
 from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
     PostgresPaperExperimentRepository,
 )
+from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_feature_history import (
     build_paper_feature_history,
 )
@@ -40,11 +53,72 @@ from app.services.research_feature_engine import (
 )
 
 
+RUNTIME_DECISION_CONTEXT_VERSION = "runtime-decision-context-v1"
+
+
 def _d(value: Any, default: str = "0") -> Decimal:
     try:
         return Decimal(str(value))
     except Exception:
         return Decimal(default)
+
+
+def _runtime_decision_context(
+    *,
+    intelligence_run_id: str,
+    quant_context: dict[str, Any],
+) -> dict[str, Any]:
+    snapshot_refs: list[dict[str, Any]] = []
+    for symbol in sorted(quant_context):
+        intervals = quant_context.get(symbol) or {}
+        if not isinstance(intervals, dict):
+            continue
+        for interval in sorted(intervals, key=lambda value: int(value)):
+            snapshot = intervals.get(interval) or {}
+            if not isinstance(snapshot, dict):
+                continue
+            calculated_at = snapshot.get("calculated_at")
+            source_candle_open_time = snapshot.get(
+                "source_candle_open_time"
+            )
+            snapshot_refs.append(
+                {
+                    "symbol": symbol,
+                    "interval_minutes": int(interval),
+                    "snapshot_id": snapshot.get("id"),
+                    "calculated_at": (
+                        calculated_at.isoformat()
+                        if hasattr(calculated_at, "isoformat")
+                        else str(calculated_at or "")
+                    ),
+                    "source_candle_open_time": (
+                        source_candle_open_time.isoformat()
+                        if hasattr(source_candle_open_time, "isoformat")
+                        else str(source_candle_open_time or "")
+                    ),
+                }
+            )
+
+    quant_context_fingerprint = canonical_fingerprint(snapshot_refs)
+    decision_context_fingerprint = canonical_fingerprint(
+        {
+            "version": RUNTIME_DECISION_CONTEXT_VERSION,
+            "intelligence_run_id": intelligence_run_id,
+            "quant_context_fingerprint": quant_context_fingerprint,
+        }
+    )
+    return {
+        "version": RUNTIME_DECISION_CONTEXT_VERSION,
+        "source_intelligence_run_id": intelligence_run_id,
+        "quant_context_fingerprint": quant_context_fingerprint,
+        "decision_context_fingerprint": decision_context_fingerprint,
+        "quant_snapshot_ids": [
+            row["snapshot_id"]
+            for row in snapshot_refs
+            if row["snapshot_id"] is not None
+        ],
+        "snapshots": snapshot_refs,
+    }
 
 
 def _lifecycle_processing_allowed(agent: dict[str, Any]) -> bool:
@@ -173,12 +247,43 @@ async def _latest_market_reference(
     }
 
 
+def _market_reference_age_seconds(
+    market_reference: dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+) -> Decimal | None:
+    reference = market_reference or {}
+    observed_at = reference.get("observed_at")
+    if observed_at is None:
+        return None
+
+    if isinstance(observed_at, datetime):
+        observed = observed_at
+    else:
+        try:
+            observed = datetime.fromisoformat(
+                str(observed_at).replace("Z", "+00:00")
+            )
+        except ValueError:
+            return None
+
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+
+    current_time = now or datetime.now(timezone.utc)
+    age_seconds = max(
+        0.0,
+        (current_time - observed.astimezone(timezone.utc)).total_seconds(),
+    )
+    return Decimal(str(age_seconds))
+
+
 async def _colony_risk_snapshot(
     *,
     repository: Any,
     settings,
     exchange: str,
-) -> dict[str, Decimal]:
+) -> dict[str, Any]:
     max_daily_loss = _d(settings.colony_max_daily_loss_pct)
     max_exposure = _d(settings.colony_max_total_exposure_pct)
     if max_daily_loss <= 0 and max_exposure <= 0:
@@ -191,6 +296,14 @@ async def _colony_risk_snapshot(
             "exposure_pct": Decimal("0"),
             "max_daily_loss_pct": Decimal("0"),
             "max_total_exposure_pct": Decimal("0"),
+            "correlated_exposure": {
+                "version": "correlated-exposure-context-v1",
+                "status": "NOT_EVALUATED",
+                "authority": {
+                    "observational_only": True,
+                    "risk_guard_effect": False,
+                },
+            },
         }
 
     risk_date = datetime.now(timezone.utc).date()
@@ -209,6 +322,41 @@ async def _colony_risk_snapshot(
         exposure = await repository.get_colony_total_exposure_usd(
             exchange=exchange,
         )
+
+    correlated_exposure: dict[str, Any] = {
+        "version": "correlated-exposure-context-v1",
+        "status": "UNAVAILABLE",
+        "authority": {
+            "observational_only": True,
+            "risk_guard_effect": False,
+        },
+    }
+    if (
+        exposure > 0
+        and hasattr(repository, "get_colony_exposure_by_symbol_usd")
+        and hasattr(repository, "get_recent_market_closes")
+    ):
+        try:
+            exposures_by_symbol = (
+                await repository.get_colony_exposure_by_symbol_usd(
+                    exchange=exchange,
+                )
+            )
+            closes_by_symbol = await repository.get_recent_market_closes(
+                exchange=exchange,
+                symbols=list(exposures_by_symbol),
+                interval_minutes=60,
+                limit_per_symbol=72,
+            )
+            correlated_exposure = build_correlated_exposure_context(
+                exposures_by_symbol=exposures_by_symbol,
+                price_series_by_symbol=closes_by_symbol,
+            )
+        except Exception as exc:
+            correlated_exposure = {
+                **correlated_exposure,
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
 
     daily_loss = max(Decimal("0"), starting_net - current_net)
     daily_loss_pct = (
@@ -230,6 +378,7 @@ async def _colony_risk_snapshot(
         "exposure_pct": exposure_pct,
         "max_daily_loss_pct": max_daily_loss,
         "max_total_exposure_pct": max_exposure,
+        "correlated_exposure": correlated_exposure,
     }
 
 
@@ -239,10 +388,12 @@ async def _risk_context(
     agent: dict[str, Any],
     symbol: str,
     price: Decimal,
+    market_reference: dict[str, Any] | None = None,
+    entry_market_reference_max_age_seconds: int = 0,
     event_risk: Decimal = Decimal("0"),
     critic_risk_level: str = "low",
     critic_block_entry: bool = False,
-    colony_risk: dict[str, Decimal] | None = None,
+    colony_risk: dict[str, Any] | None = None,
 ) -> tuple[RiskContext, dict[str, Any] | None]:
     account = await repository.get_account(agent["id"])
     position = await repository.get_position(
@@ -318,6 +469,9 @@ async def _risk_context(
             colony_total_exposure_usd=_d(
                 (colony_risk or {}).get("total_exposure_usd")
             ),
+            correlated_exposure_context=dict(
+                (colony_risk or {}).get("correlated_exposure") or {}
+            ),
             colony_max_daily_loss_pct=_d(
                 (colony_risk or {}).get("max_daily_loss_pct")
             ),
@@ -332,6 +486,15 @@ async def _risk_context(
             ),
             execution_halted=bool(
                 agent.get("execution_halted")
+            ),
+            market_reference_age_seconds=(
+                _market_reference_age_seconds(market_reference)
+            ),
+            entry_market_reference_max_age_seconds=Decimal(
+                str(entry_market_reference_max_age_seconds)
+            ),
+            market_reference_source=str(
+                (market_reference or {}).get("source") or ""
             ),
         ),
         position,
@@ -371,52 +534,22 @@ async def _execute_approved(
     if not approval.approved or not approval.approved_action:
         return False
 
-    account = await repository.get_account(agent["id"])
-    position = await repository.get_position(
-        agent_id=agent["id"],
-        symbol=symbol,
-    )
-    quantity, average_entry = _position_values(position)
-
     execution_price = _execution_reference_price(
         action=approval.approved_action,
         fallback_price=price,
         market_reference=market_reference,
     )
-
-    fill = execute_paper_order(
-        PaperOrderRequest(
-            agent_id=agent["id"],
-            symbol=symbol,
-            action=approval.approved_action,
-            market_price_usd=execution_price,
-            notional_usd=approval.approved_notional_usd,
-            cash_balance_usd=_d(
-                account["cash_balance_usd"]
-            ),
-            position_quantity=quantity,
-            average_entry_price_usd=average_entry,
-            fee_bps=_d(
-                get_settings().paper_fee_bps
-            ),
-            slippage_bps=_d(
-                get_settings().paper_slippage_bps
-            ),
-            trading_style=str(
-                agent["trading_style"]
-            ),
-        )
-    )
-    if not fill.filled:
-        return False
-
-    await repository.apply_fill(
-        decision_id=decision_id,
+    settings = get_settings()
+    venue = create_execution_venue(settings)
+    return await venue.execute_approved(
+        repository=repository,
         agent=agent,
-        fill=fill,
+        symbol=symbol,
+        market_price_usd=execution_price,
+        decision_id=decision_id,
         approval=approval,
+        settings=settings,
     )
-    return True
 
 
 async def _process_protective_exits(
@@ -767,6 +900,17 @@ async def run_once() -> None:
         else None
     )
 
+    experience_recall_repository = (
+        PostgresLearningAnalysisRepository(
+            database_url=settings.database_url
+        )
+        if (
+            settings.database_backend == "postgres"
+            and settings.database_url
+        )
+        else None
+    )
+
     agents = await colony.ensure_seed_agents(
         seed_genomes=SEED_AGENT_GENOMES,
         birth_capital_usd=Decimal(
@@ -820,6 +964,34 @@ async def run_once() -> None:
         return
 
     run_id = str(intelligence_run["id"])
+    runtime_quant_context = await intelligence.get_latest_quant_snapshots(
+        exchange=exchange,
+        symbols=settings.market_data_symbol_list,
+        interval_minutes=settings.analysis_timeframe_list,
+    )
+    missing_runtime_quant = [
+        f"{symbol}:{interval}m"
+        for symbol in settings.market_data_symbol_list
+        for interval in settings.quant_timeframe_list
+        if str(interval) not in runtime_quant_context.get(symbol, {})
+    ]
+    if missing_runtime_quant:
+        print(
+            "[colony] fresh quant context unavailable "
+            f"missing={','.join(missing_runtime_quant)}",
+            flush=True,
+        )
+        return
+
+    intelligence_run = {
+        **intelligence_run,
+        "quant_context": runtime_quant_context,
+    }
+    runtime_decision_context = _runtime_decision_context(
+        intelligence_run_id=run_id,
+        quant_context=runtime_quant_context,
+    )
+
     final_decisions = intelligence_run.get("final_decisions") or {}
     ai_budget_paused = bool(
         final_decisions.get("ai_budget_paused")
@@ -840,20 +1012,30 @@ async def run_once() -> None:
     births = 0
 
     for agent in agents:
-        claimed = await colony.claim_cycle(
+        cycle_claim = await colony.claim_cycle(
             agent_id=agent["id"],
             intelligence_run_id=run_id,
+            decision_context_fingerprint=(
+                runtime_decision_context[
+                    "decision_context_fingerprint"
+                ]
+            ),
             allocated_ai_cost_usd=allocated_cost,
         )
-        if not claimed:
+        if cycle_claim is None:
             continue
 
+        cycle_ai_cost = _d(
+            cycle_claim.get("allocated_ai_cost_usd")
+        )
+
         try:
-            await colony.allocate_ai_cost(
-                agent_id=agent["id"],
-                amount_usd=allocated_cost,
-                intelligence_run_id=run_id,
-            )
+            if cycle_ai_cost > 0:
+                await colony.allocate_ai_cost(
+                    agent_id=agent["id"],
+                    amount_usd=cycle_ai_cost,
+                    intelligence_run_id=run_id,
+                )
             await colony.refresh_agent_equity(
                 agent=agent,
                 exchange=exchange,
@@ -880,11 +1062,81 @@ async def run_once() -> None:
                     agent.get("paper_activation_status") or ""
                 ).upper()
                 genome = agent.get("genome") or {}
+                genome_fingerprint = canonical_fingerprint(genome)
                 paper_execution_authorized = (
                     execution_role == "champion"
                     and activation_status
                     in {"ACTIVE", "DRAINING", "SUSPENDED"}
                 )
+
+                decision_as_of = datetime.now(timezone.utc)
+                quant_context = (
+                    intelligence_run.get("quant_context") or {}
+                )
+                symbol_snapshots = (
+                    quant_context.get(symbol) or {}
+                    if isinstance(quant_context, dict)
+                    else {}
+                )
+                current_regime = classify_point_in_time_regime(
+                    symbol_snapshots
+                    if isinstance(symbol_snapshots, dict)
+                    else {}
+                )
+                experience_recall = (
+                    unavailable_runtime_experience_recall(
+                        lineage=str(agent["lineage"]),
+                        symbol=symbol,
+                        as_of=decision_as_of,
+                        reason="postgres_learning_repository_unavailable",
+                    )
+                )
+                if experience_recall_repository is not None:
+                    try:
+                        recall_rows = await (
+                            experience_recall_repository
+                            .get_runtime_recall_outcomes(
+                                lineage=str(agent["lineage"]),
+                                symbol=symbol,
+                                before=decision_as_of,
+                                limit=DEFAULT_CANDIDATE_LIMIT,
+                            )
+                        )
+                        experience_recall = (
+                            build_runtime_experience_recall(
+                                recall_rows,
+                                lineage=str(agent["lineage"]),
+                                symbol=symbol,
+                                as_of=decision_as_of,
+                                current_strategy_version_id=(
+                                    str(agent["strategy_version_id"])
+                                    if agent.get("strategy_version_id")
+                                    is not None
+                                    else None
+                                ),
+                                current_genome_fingerprint=(
+                                    genome_fingerprint
+                                ),
+                                current_regime=current_regime,
+                            )
+                        )
+                    except LearningAnalysisRepositoryError as exc:
+                        experience_recall = (
+                            unavailable_runtime_experience_recall(
+                                lineage=str(agent["lineage"]),
+                                symbol=symbol,
+                                as_of=decision_as_of,
+                                reason="repository_error",
+                            )
+                        )
+                        print(
+                            "[colony] experience recall unavailable "
+                            f"agent={agent['lineage']} "
+                            f"symbol={symbol} "
+                            f"error={type(exc).__name__}: {exc}",
+                            flush=True,
+                        )
+
                 history_runtime = None
                 if (
                     execution_role == "champion"
@@ -959,6 +1211,18 @@ async def run_once() -> None:
                                 ),
                             },
                         )
+                signal = AgentSignal(
+                    action=signal.action,
+                    confidence=signal.confidence,
+                    score=signal.score,
+                    rationale=signal.rationale,
+                    snapshot={
+                        **signal.snapshot,
+                        "runtime_experience_recall": (
+                            experience_recall
+                        ),
+                    },
+                )
                 signal = _apply_champion_activation_gate(
                     agent=agent,
                     signal=signal,
@@ -978,6 +1242,10 @@ async def run_once() -> None:
                     agent=agent,
                     symbol=symbol,
                     price=price,
+                    market_reference=market_reference,
+                    entry_market_reference_max_age_seconds=(
+                        settings.entry_market_reference_max_age_seconds
+                    ),
                     event_risk=_d(
                         signal.snapshot.get("event_risk"),
                     ),
@@ -1008,6 +1276,7 @@ async def run_once() -> None:
                     strategy_score=signal.score,
                     strategy_snapshot={
                         **signal.snapshot,
+                        "runtime_decision_context": runtime_decision_context,
                         "agent_genome": agent.get("genome") or {},
                         "strategy_identity": {
                             "strategy_version_id": (
@@ -1103,6 +1372,17 @@ async def run_once() -> None:
                         "critic_high_risk_size_multiplier": str(
                             context.critic_high_risk_size_multiplier
                         ),
+                        "market_reference_source": (
+                            context.market_reference_source
+                        ),
+                        "market_reference_age_seconds": (
+                            str(context.market_reference_age_seconds)
+                            if context.market_reference_age_seconds is not None
+                            else None
+                        ),
+                        "entry_market_reference_max_age_seconds": str(
+                            context.entry_market_reference_max_age_seconds
+                        ),
                         "ai_budget_paused": ai_budget_paused,
                         "colony_starting_net_equity_usd": str(
                             context.colony_starting_net_equity_usd
@@ -1112,6 +1392,9 @@ async def run_once() -> None:
                         ),
                         "colony_total_exposure_usd": str(
                             context.colony_total_exposure_usd
+                        ),
+                        "correlated_exposure_context": (
+                            context.correlated_exposure_context
                         ),
                         "colony_max_daily_loss_pct": str(
                             context.colony_max_daily_loss_pct
@@ -1161,13 +1444,21 @@ async def run_once() -> None:
 
             await colony.complete_cycle(
                 agent_id=agent["id"],
-                intelligence_run_id=run_id,
+                decision_context_fingerprint=(
+                    runtime_decision_context[
+                        "decision_context_fingerprint"
+                    ]
+                ),
             )
             processed += 1
         except Exception as exc:
             await colony.fail_cycle(
                 agent_id=agent["id"],
-                intelligence_run_id=run_id,
+                decision_context_fingerprint=(
+                    runtime_decision_context[
+                        "decision_context_fingerprint"
+                    ]
+                ),
                 error=f"{type(exc).__name__}: {exc}",
             )
             print(

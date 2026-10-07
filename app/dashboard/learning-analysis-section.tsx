@@ -69,6 +69,26 @@ type AnalysisDetail = AnalysisSummary & {
   };
 };
 
+type FeatureEffectiveness = {
+  version?: string;
+  status?: string;
+  target?: string;
+  sample_count?: number;
+  coverage_pct?: string | number | null;
+  rank_ic?: string | number | null;
+  partition_ic_mean?: string | number | null;
+  partition_ic_std?: string | number | null;
+  icir?: string | number | null;
+  partition_ic_count?: number;
+  partition_sign_consistency?: string | number | null;
+  regime_sign_consistency?: string | number | null;
+  cross_symbol_sign_consistency?: string | number | null;
+  median_split_positive_return_rate_pct?: string | number | null;
+  decay_status?: string;
+  descriptive_only?: boolean;
+  execution_authority?: boolean;
+};
+
 type Finding = {
   id: number;
   run_id: string;
@@ -82,7 +102,10 @@ type Finding = {
   direction?: string | null;
   direction_consistency?: string | number | null;
   partitions_observed: number;
-  result_json?: Record<string, unknown>;
+  result_json?: {
+    effectiveness?: FeatureEffectiveness;
+    [key: string]: unknown;
+  };
 };
 
 type EvidencePolicyStatus =
@@ -145,6 +168,24 @@ type ProvenanceChain = {
       target_knowledge_id?: string;
     }>;
   };
+  runtime_experience_recall?: {
+    version?: string;
+    status?: string;
+    reason?: string | null;
+    recalled_count?: number;
+    candidate_count?: number;
+    recalled_outcomes?: Array<{
+      outcome_id?: string;
+      outcome?: string;
+      net_return_pct?: string | number | null;
+      entry_primary_regime?: string;
+    }>;
+    authority?: {
+      decision_effect?: string;
+      paper_mutation_allowed?: boolean;
+      live_authority?: boolean;
+    };
+  };
   runtime_intelligence: {
     run?: {
       id?: string | null;
@@ -157,6 +198,19 @@ type ProvenanceChain = {
       model?: string;
       reused_cache?: boolean;
     }>;
+    grounding?: {
+      version?: string;
+      verification_scope?: string;
+      linked_output_count?: number;
+      output_count?: number;
+      explanation_sv?: string;
+      outputs?: Array<{
+        role?: string;
+        status?: string;
+        explanation_sv?: string;
+        semantic_fact_check?: boolean;
+      }>;
+    };
   };
   decision: {
     id?: string;
@@ -179,6 +233,33 @@ type ProvenanceChain = {
     symbol?: string;
     realized_pnl_usd?: string | number | null;
   }>;
+  execution_order_events?: Array<{
+    id?: string;
+    event_sequence?: number;
+    order_id?: string;
+    status?: string;
+    source?: string;
+    source_event_id?: string | null;
+    details?: Record<string, unknown>;
+    occurred_at?: string;
+    created_at?: string;
+  }>;
+  execution_order_aggregates?: Array<{
+    order_id?: string;
+    exchange?: string;
+    symbol?: string;
+    side?: string;
+    execution_mode?: string;
+    simulated?: boolean;
+    status?: string;
+    requested_quantity?: string | number | null;
+    filled_quantity?: string | number | null;
+    remaining_quantity?: string | number | null;
+    average_fill_price_usd?: string | number | null;
+    fill_count?: number;
+    first_fill_at?: string | null;
+    latest_fill_at?: string | null;
+  }>;
   outcomes: Array<{
     id?: string;
     outcome?: string;
@@ -195,8 +276,14 @@ type ProvenanceChain = {
   integrity: {
     knowledge_runtime_consumption_proven: boolean;
     knowledge_strategy_provenance_proven: boolean;
+    experience_recall_recorded?: boolean;
+    experience_recall_linked?: boolean;
+    experience_recall_decision_effect?: boolean;
     runtime_intelligence_linked: boolean;
+    ai_grounding_linked?: boolean;
     risk_evaluation_linked: boolean;
+    execution_order_events_linked?: boolean;
+    execution_order_aggregates_linked?: boolean;
     trade_linked: boolean;
     outcome_linked: boolean;
     experiment_exposure_linked: boolean;
@@ -234,6 +321,17 @@ function pct(value: string | number | null | undefined) {
 function consistency(value: string | number | null | undefined) {
   const parsed = numeric(value);
   return parsed === null ? "—" : `${(parsed * 100).toFixed(0)}%`;
+}
+
+function effectivenessMetric(
+  finding: Finding,
+  key: keyof FeatureEffectiveness,
+) {
+  return finding.result_json?.effectiveness?.[key] as
+    | string
+    | number
+    | null
+    | undefined;
 }
 
 function dateTime(value: string | null | undefined) {
@@ -423,13 +521,15 @@ function ProvenancePanel({
         </p>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
           Knowledge is shown as Strategy Version provenance only when the
-          persisted source link is exact. Direct Knowledge → runtime AI
-          consumption is not claimed because that interaction is not currently
-          recorded.
+          persisted source link is exact. Runtime Experience Recall is shown
+          only when exact prior outcome IDs were persisted on the decision.
+          Recall is observational in v1 and is not claimed to change the
+          decision. Direct Knowledge → runtime AI consumption remains
+          unrecorded.
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
           {
             label: "Strategy versions",
@@ -440,6 +540,12 @@ function ProvenancePanel({
             label: "Runtime proof",
             value: chains.filter(
               (chain) => chain.integrity.runtime_intelligence_linked,
+            ).length,
+          },
+          {
+            label: "Recall proof",
+            value: chains.filter(
+              (chain) => chain.integrity.experience_recall_recorded,
             ).length,
           },
         ].map((item) => (
@@ -466,8 +572,12 @@ function ProvenancePanel({
           {chains.map((chain, index) => {
             const strategy = chain.strategy_provenance.strategy_version;
             const knowledge = chain.strategy_provenance.knowledge_items ?? [];
+            const recall = chain.runtime_experience_recall;
             const outputs = chain.runtime_intelligence.outputs ?? [];
+            const grounding = chain.runtime_intelligence.grounding;
             const trade = chain.trades?.[0];
+            const orderEvents = chain.execution_order_events ?? [];
+            const orderAggregate = chain.execution_order_aggregates?.[0];
             const outcome = chain.outcomes?.[0];
             const experiment = chain.paper_experiments?.[0];
 
@@ -488,16 +598,31 @@ function ProvenancePanel({
                 proven: Boolean(strategy?.id),
               },
               {
+                label: "Experience recall",
+                value:
+                  recall?.status === "ready"
+                    ? `${recall.recalled_count ?? 0} recalled outcomes`
+                    : recall?.status ?? "Not recorded",
+                detail:
+                  recall?.authority?.decision_effect ??
+                  recall?.reason ??
+                  "Observational only",
+                proven:
+                  chain.integrity.experience_recall_recorded === true,
+              },
+              {
                 label: "AI runtime",
                 value: outputs.length
                   ? outputs.map((item) => item.role).filter(Boolean).join(", ")
                   : "No linked outputs",
-                detail: outputs.length
-                  ? outputs
-                      .map((item) => item.provider)
-                      .filter(Boolean)
-                      .join(", ")
-                  : "No Intelligence Run",
+                detail:
+                  grounding?.explanation_sv ??
+                  (outputs.length
+                    ? outputs
+                        .map((item) => item.provider)
+                        .filter(Boolean)
+                        .join(", ")
+                    : "No Intelligence Run"),
                 proven: chain.integrity.runtime_intelligence_linked,
               },
               {
@@ -526,6 +651,23 @@ function ProvenancePanel({
                   chain.risk?.reason ??
                   "Risk evaluation not linked",
                 proven: chain.integrity.risk_evaluation_linked,
+              },
+              {
+                label: "Execution",
+                value: orderAggregate
+                  ? `${String(orderAggregate.status ?? "unknown").toUpperCase()} · ${orderAggregate.fill_count ?? 0} fill${orderAggregate.fill_count === 1 ? "" : "s"}`
+                  : trade
+                    ? "Trade linked"
+                    : "No order record",
+                detail: orderEvents.length
+                  ? orderEvents
+                      .map((event) => event.status)
+                      .filter(Boolean)
+                      .join(" → ")
+                  : "No lifecycle events linked",
+                proven:
+                  chain.integrity.execution_order_events_linked === true ||
+                  chain.integrity.execution_order_aggregates_linked === true,
               },
               {
                 label: "Outcome",
@@ -594,6 +736,102 @@ function ProvenancePanel({
                     </div>
                   ))}
                 </div>
+
+                {(orderAggregate || orderEvents.length > 0) && (
+                  <div className="mt-3 grid gap-2 lg:grid-cols-2">
+                    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        Execution aggregate
+                      </p>
+                      {orderAggregate ? (
+                        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
+                          <span className="text-slate-500">Order</span>
+                          <span className="break-all text-right text-slate-300">
+                            {shortId(orderAggregate.order_id)}
+                          </span>
+                          <span className="text-slate-500">Status</span>
+                          <span className="text-right text-slate-300">
+                            {String(orderAggregate.status ?? "—").toUpperCase()}
+                          </span>
+                          <span className="text-slate-500">Requested</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {String(orderAggregate.requested_quantity ?? "—")}
+                          </span>
+                          <span className="text-slate-500">Filled</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {String(orderAggregate.filled_quantity ?? "—")}
+                          </span>
+                          <span className="text-slate-500">Remaining</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {String(orderAggregate.remaining_quantity ?? "—")}
+                          </span>
+                          <span className="text-slate-500">Average fill</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {fixed(orderAggregate.average_fill_price_usd)}
+                          </span>
+                          <span className="text-slate-500">Fill count</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {orderAggregate.fill_count ?? 0}
+                          </span>
+                          <span className="text-slate-500">First fill</span>
+                          <span className="text-right text-slate-300">
+                            {dateTime(orderAggregate.first_fill_at)}
+                          </span>
+                          <span className="text-slate-500">Latest fill</span>
+                          <span className="text-right text-slate-300">
+                            {dateTime(orderAggregate.latest_fill_at)}
+                          </span>
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-[10px] text-slate-500">
+                          No derived aggregate is linked.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        Order lifecycle
+                      </p>
+                      {orderEvents.length ? (
+                        <div className="mt-2 space-y-2">
+                          {orderEvents.map((event, eventIndex) => (
+                            <div
+                              key={event.id ?? `${event.order_id ?? "order"}-${event.event_sequence ?? eventIndex}`}
+                              className="rounded-lg border border-white/[0.05] bg-black/15 p-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-medium text-slate-200">
+                                  #{event.event_sequence ?? eventIndex + 1}{" "}
+                                  {String(event.status ?? "unknown").toUpperCase()}
+                                </span>
+                                <span className="text-[9px] text-slate-500">
+                                  {event.source ?? "—"}
+                                </span>
+                              </div>
+                              <p className="mt-1 break-all text-[9px] text-slate-500">
+                                {event.source_event_id ?? "No source event ID"}
+                              </p>
+                              <p className="mt-1 text-[9px] text-slate-600">
+                                {dateTime(event.occurred_at)}
+                              </p>
+                              {event.details &&
+                                Object.keys(event.details).length > 0 && (
+                                  <p className="mt-1 break-all font-mono text-[9px] text-slate-600">
+                                    {JSON.stringify(event.details)}
+                                  </p>
+                                )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-[10px] text-slate-500">
+                          No append-only order events are linked.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {!chain.integrity.knowledge_runtime_consumption_proven && (
                   <p className="mt-3 text-xs text-slate-500">
@@ -851,7 +1089,7 @@ function AnalysisPopup({
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 text-slate-500">
                         <tr>
-                          {["Feature", "Status", "Effekt", "Riktning", "Konst.", "W-medel", "L-medel", "W/L"].map((h) => (
+                          {["Feature", "Status", "Effekt", "IC", "ICIR", "Riktning", "Konst.", "W-medel", "L-medel", "W/L"].map((h) => (
                             <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>
                           ))}
                         </tr>
@@ -869,6 +1107,8 @@ function AnalysisPopup({
                               {f.status === "signal" ? "Signal" : f.status === "no_signal" ? "Ingen" : f.status}
                             </td>
                             <td className="px-3 py-2 tabular-nums" style={{ color: numeric(f.effect_size) === null ? undefined : toneColor(numeric(f.effect_size) as number) }}>{fixed(f.effect_size, 3)}</td>
+                            <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.ACCENT }}>{fixed(effectivenessMetric(f, "rank_ic"), 3)}</td>
+                            <td className="px-3 py-2 tabular-nums" style={{ color: SAGE.ACCENT }}>{fixed(effectivenessMetric(f, "icir"), 3)}</td>
                             <td className="px-3 py-2 text-xs text-slate-600">{directionSwedish(f.direction)}</td>
                             <td className="px-3 py-2 tabular-nums text-slate-600">{consistency(f.direction_consistency)}</td>
                             <td className="px-3 py-2 tabular-nums text-slate-600">{fixed(f.winner_mean, 4)}</td>
@@ -893,6 +1133,8 @@ function AnalysisPopup({
                         </div>
                         <div className="flex items-center gap-3 pl-3 text-xs text-slate-500">
                           <span>eff. {fixed(f.effect_size, 3)}</span>
+                          <span>IC {fixed(effectivenessMetric(f, "rank_ic"), 3)}</span>
+                          <span>ICIR {fixed(effectivenessMetric(f, "icir"), 3)}</span>
                           <span>{consistency(f.direction_consistency)} kons.</span>
                           <span className="ml-auto">{f.winner_samples}W/{f.loser_samples}L</span>
                         </div>

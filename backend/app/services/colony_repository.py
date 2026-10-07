@@ -71,7 +71,10 @@ class SupabaseColonyRepository:
                 "GET",
                 "agents",
                 params={
-                    "select": "id,genome,birth_capital_usd",
+                    "select": (
+                        "id,genome,birth_capital_usd,"
+                        "execution_role,strategy_version_id"
+                    ),
                     "lineage": f"eq.{lineage}",
                     "generation": "eq.0",
                     "limit": "1",
@@ -79,34 +82,46 @@ class SupabaseColonyRepository:
             )
             if rows:
                 agent_id = str(rows[0]["id"])
-                existing_genome = rows[0].get("genome") or {}
-                synced_genome = dict(genome)
-                if "entry_cash_pct" in existing_genome:
-                    synced_genome["entry_cash_pct"] = (
-                        existing_genome["entry_cash_pct"]
+                strategy_bound = (
+                    rows[0].get("strategy_version_id") is not None
+                )
+                champion_bound = (
+                    str(
+                        rows[0].get("execution_role") or "evolution"
                     )
-                else:
-                    synced_genome.pop("entry_cash_pct", None)
-                style = str(genome.get("trading_style") or "day")
-                max_hold = (
-                    swing_max_hold_minutes
-                    if style == "swing"
-                    else day_max_hold_minutes
+                    == "champion"
                 )
-                await self._request(
-                    "PATCH",
-                    "agents",
-                    params={"id": f"eq.{agent_id}"},
-                    json_body={
-                        "genome": synced_genome,
-                        "trading_style": style,
-                        "max_holding_minutes": max_hold,
-                        "updated_at": datetime.now(
-                            timezone.utc
-                        ).isoformat(),
-                    },
-                    prefer="return=minimal",
-                )
+                if not (strategy_bound or champion_bound):
+                    existing_genome = rows[0].get("genome") or {}
+                    synced_genome = dict(genome)
+                    if "entry_cash_pct" in existing_genome:
+                        synced_genome["entry_cash_pct"] = (
+                            existing_genome["entry_cash_pct"]
+                        )
+                    else:
+                        synced_genome.pop("entry_cash_pct", None)
+                    style = str(
+                        genome.get("trading_style") or "day"
+                    )
+                    max_hold = (
+                        swing_max_hold_minutes
+                        if style == "swing"
+                        else day_max_hold_minutes
+                    )
+                    await self._request(
+                        "PATCH",
+                        "agents",
+                        params={"id": f"eq.{agent_id}"},
+                        json_body={
+                            "genome": synced_genome,
+                            "trading_style": style,
+                            "max_holding_minutes": max_hold,
+                            "updated_at": datetime.now(
+                                timezone.utc
+                            ).isoformat(),
+                        },
+                        prefer="return=minimal",
+                    )
                 account_rows = await self._request(
                     "GET",
                     "paper_accounts",
@@ -474,48 +489,74 @@ class SupabaseColonyRepository:
         *,
         agent_id: UUID | str,
         intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         allocated_ai_cost_usd: Decimal,
-    ) -> bool:
+    ) -> dict[str, Any] | None:
         existing = await self._request(
             "GET",
             "agent_cycles",
             params={
                 "select": "id",
                 "agent_id": f"eq.{agent_id}",
-                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "decision_context_fingerprint": (
+                    f"eq.{decision_context_fingerprint}"
+                ),
                 "limit": "1",
             },
         )
         if existing:
-            return False
+            return None
 
-        await self._request(
+        prior_cost = await self._request(
+            "GET",
+            "agent_cycles",
+            params={
+                "select": "id",
+                "agent_id": f"eq.{agent_id}",
+                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "allocated_ai_cost_usd": "gt.0",
+                "limit": "1",
+            },
+        )
+        cycle_ai_cost = (
+            Decimal("0")
+            if prior_cost
+            else allocated_ai_cost_usd
+        )
+
+        rows = await self._request(
             "POST",
             "agent_cycles",
             json_body={
                 "agent_id": str(agent_id),
                 "intelligence_run_id": str(intelligence_run_id),
                 "status": "processing",
-                "allocated_ai_cost_usd": str(
-                    allocated_ai_cost_usd
+                "allocated_ai_cost_usd": str(cycle_ai_cost),
+                "decision_context_fingerprint": (
+                    decision_context_fingerprint
                 ),
             },
-            prefer="return=minimal",
+            prefer="return=representation",
         )
-        return True
+        return {
+            "id": rows[0]["id"],
+            "allocated_ai_cost_usd": cycle_ai_cost,
+        }
 
     async def complete_cycle(
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
     ) -> None:
         await self._request(
             "PATCH",
             "agent_cycles",
             params={
                 "agent_id": f"eq.{agent_id}",
-                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "decision_context_fingerprint": (
+                    f"eq.{decision_context_fingerprint}"
+                ),
             },
             json_body={
                 "status": "completed",
@@ -531,7 +572,7 @@ class SupabaseColonyRepository:
         self,
         *,
         agent_id: UUID | str,
-        intelligence_run_id: UUID | str,
+        decision_context_fingerprint: str,
         error: str,
     ) -> None:
         await self._request(
@@ -539,7 +580,9 @@ class SupabaseColonyRepository:
             "agent_cycles",
             params={
                 "agent_id": f"eq.{agent_id}",
-                "intelligence_run_id": f"eq.{intelligence_run_id}",
+                "decision_context_fingerprint": (
+                    f"eq.{decision_context_fingerprint}"
+                ),
             },
             json_body={
                 "status": "failed",

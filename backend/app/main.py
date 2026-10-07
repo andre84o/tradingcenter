@@ -62,6 +62,10 @@ from app.services.challenger_repository import (
     ChallengerRepositoryError,
     PostgresChallengerRepository,
 )
+from app.services.champion_health_repository import (
+    ChampionHealthRepositoryError,
+    PostgresChampionHealthRepository,
+)
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.confidence_calibration_repository import (
@@ -101,7 +105,10 @@ from app.services.lifecycle_v2 import (
     DEATH_CAPITAL_FLOOR_PCT,
     REPRODUCTION_MULTIPLIER,
 )
-from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
+from app.services.market_data.adapter import (
+    MarketDataAdapterError,
+    create_market_data_adapter,
+)
 from app.services.market_intelligence_snapshot_repository import (
     MarketIntelligenceSnapshotRepositoryError,
     PostgresMarketIntelligenceSnapshotRepository,
@@ -721,6 +728,27 @@ def _require_learning_analysis_repository():
         ) from exc
 
 
+def _require_champion_health_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Champion Health requires PostgreSQL",
+        )
+    try:
+        return PostgresChampionHealthRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Champion Health database is unavailable",
+        ) from exc
+
+
 def _require_decision_provenance_repository():
     settings = get_settings()
     if (
@@ -920,6 +948,18 @@ async def learning_analysis_provenance(
             detail="Learning analysis not found",
         )
     return result
+
+
+@protected_api.get("/champion-health/current")
+async def champion_health_current():
+    repository = _require_champion_health_repository()
+    try:
+        return await repository.get_current_health()
+    except ChampionHealthRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Champion Health unavailable",
+        ) from exc
 
 
 @protected_api.get(
@@ -1666,7 +1706,7 @@ async def backtest_run(payload: BacktestRequest):
         )
 
     repository = create_backtest_repository(settings)
-    kraken = KrakenMarketDataClient(settings.kraken_api_url)
+    market_data = create_market_data_adapter(settings)
 
     async def load_candles(interval: int):
         if payload.history_days > 0:
@@ -1703,7 +1743,7 @@ async def backtest_run(payload: BacktestRequest):
         if len(stored) >= payload.candle_limit:
             return interval, stored
 
-        fresh = await kraken.fetch_candles(
+        fresh = await market_data.fetch_candles(
             symbol,
             interval_minutes=interval,
             limit=payload.candle_limit,
@@ -1775,7 +1815,7 @@ async def backtest_run(payload: BacktestRequest):
             lineage=lineage,
             result=result,
         )
-    except (BacktestRepositoryError, MarketDataError, ValueError) as exc:
+    except (BacktestRepositoryError, MarketDataAdapterError, ValueError) as exc:
         raise HTTPException(
             status_code=400,
             detail=str(exc),

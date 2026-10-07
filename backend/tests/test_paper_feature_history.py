@@ -17,7 +17,9 @@ from app.services.paper_feature_history import (
     FINALIZED_CANDLE_SOURCE,
     FINALIZED_CANDLE_SOURCE_VERSION,
     build_paper_feature_history,
+    build_point_in_time_feature_history,
 )
+from app.services.paper_shadow import evaluate_shadow_signal
 
 
 def _history_genome() -> dict:
@@ -626,3 +628,71 @@ def test_research_and_paper_share_normalized_history_fingerprint() -> None:
             "feature_history"
         ][15]
     ]
+
+
+def test_shadow_reuses_same_point_in_time_feature_history() -> None:
+    async def exercise():
+        repo = FakeRepository()
+        return await build_point_in_time_feature_history(
+            repository=repo,
+            genome=_history_genome(),
+            symbol="BTC/USD",
+            exchange="kraken",
+            intelligence_run=_run(),
+            audit_context={
+                "runtime_context": "paper_shadow",
+                "shadow_role": "challenger",
+                "paper_shadow_run_id": "shadow-test",
+            },
+        )
+
+    history = asyncio.run(exercise())
+    assert history["ok"] is True
+    assert history["required"] is True
+    assert history["audit"]["runtime_context"] == "paper_shadow"
+
+    signal = evaluate_shadow_signal(
+        genome=_history_genome(),
+        symbol="BTC/USD",
+        intelligence_run=_run(),
+        feature_history_result=history,
+    )
+
+    assert (
+        signal["snapshot"]["paper_shadow_feature_history"][
+            "feature_history_fingerprint"
+        ]
+        == history["audit"]["feature_history_fingerprint"]
+    )
+    assert (
+        signal["snapshot"]["entry_rules"][0]["feature_source"]
+        == "feature_adapter"
+    )
+
+
+def test_shadow_history_failure_blocks_instead_of_changing_semantics() -> None:
+    blocked = {
+        "ok": False,
+        "required": True,
+        "reason": "insufficient_feature_history",
+        "feature_history": {},
+        "audit": {
+            "status": "blocked",
+            "reason": "insufficient_feature_history",
+            "runtime_context": "paper_shadow",
+        },
+    }
+
+    signal = evaluate_shadow_signal(
+        genome=_history_genome(),
+        symbol="BTC/USD",
+        intelligence_run=_run(),
+        feature_history_result=blocked,
+    )
+
+    assert signal["action"] == "HOLD"
+    assert signal["snapshot"]["failed_gate"] == "feature_history"
+    assert (
+        signal["snapshot"]["paper_shadow_feature_history"]["status"]
+        == "blocked"
+    )

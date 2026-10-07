@@ -6,10 +6,11 @@ from typing import Any
 
 from app.config import get_settings
 from app.domain.models import ExecutionMode
-from app.services.market_data.kraken_websocket import (
-    KrakenTicker,
-    KrakenWebSocketError,
-    stream_kraken_tickers,
+from app.services.market_data.adapter import (
+    MarketDataAdapter,
+    MarketDataAdapterError,
+    RealtimeTicker,
+    create_market_data_adapter,
 )
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
@@ -28,17 +29,19 @@ class RealtimePaperExecutionWorker:
         settings: Any,
         market_repository: Any,
         colony_repository: Any,
+        market_data_adapter: MarketDataAdapter | None = None,
     ) -> None:
         self.settings = settings
         self.market_repository = market_repository
         self.colony_repository = colony_repository
+        self.market_data_adapter = market_data_adapter
         self._last_persisted: dict[str, float] = {}
         self._last_position_refresh: dict[str, float] = {}
         self._positions: dict[str, list[dict[str, Any]]] = {}
 
     async def _persist_if_due(
         self,
-        ticker: KrakenTicker,
+        ticker: RealtimeTicker,
         monotonic_now: float,
     ) -> int | None:
         last = self._last_persisted.get(ticker.symbol)
@@ -80,7 +83,7 @@ class RealtimePaperExecutionWorker:
             self._last_position_refresh[symbol] = monotonic_now
         return self._positions.get(symbol, [])
 
-    async def handle_ticker(self, ticker: KrakenTicker) -> int:
+    async def handle_ticker(self, ticker: RealtimeTicker) -> int:
         monotonic_now = time.monotonic()
         market_observation_id = await self._persist_if_due(
             ticker,
@@ -94,8 +97,8 @@ class RealtimePaperExecutionWorker:
         if not positions:
             return 0
 
-        # PAPER models a long-position market exit. Kraken's best bid is
-        # the executable side, so both the trigger and execution reference
+        # PAPER models a long-position market exit. The provider's best
+        # bid is the executable side, so trigger and execution reference
         # use bid before the existing PAPER slippage model is applied.
         trigger_price = ticker.bid_price
         execution_price = ticker.bid_price
@@ -127,7 +130,7 @@ class RealtimePaperExecutionWorker:
                 "bid_price_usd": str(ticker.bid_price),
                 "ask_price_usd": str(ticker.ask_price),
                 "observed_at": ticker.observed_at.isoformat(),
-                "source": "kraken_ws_v2",
+                "source": ticker.source,
             }
             if market_observation_id is not None:
                 market_reference["market_observation_id"] = (
@@ -138,12 +141,12 @@ class RealtimePaperExecutionWorker:
                 repository=self.colony_repository,
                 agent=row,
                 position=row,
-                exchange="kraken",
+                exchange=ticker.exchange,
                 trigger_price=trigger_price,
                 execution_price=execution_price,
                 settings=self.settings,
                 now=ticker.observed_at,
-                source="kraken_ws_v2",
+                source=ticker.source,
                 market_reference=market_reference,
             ):
                 closed_agent_ids.add(str(row["agent_id"]))
@@ -163,8 +166,12 @@ async def run_connection(
     worker: RealtimePaperExecutionWorker,
 ) -> None:
     settings = worker.settings
-    async for ticker in stream_kraken_tickers(
-        url=settings.kraken_websocket_url,
+    adapter = worker.market_data_adapter
+    if adapter is None:
+        raise MarketDataAdapterError(
+            "Realtime execution requires a market-data adapter"
+        )
+    async for ticker in adapter.stream_tickers(
         symbols=settings.market_data_symbol_list,
     ):
         closed = await worker.handle_ticker(ticker)
@@ -194,16 +201,18 @@ async def run_forever() -> None:
             "LIVE order execution remains locked"
         )
 
+    market_data_adapter = create_market_data_adapter(settings)
     worker = RealtimePaperExecutionWorker(
         settings=settings,
         market_repository=create_market_data_repository(settings),
         colony_repository=create_colony_repository(settings),
+        market_data_adapter=market_data_adapter,
     )
 
     print(
         "[realtime-execution] started "
+        f"provider={market_data_adapter.provider} "
         f"symbols={','.join(settings.market_data_symbol_list)} "
-        f"url={settings.kraken_websocket_url} "
         f"persist_seconds={settings.realtime_price_persist_seconds} "
         f"position_refresh_seconds="
         f"{settings.realtime_position_refresh_seconds}",
@@ -217,7 +226,7 @@ async def run_forever() -> None:
             backoff_seconds = 1.0
         except asyncio.CancelledError:
             raise
-        except (KrakenWebSocketError, OSError, RuntimeError) as exc:
+        except (MarketDataAdapterError, OSError, RuntimeError) as exc:
             print(
                 "[realtime-execution] reconnect "
                 f"error={type(exc).__name__}: {exc} "

@@ -21,15 +21,23 @@ class KrakenTicker:
     bid_price: Decimal
     ask_price: Decimal
 
+    @property
+    def exchange(self) -> str:
+        return "kraken"
+
+    @property
+    def source(self) -> str:
+        return "kraken_ws_v2"
+
     def as_record(self) -> dict[str, Any]:
         return {
-            "exchange": "kraken",
+            "exchange": self.exchange,
             "symbol": self.symbol,
             "observed_at": self.observed_at,
             "last_price": self.last_price,
             "bid_price": self.bid_price,
             "ask_price": self.ask_price,
-            "source": "kraken_ws_v2",
+            "source": self.source,
         }
 
 

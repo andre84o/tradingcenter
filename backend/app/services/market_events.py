@@ -11,6 +11,7 @@ from xml.etree import ElementTree as ET
 import httpx
 
 from app.config import Settings
+from app.services.economic_surprise import build_economic_surprise
 
 
 class MarketEventFeedError(RuntimeError):
@@ -23,6 +24,7 @@ SOURCE_QUALITY = {
     "bls": "primary",
     "bea": "primary",
     "alpha_vantage": "high",
+    "trading_economics": "high",
     "gdelt": "medium",
 }
 
@@ -235,6 +237,18 @@ def _clean_text(value: Any) -> str:
 def _contains_any(text: str, terms: tuple[str, ...]) -> bool:
     lowered = text.lower()
     return any(term in lowered for term in terms)
+
+
+def _float_or_none(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed != parsed or parsed in {float("inf"), float("-inf")}:
+        return None
+    return parsed
 
 
 def _parse_event_time(value: Any) -> str | None:
@@ -543,6 +557,36 @@ class MarketEventFeedClient:
             )
         return payload
 
+    async def _get_json_list(
+        self,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: float = 20.0,
+    ) -> list[dict[str, Any]]:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(url, params=params)
+
+        if response.status_code >= 400:
+            raise MarketEventFeedError(
+                f"HTTP {response.status_code} from market-event source"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise MarketEventFeedError(
+                "Market-event source returned invalid JSON"
+            ) from exc
+        if not isinstance(payload, list):
+            raise MarketEventFeedError(
+                "Market-event source returned unexpected JSON"
+            )
+        return [
+            dict(item)
+            for item in payload
+            if isinstance(item, dict)
+        ]
+
     async def _post_json(
         self,
         url: str,
@@ -580,7 +624,10 @@ class MarketEventFeedClient:
         headers: dict[str, str] | None = None,
         timeout: float = 20.0,
     ) -> str:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+        ) as client:
             response = await client.get(url, headers=headers)
 
         if response.status_code >= 400:
@@ -712,6 +759,109 @@ class MarketEventFeedClient:
                 events.append(event)
         return events
 
+    async def _fetch_trading_economics_calendar(
+        self,
+        *,
+        symbols: list[str],
+    ) -> list[dict[str, Any]]:
+        if not self.settings.trading_economics_calendar_enabled:
+            return []
+        if not self.settings.trading_economics_api_key.strip():
+            return []
+
+        now = datetime.now(timezone.utc)
+        start = (
+            now - timedelta(
+                hours=self.settings.market_event_max_age_hours
+            )
+        ).date().isoformat()
+        end = now.date().isoformat()
+        payload = await self._get_json_list(
+            (
+                "https://api.tradingeconomics.com/calendar/country/"
+                f"united%20states/{start}/{end}"
+            ),
+            params={
+                "c": self.settings.trading_economics_api_key,
+                "values": "true",
+                "f": "json",
+            },
+        )
+
+        events: list[dict[str, Any]] = []
+        for item in payload:
+            actual = _float_or_none(item.get("ActualValue"))
+            forecast = _float_or_none(item.get("ForecastValue"))
+            previous = _float_or_none(item.get("PreviousValue"))
+            surprise = build_economic_surprise(
+                actual=actual,
+                forecast=forecast,
+                previous=previous,
+            )
+            if surprise["status"] != "READY":
+                continue
+
+            try:
+                importance = int(item.get("Importance") or 1)
+            except (TypeError, ValueError):
+                importance = 1
+            if importance < 2:
+                continue
+
+            event_name = _clean_text(
+                item.get("Event")
+                or item.get("Category")
+                or "Economic release"
+            )
+            country = _clean_text(item.get("Country")) or "United States"
+            actual_text = _clean_text(item.get("Actual"))
+            forecast_text = _clean_text(item.get("Forecast"))
+            previous_text = _clean_text(item.get("Previous"))
+            headline = (
+                f"{country} {event_name}: "
+                f"{actual_text or actual} vs "
+                f"{forecast_text or forecast} forecast"
+            )
+            summary = (
+                f"Previous: {previous_text or previous}. "
+                "Consensus surprise magnitude is normalized "
+                "deterministically; directional market impact is not inferred."
+            )
+            event = self._build_event(
+                source="trading_economics",
+                headline=headline,
+                summary=summary,
+                url=item.get("SourceURL"),
+                event_time=item.get("Date"),
+                symbols=symbols,
+                surprise=float(surprise["surprise_magnitude"]),
+            )
+            event["category"] = "macro"
+            event["severity"] = {
+                1: "low",
+                2: "medium",
+                3: "high",
+            }.get(importance, "medium")
+            event["impact"] = "neutral"
+            event["source_quality"] = "high"
+            event["confidence"] = 0.80
+            event["symbols"] = list(symbols)
+            event["economic_release"] = {
+                "calendar_id": _clean_text(item.get("CalendarId")) or None,
+                "country": country,
+                "category": _clean_text(item.get("Category")) or None,
+                "event": event_name,
+                "reference": _clean_text(item.get("Reference")) or None,
+                "importance": importance,
+                "actual": actual_text or None,
+                "forecast": forecast_text or None,
+                "previous": previous_text or None,
+                "ticker": _clean_text(item.get("Ticker")) or None,
+                "surprise": surprise,
+            }
+            events.append(event)
+        return events
+
     async def _fetch_federal_reserve(
         self,
         *,
@@ -745,7 +895,7 @@ class MarketEventFeedClient:
             )
 
         xml_text = await self._get_text(
-            "https://www.sec.gov/rss/news/press.xml",
+            "https://www.sec.gov/news/pressreleases.rss",
             headers={"User-Agent": self.settings.sec_user_agent},
         )
         root = ET.fromstring(xml_text)
@@ -926,6 +1076,16 @@ class MarketEventFeedClient:
             ("bls", self._fetch_bls(symbols=symbols)),
             ("bea", self._fetch_bea(symbols=symbols)),
         ]
+        if self.settings.trading_economics_calendar_enabled:
+            fetchers.insert(
+                0,
+                (
+                    "trading_economics",
+                    self._fetch_trading_economics_calendar(
+                        symbols=symbols
+                    ),
+                ),
+            )
         if self.settings.gdelt_news_enabled:
             fetchers.insert(
                 0,

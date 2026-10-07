@@ -43,6 +43,39 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
         knowledge_items=[{"id": "knowledge-1"}],
         knowledge_relations=[],
         experiment_exposures=[],
+        execution_order_events=[
+            {
+                "id": "event-1",
+                "event_sequence": 1,
+                "order_id": "order-1",
+                "status": "submitted",
+                "source": "paper_execution",
+                "source_event_id": "paper-decision:decision-1:submitted",
+                "details": {"simulated": True},
+                "occurred_at": "2026-10-07T16:00:00+00:00",
+            },
+            {
+                "id": "event-2",
+                "event_sequence": 2,
+                "order_id": "order-1",
+                "status": "filled",
+                "source": "paper_execution",
+                "source_event_id": "paper-decision:decision-1:filled",
+                "details": {"simulated": True},
+                "occurred_at": "2026-10-07T16:00:01+00:00",
+            },
+        ],
+        execution_order_aggregates=[
+            {
+                "order_id": "order-1",
+                "status": "filled",
+                "requested_quantity": "1",
+                "filled_quantity": "1",
+                "remaining_quantity": "0",
+                "average_fill_price_usd": "100",
+                "fill_count": 1,
+            }
+        ],
     )
 
     assert (
@@ -64,7 +97,14 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
     )
     assert result["integrity"]["execution_order_linked"] is True
     assert result["integrity"]["execution_fill_linked"] is True
+    assert result["integrity"]["execution_order_events_linked"] is True
+    assert result["integrity"]["execution_order_aggregates_linked"] is True
     assert result["integrity"]["position_episode_linked"] is True
+    assert [
+        row["status"]
+        for row in result["execution_order_events"]
+    ] == ["submitted", "filled"]
+    assert result["execution_order_aggregates"][0]["fill_count"] == 1
     assert result["integrity"]["trade_linked"] is True
     assert result["integrity"]["outcome_linked"] is True
 
@@ -78,6 +118,8 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
     assert "market_snapshot_used_by_intelligence_run" in relations
     assert "created_execution_order" in relations
     assert "order_produced_fill" in relations
+    assert "order_lifecycle_event" in relations
+    assert "order_aggregate_derived_from_fills" in relations
     assert "applied_to_position_episode" in relations
     assert "fill_recorded_as_trade" in relations
     assert "decision_attributed_to_trade_outcome" in relations
@@ -138,3 +180,73 @@ def test_legacy_decision_fails_closed_on_knowledge_link() -> None:
         for node in result["graph"]["nodes"]
     } == {"decision"}
     assert result["graph"]["edges"] == []
+
+
+def test_provenance_records_exact_runtime_experience_recall() -> None:
+    result = build_decision_provenance(
+        decision={
+            "id": "decision-recall",
+            "agent_id": "agent-1",
+            "strategy_version_id": None,
+            "intelligence_run_id": "intel-1",
+            "strategy_snapshot": {
+                "runtime_experience_recall": {
+                    "version": "runtime-experience-recall-v1",
+                    "status": "ready",
+                    "recalled_count": 1,
+                    "recalled_outcomes": [
+                        {
+                            "outcome_id": "outcome-old-1",
+                            "outcome": "loss",
+                            "net_return_pct": "-1.2",
+                            "entry_primary_regime": "trend_up",
+                        }
+                    ],
+                    "authority": {
+                        "decision_effect": (
+                            "none_observational_v1"
+                        ),
+                        "paper_mutation_allowed": False,
+                        "live_authority": False,
+                    },
+                }
+            },
+        },
+        intelligence_outputs=[],
+        risk_evaluation=None,
+        trades=[],
+        outcomes=[],
+        knowledge_items=[],
+        knowledge_relations=[],
+        experiment_exposures=[],
+    )
+
+    assert (
+        result["provenance_version"]
+        == "decision-provenance-read-model-v5"
+    )
+    recall = result["runtime_experience_recall"]
+    assert recall["status"] == "ready"
+    assert recall["recalled_count"] == 1
+    assert result["integrity"]["experience_recall_recorded"] is True
+    assert result["integrity"]["experience_recall_linked"] is True
+    assert (
+        result["integrity"]["experience_recall_decision_effect"]
+        is False
+    )
+
+    recalled_nodes = [
+        node
+        for node in result["graph"]["nodes"]
+        if node["kind"] == "recalled_trade_outcome"
+    ]
+    assert [node["ref_id"] for node in recalled_nodes] == [
+        "outcome-old-1"
+    ]
+    recall_edges = [
+        edge
+        for edge in result["graph"]["edges"]
+        if edge["relation"] == "recalled_before_decision"
+    ]
+    assert len(recall_edges) == 1
+    assert recall_edges[0]["causal_claim"] is False

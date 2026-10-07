@@ -78,6 +78,8 @@ def promotion_policy_snapshot() -> dict[str, Any]:
         "require_positive_median_window_return": True,
         "economic_returns_are_cost_aware": True,
         "require_regime_evidence_presence": True,
+        "selection_bias_evidence_required": False,
+        "selection_bias_evidence_observational_only": True,
         "threshold_calibration_status": "PROVISIONAL_UNCALIBRATED",
         "require_positive_challenger_mean_action_quality": True,
         "require_positive_mean_action_quality_delta": True,
@@ -122,8 +124,9 @@ def _historical_evidence(
     window_returns: list[Decimal] = []
     worst_window_return: Decimal | None = None
     net_pnl_seen = False
+    selection_bias_rows: list[dict[str, Any]] = []
 
-    for symbol_payload in per_symbol.values():
+    for symbol, symbol_payload in per_symbol.items():
         if not isinstance(symbol_payload, dict):
             continue
         walk_forward = symbol_payload.get("walk_forward")
@@ -146,6 +149,22 @@ def _historical_evidence(
             else {}
         )
         strategy_summary_count += 1
+        selection_bias = (
+            walk_forward.get("selection_bias_evidence")
+            if isinstance(
+                walk_forward.get("selection_bias_evidence"),
+                dict,
+            )
+            else None
+        )
+        if selection_bias is not None:
+            selection_bias_rows.append(
+                {
+                    "symbol": str(symbol),
+                    **selection_bias,
+                }
+            )
+
         window_count = int(walk_forward.get("window_count") or 0)
         total_windows += window_count
         total_trades += int(strategy.get("trade_count") or 0)
@@ -268,6 +287,11 @@ def _historical_evidence(
             "regime_group_count": len(regime_keys),
             "retrospective_only": True,
             "used_as_entry_feature": False,
+        },
+        "selection_bias_evidence": {
+            "observational_only": True,
+            "promotion_gate_effect": False,
+            "symbols": selection_bias_rows,
         },
         "validation_summary": validation_summary,
     }

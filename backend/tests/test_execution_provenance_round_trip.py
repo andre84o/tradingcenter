@@ -7,6 +7,9 @@ from uuid import uuid4
 import pytest
 
 from app.domain.models import PaperOrderRequest, TradeAction
+from app.services.decision_provenance_repository import (
+    PostgresDecisionProvenanceRepository,
+)
 from app.services.paper import execute_paper_order
 from app.services.postgres_repositories import (
     PostgresColonyRepository,
@@ -415,6 +418,64 @@ async def _exercise_execution_provenance() -> None:
         third_observation_id,
     ]
 
+    event_rows = await colony._fetchall(
+        """
+        select
+          order_id,
+          event_sequence,
+          status,
+          source,
+          source_event_id
+        from public.execution_order_events
+        where order_id = any(%s::uuid[])
+        order by event_sequence
+        """,
+        (order_ids,),
+    )
+    assert len(event_rows) == 6
+    for order_id in order_ids:
+        order_events = [
+            row
+            for row in event_rows
+            if row["order_id"] == order_id
+        ]
+        assert [row["status"] for row in order_events] == [
+            "submitted",
+            "filled",
+        ]
+        assert all(
+            row["source"] == "paper_execution"
+            for row in order_events
+        )
+        assert all(
+            row["source_event_id"] is not None
+            for row in order_events
+        )
+
+    aggregate_rows = await colony._fetchall(
+        """
+        select
+          order_id,
+          requested_quantity,
+          filled_quantity,
+          remaining_quantity,
+          average_fill_price_usd,
+          fill_count
+        from public.execution_order_aggregates
+        where order_id = any(%s::uuid[])
+        order by created_at, order_id
+        """,
+        (order_ids,),
+    )
+    assert len(aggregate_rows) == 3
+    for row in aggregate_rows:
+        assert Decimal(str(row["filled_quantity"])) == Decimal(
+            str(row["requested_quantity"])
+        )
+        assert Decimal(str(row["remaining_quantity"])) == Decimal("0")
+        assert Decimal(str(row["average_fill_price_usd"])) > 0
+        assert int(row["fill_count"]) == 1
+
     decision_rows = await colony._fetchall(
         """
         select id, market_observation_id
@@ -429,3 +490,27 @@ async def _exercise_execution_provenance() -> None:
         second_observation_id,
         third_observation_id,
     ]
+
+    provenance_repository = PostgresDecisionProvenanceRepository(
+        database_url=DATABASE_URL
+    )
+    provenance = await provenance_repository.get_decision_provenance(
+        decision_id=first_decision_id
+    )
+    assert provenance is not None
+    assert [
+        row["status"]
+        for row in provenance["execution_order_events"]
+    ] == ["submitted", "filled"]
+    assert len(provenance["execution_order_aggregates"]) == 1
+    aggregate = provenance["execution_order_aggregates"][0]
+    assert Decimal(str(aggregate["filled_quantity"])) == Decimal(
+        str(aggregate["requested_quantity"])
+    )
+    assert Decimal(str(aggregate["remaining_quantity"])) == Decimal("0")
+    assert int(aggregate["fill_count"]) == 1
+    assert provenance["integrity"]["execution_order_events_linked"] is True
+    assert (
+        provenance["integrity"]["execution_order_aggregates_linked"]
+        is True
+    )

@@ -8,6 +8,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.hypothesis_history import prior_hypothesis_record
 from app.services.knowledge_bank import to_json_compatible
 
 
@@ -106,6 +107,107 @@ class PostgresClosedLearningEvolutionRepository:
         except Exception as exc:
             raise ClosedLearningEvolutionRepositoryError(
                 f"Evolution enqueue failed: {exc}"
+            ) from exc
+
+    async def get_prior_hypotheses(
+        self,
+        *,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 5000:
+            raise ValueError("limit must be between 1 and 5000")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          t.id as trigger_id,
+                          t.trigger_fingerprint,
+                          t.basis,
+                          t.created_at,
+                          r.id as run_id,
+                          r.synthesis_fingerprint,
+                          r.hypothesis_identity_fingerprint,
+                          r.status
+                        from public.knowledge_reevaluation_triggers t
+                        left join public.closed_learning_evolution_runs r
+                          on r.trigger_id = t.id
+                        where jsonb_typeof(
+                          t.basis->'hypothesis_synthesis'
+                        ) = 'object'
+                        order by t.created_at desc, t.id desc
+                        limit %s
+                        """,
+                        (limit,),
+                    )
+                    result: list[dict[str, Any]] = []
+                    for row in await cur.fetchall():
+                        basis = row.get("basis") or {}
+                        synthesis = (
+                            basis.get("hypothesis_synthesis")
+                            if isinstance(basis, dict)
+                            else {}
+                        )
+                        synthesis = (
+                            synthesis
+                            if isinstance(synthesis, dict)
+                            else {}
+                        )
+                        selected = synthesis.get("selected_hypothesis")
+                        if not isinstance(selected, dict):
+                            continue
+                        record = prior_hypothesis_record(
+                            selected_hypothesis=selected,
+                            run_id=(
+                                str(row["run_id"])
+                                if row.get("run_id") is not None
+                                else None
+                            ),
+                            trigger_id=int(row["trigger_id"]),
+                            trigger_fingerprint=str(
+                                row["trigger_fingerprint"]
+                            ),
+                            synthesis_fingerprint=(
+                                str(row["synthesis_fingerprint"])
+                                if row.get("synthesis_fingerprint")
+                                is not None
+                                else str(
+                                    synthesis.get(
+                                        "synthesis_fingerprint"
+                                    )
+                                    or ""
+                                )
+                                or None
+                            ),
+                        )
+                        persisted_identity = row.get(
+                            "hypothesis_identity_fingerprint"
+                        )
+                        if (
+                            persisted_identity is not None
+                            and record[
+                                "hypothesis_identity_fingerprint"
+                            ]
+                            != str(persisted_identity)
+                        ):
+                            raise ClosedLearningEvolutionRepositoryError(
+                                "Persisted hypothesis identity does not "
+                                "match trigger synthesis"
+                            )
+                        record["status"] = (
+                            str(row["status"])
+                            if row.get("status") is not None
+                            else "trigger_only"
+                        )
+                        record["created_at"] = row["created_at"]
+                        result.append(record)
+                    return result
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Prior hypothesis history read failed: {exc}"
             ) from exc
 
     async def claim_next(

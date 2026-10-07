@@ -403,6 +403,22 @@ def test_walk_forward_summary_compounds_and_groups_regimes() -> None:
     ] == "3.00000000"
     assert "bull:high" in summary["regime_breakdown"]
     assert summary["methodology"]["test_windows_overlap"] is False
+    selection_bias = summary["selection_bias_evidence"]
+    assert selection_bias["status"] == "READY"
+    assert selection_bias["trial_count"] == 1
+    assert selection_bias["authority"]["promotion_gate_effect"] is False
+
+    searched = summarize_walk_forward(
+        rows,
+        selection_trial_count=12,
+    )
+    assert searched["selection_bias_evidence"]["trial_count"] == 12
+    assert searched["selection_bias_evidence"][
+        "multiple_comparisons_method"
+    ] == "deflated_sharpe_trial_count_proxy_v1"
+    assert float(
+        searched["selection_bias_evidence"]["deflated_sharpe_ratio"]
+    ) <= float(selection_bias["deflated_sharpe_ratio"])
 
 
 

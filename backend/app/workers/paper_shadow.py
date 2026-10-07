@@ -9,15 +9,24 @@ from app.services.automatic_champion_rollback import (
     AutomaticChampionRollbackError,
     PostgresAutomaticChampionRollbackRepository,
 )
+from app.services.champion_health_repository import (
+    PostgresChampionHealthRepository,
+)
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_activation import (
     PaperActivationError,
     PostgresPaperActivationRepository,
 )
+from app.services.paper_feature_history import (
+    build_point_in_time_feature_history,
+)
 from app.services.paper_shadow import (
     PaperShadowError,
     PostgresPaperShadowRepository,
     evaluate_shadow_signal,
+)
+from app.services.postgres_repositories import (
+    PostgresColonyRepository,
 )
 from app.services.promotion_gate import (
     PostgresPromotionGateRepository,
@@ -26,7 +35,7 @@ from app.services.promotion_gate import (
 from app.services.repository_factory import create_intelligence_repository
 
 
-async def run_paper_shadow_cycle() -> dict[str, int]:
+async def run_paper_shadow_cycle() -> dict[str, Any]:
     settings = get_settings()
     if not settings.paper_shadow_enabled:
         return {
@@ -37,6 +46,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "promotion_decisions": 0,
             "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
+            "champion_health_status": "NOT_EVALUATED",
         }
     if settings.database_backend != "postgres":
         raise PaperShadowError(
@@ -44,6 +54,9 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
         )
 
     repository = PostgresPaperShadowRepository(
+        database_url=settings.database_url
+    )
+    feature_repository = PostgresColonyRepository(
         database_url=settings.database_url
     )
     champion = await repository.ensure_incumbent_champion()
@@ -56,6 +69,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "promotion_decisions": 0,
             "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
+            "champion_health_status": "NOT_EVALUATED",
         }
 
     intelligence_repository = create_intelligence_repository(settings)
@@ -98,15 +112,49 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
                 if not isinstance(snapshots, dict) or not snapshots:
                     continue
 
+                exchange = str(
+                    intelligence_run.get("exchange")
+                    or settings.market_data_provider
+                ).lower()
+                champion_history = (
+                    await build_point_in_time_feature_history(
+                        repository=feature_repository,
+                        genome=run["champion_config"],
+                        symbol=symbol,
+                        exchange=exchange,
+                        intelligence_run=intelligence_run,
+                        audit_context={
+                            "runtime_context": "paper_shadow",
+                            "shadow_role": "champion",
+                            "paper_shadow_run_id": str(run["id"]),
+                        },
+                    )
+                )
+                challenger_history = (
+                    await build_point_in_time_feature_history(
+                        repository=feature_repository,
+                        genome=run["challenger_config"],
+                        symbol=symbol,
+                        exchange=exchange,
+                        intelligence_run=intelligence_run,
+                        audit_context={
+                            "runtime_context": "paper_shadow",
+                            "shadow_role": "challenger",
+                            "paper_shadow_run_id": str(run["id"]),
+                        },
+                    )
+                )
                 champion_decision = evaluate_shadow_signal(
                     genome=run["champion_config"],
                     symbol=symbol,
                     intelligence_run=intelligence_run,
+                    feature_history_result=champion_history,
                 )
                 challenger_decision = evaluate_shadow_signal(
                     genome=run["challenger_config"],
                     symbol=symbol,
                     intelligence_run=intelligence_run,
+                    feature_history_result=challenger_history,
                 )
                 market_regime = classify_point_in_time_regime(
                     snapshots
@@ -135,6 +183,9 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
                         "execution_authority": False,
                         "additional_ai_provider_calls": 0,
                         "same_market_input": True,
+                        "feature_input_parity_version": (
+                            "paper-shadow-feature-parity-v1"
+                        ),
                     },
                 )
                 observations += int(inserted)
@@ -204,6 +255,20 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             and activation.get("created") is True
         )
 
+    champion_health_status = "NOT_EVALUATED"
+    try:
+        health_repository = PostgresChampionHealthRepository(
+            database_url=settings.database_url
+        )
+        health = await health_repository.get_current_health()
+        champion_health_status = str(
+            health.get("status") or "UNKNOWN"
+        )
+    except Exception as exc:
+        champion_health_status = (
+            f"UNAVAILABLE:{type(exc).__name__}"
+        )
+
     champion = await repository.ensure_incumbent_champion()
     started = None
     if champion is not None:
@@ -226,6 +291,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             automatic_rollbacks_registered
         ),
         "pending_activations_created": pending_activations_created,
+        "champion_health_status": champion_health_status,
     }
 
 
@@ -263,6 +329,8 @@ async def run_forever() -> None:
                     f"{result['automatic_rollbacks_registered']} "
                     f"pending_activations_created="
                     f"{result['pending_activations_created']} "
+                    f"champion_health="
+                    f"{result['champion_health_status']} "
                     "execution_authority=false",
                     flush=True,
                 )

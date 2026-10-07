@@ -1210,6 +1210,36 @@ def test_compact_quant_context_keeps_market_structure() -> None:
     assert "avg_volume_ratio" not in levels[0]
 
 
+def test_compact_quant_context_keeps_research_indicators() -> None:
+    research_fields = {
+        "ema_200": 95,
+        "ema_200_distance_pct": 5.25,
+        "ema_200_warmup_complete": True,
+        "bollinger_middle_20": 100,
+        "bollinger_upper_20": 105,
+        "bollinger_lower_20": 95,
+        "bollinger_bandwidth_pct": 10,
+        "bollinger_breakout_up": False,
+        "bollinger_breakout_down": False,
+        "volume_ratio_20": 1.75,
+    }
+    snapshots = {
+        "BTC/USD": {
+            "15": {
+                "id": 1,
+                "interval_minutes": 15,
+                "close_price": 100,
+                **research_fields,
+            }
+        }
+    }
+
+    compact = compact_quant_context(snapshots)
+
+    for key, value in research_fields.items():
+        assert compact["BTC/USD"]["15"][key] == value
+
+
 def test_compact_quant_analysis_context_removes_redundant_payload() -> None:
     snapshots = {
         "BTC/USD": {

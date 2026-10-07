@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
-from app.services.market_data.kraken_websocket import KrakenTicker
+from app.services.market_data.adapter import RealtimeTicker
 from app.workers import colony as colony_worker
 from app.workers import realtime_execution
 
@@ -103,7 +103,7 @@ def _position(
     }
 
 
-def test_realtime_worker_uses_best_bid_for_protective_exit(
+def test_realtime_worker_uses_provider_best_bid_for_protective_exit(
     monkeypatch,
 ) -> None:
     position = _position()
@@ -130,7 +130,9 @@ def test_realtime_worker_uses_best_bid_for_protective_exit(
         market_repository=market_repository,
         colony_repository=colony_repository,
     )
-    ticker = KrakenTicker(
+    ticker = RealtimeTicker(
+        exchange="example",
+        source="example_ws",
         symbol="BTC/USD",
         observed_at=NOW,
         last_price=Decimal("99.50"),
@@ -143,8 +145,8 @@ def test_realtime_worker_uses_best_bid_for_protective_exit(
     assert closed == 1
     assert captured["trigger_price"] == Decimal("99")
     assert captured["execution_price"] == Decimal("99")
-    assert captured["source"] == "kraken_ws_v2"
-    assert captured["exchange"] == "kraken"
+    assert captured["source"] == "example_ws"
+    assert captured["exchange"] == "example"
     assert captured["market_reference"]["market_observation_id"] == 1
     assert captured["market_reference"]["bid_price_usd"] == "99"
     assert market_repository.saved_prices[0]["bid_price"] == Decimal("99")

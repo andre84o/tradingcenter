@@ -53,6 +53,19 @@ def test_gdelt_news_is_disabled_by_default() -> None:
     assert settings.gdelt_news_enabled is False
 
 
+def test_economic_calendar_is_disabled_by_default_and_requires_key() -> None:
+    settings = Settings()
+
+    assert settings.trading_economics_calendar_enabled is False
+    assert settings.trading_economics_api_key == ""
+
+    with pytest.raises(
+        ValidationError,
+        match="TRADING_ECONOMICS_API_KEY",
+    ):
+        Settings(trading_economics_calendar_enabled=True)
+
+
 def test_market_event_freshness_window_defaults_to_24_hours() -> None:
     settings = Settings()
 
@@ -298,3 +311,23 @@ def test_research_walk_forward_workers_are_hard_capped_at_three() -> None:
         match="RESEARCH_WALK_FORWARD_WORKERS",
     ):
         Settings(research_walk_forward_workers=4)
+
+
+def test_entry_market_reference_freshness_defaults_to_ten_seconds() -> None:
+    settings = Settings()
+
+    assert settings.entry_market_reference_max_age_seconds == 10
+
+
+def test_entry_market_reference_freshness_window_is_bounded() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS",
+    ):
+        Settings(entry_market_reference_max_age_seconds=1)
+
+    with pytest.raises(
+        ValidationError,
+        match="ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS",
+    ):
+        Settings(entry_market_reference_max_age_seconds=301)

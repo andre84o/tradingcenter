@@ -3,7 +3,10 @@ from copy import deepcopy
 import pytest
 
 from app.config import Settings
-from app.services.agent_strategy import SEED_AGENT_GENOMES
+from app.services.agent_strategy import (
+    SCORE_NORMALIZATION_ACTIVE_V2,
+    SEED_AGENT_GENOMES,
+)
 from app.services.component_reachability_audit import (
     AUDIT_VERSION,
     build_component_reachability_audit,
@@ -288,3 +291,36 @@ def test_runtime_state_reports_actual_pre_veto_score_by_symbol() -> None:
     assert report["normalization_policy"]["reachability_scope"] == (
         "pre_critic_pre_higher_timeframe_score_gate"
     )
+
+
+def test_active_v2_candidate_removes_unavailable_denominator_weight() -> None:
+    candidates = deepcopy(SEED_AGENT_GENOMES)
+    for genome in candidates:
+        genome["score_normalization_policy"] = (
+            SCORE_NORMALIZATION_ACTIVE_V2
+        )
+
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=_intelligence_run(),
+        genomes=candidates,
+    )
+    by_lineage = _by_lineage(report)
+
+    assert report["unreachable_lineages"] == []
+    conservative = by_lineage["conservative-day"]
+    assert (
+        conservative["score_normalization_policy"]
+        == SCORE_NORMALIZATION_ACTIVE_V2
+    )
+    assert conservative["denominator_weight"] == pytest.approx(1.5)
+    assert conservative["max_reachable_buy_score"] == pytest.approx(1.0)
+    assert conservative["buy_reachable"] is True
+    assert conservative["blocked_components"] == ["news"]
+    assert conservative["blocking_components"] == []
+    assert conservative["required_quant_score"] == pytest.approx(0.72)
+
+    macro_swing = by_lineage["macro-swing"]
+    assert macro_swing["denominator_weight"] == pytest.approx(2.3)
+    assert macro_swing["max_reachable_buy_score"] == pytest.approx(1.0)
+    assert macro_swing["buy_reachable"] is True

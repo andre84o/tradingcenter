@@ -271,3 +271,167 @@ def test_fetch_news_payload_skips_disabled_gdelt(monkeypatch) -> None:
     )
 
     assert "gdelt" not in payload["source_status"]
+
+
+def test_trading_economics_calendar_builds_consensus_surprise(monkeypatch) -> None:
+    settings = Settings(
+        trading_economics_api_key="test-key",
+        trading_economics_calendar_enabled=True,
+    )
+    client = MarketEventFeedClient(settings)
+
+    async def fake_get_json_list(*args, **kwargs):
+        return [
+            {
+                "CalendarId": "123",
+                "Date": datetime.now(timezone.utc).isoformat(),
+                "Country": "United States",
+                "Category": "Inflation Rate",
+                "Event": "CPI YoY",
+                "Reference": "Sep",
+                "SourceURL": "https://www.bls.gov/cpi/",
+                "Actual": "3.3%",
+                "Previous": "3.0%",
+                "Forecast": "2.8%",
+                "ActualValue": 3.3,
+                "PreviousValue": 3.0,
+                "ForecastValue": 2.8,
+                "Importance": 3,
+                "Ticker": "CPI YOY",
+            },
+            {
+                "CalendarId": "low",
+                "Date": datetime.now(timezone.utc).isoformat(),
+                "Country": "United States",
+                "Category": "Low importance",
+                "Event": "Low importance",
+                "Actual": "1",
+                "Previous": "1",
+                "Forecast": "1",
+                "ActualValue": 1,
+                "PreviousValue": 1,
+                "ForecastValue": 1,
+                "Importance": 1,
+            },
+        ]
+
+    monkeypatch.setattr(client, "_get_json_list", fake_get_json_list)
+
+    events = asyncio.run(
+        client._fetch_trading_economics_calendar(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert len(events) == 1
+    event = events[0]
+    assert event["source"] == "trading_economics"
+    assert event["category"] == "macro"
+    assert event["severity"] == "high"
+    assert event["impact"] == "neutral"
+    assert event["symbols"] == ["BTC/USD", "ETH/USD"]
+    assert event["surprise"] > 0
+    assert event["economic_release"]["surprise"]["status"] == "READY"
+    assert event["economic_release"]["surprise"][
+        "directional_market_impact"
+    ] == "NOT_INFERRED"
+
+
+def test_fetch_news_payload_skips_disabled_economic_calendar(monkeypatch) -> None:
+    settings = Settings(trading_economics_calendar_enabled=False)
+    client = MarketEventFeedClient(settings)
+
+    async def fail_calendar(*args, **kwargs):
+        raise AssertionError(
+            "Economic calendar must not run while disabled"
+        )
+
+    async def empty_source(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(
+        client,
+        "_fetch_trading_economics_calendar",
+        fail_calendar,
+    )
+    monkeypatch.setattr(client, "_fetch_federal_reserve", empty_source)
+    monkeypatch.setattr(client, "_fetch_sec", empty_source)
+    monkeypatch.setattr(client, "_fetch_bls", empty_source)
+    monkeypatch.setattr(client, "_fetch_bea", empty_source)
+
+    payload = asyncio.run(
+        client.fetch_news_payload(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert "trading_economics" not in payload["source_status"]
+
+
+
+def test_get_text_follows_redirects(monkeypatch) -> None:
+    observed = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "<rss><channel /></rss>"
+
+    class FakeClient:
+        def __init__(
+            self,
+            *,
+            timeout: float,
+            follow_redirects: bool,
+        ) -> None:
+            observed["timeout"] = timeout
+            observed["follow_redirects"] = follow_redirects
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def get(self, url, *, headers=None):
+            observed["url"] = url
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        "app.services.market_events.httpx.AsyncClient",
+        FakeClient,
+    )
+
+    client = MarketEventFeedClient(Settings())
+    text = asyncio.run(
+        client._get_text("https://example.test/redirecting-feed")
+    )
+
+    assert text == "<rss><channel /></rss>"
+    assert observed["follow_redirects"] is True
+
+
+def test_sec_uses_canonical_press_release_rss(monkeypatch) -> None:
+    settings = Settings(
+        sec_user_agent="TradingCenter/1.0 contact=test@example.com"
+    )
+    client = MarketEventFeedClient(settings)
+    observed = {}
+
+    async def fake_get_text(url, *, headers=None, timeout=20.0):
+        observed["url"] = url
+        observed["headers"] = headers
+        return "<rss><channel /></rss>"
+
+    monkeypatch.setattr(client, "_get_text", fake_get_text)
+
+    events = asyncio.run(
+        client._fetch_sec(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert events == []
+    assert observed["url"] == (
+        "https://www.sec.gov/news/pressreleases.rss"
+    )
+    assert observed["headers"]["User-Agent"] == settings.sec_user_agent

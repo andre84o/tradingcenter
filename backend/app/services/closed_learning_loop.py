@@ -9,6 +9,10 @@ from app.services.hypothesis_combination_policy import (
 from app.services.hypothesis_complexity_budget import (
     evaluate_hypothesis_complexity,
 )
+from app.services.hypothesis_history import (
+    evaluate_hypothesis_history_gate,
+    prior_hypothesis_record,
+)
 from app.services.hypothesis_ranking import rank_hypotheses
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.knowledge_update import (
@@ -40,6 +44,7 @@ def build_trigger_hypothesis_synthesis(
     prior_item: dict[str, Any],
     evaluation: dict[str, Any],
     retrieval: dict[str, Any],
+    prior_hypotheses: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if evaluation.get("triggered") is not True:
         raise ValueError(
@@ -134,7 +139,7 @@ def build_trigger_hypothesis_synthesis(
 
     ranking = rank_hypotheses(
         candidates=candidates,
-        prior_hypotheses=[],
+        prior_hypotheses=prior_hypotheses or [],
     )
     selected = None
     selected_key = ranking.get("selected_candidate_key")
@@ -147,6 +152,11 @@ def build_trigger_hypothesis_synthesis(
                 selected = deepcopy(row)
                 break
 
+    history_gate = evaluate_hypothesis_history_gate(
+        selected_hypothesis=selected,
+        prior_hypotheses=prior_hypotheses or [],
+    )
+
     core = {
         "synthesis_version": CLOSED_LOOP_SYNTHESIS_VERSION,
         "trigger_fingerprint": trigger_fingerprint,
@@ -157,14 +167,21 @@ def build_trigger_hypothesis_synthesis(
         "candidate_attempts": attempts,
         "ranking": ranking,
         "selected_hypothesis": selected,
+        "hypothesis_history_gate": history_gate,
         "prior_hypothesis_registry_used": False,
+        "prior_hypothesis_history_used": (
+            prior_hypotheses is not None
+        ),
     }
     return {
         **core,
         "synthesis_fingerprint": canonical_fingerprint(core),
         "next_stage": (
             "test_plan_generation"
-            if selected is not None
+            if (
+                selected is not None
+                and history_gate.get("allow_evolution") is True
+            )
             else "stop"
         ),
         "automatic_test_plan_generation": False,
@@ -178,8 +195,9 @@ def build_trigger_hypothesis_synthesis(
                 "Synthesis is bounded to the top 20 C2 retrieval partners."
             ),
             (
-                "Novelty is trigger-local in v1 because no persisted "
-                "prior-hypothesis registry is consulted."
+                "Novelty and duplicate/retest handling consult persisted "
+                "C4/evolution history; no parallel hypothesis registry "
+                "is introduced."
             ),
         ],
     }
@@ -216,6 +234,20 @@ async def process_projection_for_closed_learning_loop(
     )
     scans: list[dict[str, Any]] = []
     relation_scans: list[dict[str, Any]] = []
+    prior_hypotheses: list[dict[str, Any]] = []
+    if (
+        evolution_repository is not None
+        and hasattr(evolution_repository, "get_prior_hypotheses")
+    ):
+        prior_hypotheses = list(
+            await evolution_repository.get_prior_hypotheses()
+        )
+
+    def synthesis_builder(**kwargs: Any) -> dict[str, Any]:
+        return build_trigger_hypothesis_synthesis(
+            **kwargs,
+            prior_hypotheses=prior_hypotheses,
+        )
 
     for anchor in items:
         update = await process_knowledge_item_update(
@@ -223,12 +255,39 @@ async def process_projection_for_closed_learning_loop(
             anchor_item=anchor,
             candidate_limit=candidate_limit,
             persist=True,
-            hypothesis_synthesis_builder=(
-                build_trigger_hypothesis_synthesis
-            ),
+            hypothesis_synthesis_builder=synthesis_builder,
         )
-        scans.append(dict(update["reevaluation"]))
+        scan = dict(update["reevaluation"])
+        scans.append(scan)
         relation_scans.append(dict(update["relations"]))
+
+        for evaluation in scan.get("evaluations") or []:
+            if not isinstance(evaluation, dict):
+                continue
+            synthesis = evaluation.get("hypothesis_synthesis")
+            if not isinstance(synthesis, dict):
+                continue
+            selected = synthesis.get("selected_hypothesis")
+            gate = synthesis.get("hypothesis_history_gate")
+            if (
+                not isinstance(selected, dict)
+                or not isinstance(gate, dict)
+                or gate.get("allow_evolution") is not True
+            ):
+                continue
+            prior_hypotheses.append(
+                prior_hypothesis_record(
+                    selected_hypothesis=selected,
+                    trigger_fingerprint=str(
+                        evaluation.get("trigger_fingerprint") or ""
+                    )
+                    or None,
+                    synthesis_fingerprint=str(
+                        synthesis.get("synthesis_fingerprint") or ""
+                    )
+                    or None,
+                )
+            )
 
     relation_count = sum(
         int(scan.get("relation_count") or 0)
@@ -255,6 +314,9 @@ async def process_projection_for_closed_learning_loop(
         for scan in scans
     )
     selected_hypothesis_count = 0
+    evolution_eligible_count = 0
+    duplicate_noop_count = 0
+    retest_eligible_count = 0
     queued_evolution_count = 0
     reused_evolution_count = 0
     for scan in scans:
@@ -271,6 +333,24 @@ async def process_projection_for_closed_learning_loop(
                 continue
 
             selected_hypothesis_count += 1
+            history_gate = synthesis.get("hypothesis_history_gate") or {}
+            if (
+                isinstance(history_gate, dict)
+                and history_gate.get("decision") == "DUPLICATE_NOOP"
+            ):
+                duplicate_noop_count += 1
+                evaluation["evolution_queue"] = {
+                    "status": "skipped",
+                    "reason": "duplicate_hypothesis_same_evidence",
+                    "history_gate": history_gate,
+                }
+                continue
+            if (
+                isinstance(history_gate, dict)
+                and history_gate.get("decision") == "RETEST_ELIGIBLE"
+            ):
+                retest_eligible_count += 1
+            evolution_eligible_count += 1
             persistence = evaluation.get("persistence")
             if (
                 evolution_repository is None
@@ -331,18 +411,21 @@ async def process_projection_for_closed_learning_loop(
         "persisted_trigger_count": persisted_count,
         "reused_trigger_count": reused_count,
         "selected_hypothesis_count": selected_hypothesis_count,
+        "evolution_eligible_count": evolution_eligible_count,
+        "duplicate_noop_count": duplicate_noop_count,
+        "retest_eligible_count": retest_eligible_count,
         "queued_evolution_count": queued_evolution_count,
         "reused_evolution_count": reused_evolution_count,
         "scans": scans,
         "next_stage": (
             "closed_learning_evolution_queue"
             if (
-                selected_hypothesis_count > 0
+                evolution_eligible_count > 0
                 and evolution_repository is not None
             )
             else (
                 "test_plan_generation"
-                if selected_hypothesis_count > 0
+                if evolution_eligible_count > 0
                 else "stop"
             )
         ),

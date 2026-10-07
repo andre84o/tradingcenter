@@ -36,6 +36,9 @@ class RiskContext:
     colony_starting_net_equity_usd: Decimal = ZERO
     colony_current_net_equity_usd: Decimal = ZERO
     colony_total_exposure_usd: Decimal = ZERO
+    correlated_exposure_context: dict[str, Any] = field(
+        default_factory=dict
+    )
     colony_max_daily_loss_pct: Decimal = ZERO
     colony_max_total_exposure_pct: Decimal = ZERO
     risk_policy_version: str = LEGACY_RISK_POLICY_VERSION
@@ -43,6 +46,9 @@ class RiskContext:
     lifecycle_state: str = "ACTIVE"
     reactivation_completed_episodes: int | None = None
     execution_halted: bool = False
+    market_reference_age_seconds: Decimal | None = None
+    entry_market_reference_max_age_seconds: Decimal = ZERO
+    market_reference_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -185,6 +191,9 @@ def _recovery_audit(
         ),
         "post_cap_notional_usd": str(post_cap_notional_usd),
         "min_notional_usd": str(min_notional_usd),
+        "correlated_exposure_context": dict(
+            context.correlated_exposure_context
+        ),
     }
 
 
@@ -273,6 +282,38 @@ def evaluate_risk(
             stop_loss_price_usd=None,
             take_profit_price_usd=None,
         )
+
+    entry_freshness_limit = max(
+        ZERO,
+        context.entry_market_reference_max_age_seconds,
+    )
+    if action == TradeAction.BUY and entry_freshness_limit > ZERO:
+        freshness_audit = {
+            "entry_market_freshness_gate": {
+                "version": "entry-market-freshness-gate-v1",
+                "source": context.market_reference_source or None,
+                "age_seconds": (
+                    str(context.market_reference_age_seconds)
+                    if context.market_reference_age_seconds is not None
+                    else None
+                ),
+                "max_age_seconds": str(entry_freshness_limit),
+                "exit_authority_affected": False,
+            }
+        }
+        if context.market_reference_age_seconds is None:
+            return reject(
+                "market_data_freshness_unknown",
+                audit_snapshot=freshness_audit,
+            )
+        if (
+            context.market_reference_age_seconds
+            > entry_freshness_limit
+        ):
+            return reject(
+                "market_data_stale",
+                audit_snapshot=freshness_audit,
+            )
 
     recovery_policy = (
         context.risk_policy_version == RECOVERY_RISK_POLICY_VERSION
@@ -476,6 +517,9 @@ def evaluate_risk(
             "base_notional_bottleneck": bottleneck,
             "critic_cap": str(critic_cap),
             "effective_sizing_multiplier": str(critic_cap),
+            "correlated_exposure_context": dict(
+                context.correlated_exposure_context
+            ),
         }
 
     if approved_notional < min_notional:

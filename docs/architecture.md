@@ -10,6 +10,8 @@ TradingCenter is intentionally split into three concerns:
 2. **Deterministic trading code** combines configured evidence into BUY/SELL/HOLD, calculates position sizing/accounting and applies risk limits.
 3. **Execution** is isolated behind an exchange adapter and can never bypass the deterministic Risk Guard.
 
+The runtime boundary is implemented as `ExecutionVenue` in `app/services/execution.py`. PAPER is the only registered execution venue and reuses the existing deterministic PAPER fill/accounting path. A future private exchange adapter must implement this boundary rather than adding venue-specific branching to Colony or Risk Guard. Unimplemented providers fail closed; LIVE remains unavailable.
+
 ## Runtime architecture
 
 ~~~text
@@ -105,6 +107,12 @@ backtest_runs
 
 RLS is enabled on trading tables. Trusted backend services use server-side credentials.
 
+## Economic Surprise v1
+
+Market Events may optionally add a consensus economic-calendar source. Released US macro events persist the provider's `actual`, consensus `forecast`, `previous`, importance and point-in-time event timestamp. Deterministic Python computes a bounded relative surprise magnitude from actual versus consensus and passes that value through the existing Market Events → Market Intelligence Snapshot → Shared Intelligence path.
+
+The signed economic surprise is retained for audit, but v1 deliberately sets market impact to neutral rather than assuming that a numerically positive macro surprise is automatically bullish or bearish for BTC/ETH. The source is opt-in with `TRADING_ECONOMICS_CALENDAR_ENABLED=false` by default and requires `TRADING_ECONOMICS_API_KEY`. No new Intelligence worker or execution gate is introduced.
+
 ## Market data
 
 The initial market-data provider is Kraken Spot.
@@ -182,6 +190,12 @@ Research experiment history is persisted in PostgreSQL as an observability-only 
 The Research dashboard separates Walk-forward Runs, Strategy Experiments, Challenger History and the existing Research Learning source pipeline. Walk-forward details provide Overview, Windows, Regimes and Benchmarks without presenting research controls as execution controls.
 
 Walk-forward execution supports process-based `--workers N` parallelism. Completed windows are returned to one parent process, sorted by window index, checkpointed atomically and persisted into the same Research Experiment. On the current 4-vCPU / 8-GB VPS, `--workers 3` is the verified operational default for heavy runs: the three child processes each consume roughly one CPU core while the parent remains lightweight, leaving one vCPU available for PostgreSQL/API/other services. The current ETH validation observed roughly 450–470 MB RSS per worker. A low CPU percentage on the parent PID is expected and is not evidence that the run is idle.
+
+### Selection Bias Evidence v1
+
+The shared walk-forward summary now derives observational selection-bias evidence from frozen out-of-sample test-window returns. A single frozen strategy receives a Probabilistic Sharpe Ratio against a zero Sharpe reference; real parameter/exit sweeps propagate their actual trial count into a Deflated-Sharpe trial-count proxy so the best-looking result is not treated as though it appeared without prior search. v1 does not claim the stronger cross-variant Sharpe-dispersion estimate until matched variants are persisted on identical partitions.
+
+This layer is evidence only. It does not alter Challenger eligibility, Promotion Gate decisions, Risk Guard, sizing, PAPER execution or LIVE authority. `PBO` is explicitly reported as unavailable unless multiple competing variants are matched over identical evaluation partitions. `CPCV` is explicitly deferred until TradingCenter persists a separately frozen combinatorial-path protocol. Ordinary rolling walk-forward windows must not be relabeled as CPCV merely to produce a more impressive acronym.
 
 Completed Research Results can be passed directly into Learning Analyzer through the Historical Validation Adapter:
 
@@ -405,7 +419,7 @@ OpenAI
 
 The deterministic Quant worker runs every 60 seconds. DeepSeek Quant interpretation follows the 15-minute Intelligence cadence. Claude Sonnet 5 Macro is refreshed every 3 hours by default (`MACRO_ANALYSIS_CACHE_SECONDS=10800`), and only cache produced by the active Claude Macro provider/model may be reused. Python calls the separate Claude Sonnet 5 Critic only when DeepSeek direction and Claude Macro regime disagree. OpenAI synthesis is conditional on that conflict/risk path and has no decision authority.
 
-Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control. News Hardening v1 applies a bounded market-event freshness window (24 hours by default) to timestamped directional events while retaining explicit macro observations such as BLS/BEA releases as non-directional context. Directional News Score v2 sums signed per-event risk strength and ignores neutral or observation-only events, preventing a single medium-confidence headline from normalizing to a full +/-1 signal. GDELT remains implemented but is gated behind GDELT_NEWS_ENABLED=false by default because live VPS verification showed repeated rate limiting, non-JSON responses and roughly 30-second failed requests even after provider-compliant cooldown. Alpha Vantage NEWS_SENTIMENT is premium-only and is therefore gated behind ALPHA_VANTAGE_NEWS_ENABLED=false by default even when an API key is configured. Individual feed failures remain fail-soft. News remains disabled by default until PAPER activation is explicitly configured.
+Gemini Google Search discovery is currently disabled with NEWS_RESEARCH_ENABLED=false. When local market-event feeds are enabled, deterministic Python ingestion supplies the news/event context instead of giving an LLM open-ended discovery control. News Hardening v1 applies a bounded market-event freshness window (24 hours by default) to timestamped directional events while retaining explicit macro observations such as BLS/BEA releases as non-directional context. Directional News Score v2 sums signed per-event risk strength and ignores neutral or observation-only events, preventing a single medium-confidence headline from normalizing to a full +/-1 signal. GDELT remains implemented but is gated behind GDELT_NEWS_ENABLED=false by default because live VPS verification showed repeated rate limiting, non-JSON responses and roughly 30-second failed requests even after provider-compliant cooldown. Alpha Vantage NEWS_SENTIMENT is premium-only and is therefore gated behind ALPHA_VANTAGE_NEWS_ENABLED=false by default even when an API key is configured. SEC press releases use the current canonical RSS endpoint and text-feed HTTP requests follow redirects, preventing a successful SEC redirect from being parsed as an empty XML body. Individual feed failures remain fail-soft. News remains disabled by default until PAPER activation is explicitly configured.
 
 In Python-chief mode, AI output is advisory. Claude Macro provides the configured macro interpretation; DeepSeek remains primarily analytical/shadow because the numeric Quant component comes from deterministic Python. Claude Critic is a separate agent role and may only reduce risk through structured flags. OpenAI is not part of the trade score and its synthesis call is fail-soft. Final trade actions are produced by deterministic Python and then passed through deterministic Risk Guard. With the feature flag disabled, the legacy OpenAI chief-decision path remains available for compatibility.
 
@@ -606,6 +620,44 @@ Controlled PAPER experiments are an observation layer around the existing colony
 
 The Colony records exposure after the normal deterministic `agent_decisions` write. Experiment state cannot modify the signal or approved notional in this v1 contract.
 
+## Runtime Experience Recall v1
+
+Runtime Experience Recall is a per-agent, per-symbol observational context layer inside Colony:
+
+~~~text
+existing trade_learning_outcomes
+        |
+        v
+same lineage + same symbol
+closed_at < decision_as_of
+        |
+        v
+deterministic recall ranking
+strategy version -> genome -> regime -> adverse outcome -> recency
+        |
+        v
+persist exact outcome IDs in decision strategy_snapshot
+        |
+        v
+Decision Provenance
+~~~
+
+The current regime is produced by the existing point-in-time Market Regime classifier and the genome identity uses the existing canonical fingerprint. Recall has no vector store, embedding service, new outcome table or second learning engine. v1 never changes the deterministic signal, confidence, Risk Guard result, sizing or execution. Repository-read failure is persisted as unavailable observational context rather than becoming a hidden trade veto.
+
+## Feature Effectiveness v1
+
+Feature Effectiveness is part of Learning Analyzer v1.3 and reuses the existing Feature Registry and `learning_analysis_findings.result_json`. For each existing continuous numeric feature it reports descriptive rank IC against realized net return, partition IC mean/std and ICIR when estimable, partition/regime/cross-symbol sign consistency, sample coverage and a median-split positive-return rate.
+
+The layer does not convert findings from `unscored` to actionable signals, does not perform automatic feature selection and does not create candidates, experiments, Strategy Versions or promotion decisions. Decay half-life remains `not_estimated_v1` until a fixed-forward-horizon factor dataset exists; inventing decay from trade-level holding-period outcomes would be false precision.
+
+## Champion Health v1
+
+Champion Health is a thin observational evaluator over the exact current Champion and its post-promotion `trade_learning_outcomes`. It reports `HEALTHY`, `WATCH`, `DEGRADED` or `INSUFFICIENT_EVIDENCE` from recent net return, excess return, economic PnL after entry AI cost, positive-return rate, prior-vs-recent deterioration and consecutive losses. It is evaluated by the existing PAPER Shadow worker and exposed read-only at `GET /v1/champion-health/current`. It does not change Risk Guard, halt execution, promote a challenger or trigger Automatic Champion Rollback.
+
+## Correlated Exposure Context v1
+
+The existing Colony Risk snapshot now adds observational cross-symbol concentration context from current PAPER exposure by symbol plus recent 60m market candles. Pairwise return correlation, highly correlated clusters and correlation-weighted overlap are stored in the existing Risk evaluation audit snapshot. Raw `colony_total_exposure_usd` remains the only exposure value used by the current Risk Guard; correlated exposure has `risk_guard_effect=false` and is deliberately not a second risk gate.
+
 ## Decision provenance read model
 
 Decision provenance is reconstructed read-only from persisted identities and foreign keys:
@@ -619,6 +671,8 @@ PAPER decision -> Risk evaluation -> fill -> learning outcome
 ~~~
 
 The read model explicitly distinguishes **strategy provenance** from **runtime consumption**. A Knowledge item may explain where a Strategy Version came from without proving that the Knowledge item was supplied to a runtime AI call. The API therefore reports runtime Knowledge consumption as unproven unless such a link is explicitly persisted.
+
+Decision Provenance additionally reconstructs Runtime Experience Recall from the exact outcome IDs persisted in the decision snapshot. These edges mean “recalled before decision” and are explicitly non-causal in v1 because recall does not yet modify the signal. Provenance v5 also adds AI source-grounding explanations from the exact Intelligence Run's quant snapshot IDs, Market Intelligence snapshot/source manifest and persisted source URLs. Grounding v1 proves evidence linkage only; it explicitly does not claim semantic fact-checking of every AI sentence. This is distinct from Knowledge-to-AI runtime consumption, which remains unproven.
 
 ## Risk and execution
 

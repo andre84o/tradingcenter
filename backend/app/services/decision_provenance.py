@@ -2,10 +2,22 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.decision_grounding import build_decision_grounding
 
-DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v2"
+
+DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v5"
 
 
+
+
+def _runtime_experience_recall(
+    decision: dict[str, Any],
+) -> dict[str, Any]:
+    snapshot = decision.get("strategy_snapshot") or {}
+    if not isinstance(snapshot, dict):
+        return {}
+    recall = snapshot.get("runtime_experience_recall") or {}
+    return recall if isinstance(recall, dict) else {}
 
 
 def _provenance_graph(
@@ -17,6 +29,8 @@ def _provenance_graph(
     outcomes: list[dict[str, Any]],
     knowledge_items: list[dict[str, Any]],
     experiment_exposures: list[dict[str, Any]],
+    execution_order_events: list[dict[str, Any]],
+    execution_order_aggregates: list[dict[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
@@ -82,6 +96,50 @@ def _provenance_graph(
                         "shared_learning_analysis_provenance"
                     ),
                     "evidence": "exact_source_identity",
+                    "causal_claim": False,
+                }
+            )
+
+    experience_recall = _runtime_experience_recall(
+        decision
+    )
+    recalled_outcomes = (
+        experience_recall.get("recalled_outcomes") or []
+    )
+    if isinstance(recalled_outcomes, list):
+        for item in recalled_outcomes:
+            if not isinstance(item, dict):
+                continue
+            outcome_id = str(
+                item.get("outcome_id") or ""
+            ).strip()
+            if not outcome_id:
+                continue
+            recall_node = f"recalled_trade_outcome:{outcome_id}"
+            nodes.append(
+                {
+                    "id": recall_node,
+                    "kind": "recalled_trade_outcome",
+                    "ref_id": outcome_id,
+                    "label": str(
+                        item.get("outcome") or "recalled outcome"
+                    ),
+                    "net_return_pct": item.get(
+                        "net_return_pct"
+                    ),
+                    "entry_primary_regime": item.get(
+                        "entry_primary_regime"
+                    ),
+                }
+            )
+            edges.append(
+                {
+                    "source": recall_node,
+                    "target": decision_node,
+                    "relation": "recalled_before_decision",
+                    "evidence": (
+                        "exact_outcome_id_in_persisted_strategy_snapshot"
+                    ),
                     "causal_claim": False,
                 }
             )
@@ -321,6 +379,77 @@ def _provenance_graph(
             }
         )
 
+    for aggregate in execution_order_aggregates:
+        order_id = str(aggregate.get("order_id") or "").strip()
+        if not order_id:
+            continue
+        aggregate_node = f"execution_order_aggregate:{order_id}"
+        nodes.append(
+            {
+                "id": aggregate_node,
+                "kind": "execution_order_aggregate",
+                "ref_id": order_id,
+                "label": str(
+                    aggregate.get("status") or "order aggregate"
+                ),
+                "requested_quantity": aggregate.get(
+                    "requested_quantity"
+                ),
+                "filled_quantity": aggregate.get("filled_quantity"),
+                "remaining_quantity": aggregate.get(
+                    "remaining_quantity"
+                ),
+                "average_fill_price_usd": aggregate.get(
+                    "average_fill_price_usd"
+                ),
+                "fill_count": aggregate.get("fill_count"),
+            }
+        )
+        edges.append(
+            {
+                "source": f"execution_order:{order_id}",
+                "target": aggregate_node,
+                "relation": "order_aggregate_derived_from_fills",
+                "evidence": "derived_view_execution_order_aggregates",
+                "causal_claim": False,
+            }
+        )
+
+    for event in execution_order_events:
+        order_id = str(event.get("order_id") or "").strip()
+        if not order_id:
+            continue
+        event_identity = str(
+            event.get("id")
+            or event.get("event_sequence")
+            or ""
+        ).strip()
+        if not event_identity:
+            continue
+        event_node = f"execution_order_event:{event_identity}"
+        nodes.append(
+            {
+                "id": event_node,
+                "kind": "execution_order_event",
+                "ref_id": event_identity,
+                "label": str(event.get("status") or "order event"),
+                "order_id": order_id,
+                "event_sequence": event.get("event_sequence"),
+                "source": event.get("source"),
+                "source_event_id": event.get("source_event_id"),
+                "occurred_at": event.get("occurred_at"),
+            }
+        )
+        edges.append(
+            {
+                "source": f"execution_order:{order_id}",
+                "target": event_node,
+                "relation": "order_lifecycle_event",
+                "evidence": "append_only_execution_order_events",
+                "causal_claim": False,
+            }
+        )
+
     for outcome in outcomes:
         outcome_id = str(outcome.get("id") or "")
         if not outcome_id:
@@ -392,6 +521,8 @@ def build_decision_provenance(
     knowledge_items: list[dict[str, Any]],
     knowledge_relations: list[dict[str, Any]],
     experiment_exposures: list[dict[str, Any]],
+    execution_order_events: list[dict[str, Any]] | None = None,
+    execution_order_aggregates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     strategy_version_id = decision.get("strategy_version_id")
     source_analysis_id = decision.get(
@@ -402,6 +533,8 @@ def build_decision_provenance(
         if source_analysis_id and knowledge_items
         else "not_recorded_for_runtime_decision"
     )
+    order_events = execution_order_events or []
+    order_aggregates = execution_order_aggregates or []
 
     graph = _provenance_graph(
         decision=decision,
@@ -411,6 +544,24 @@ def build_decision_provenance(
         outcomes=outcomes,
         knowledge_items=knowledge_items,
         experiment_exposures=experiment_exposures,
+        execution_order_events=order_events,
+        execution_order_aggregates=order_aggregates,
+    )
+
+    experience_recall = _runtime_experience_recall(
+        decision
+    )
+    recalled_outcomes = (
+        experience_recall.get("recalled_outcomes") or []
+        if isinstance(experience_recall, dict)
+        else []
+    )
+    if not isinstance(recalled_outcomes, list):
+        recalled_outcomes = []
+
+    grounding = build_decision_grounding(
+        decision=decision,
+        intelligence_outputs=intelligence_outputs,
     )
 
     return {
@@ -438,6 +589,21 @@ def build_decision_provenance(
             "knowledge_items": knowledge_items,
             "knowledge_relations": knowledge_relations,
         },
+        "runtime_experience_recall": (
+            experience_recall
+            if experience_recall
+            else {
+                "status": "not_recorded",
+                "recalled_count": 0,
+                "recalled_outcomes": [],
+                "authority": {
+                    "decision_effect": "none",
+                    "risk_guard_mutation_allowed": False,
+                    "paper_mutation_allowed": False,
+                    "live_authority": False,
+                },
+            }
+        ),
         "runtime_intelligence": {
             "run": {
                 "id": decision.get("intelligence_run_id"),
@@ -474,6 +640,7 @@ def build_decision_provenance(
             if decision.get("market_intelligence_snapshot_id")
             else None,
             "outputs": intelligence_outputs,
+            "grounding": grounding,
         },
         "decision": {
             "id": decision.get("id"),
@@ -500,15 +667,27 @@ def build_decision_provenance(
         },
         "risk": risk_evaluation,
         "trades": trades,
+        "execution_order_events": order_events,
+        "execution_order_aggregates": order_aggregates,
         "outcomes": outcomes,
         "paper_experiments": experiment_exposures,
         "integrity": {
             "knowledge_runtime_consumption_proven": False,
+            "experience_recall_recorded": bool(
+                experience_recall
+            ),
+            "experience_recall_linked": bool(
+                recalled_outcomes
+            ),
+            "experience_recall_decision_effect": False,
             "knowledge_strategy_provenance_proven": (
                 knowledge_semantics == "strategy_provenance"
             ),
             "runtime_intelligence_linked": bool(
                 decision.get("intelligence_run_id")
+            ),
+            "ai_grounding_linked": bool(
+                grounding.get("linked_output_count")
             ),
             "market_intelligence_snapshot_linked": bool(
                 decision.get("market_intelligence_snapshot_id")
@@ -522,6 +701,8 @@ def build_decision_provenance(
                 bool(row.get("execution_fill_id"))
                 for row in trades
             ),
+            "execution_order_events_linked": bool(order_events),
+            "execution_order_aggregates_linked": bool(order_aggregates),
             "position_episode_linked": any(
                 bool(row.get("position_episode_id"))
                 for row in trades

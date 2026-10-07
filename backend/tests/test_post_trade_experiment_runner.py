@@ -191,3 +191,4 @@ def test_post_trade_orchestrator_uses_frozen_experiment_mode() -> None:
     ).read_text(encoding="utf-8")
 
     assert 'backtest_mode=str(experiment["mode"])' in source
+    assert "selection_trial_count=max(1, len(plans))" in source
