@@ -33,6 +33,8 @@ import {
   CalibrationTable,
   RegimeTile,
   CorrelatedExposurePanel,
+  ColonyTile,
+  type ColonyAgent,
   useCapabilities,
 } from "./sage-live-tiles";
 import type { PaperMonitoring } from "./paper-monitoring-section";
@@ -109,36 +111,7 @@ type DecisionRow = {
 
 type ShadowRow = PaperMonitoring["shadow_summary"][number];
 
-type AgentRow = {
-  id: string;
-  agent_number: number;
-  lineage: string;
-  net_equity_usd: string;
-  peak_net_equity_usd?: string;
-  birth_capital_usd: string;
-  status: string;
-  lifecycle_state?: string | null;
-  lifecycle_policy_version?: string | null;
-  risk_policy_version?: string | null;
-  current_drawdown_pct?: string | null;
-  risk_multiplier?: string | null;
-  completed_episodes?: number;
-  reliable_lifecycle_episodes?: number;
-  expectancy_r_10?: string | null;
-  expectancy_r_20?: string | null;
-  expectancy_r_40?: string | null;
-  probation_started_at?: string | null;
-  death_reason?: string | null;
-  reactivated_at?: string | null;
-  execution_halt_reason?: string | null;
-  lifecycle_history?: Array<{
-    id: string;
-    created_at: string;
-    from_state: string | null;
-    to_state: string;
-    reason: string;
-  }>;
-};
+type AgentRow = ColonyAgent;
 
 /* Tile heights (px) measured from the demo at 1920px; overflow scrolls inside. */
 const H = {
@@ -147,6 +120,7 @@ const H = {
   fleet: 246,
   positions: 285,
   blotter: 399,
+  colony: 440,
   market: 302,
   intel: 278,
   signals: 650,
@@ -159,11 +133,11 @@ const H = {
   costDrag: 784,
   ingestion: 784,
   capability: 784,
-  utilization: 626,
-  workers: 626,
-  budgets: 626,
-  aiAgents: 626,
-  freshness: 626,
+  utilization: 560,
+  workers: 560,
+  budgets: 560,
+  aiAgents: 560,
+  freshness: 560,
 };
 
 export type SageDashboardProps = {
@@ -252,6 +226,7 @@ const SECTIONS = [
   { id: "sg-portfolio", label: "Portfolio" },
   { id: "sg-positions", label: "Open positions" },
   { id: "sg-blotter", label: "Trade blotter" },
+  { id: "sg-colony", label: "Agent colony" },
   { id: "sg-market", label: "Market" },
   { id: "sg-intel", label: "Market intelligence" },
   { id: "sg-signals", label: "Signals & accuracy" },
@@ -579,6 +554,13 @@ export function SageDashboard({
             {/* 3. TRADE BLOTTER — realized round trips */}
             <TradeBlotterTile apiUrl={apiUrl} maxH={H.blotter} />
 
+            {/* AGENT COLONY — one card per agent, grows with the colony (scrolls inside) */}
+            <ColonyTile
+              agents={agents}
+              capabilities={monitoring?.genome_capability_statuses ?? []}
+              maxH={H.colony}
+            />
+
             {/* 4. MARKET — real quant grid (per symbol / timeframe) */}
             <Tile id="sg-market" className="md:col-span-6 xl:col-span-12" maxH={H.market}>
               <div className="mb-3 flex items-center justify-between">
@@ -873,8 +855,12 @@ export function SageDashboard({
 
               {/* per-agent lifecycle roster — expandable detail */}
               <div className="mt-4">
-                <Label>Agent lifecycle roster</Label>
-                <div className="mt-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Agent lifecycle roster</Label>
+                  <span className="text-xs tabular-nums text-slate-500">{agents.length} agents</span>
+                </div>
+                {/* own scroll area so the roster can grow without pushing the tile */}
+                <div className="sage-scroll mt-2 max-h-[248px] space-y-2 overflow-y-auto pr-1">
                   {agents.length === 0 ? (
                     <Empty>No agents.</Empty>
                   ) : (

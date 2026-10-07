@@ -6,6 +6,8 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
+import { createPortal } from "react-dom";
+
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sage-ui";
@@ -2250,16 +2252,25 @@ export function SignalsChartTile({
         )}
       </div>
 
-      {selectedId && <DecisionDetail apiUrl={apiUrl} decisionId={selectedId} onClose={() => setSelectedId(null)} />}
+      {selectedId && (
+        <AgentModal onClose={() => setSelectedId(null)}>
+          <DecisionDetail apiUrl={apiUrl} decisionId={selectedId} onClose={() => setSelectedId(null)} />
+        </AgentModal>
+      )}
 
       {/* latest actionable signals */}
       {decisions.some((d) => d.kind !== "hold") && (
         <div className="mt-4">
-          <Label>Latest buy / sell</Label>
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="flex items-center justify-between">
+            <Label>Latest buy / sell</Label>
+            <span className="text-xs tabular-nums text-slate-500">
+              {decisions.filter((d) => d.kind !== "hold").length} in {rangeKey} · click for detail
+            </span>
+          </div>
+          <div className="sage-scroll mt-2 grid max-h-[136px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
             {decisions
               .filter((d) => d.kind !== "hold")
-              .slice(-4)
+              .slice()
               .reverse()
               .map((d) => {
                 const sc = num(d.strategy_score);
@@ -2285,7 +2296,8 @@ export function SignalsChartTile({
                         {d.action} <span className="font-normal text-slate-500">{hhmm(d.time as string)}</span>
                       </p>
                       {cf !== null && (
-                        <div className="mt-1 flex items-center gap-2">
+                        <div className="mt-1 flex items-center gap-2" title="Konfidens: hur säker agenten är (0–100 %)">
+                          <span className="shrink-0 text-xs text-slate-500">konfidens</span>
                           <Bar value={cf * 100} tone={c} />
                           <span className="w-9 shrink-0 text-right text-xs tabular-nums text-slate-500">
                             {Math.round(cf * 100)}%
@@ -2294,9 +2306,15 @@ export function SignalsChartTile({
                       )}
                     </div>
                     {sc !== null && (
-                      <span className="shrink-0 text-sm font-semibold tabular-nums" style={{ color: toneColor(sc) }}>
-                        {sc >= 0 ? "+" : ""}
-                        {sc.toFixed(2)}
+                      <span
+                        className="flex shrink-0 flex-col items-end leading-tight"
+                        title="Strategipoäng: signalens styrka och riktning (−1 till +1)"
+                      >
+                        <span className="text-sm font-semibold tabular-nums" style={{ color: toneColor(sc) }}>
+                          {sc >= 0 ? "+" : ""}
+                          {sc.toFixed(2)}
+                        </span>
+                        <span className="text-xs text-slate-500">score</span>
                       </span>
                     )}
                   </button>
@@ -2907,11 +2925,11 @@ export function DecisionDetail({ apiUrl, decisionId, onClose }: { apiUrl: string
   );
   const p = s.data;
   return (
-    <div className="mt-4 rounded-xl border p-3" style={{ background: SURFACE_ALT, borderColor: BORDER }}>
+    <div>
       <div className="flex items-center justify-between">
-        <Label>Decision detail</Label>
+        <span className="text-lg font-semibold text-slate-800">Decision detail</span>
         <button onClick={onClose} className="rounded-md px-2 py-0.5 text-xs text-slate-500 hover:bg-black/[0.04]">
-          close ✕
+          stäng ✕
         </button>
       </div>
       {!p ? (
@@ -3098,3 +3116,377 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
 
 const roleName = (r: string) =>
   r === "quant" ? "Quant" : r === "macro" ? "Macro" : r === "critic" ? "Critic" : r === "synthesis" ? "Synthesis" : humanize(r);
+
+/* ============================== agent colony ============================= */
+
+export type ColonyAgent = {
+  id: string;
+  agent_number: number;
+  parent_id?: string | null;
+  generation?: number;
+  lineage: string;
+  provider?: string | null;
+  model?: string | null;
+  net_equity_usd: string;
+  peak_net_equity_usd?: string;
+  birth_capital_usd: string;
+  status: string;
+  trading_style?: string | null;
+  reproduction_count?: number;
+  cumulative_ai_cost_usd?: string | null;
+  born_at?: string | null;
+  lifecycle_state?: string | null;
+  lifecycle_policy_version?: string | null;
+  risk_policy_version?: string | null;
+  current_drawdown_pct?: string | null;
+  risk_multiplier?: string | null;
+  completed_episodes?: number;
+  reliable_lifecycle_episodes?: number;
+  expectancy_r?: string | null;
+  expectancy_r_10?: string | null;
+  expectancy_r_20?: string | null;
+  expectancy_r_40?: string | null;
+  probation_started_at?: string | null;
+  retired_at?: string | null;
+  death_reason?: string | null;
+  reactivated_at?: string | null;
+  execution_halted?: boolean;
+  execution_halt_reason?: string | null;
+  stalled?: boolean;
+  latest_lifecycle_reason?: string | null;
+  last_trade_at?: string | null;
+  last_trade_side?: string | null;
+  lifecycle_history?: Array<{ id: string; created_at: string; from_state: string | null; to_state: string; reason: string }>;
+};
+
+export type ColonyCapability = {
+  lineage: string;
+  status: "READY" | "CURRENTLY_UNREACHABLE" | "INCOMPATIBLE_WITH_RUNTIME" | string;
+  reason: string;
+  current_state_max_score?: number | null;
+  entry_threshold?: number | null;
+};
+
+type ColonyFilter = "all" | "active" | "probation" | "retired";
+
+const agentState = (a: ColonyAgent) => (a.lifecycle_state ?? a.status ?? "unknown").toLowerCase();
+const isRetired = (a: ColonyAgent) => ["dead", "retired", "terminal"].includes(agentState(a)) || a.status === "dead";
+
+/** Capability lamps use clear traffic-light colours (not the muted text tones). */
+const LAMP = { green: "#22c55e", yellow: "#facc15", red: "#ef4444", off: "#cbd5e1" };
+const CAP_STYLE: Record<string, { color: string; label: string }> = {
+  READY: { color: LAMP.green, label: "Ready" },
+  CURRENTLY_UNREACHABLE: { color: LAMP.yellow, label: "Currently unreachable" },
+  INCOMPATIBLE_WITH_RUNTIME: { color: LAMP.red, label: "Incompatible with runtime" },
+};
+
+function Lamp({ color, title, className = "" }: { color: string; title?: string; className?: string }) {
+  return (
+    <span
+      className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${className}`}
+      style={{ background: color, boxShadow: `0 0 0 2px ${color}33` }}
+      title={title}
+    />
+  );
+}
+
+function relTime(iso: string | null | undefined, nowMs: number | null) {
+  if (!iso || nowMs === null) return "—";
+  const m = Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+}
+
+/** Agent colony: one card per agent (equity, P&L, risk, capability), click for lifecycle. */
+export function ColonyTile({
+  agents,
+  capabilities,
+  maxH,
+}: {
+  agents: ColonyAgent[];
+  capabilities: ColonyCapability[];
+  maxH?: number;
+}) {
+  const [filter, setFilter] = useState<ColonyFilter>("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  useEffect(() => {
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const capBy = new Map(capabilities.map((c) => [c.lineage, c]));
+  const counts = {
+    all: agents.length,
+    active: agents.filter((a) => agentState(a) === "active").length,
+    probation: agents.filter((a) => agentState(a) === "probation").length,
+    retired: agents.filter(isRetired).length,
+  };
+  const shown = agents
+    .filter((a) =>
+      filter === "all" ? true : filter === "retired" ? isRetired(a) : agentState(a) === filter,
+    )
+    .sort((x, y) => Number(isRetired(x)) - Number(isRetired(y)) || x.agent_number - y.agent_number);
+  const selected = agents.find((a) => a.id === selectedId) ?? null;
+
+  const filters: { k: ColonyFilter; label: string }[] = [
+    { k: "all", label: "Alla" },
+    { k: "active", label: "Aktiva" },
+    { k: "probation", label: "Probation" },
+    { k: "retired", label: "Pensionerade" },
+  ];
+
+  return (
+    <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <TileTitle>Agent colony</TileTitle>
+        <div className="flex flex-wrap items-center gap-1">
+          {filters.map((f) => (
+            <button
+              key={f.k}
+              type="button"
+              onClick={() => setFilter(f.k)}
+              className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
+              style={{ background: filter === f.k ? ACCENT : SURFACE_ALT, color: filter === f.k ? "#fff" : "#64748b" }}
+            >
+              {f.label} <span className="tabular-nums opacity-80">{counts[f.k]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {agents.length === 0 ? (
+        <Empty>No agents in the colony.</Empty>
+      ) : (
+        <>
+          {selected && (
+            <AgentModal onClose={() => setSelectedId(null)}>
+              <ColonyAgentDetail agent={selected} capability={capBy.get(selected.lineage)} onClose={() => setSelectedId(null)} />
+            </AgentModal>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {shown.map((a) => {
+              const equity = num(a.net_equity_usd) ?? 0;
+              const birth = num(a.birth_capital_usd) ?? 0;
+              const pnl = equity - birth;
+              const pnlPct = birth > 0 ? (pnl / birth) * 100 : null;
+              const dd = num(a.current_drawdown_pct ?? null);
+              const rm = num(a.risk_multiplier ?? null);
+              const er = num(a.expectancy_r ?? a.expectancy_r_40 ?? null);
+              const st = agentState(a);
+              const retired = isRetired(a);
+              const cap = capBy.get(a.lineage);
+              const capStyle = cap ? CAP_STYLE[cap.status] ?? { color: "#94a3b8", label: humanize(cap.status) } : null;
+              const side = a.last_trade_side?.toLowerCase();
+              const active = selectedId === a.id;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setSelectedId(active ? null : a.id)}
+                  className="rounded-xl p-3 text-left transition-shadow"
+                  style={{
+                    background: SURFACE_ALT,
+                    opacity: retired ? 0.6 : 1,
+                    boxShadow: active ? `inset 0 0 0 2px ${ACCENT}` : undefined,
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Lamp
+                        color={capStyle?.color ?? LAMP.off}
+                        title={cap ? `${capStyle?.label}: ${cap.reason}` : "Capability status unavailable"}
+                      />
+                      <span className="truncate text-sm font-semibold text-slate-800">{a.lineage}</span>
+                    </span>
+                    <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : retired ? "neg" : "neutral"}>{st}</Chip>
+                  </div>
+                  <p className="mt-0.5 text-xs tabular-nums text-slate-500">
+                    #{a.agent_number} · G{a.generation ?? 0}
+                    {a.reproduction_count ? ` · ${a.reproduction_count} births` : ""}
+                    {a.trading_style ? ` · ${humanize(a.trading_style)}` : ""}
+                  </p>
+
+                  <div className="mt-2 flex items-end justify-between gap-2">
+                    <div>
+                      <p className="text-lg font-semibold leading-tight tabular-nums text-slate-800">{usd(equity, 2)}</p>
+                      <p className="text-xs tabular-nums" style={{ color: toneColor(pnl) }}>
+                        {signUsd(pnl, 2)}
+                        {pnlPct !== null ? ` (${pct(pnlPct, 1)})` : ""}
+                      </p>
+                    </div>
+                    <div className="text-right text-xs tabular-nums text-slate-500">
+                      {er !== null && (
+                        <p style={{ color: toneColor(er) }}>
+                          {er >= 0 ? "+" : ""}
+                          {er.toFixed(2)}R
+                        </p>
+                      )}
+                      <p>{a.completed_episodes ?? 0} episodes</p>
+                    </div>
+                  </div>
+
+                  {dd !== null && (
+                    <div className="mt-2">
+                      <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
+                        <span className="text-slate-500">drawdown</span>
+                        <span style={{ color: dd > 10 ? NEG : "#475569" }}>
+                          {dd.toFixed(1)}%{rm !== null ? ` · ×${rm.toFixed(2)}` : ""}
+                        </span>
+                      </div>
+                      <Bar value={Math.min(100, dd * 4)} tone={dd > 10 ? NEG : dd > 5 ? AMBER : ACCENT} />
+                    </div>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                    {side && (
+                      <span className="tabular-nums" style={{ color: side === "buy" ? POS : side === "sell" ? NEG : "#64748b" }}>
+                        last {side} {relTime(a.last_trade_at, nowMs)} ago
+                      </span>
+                    )}
+                    {!side && <span className="text-slate-400">no trades yet</span>}
+                    {a.stalled && <Chip tone="warn">stalled</Chip>}
+                    {a.execution_halted && <Chip tone="neg">halted</Chip>}
+                  </div>
+                  {(a.provider || a.model) && (
+                    <p className="mt-1 truncate text-xs text-slate-400">
+                      {[a.provider, a.model].filter(Boolean).join("/")}
+                    </p>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {shown.length === 0 && <Empty>No agents match this filter.</Empty>}
+        </>
+      )}
+    </Tile>
+  );
+}
+
+/** Centered modal rendered on document.body (escapes the tile's scroll clipping). */
+function AgentModal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+  if (!mounted) return null;
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[1000] flex items-center justify-center p-4"
+      style={{ background: "rgba(15, 23, 42, 0.35)" }}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="sage-scroll max-h-[85vh] w-full max-w-4xl overflow-y-auto rounded-2xl border p-5 shadow-2xl"
+        style={{ background: SURFACE, borderColor: BORDER, color: "#1f2937" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function ColonyAgentDetail({
+  agent: a,
+  capability,
+  onClose,
+}: {
+  agent: ColonyAgent;
+  capability?: ColonyCapability;
+  onClose: () => void;
+}) {
+  const dd = num(a.current_drawdown_pct ?? null);
+  const rm = num(a.risk_multiplier ?? null);
+  const r = (v: string | null | undefined) => {
+    const n = num(v ?? null);
+    return n !== null ? n.toFixed(2) : "—";
+  };
+  const e40 = num(a.expectancy_r_40 ?? null);
+  const capStyle = capability ? CAP_STYLE[capability.status] ?? { color: "#94a3b8", label: humanize(capability.status) } : null;
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-lg font-semibold text-slate-800">{a.lineage}</span>
+          <Chip tone="accent">#{a.agent_number}</Chip>
+          <Chip>G{a.generation ?? 0}</Chip>
+          <Chip tone={agentState(a) === "active" ? "pos" : agentState(a) === "probation" ? "warn" : "neutral"}>{agentState(a)}</Chip>
+        </span>
+        <button onClick={onClose} className="rounded-md px-2 py-0.5 text-xs text-slate-500 hover:bg-black/[0.04]">
+          stäng ✕
+        </button>
+      </div>
+
+      {capability && (
+        <div className="mt-2 flex items-start gap-2 rounded-lg p-2" style={{ background: SURFACE_ALT }}>
+          <Lamp color={capStyle?.color ?? LAMP.off} className="mt-1" />
+          <span className="min-w-0 text-xs">
+            <span className="font-semibold text-slate-700">{capStyle?.label}</span>
+            <span className="block text-slate-500">{capability.reason}</span>
+            {capability.current_state_max_score != null && capability.entry_threshold != null && (
+              <span className="block tabular-nums text-slate-500">
+                current max {capability.current_state_max_score.toFixed(2)} vs entry {capability.entry_threshold.toFixed(2)}
+              </span>
+            )}
+          </span>
+        </div>
+      )}
+
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
+        <Stat k="net equity" v={usd(num(a.net_equity_usd) ?? 0, 2)} />
+        <Stat k="birth capital" v={usd(num(a.birth_capital_usd) ?? 0, 2)} />
+        <Stat k="peak equity" v={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0, 2) : "—"} />
+        <Stat k="AI cost" v={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} />
+        <Stat k="drawdown" v={dd !== null ? `${dd.toFixed(1)}%` : "—"} tone={NEG} />
+        <Stat k="risk ×" v={rm !== null ? rm.toFixed(2) : "—"} />
+        <Stat k="episodes" v={`${a.completed_episodes ?? 0} (${a.reliable_lifecycle_episodes ?? 0} rel.)`} />
+        <Stat k="exp R10 / R20 / R40" v={`${r(a.expectancy_r_10)} / ${r(a.expectancy_r_20)} / ${r(a.expectancy_r_40)}`} tone={e40 !== null ? toneColor(e40) : undefined} />
+        <Stat k="lifecycle policy" v={a.lifecycle_policy_version ?? "—"} />
+        <Stat k="risk policy" v={a.risk_policy_version ?? "—"} />
+        <Stat k="born" v={a.born_at ? a.born_at.slice(0, 10) : "—"} />
+        <Stat k="model" v={[a.provider, a.model].filter(Boolean).join("/") || "—"} />
+      </div>
+
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-500">
+        {a.latest_lifecycle_reason && <span>latest: {humanize(a.latest_lifecycle_reason)}</span>}
+        {a.execution_halt_reason && <span style={{ color: NEG }}>halt: {a.execution_halt_reason}</span>}
+        {a.death_reason && <span style={{ color: NEG }}>death: {a.death_reason}</span>}
+        {a.probation_started_at && <span style={{ color: AMBER }}>probation {a.probation_started_at.slice(0, 10)}</span>}
+        {a.reactivated_at && <span style={{ color: POS }}>reactivated {a.reactivated_at.slice(0, 10)}</span>}
+        {a.retired_at && <span>retired {a.retired_at.slice(0, 10)}</span>}
+      </div>
+
+      {(a.lifecycle_history ?? []).length > 0 && (
+        <div className="mt-3 rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
+          <Label>Lifecycle history</Label>
+          <div className="mt-2">
+            <LifecycleTimeline
+              rows={(a.lifecycle_history ?? []).slice(0, 12).map((h) => ({
+                label: `${h.from_state ?? "—"} → ${h.to_state}`,
+                reason: h.reason,
+                at: h.created_at,
+              }))}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
