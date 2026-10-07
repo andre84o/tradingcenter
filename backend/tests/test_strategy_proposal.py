@@ -777,50 +777,6 @@ async def _automatic_queue_skips_unsupported_candidate() -> None:
             )
             await cur.execute(
                 """
-                insert into public.research_experiments (
-                  id,
-                  candidate_id,
-                  name,
-                  experiment_type,
-                  status,
-                  symbol,
-                  lineage,
-                  strategy_type,
-                  mode,
-                  evaluation_start,
-                  evaluation_end,
-                  strategy_version,
-                  config_snapshot,
-                  completed_at
-                )
-                values (
-                  %s,
-                  %s,
-                  %s,
-                  'walk_forward',
-                  'completed',
-                  'BTC/USD',
-                  %s,
-                  'research_rule_spec_v1',
-                  'research',
-                  '2024-01-01T00:00:00Z',
-                  '2024-07-01T00:00:00Z',
-                  %s,
-                  '{}'::jsonb,
-                  now()
-                )
-                """,
-                (
-                    experiment_id,
-                    new_candidate_id,
-                    "CI queue starvation evidence",
-                    new_lineage,
-                    new_lineage,
-                ),
-            )
-
-            await cur.execute(
-                """
                 insert into public.learning_analysis_runs (
                   id,
                   analyzer_version,
