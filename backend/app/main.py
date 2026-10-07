@@ -87,6 +87,9 @@ from app.services.evidence_policy_repository import (
 )
 from app.services.execution import ExecutionModeError, require_paper_mode
 from app.services.holding import evaluate_time_exit
+from app.services.indicator_stability import (
+    analyze_indicator_stability,
+)
 from app.services.historical_validation_preflight import (
     HistoricalValidationPreflightError,
     run_historical_validation_preflight,
@@ -239,6 +242,78 @@ async def quant_latest(
         raise HTTPException(status_code=404, detail="No quant snapshot available")
 
     return snapshot
+
+
+@protected_api.get("/research/indicator-stability")
+async def research_indicator_stability(
+    symbol: str = "BTC/USD",
+    interval_minutes: int = 60,
+):
+    settings = get_settings()
+    normalized_symbol = symbol.strip().upper()
+    if normalized_symbol not in settings.market_data_symbol_list:
+        raise HTTPException(status_code=400, detail="Unsupported symbol")
+    if interval_minutes not in settings.analysis_timeframe_list:
+        raise HTTPException(status_code=400, detail="Unsupported timeframe")
+
+    quant_repository = create_quant_repository(settings)
+    colony_repository = create_colony_repository(settings)
+    if not hasattr(
+        colony_repository,
+        "get_feature_history_source_candles",
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Indicator stability requires point-in-time candle history",
+        )
+
+    try:
+        latest = await quant_repository.get_latest_snapshot(
+            exchange=settings.market_data_provider.lower(),
+            symbol=normalized_symbol,
+            interval_minutes=interval_minutes,
+        )
+        if latest is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No quant snapshot available",
+            )
+        cutoff = latest.get("source_candle_open_time")
+        if cutoff is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Latest quant snapshot has no candle anchor",
+            )
+
+        candles = await colony_repository.get_feature_history_source_candles(
+            exchange=settings.market_data_provider.lower(),
+            symbol=normalized_symbol,
+            interval_minutes=interval_minutes,
+            cutoff_open_time=cutoff,
+            limit=1000,
+        )
+    except HTTPException:
+        raise
+    except (QuantRepositoryError, ColonyRepositoryError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Indicator stability data unavailable",
+        ) from exc
+
+    for candle in candles:
+        if candle.get("vwap") is None:
+            candle["vwap"] = (
+                float(candle["high"])
+                + float(candle["low"])
+                + float(candle["close"])
+            ) / 3.0
+
+    return analyze_indicator_stability(
+        candles=candles,
+        exchange=settings.market_data_provider.lower(),
+        symbol=normalized_symbol,
+        interval_minutes=interval_minutes,
+    )
 
 
 @protected_api.get("/intelligence/latest")
