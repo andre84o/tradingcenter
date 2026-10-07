@@ -1750,9 +1750,45 @@ def run_multitimeframe_backtest(
                 (peak_net - net_equity) / peak_net,
             )
 
+        pending_continuation = False
+        if (
+            forced_reason is not None
+            and pending_liquidity_order is not None
+        ):
+            pending_action = pending_liquidity_order["action"]
+            pending_market_price = (
+                forced_market_price
+                if forced_market_price is not None
+                else price
+            )
+            pending_fill_price = paper_fill_price(
+                pending_market_price,
+                pending_action,
+                slippage_bps,
+            )
+            liquidity_cancelled_remainder_quantity += (
+                _pending_liquidity_quantity(
+                    pending_liquidity_order,
+                    fill_price_usd=pending_fill_price,
+                )
+            )
+            pending_liquidity_order = None
+
         if forced_reason is not None:
             requested_action = TradeAction.CLOSE
             confidence = ONE
+        elif pending_liquidity_order is not None:
+            requested_action = pending_liquidity_order["action"]
+            confidence = ONE
+            pending_continuation = True
+            stored_risk_plan = pending_liquidity_order.get(
+                "candidate_risk_plan"
+            )
+            candidate_risk_plan = (
+                dict(stored_risk_plan)
+                if isinstance(stored_risk_plan, dict)
+                else None
+            )
         elif quantity <= ZERO and entry_candidate:
             entry_allowed = (
                 entry_gate is None
@@ -1827,36 +1863,120 @@ def run_multitimeframe_backtest(
                 ),
             }
 
-        context = RiskContext(
-            agent_status="active",
-            net_equity_usd=net_equity,
-            peak_net_equity_usd=peak_net,
-            cash_balance_usd=cash,
-            position_quantity=quantity,
-            market_price_usd=execution_price,
-            last_trade_at=last_trade_at,
-            genome=risk_genome,
-        )
-        approval = evaluate_risk(
-            action=requested_action,
-            confidence=confidence,
-            context=context,
-            fee_bps=fee_bps,
-            forced_exit_reason=forced_reason,
-            now=execution_time,
-        )
-
-        if not approval.approved or approval.approved_action is None:
-            continue
-
-        execution_action = approval.approved_action
-        execution_notional_usd = approval.approved_notional_usd
-        if forced_reason is None:
-            liquidity_fill = limit_fill_to_candle_liquidity(
-                action=approval.approved_action,
+        approval = None
+        if pending_continuation:
+            approved_action = requested_action
+            pending_fill_price = paper_fill_price(
+                execution_price,
+                approved_action,
+                slippage_bps,
+            )
+            if approved_action == TradeAction.BUY:
+                approved_notional_usd = max(
+                    ZERO,
+                    _d(
+                        pending_liquidity_order.get(
+                            "remaining_notional_usd"
+                        )
+                    ),
+                )
+            else:
+                approved_notional_usd = (
+                    _pending_liquidity_quantity(
+                        pending_liquidity_order,
+                        fill_price_usd=pending_fill_price,
+                    )
+                    * pending_fill_price
+                )
+            approved_stop_loss_price_usd = (
+                pending_liquidity_order.get(
+                    "stop_loss_price_usd"
+                )
+            )
+            approved_take_profit_price_usd = (
+                pending_liquidity_order.get(
+                    "take_profit_price_usd"
+                )
+            )
+        else:
+            context = RiskContext(
+                agent_status="active",
+                net_equity_usd=net_equity,
+                peak_net_equity_usd=peak_net,
+                cash_balance_usd=cash,
+                position_quantity=quantity,
                 market_price_usd=execution_price,
+                last_trade_at=last_trade_at,
+                genome=risk_genome,
+            )
+            approval = evaluate_risk(
+                action=requested_action,
+                confidence=confidence,
+                context=context,
+                fee_bps=fee_bps,
+                forced_exit_reason=forced_reason,
+                now=execution_time,
+            )
+
+            if (
+                not approval.approved
+                or approval.approved_action is None
+            ):
+                continue
+
+            approved_action = approval.approved_action
+            approved_notional_usd = approval.approved_notional_usd
+            approved_stop_loss_price_usd = (
+                approval.stop_loss_price_usd
+            )
+            approved_take_profit_price_usd = (
+                approval.take_profit_price_usd
+            )
+
+        entry_audit_context: dict[str, Any] | None = None
+        if approved_action == TradeAction.BUY:
+            if pending_continuation:
+                raw_entry_context = pending_liquidity_order.get(
+                    "entry_context"
+                )
+                entry_audit_context = (
+                    dict(raw_entry_context)
+                    if isinstance(raw_entry_context, dict)
+                    else {}
+                )
+            else:
+                entry_audit_context = {
+                    "entry_score": score,
+                    "entry_quant_score": quant_score,
+                    "entry_timeframe_scores": dict(
+                        latest_timeframe_scores
+                    ),
+                    "entry_market_regime": (
+                        classify_point_in_time_regime(
+                            prepared_snapshots
+                        )
+                    ),
+                    "entry_strategy_snapshot": (
+                        registered_signal.snapshot
+                        if registered_signal is not None
+                        else None
+                    ),
+                }
+
+        execution_action = approved_action
+        execution_notional_usd = approved_notional_usd
+        liquidity_fill = None
+        if forced_reason is None:
+            expected_fill_price = paper_fill_price(
+                execution_price,
+                approved_action,
+                slippage_bps,
+            )
+            liquidity_fill = limit_fill_to_candle_liquidity(
+                action=approved_action,
+                quantity_price_usd=expected_fill_price,
                 requested_notional_usd=(
-                    approval.approved_notional_usd
+                    approved_notional_usd
                 ),
                 position_quantity=quantity,
                 candle_volume_base=current.get(
@@ -1869,19 +1989,44 @@ def run_multitimeframe_backtest(
             )
             if not liquidity_fill.fill_available:
                 liquidity_no_fill_count += 1
-                liquidity_unfilled_quantity += (
-                    liquidity_fill.remaining_quantity
-                )
+                if not pending_continuation:
+                    pending_liquidity_order = {
+                        "action": approved_action,
+                        "remaining_notional_usd": (
+                            approved_notional_usd
+                            if approved_action == TradeAction.BUY
+                            else None
+                        ),
+                        "remaining_quantity": (
+                            liquidity_fill.requested_quantity
+                            if approved_action != TradeAction.BUY
+                            else None
+                        ),
+                        "stop_loss_price_usd": (
+                            approved_stop_loss_price_usd
+                        ),
+                        "take_profit_price_usd": (
+                            approved_take_profit_price_usd
+                        ),
+                        "candidate_risk_plan": (
+                            dict(candidate_risk_plan)
+                            if isinstance(
+                                candidate_risk_plan,
+                                dict,
+                            )
+                            else None
+                        ),
+                        "entry_context": entry_audit_context,
+                    }
+                    liquidity_pending_order_count += 1
                 continue
+
             execution_action = liquidity_fill.execution_action
             execution_notional_usd = (
                 liquidity_fill.filled_notional_usd
             )
             if liquidity_fill.partial_fill:
                 liquidity_constrained_fill_count += 1
-                liquidity_unfilled_quantity += (
-                    liquidity_fill.remaining_quantity
-                )
 
         fill = execute_paper_order(
             PaperOrderRequest(
