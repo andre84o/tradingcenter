@@ -53,6 +53,19 @@ def test_gdelt_news_is_disabled_by_default() -> None:
     assert settings.gdelt_news_enabled is False
 
 
+def test_economic_calendar_is_disabled_by_default_and_requires_key() -> None:
+    settings = Settings()
+
+    assert settings.trading_economics_calendar_enabled is False
+    assert settings.trading_economics_api_key == ""
+
+    with pytest.raises(
+        ValidationError,
+        match="TRADING_ECONOMICS_API_KEY",
+    ):
+        Settings(trading_economics_calendar_enabled=True)
+
+
 def test_market_event_freshness_window_defaults_to_24_hours() -> None:
     settings = Settings()
 
