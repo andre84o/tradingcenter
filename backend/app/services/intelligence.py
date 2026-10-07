@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
@@ -14,6 +15,9 @@ from app.config import Settings
 from app.services.fred_macro import FredMacroClient
 from app.services.repository_factory import create_intelligence_repository
 from app.services.market_events import MarketEventFeedClient
+from app.services.market_intelligence_snapshot import (
+    snapshot_content_fingerprint,
+)
 from app.services.market_intelligence_snapshot_repository import (
     MarketIntelligenceSnapshotRepositoryError,
     PostgresMarketIntelligenceSnapshotRepository,
@@ -23,6 +27,60 @@ from app.services.market_regime import classify_point_in_time_regime
 
 class IntelligenceError(RuntimeError):
     pass
+
+
+MACRO_CACHE_INPUT_VERSION = "macro-cache-input-v2"
+MACRO_PROMPT_VERSION = "macro-prompt-v2"
+_MACRO_NEWS_PROMPT_FIELDS = (
+    "schema_version",
+    "research_enabled",
+    "market_regime",
+    "event_risk",
+    "event_risk_level",
+    "event_risk_method",
+    "events",
+)
+
+
+def _macro_news_prompt_context(news: dict[str, Any]) -> dict[str, Any]:
+    """Return only stable News evidence that the Macro prompt consumes."""
+    return {
+        key: news.get(key)
+        for key in _MACRO_NEWS_PROMPT_FIELDS
+        if key in news
+    }
+
+
+def _macro_analysis_input_fingerprint(
+    *,
+    news: dict[str, Any],
+    quant_analysis: dict[str, Any],
+    market_intel_snapshot: dict[str, Any] | None,
+) -> str:
+    """Hash every variable input that can change the cached Macro answer.
+
+    Snapshot timestamps and transport/status metadata are intentionally
+    excluded from the prompt and fingerprint. Quant interpretation is included,
+    so a content-identical Market Intelligence snapshot cannot reuse a Macro
+    answer after Quant changes.
+    """
+    payload = {
+        "version": MACRO_CACHE_INPUT_VERSION,
+        "prompt_version": MACRO_PROMPT_VERSION,
+        "market_intel_snapshot_content_fingerprint": (
+            snapshot_content_fingerprint(market_intel_snapshot)
+        ),
+        "news": _macro_news_prompt_context(news),
+        "quant_analysis": quant_analysis,
+    }
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        default=str,
+    )
+    return sha256(canonical.encode("utf-8")).hexdigest()
 
 
 SYSTEM_INSTRUCTION = (
@@ -1305,17 +1363,48 @@ async def _get_macro_context(
         )
         or ""
     )
+    # The immutable snapshot fingerprint binds per-cycle timestamps, so it
+    # changes on every Market Intelligence poll. Matching on it alone would
+    # re-run Claude Macro on every Intelligence cycle and bypass the intended
+    # MACRO_ANALYSIS_CACHE_SECONDS window. Identical evidence content (same
+    # news events and same point-in-time FRED vintage) may reuse the cache.
+    current_snapshot_content_fingerprint = (
+        snapshot_content_fingerprint(market_intel_snapshot) or ""
+    )
+    cached_snapshot_content_fingerprint = str(
+        deterministic_context.get(
+            "market_intel_snapshot_content_fingerprint"
+        )
+        or ""
+    )
+    current_macro_input_fingerprint = _macro_analysis_input_fingerprint(
+        news=news,
+        quant_analysis=quant_analysis,
+        market_intel_snapshot=market_intel_snapshot,
+    )
+    cached_macro_input_fingerprint = str(
+        deterministic_context.get(
+            "macro_analysis_input_fingerprint"
+        )
+        or ""
+    )
+    # A snapshot fingerprint alone is not a safe cache key because the same
+    # Market Intelligence snapshot may be interpreted against newer Quant
+    # output. Reuse requires an exact hash of every variable prompt input.
+    snapshot_cache_match = bool(current_macro_input_fingerprint) and (
+        cached_macro_input_fingerprint
+        == current_macro_input_fingerprint
+    )
     cache_matches_macro_agent = (
         cached is not None
         and str(cached.get("provider") or "") == macro_spec.provider
         and str(cached.get("model") or "") == macro_spec.model
         and isinstance(cached_output, dict)
+        and not bool(cached_output.get("agent_disabled"))
         and (
             (
                 settings.market_intel_snapshot_enabled
-                and bool(current_snapshot_fingerprint)
-                and cached_snapshot_fingerprint
-                == current_snapshot_fingerprint
+                and snapshot_cache_match
             )
             or (
                 not settings.market_intel_snapshot_enabled
@@ -1339,7 +1428,13 @@ async def _get_macro_context(
         print(
             "[intelligence] reused macro cache "
             f"provider={macro_spec.provider} model={macro_spec.model} "
-            f"age_window_seconds={settings.macro_analysis_cache_seconds}",
+            f"age_window_seconds={settings.macro_analysis_cache_seconds} "
+            "cached_snapshot_fingerprint="
+            f"{cached_snapshot_fingerprint or 'none'} "
+            "current_snapshot_fingerprint="
+            f"{current_snapshot_fingerprint or 'none'} "
+            "macro_input_fingerprint="
+            f"{current_macro_input_fingerprint}",
             flush=True,
         )
         return cached["output"]
@@ -1408,11 +1503,18 @@ async def _get_macro_context(
                     if market_intel_snapshot is not None
                     else None
                 ),
+                "market_intel_snapshot_content_fingerprint": (
+                    current_snapshot_content_fingerprint or None
+                ),
+                "macro_analysis_input_fingerprint": (
+                    current_macro_input_fingerprint
+                ),
+                "macro_prompt_version": MACRO_PROMPT_VERSION,
             },
         },
         prompt=(
             "News context (Gemini research may be disabled):\n"
-            f"{json.dumps(news, separators=(',', ':'))}\n"
+            f"{json.dumps(_macro_news_prompt_context(news), separators=(',', ':'))}\n"
             "Deterministic point-in-time FRED macro context:\n"
             f"{json.dumps(fred_context, separators=(',', ':'))}\n"
             "Deterministic quant interpretation:\n"

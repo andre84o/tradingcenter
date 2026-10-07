@@ -189,6 +189,8 @@ Current VPS rollout status for Market Intelligence Snapshots:
 - Trading Economics calendar and Gemini News remain disabled by operator decision;
 - the snapshot layer has no execution, PAPER mutation, Risk Guard mutation, promotion or LIVE authority.
 
+Snapshot-chain hardening: Claude Macro persists the timestamp-free snapshot content fingerprint (`market-intel-content-v1`) for grounding, but cache reuse is keyed by `macro-cache-input-v2`, which also hashes the actual Quant interpretation and the stable News evidence consumed by the Macro prompt. A content-identical snapshot therefore cannot reuse a stale Macro answer after Quant changes. A snapshot-missing News fallback is reported as `temporarily_unavailable`; the worker logs effective-setting provenance and exits `78` (unit `RestartPreventExitStatus=78`) when its effective environment has the worker disabled. Verify the whole chain read-only on the VPS with `backend/scripts/verify_market_intel_macro_chain.py [--wait-for-new-run-minutes 20]`.
+
 AI output is advisory input. Deterministic Python remains the execution authority.
 
 ### Colony, lifecycle, risk and PAPER
@@ -216,6 +218,12 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/workers/research.py` / `research_runner.py` — ingestion and isolated heavy validation.
 
 Unknown concepts are not silently guessed. They flow into a feature-resolution/re-extraction path and fail closed when deterministic source-grounded semantics cannot be established.
+
+### Required-component gate and PAPER agent diagnostics
+
+`required-component-gate-v1` keeps the seed capability contracts (`seed_genome_capability.py`) separate from score normalization and the entry threshold. It is always enforced under `active-contributors-v2` (fail-closed without a contract) and observational under `legacy-retained-v1`, which seeds still use; it never blocks exits. The reachability audit now classifies each lineage as technically broken / component-blocked / mathematically unreachable / below threshold / legitimately HOLD / ready with the exact blocking gate.
+
+`backend/scripts/report_paper_agent_diagnostics.py` is a read-only diagnostic over existing PAPER data: per-episode attribution, legacy vs v2 normalization on identical inputs, momentum-day timeframe ablation from persisted decision inputs, exit-policy counterfactuals on the actual entries and the `economic-entry-gate-v1` candidate (upside room vs round-trip friction + margin). It runs no walk-forward and has no PAPER/LIVE authority; see `docs/architecture.md`.
 
 ### Confidence Calibration v1
 

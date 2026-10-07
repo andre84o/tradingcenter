@@ -4,6 +4,9 @@ from typing import Any
 
 from app.domain.models import TradeAction
 from app.services.market_regime import classify_point_in_time_regime
+from app.services.seed_genome_capability import (
+    SEED_GENOME_CAPABILITY_CONTRACTS,
+)
 from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     evaluate_registered_strategy,
@@ -18,6 +21,8 @@ HIGHER_TIMEFRAME_ENTRY_FILTER_V1 = "higher-timeframe-entry-filter-v1"
 NEWS_SCORE_VERSION = "news-score-v2"
 SCORE_NORMALIZATION_LEGACY_V1 = "legacy-retained-v1"
 SCORE_NORMALIZATION_ACTIVE_V2 = "active-contributors-v2"
+REQUIRED_COMPONENT_GATE_V1 = "required-component-gate-v1"
+_GATED_COMPONENTS = ("quant", "news", "macro")
 
 
 SEED_AGENT_GENOMES: list[dict[str, Any]] = [
@@ -294,6 +299,114 @@ def _higher_timeframe_entry_filter(
     }
 
 
+def news_unavailable_reason(news_output: Any) -> str | None:
+    """Return why a persisted News output cannot contribute, if it cannot.
+
+    A neutral fallback written because the required Market Intelligence
+    snapshot was missing, or because the provider budget was exhausted, is
+    not real neutral evidence and must not be reported as available.
+    """
+    if not isinstance(news_output, dict) or not news_output:
+        return "news_output_missing"
+    if news_output.get("provider_budget_reason"):
+        return "news_provider_budget_fallback"
+    snapshot = news_output.get("market_intel_snapshot")
+    if (
+        isinstance(snapshot, dict)
+        and snapshot.get("required") is True
+        and snapshot.get("available") is not True
+    ):
+        return "market_intel_snapshot_missing"
+    return None
+
+
+def macro_unavailable_reason(macro_output: Any) -> str | None:
+    """Return why a persisted Macro output cannot contribute, if it cannot."""
+    if not isinstance(macro_output, dict) or not macro_output:
+        return "macro_output_missing"
+    if macro_output.get("agent_disabled") is True:
+        return str(
+            macro_output.get("disabled_reason")
+            or "macro_agent_unavailable"
+        )
+    if macro_output.get("provider_budget_reason"):
+        return "macro_provider_budget_fallback"
+    return None
+
+
+def _required_component_contract(
+    genome: dict[str, Any],
+) -> tuple[list[str] | None, str]:
+    explicit = genome.get("required_components")
+    if explicit is not None:
+        if not isinstance(explicit, list) or not explicit:
+            return None, "invalid_genome_contract"
+        required = [str(item).strip().lower() for item in explicit]
+        if any(item not in _GATED_COMPONENTS for item in required):
+            return None, "invalid_genome_contract"
+        return sorted(set(required)), "genome"
+    contract = SEED_GENOME_CAPABILITY_CONTRACTS.get(
+        str(genome.get("lineage") or "").strip()
+    )
+    if contract is None:
+        return None, "missing"
+    return list(contract["required"]), "seed_lineage_contract"
+
+
+def evaluate_required_component_gate(
+    *,
+    genome: dict[str, Any],
+    normalization_policy: str,
+    contribution_available: dict[str, bool],
+) -> dict[str, Any]:
+    """Component capability gate, separate from normalization and threshold.
+
+    ``active-contributors-v2`` rescales the score over available components,
+    which would otherwise let a lineage BUY without a component its strategy
+    requires (for example balanced-day without Macro). Under v2 the gate is
+    therefore always enforced and fails closed when no contract resolves.
+    Legacy v1 keeps its historical PAPER behavior: the gate is recorded as
+    observational evidence unless the genome explicitly opts in through
+    ``required_component_gate_policy``.
+    """
+    enforced = (
+        normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2
+        or str(genome.get("required_component_gate_policy") or "").strip()
+        == REQUIRED_COMPONENT_GATE_V1
+    )
+    required, source = _required_component_contract(genome)
+    if required is None:
+        return {
+            "version": REQUIRED_COMPONENT_GATE_V1,
+            "mode": "enforced" if enforced else "observe_only",
+            "decision_effect": "entry_filter_only",
+            "contract_source": source,
+            "required_components": [],
+            "missing_required_components": [],
+            "passed": False,
+            "reason": "required_component_contract_unresolved",
+        }
+    missing = [
+        role
+        for role in required
+        if not bool(contribution_available.get(role))
+    ]
+    return {
+        "version": REQUIRED_COMPONENT_GATE_V1,
+        "mode": "enforced" if enforced else "observe_only",
+        "decision_effect": "entry_filter_only",
+        "contract_source": source,
+        "required_components": required,
+        "missing_required_components": missing,
+        "passed": not missing,
+        "reason": (
+            "passed"
+            if not missing
+            else "required_component_unavailable"
+        ),
+    }
+
+
 def _signed_label(value: str) -> Decimal:
     normalized = value.strip().lower()
     if normalized in {"bullish", "risk_on", "buy"}:
@@ -562,12 +675,8 @@ def evaluate_agent_signal(
             and symbol_snapshots
         )
         or bool(outputs.get("quant")),
-        "news": bool(outputs.get("news"))
-        and not bool(
-            outputs.get("news", {}).get("provider_budget_reason")
-        ),
-        "macro": bool(outputs.get("macro"))
-        and not bool(outputs.get("macro", {}).get("agent_disabled")),
+        "news": news_unavailable_reason(outputs.get("news")) is None,
+        "macro": macro_unavailable_reason(outputs.get("macro")) is None,
         "chief": not python_chief_enabled
         and bool(final_decisions.get("decisions")),
     }
@@ -649,6 +758,20 @@ def evaluate_agent_signal(
         action = TradeAction.HOLD
         critic_veto_applied = True
 
+    required_component_gate = evaluate_required_component_gate(
+        genome=genome,
+        normalization_policy=normalization_policy,
+        contribution_available=contribution_available,
+    )
+    required_component_veto_applied = False
+    if (
+        action == TradeAction.BUY
+        and required_component_gate["mode"] == "enforced"
+        and not required_component_gate["passed"]
+    ):
+        action = TradeAction.HOLD
+        required_component_veto_applied = True
+
     higher_timeframe_filter = _higher_timeframe_entry_filter(
         genome=genome,
         symbol_snapshots=(
@@ -705,6 +828,10 @@ def evaluate_agent_signal(
         "critic_block_entry": critic_block_entry,
         "critic_warning": critic_warning,
         "critic_veto_applied": critic_veto_applied,
+        "required_component_gate": required_component_gate,
+        "required_component_veto_applied": (
+            required_component_veto_applied
+        ),
         "higher_timeframe_entry_filter": higher_timeframe_filter,
         "higher_timeframe_veto_applied": (
             higher_timeframe_veto_applied
@@ -730,6 +857,17 @@ def evaluate_agent_signal(
         )
     else:
         rationale += f"; chief={chief:.3f}"
+
+    if required_component_veto_applied:
+        rationale += (
+            "; required_component_gate=block:"
+            + ",".join(
+                required_component_gate["missing_required_components"]
+            )
+            if required_component_gate["missing_required_components"]
+            else "; required_component_gate=block:"
+            + required_component_gate["reason"]
+        )
 
     if higher_timeframe_filter["enabled"]:
         rationale += (

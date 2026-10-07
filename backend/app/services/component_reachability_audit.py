@@ -4,14 +4,34 @@ from decimal import Decimal
 from typing import Any
 
 from app.config import Settings
+from app.domain.models import TradeAction
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
     SEED_AGENT_GENOMES,
     evaluate_agent_signal,
+    evaluate_required_component_gate,
+    macro_unavailable_reason,
+    news_unavailable_reason,
 )
 
-AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.2"
+AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.3"
+
+TECHNICALLY_BROKEN = "technically_broken"
+COMPONENT_BLOCKED = "component_blocked"
+MATHEMATICALLY_UNREACHABLE = "mathematically_unreachable"
+REACHABLE_BELOW_THRESHOLD = "reachable_but_currently_below_threshold"
+LEGITIMATELY_HOLD = "legitimately_hold"
+READY_CLASSIFICATION = "ready"
+# Most severe first; a lineage takes the most severe symbol classification.
+_CLASSIFICATION_SEVERITY = (
+    TECHNICALLY_BROKEN,
+    COMPONENT_BLOCKED,
+    MATHEMATICALLY_UNREACHABLE,
+    REACHABLE_BELOW_THRESHOLD,
+    LEGITIMATELY_HOLD,
+    READY_CLASSIFICATION,
+)
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -106,10 +126,10 @@ def _component_availability(
         news_availability = "missing"
         news_contribution = False
         news_reason = "configured_news_output_missing"
-    elif news_output.get("provider_budget_reason"):
+    elif news_unavailable_reason(news_output) is not None:
         news_availability = "temporarily_unavailable"
         news_contribution = False
-        news_reason = "news_provider_budget_fallback"
+        news_reason = str(news_unavailable_reason(news_output))
     else:
         news_availability = "available"
         news_contribution = True
@@ -140,13 +160,10 @@ def _component_availability(
         macro_availability = "missing"
         macro_contribution = False
         macro_reason = "configured_macro_output_missing"
-    elif macro_output.get("agent_disabled") is True:
+    elif macro_unavailable_reason(macro_output) is not None:
         macro_availability = "temporarily_unavailable"
         macro_contribution = False
-        macro_reason = str(
-            macro_output.get("disabled_reason")
-            or "macro_agent_unavailable"
-        )
+        macro_reason = str(macro_unavailable_reason(macro_output))
     else:
         macro_availability = "available"
         macro_contribution = True
@@ -326,6 +343,50 @@ def _current_state_by_symbol(
         else:
             status = "CURRENTLY_UNREACHABLE"
 
+        snapshot = signal.snapshot
+        gate = snapshot.get("required_component_gate") or {}
+        htf = snapshot.get("higher_timeframe_entry_filter") or {}
+        score_crosses = signal.score >= entry_threshold
+        missing_required = list(
+            gate.get("missing_required_components") or []
+        )
+        if not components["quant"]["contribution_available"]:
+            classification = TECHNICALLY_BROKEN
+            blocking_gate = "quant_context_missing"
+        elif missing_required:
+            classification = COMPONENT_BLOCKED
+            blocking_gate = "required_component:" + ",".join(
+                missing_required
+            )
+        elif not structural_buy_reachable:
+            classification = MATHEMATICALLY_UNREACHABLE
+            blocking_gate = "structural_max_below_threshold"
+        elif signal.action == TradeAction.BUY:
+            classification = READY_CLASSIFICATION
+            blocking_gate = "none"
+        elif score_crosses and snapshot.get("critic_veto_applied"):
+            classification = LEGITIMATELY_HOLD
+            blocking_gate = "critic_veto"
+        elif score_crosses and snapshot.get(
+            "higher_timeframe_veto_applied"
+        ):
+            classification = LEGITIMATELY_HOLD
+            blocking_gate = (
+                f"higher_timeframe_filter:{htf.get('reason')}"
+            )
+        elif current_state_max < entry_threshold:
+            # Even Quant=+1 cannot reach the threshold with the current
+            # News/Macro state: the lineage waits for supportive context.
+            classification = LEGITIMATELY_HOLD
+            blocking_gate = (
+                "current_component_state:required_quant_gt_1"
+                if required_quant is not None and required_quant > ONE
+                else "current_component_state"
+            )
+        else:
+            classification = REACHABLE_BELOW_THRESHOLD
+            blocking_gate = "score_below_threshold"
+
         result[symbol] = {
             "status": status,
             "current_score": float(signal.score),
@@ -353,6 +414,23 @@ def _current_state_by_symbol(
                 components=components,
                 current_macro_score=macro_score,
             ),
+            "action": signal.action.value,
+            "classification": classification,
+            "blocking_gate": blocking_gate,
+            "timeframe_scores": snapshot.get("timeframe_scores") or {},
+            "score_denominator": snapshot.get("score_denominator"),
+            "score_denominator_components": snapshot.get(
+                "score_denominator_components"
+            ),
+            "critic_block_entry": snapshot.get("critic_block_entry"),
+            "critic_veto_applied": snapshot.get("critic_veto_applied"),
+            "higher_timeframe_filter": {
+                "enabled": htf.get("enabled"),
+                "passed": htf.get("passed"),
+                "reason": htf.get("reason"),
+                "rules": htf.get("rules"),
+            },
+            "required_component_gate": gate,
         }
 
     return result
@@ -454,6 +532,14 @@ def _genome_reachability(
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     threshold_margin = max_buy_score - entry_threshold
     structural_buy_reachable = max_buy_score >= entry_threshold
+    required_gate = evaluate_required_component_gate(
+        genome=genome,
+        normalization_policy=normalization_policy,
+        contribution_available={
+            role: bool(components[role]["contribution_available"])
+            for role in _COMPONENTS
+        },
+    )
     current_state = _current_state_by_symbol(
         genome=genome,
         components=components,
@@ -516,7 +602,7 @@ def _genome_reachability(
             )
         ],
         "blocking_components": (
-            []
+            list(required_gate["missing_required_components"])
             if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2
             else [
                 role
@@ -529,7 +615,37 @@ def _genome_reachability(
                 )
             ]
         ),
+        "required_component_gate": required_gate,
+        "higher_timeframe_entry_filter_rules": (
+            (genome.get("higher_timeframe_entry_filter") or {}).get(
+                "rules"
+            )
+            or []
+        ),
+        "classification": _lineage_classification(current_state),
+        "classification_by_symbol": {
+            symbol: row.get("classification")
+            for symbol, row in current_state.items()
+        },
+        "blocking_gate_by_symbol": {
+            symbol: row.get("blocking_gate")
+            for symbol, row in current_state.items()
+        },
     }
+
+
+def _lineage_classification(
+    current_state: dict[str, dict[str, Any]],
+) -> str | None:
+    values = [
+        row.get("classification")
+        for row in current_state.values()
+        if row.get("classification")
+    ]
+    for candidate in _CLASSIFICATION_SEVERITY:
+        if candidate in values:
+            return candidate
+    return None
 
 
 def build_component_reachability_audit(

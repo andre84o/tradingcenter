@@ -317,10 +317,51 @@ def test_active_v2_candidate_removes_unavailable_denominator_weight() -> None:
     assert conservative["max_reachable_buy_score"] == pytest.approx(1.0)
     assert conservative["buy_reachable"] is True
     assert conservative["blocked_components"] == ["news"]
-    assert conservative["blocking_components"] == []
+    # v2 rescales the score, but the required-component contract still
+    # blocks conservative-day while its required News is unavailable.
+    assert conservative["blocking_components"] == ["news"]
+    assert conservative["required_component_gate"]["mode"] == "enforced"
+    assert conservative["classification"] == "component_blocked"
     assert conservative["required_quant_score"] == pytest.approx(0.72)
 
     macro_swing = by_lineage["macro-swing"]
     assert macro_swing["denominator_weight"] == pytest.approx(2.3)
     assert macro_swing["max_reachable_buy_score"] == pytest.approx(1.0)
     assert macro_swing["buy_reachable"] is True
+
+
+def test_classification_separates_component_blocked_and_unreachable() -> None:
+    run = _intelligence_run()
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run=run,
+    )
+    by_lineage = _by_lineage(report)
+
+    for row in by_lineage.values():
+        for symbol_state in row["current_state_by_symbol"].values():
+            assert symbol_state["classification"] in {
+                "technically_broken",
+                "component_blocked",
+                "mathematically_unreachable",
+                "reachable_but_currently_below_threshold",
+                "legitimately_hold",
+                "ready",
+            }
+            assert symbol_state["blocking_gate"]
+            assert "score_denominator_components" in symbol_state
+            assert "higher_timeframe_filter" in symbol_state
+            assert "critic_veto_applied" in symbol_state
+
+
+def test_missing_quant_context_is_technically_broken() -> None:
+    run = _intelligence_run()
+    report = build_component_reachability_audit(
+        settings=Settings(),
+        intelligence_run={**run, "quant_context": {"BTC/USD": {}}},
+    )
+
+    for row in report["genomes"]:
+        state = row["current_state_by_symbol"]["BTC/USD"]
+        assert state["classification"] == "technically_broken"
+        assert state["blocking_gate"] == "quant_context_missing"

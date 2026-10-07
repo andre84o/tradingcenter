@@ -12,6 +12,7 @@ EnvironmentFile=/etc/tradingcenter/.env
 ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.market_intelligence
 Restart=always
 RestartSec=15
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target

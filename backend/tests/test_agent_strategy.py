@@ -561,7 +561,146 @@ def test_active_normalization_excludes_unavailable_components() -> None:
         "chief": False,
     }
     assert signal.score == 1
+    # conservative-day requires News. v2 rescales the score over available
+    # contributors, but the required-component gate still blocks the entry.
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["required_component_veto_applied"] is True
+    assert signal.snapshot["required_component_gate"][
+        "missing_required_components"
+    ] == ["news"]
+
+
+def test_active_v2_never_bypasses_required_macro_contract() -> None:
+    genome = dict(_genome("balanced-day"))
+    genome["score_normalization_policy"] = SCORE_NORMALIZATION_ACTIVE_V2
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+    for output in run["outputs"]:
+        if output["role"] == "macro":
+            output["output"] = {
+                "macro_regime": "neutral",
+                "agent_disabled": True,
+                "disabled_reason": "snapshot missing",
+            }
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.score >= Decimal(str(genome["entry_threshold"]))
+    assert signal.action == TradeAction.HOLD
+    gate = signal.snapshot["required_component_gate"]
+    assert gate["mode"] == "enforced"
+    assert gate["missing_required_components"] == ["macro"]
+    assert "required_component_gate=block:macro" in signal.rationale
+
+
+def test_active_v2_buys_when_required_components_available() -> None:
+    genome = dict(_genome("balanced-day"))
+    genome["score_normalization_policy"] = SCORE_NORMALIZATION_ACTIVE_V2
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
     assert signal.action == TradeAction.BUY
+    assert signal.snapshot["required_component_gate"]["passed"] is True
+    assert signal.snapshot["required_component_veto_applied"] is False
+
+
+def test_active_v2_fails_closed_without_resolvable_contract() -> None:
+    genome = dict(_genome("momentum-day"))
+    genome["lineage"] = "unknown-lineage"
+    genome["score_normalization_policy"] = SCORE_NORMALIZATION_ACTIVE_V2
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["required_component_gate"]["reason"] == (
+        "required_component_contract_unresolved"
+    )
+
+
+def test_legacy_records_required_gate_without_changing_paper_behavior() -> None:
+    genome = dict(_genome("balanced-day"))
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+    for output in run["outputs"]:
+        if output["role"] == "macro":
+            output["output"] = {
+                "macro_regime": "neutral",
+                "agent_disabled": True,
+            }
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    gate = signal.snapshot["required_component_gate"]
+    assert gate["mode"] == "observe_only"
+    assert gate["passed"] is False
+    assert signal.snapshot["required_component_veto_applied"] is False
+    # Legacy quant+news reach 1.9/3.7 >= 0.34; historical behavior kept.
+    assert signal.action == TradeAction.BUY
+
+
+def test_legacy_can_opt_in_to_enforced_required_gate() -> None:
+    genome = dict(_genome("balanced-day"))
+    genome["required_component_gate_policy"] = "required-component-gate-v1"
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+    for output in run["outputs"]:
+        if output["role"] == "macro":
+            output["output"] = {
+                "macro_regime": "neutral",
+                "agent_disabled": True,
+            }
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.HOLD
+    assert signal.snapshot["required_component_gate"]["mode"] == "enforced"
+
+
+def test_required_gate_never_blocks_exit_signal() -> None:
+    genome = dict(_genome("balanced-day"))
+    genome["score_normalization_policy"] = SCORE_NORMALIZATION_ACTIVE_V2
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
+    run["quant_context"]["BTC/USD"] = {
+        key: {**value, "score": -1.0, "bias": "bearish"}
+        for key, value in run["quant_context"]["BTC/USD"].items()
+    }
+    run["outputs"] = [
+        item for item in run["outputs"] if item["role"] not in {"macro", "news"}
+    ]
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert signal.action == TradeAction.SELL
+    assert signal.snapshot["required_component_veto_applied"] is False
 
 
 def test_missing_normalization_policy_defaults_to_legacy_v1() -> None:
