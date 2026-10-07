@@ -271,3 +271,98 @@ def test_fetch_news_payload_skips_disabled_gdelt(monkeypatch) -> None:
     )
 
     assert "gdelt" not in payload["source_status"]
+
+
+def test_trading_economics_calendar_builds_consensus_surprise(monkeypatch) -> None:
+    settings = Settings(
+        trading_economics_api_key="test-key",
+        trading_economics_calendar_enabled=True,
+    )
+    client = MarketEventFeedClient(settings)
+
+    async def fake_get_json_list(*args, **kwargs):
+        return [
+            {
+                "CalendarId": "123",
+                "Date": datetime.now(timezone.utc).isoformat(),
+                "Country": "United States",
+                "Category": "Inflation Rate",
+                "Event": "CPI YoY",
+                "Reference": "Sep",
+                "SourceURL": "https://www.bls.gov/cpi/",
+                "Actual": "3.3%",
+                "Previous": "3.0%",
+                "Forecast": "2.8%",
+                "ActualValue": 3.3,
+                "PreviousValue": 3.0,
+                "ForecastValue": 2.8,
+                "Importance": 3,
+                "Ticker": "CPI YOY",
+            },
+            {
+                "CalendarId": "low",
+                "Date": datetime.now(timezone.utc).isoformat(),
+                "Country": "United States",
+                "Category": "Low importance",
+                "Event": "Low importance",
+                "Actual": "1",
+                "Previous": "1",
+                "Forecast": "1",
+                "ActualValue": 1,
+                "PreviousValue": 1,
+                "ForecastValue": 1,
+                "Importance": 1,
+            },
+        ]
+
+    monkeypatch.setattr(client, "_get_json_list", fake_get_json_list)
+
+    events = asyncio.run(
+        client._fetch_trading_economics_calendar(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert len(events) == 1
+    event = events[0]
+    assert event["source"] == "trading_economics"
+    assert event["category"] == "macro"
+    assert event["severity"] == "high"
+    assert event["impact"] == "neutral"
+    assert event["symbols"] == ["BTC/USD", "ETH/USD"]
+    assert event["surprise"] > 0
+    assert event["economic_release"]["surprise"]["status"] == "READY"
+    assert event["economic_release"]["surprise"][
+        "directional_market_impact"
+    ] == "NOT_INFERRED"
+
+
+def test_fetch_news_payload_skips_disabled_economic_calendar(monkeypatch) -> None:
+    settings = Settings(trading_economics_calendar_enabled=False)
+    client = MarketEventFeedClient(settings)
+
+    async def fail_calendar(*args, **kwargs):
+        raise AssertionError(
+            "Economic calendar must not run while disabled"
+        )
+
+    async def empty_source(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(
+        client,
+        "_fetch_trading_economics_calendar",
+        fail_calendar,
+    )
+    monkeypatch.setattr(client, "_fetch_federal_reserve", empty_source)
+    monkeypatch.setattr(client, "_fetch_sec", empty_source)
+    monkeypatch.setattr(client, "_fetch_bls", empty_source)
+    monkeypatch.setattr(client, "_fetch_bea", empty_source)
+
+    payload = asyncio.run(
+        client.fetch_news_payload(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert "trading_economics" not in payload["source_status"]
