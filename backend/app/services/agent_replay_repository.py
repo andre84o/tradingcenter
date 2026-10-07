@@ -302,6 +302,9 @@ class PostgresAgentReplayRepository:
                             x.id as executed_trade_id,
                             x.side as executed_side,
                             x.average_price as execution_price_usd,
+                            x.gross_notional_usd as execution_gross_notional_usd,
+                            x.exchange_fee_usd as execution_fee_usd,
+                            x.slippage_cost_usd as execution_slippage_cost_usd,
                             x.opened_at as execution_at,
                             x.realized_pnl_usd as execution_realized_pnl_usd
                           from public.agent_decisions d
@@ -362,6 +365,9 @@ class PostgresAgentReplayRepository:
                             x.id as executed_trade_id,
                             x.side as executed_side,
                             x.average_price as execution_price_usd,
+                            x.gross_notional_usd as execution_gross_notional_usd,
+                            x.exchange_fee_usd as execution_fee_usd,
+                            x.slippage_cost_usd as execution_slippage_cost_usd,
                             x.opened_at as execution_at,
                             x.realized_pnl_usd as execution_realized_pnl_usd
                           from public.agent_decisions d
@@ -433,6 +439,9 @@ class PostgresAgentReplayRepository:
                 x.id as executed_trade_id,
                 x.side as executed_side,
                 x.average_price as execution_price_usd,
+                x.gross_notional_usd as execution_gross_notional_usd,
+                x.exchange_fee_usd as execution_fee_usd,
+                x.slippage_cost_usd as execution_slippage_cost_usd,
                 x.opened_at as execution_at,
                 x.realized_pnl_usd as execution_realized_pnl_usd
               from public.agent_decisions d
