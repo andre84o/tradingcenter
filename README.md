@@ -338,7 +338,7 @@ supabase/migrations/         Supabase schema history
 docs/                        Architecture and policy documents
 ```
 
-The repository currently contains **120 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
+The repository currently contains **199 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
 
 ## Authentication and data backend
 
@@ -390,8 +390,6 @@ The authenticated dashboard exposes:
 - backtests and walk-forward experiments;
 - Challenger/Champion history;
 - live/replay trading chart.
-
-A dedicated rejected-candidate diagnostic dashboard for Failure Diagnosis, feature associations, regime/exit analysis, confidence and counterfactual recommendations is not implemented yet.
 
 The Tauri 2 Windows shell wraps the same Next.js application. It has no direct trading authority. The current packaged runtime still expects a local `node.exe`.
 
@@ -498,7 +496,7 @@ Before a promoted Champion may control PAPER, harden the boundary in this order:
 2. **Calibrate regime/window evidence:** v2 already freezes retrospective regime coverage and rejects non-positive median OOS window performance; add stricter regime/window thresholds only after enough independent evidence exists.
 3. **Extend risk-adjusted economics where justified:** v2 already consumes cost-aware net PnL, drawdown and explicit exchange fee/slippage totals from Historical Validation. Add further risk-adjusted or AI/API-cost thresholds only when their measurement basis is stable.
 4. **Calibrate Promotion Gate v2 thresholds:** keep the evidence contracts fixed, then version defensible numeric consistency/regime thresholds from accumulated real evidence rather than one sample.
-5. **Build a versioned Champion-to-PAPER activation layer:** activation must be explicit, auditable and reversible. A Champion registry transition must never silently mutate active agents.
+5. **Build a versioned Champion-to-PAPER activation layer:** implemented as Champion PAPER Activation v1 — explicit, auditable, append-only, with immutable PENDING activation and exact promotion provenance.
 6. **Automatic rollback v1:** implemented behind `PAPER_AUTOMATIC_ROLLBACK_ENABLED=false` by default. The only v1 automatic trigger is `execution_halted=true` on the exact ACTIVE promoted Champion agent; `execution_halt_reason` is preserved as evidence/provenance rather than used as a second eligibility filter. The policy restores the immutable previous Champion registry version and creates at most a PENDING rollback activation. Operator approval remains mandatory for ACTIVE authority, and Risk Guard is unchanged.
 7. **Canary the activated Champion in PAPER:** start with constrained allocation/exposure and compare realized behavior against the frozen promotion evidence before broader PAPER use.
 8. **Add regime-controlled routing only later:** keep Market Regime Engine v2 deterministic, add confirmation/hysteresis against whipsaw, and require regime-specific evidence before switching strategies by regime.
@@ -583,28 +581,3 @@ Planned agent strategy families include:
 
 A strategy registry is now implemented in `backend/app/services/strategy_registry.py`. Genomes can identify a `strategy_type`, and each registered strategy declares its required timeframes plus whether it is research-only. The existing PAPER lineages continue to fall back to `weighted_signal_v1`; `trend_pullback_v1` is the first separate registered research strategy. Evolution may later mutate bounded parameters or combine compatible filters, but new strategy logic must still be deterministic, backtestable and validated out-of-sample before reaching PAPER.
 
-## Safety and remaining production gaps
-
-Already enforced:
-
-- AI providers never receive exchange secrets.
-- The frontend never receives exchange secrets.
-- The autonomous colony worker requires PAPER mode.
-- LIVE cannot be enabled from the dashboard.
-- LIVE configuration is hard-gated by backend settings.
-- Risk-reducing exits can bypass entry restrictions so a position is not trapped by cooldown/drawdown checks.
-
-Still missing before real-money use:
-
-- Kraken private authentication and order adapter;
-- exchange WebSocket/private order and fill tracking;
-- startup and continuous exchange reconciliation;
-- persistent exchange order IDs and idempotent order submission;
-- native exchange-side conditional stop/exit protection for LIVE fail-safe handling;
-- emergency kill switch;
-- operational alerting;
-- controlled canary rollout with deliberately small real capital.
-
-Colony-wide maximum daily loss and total-exposure guards are already implemented for PAPER and configured on the production VPS.
-
-The repository currently exposes `live_execution_implemented=false`. LIVE trading is not implemented.
