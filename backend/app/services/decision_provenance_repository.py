@@ -72,6 +72,15 @@ class PostgresDecisionProvenanceRepository:
                           ir.completed_at as intelligence_completed_at,
                           ir.total_ai_cost_usd
                             as intelligence_total_ai_cost_usd,
+                          mis.id as market_intelligence_snapshot_id,
+                          mis.schema_version
+                            as market_intelligence_snapshot_schema_version,
+                          mis.snapshot_fingerprint
+                            as market_intelligence_snapshot_fingerprint,
+                          mis.observed_at
+                            as market_intelligence_snapshot_observed_at,
+                          mis.available_at
+                            as market_intelligence_snapshot_available_at,
                           sv.version as strategy_version,
                           sv.strategy_type,
                           sv.source_candidate_id,
@@ -83,6 +92,10 @@ class PostgresDecisionProvenanceRepository:
                           on a.id = d.agent_id
                         left join public.intelligence_runs ir
                           on ir.id = d.intelligence_run_id
+                        left join public.intelligence_market_intelligence_snapshots imis
+                          on imis.intelligence_run_id = ir.id
+                        left join public.market_intelligence_snapshots mis
+                          on mis.id = imis.snapshot_id
                         left join public.strategy_versions sv
                           on sv.id = d.strategy_version_id
                         where d.id = %s
