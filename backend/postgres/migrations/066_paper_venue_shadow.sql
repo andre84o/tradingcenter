@@ -68,8 +68,4 @@ comment on column public.paper_venue_shadow_outcomes.source_market_exchange is
 comment on column public.paper_venue_shadow_outcomes.improvement_vs_actual_economic_pct is
   'Percentage-point difference between simulated alternative-venue economic return and the actual PAPER episode economic return.';
 
-create trigger paper_venue_shadow_outcomes_append_only
-before update or delete on public.paper_venue_shadow_outcomes
-for each row execute function public.reject_strategy_history_mutation();
-
 commit;
