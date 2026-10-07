@@ -59,7 +59,7 @@ from app.services.walk_forward import (
 )
 
 
-WALK_FORWARD_EXECUTION_VERSION = "walk-forward-execution-v1"
+WALK_FORWARD_EXECUTION_VERSION = "walk-forward-execution-v2"
 
 ResultCallback = Callable[
     [dict[str, Any], list[dict[str, Any]]],
@@ -109,6 +109,9 @@ def build_walk_forward_execution_protocol(
         "initial_capital_usd": "100",
         "fee_bps": str(settings.paper_fee_bps),
         "slippage_bps": str(settings.paper_slippage_bps),
+        "max_volume_participation_pct": str(
+            settings.research_max_volume_participation_pct
+        ),
         "market_structure_version": MARKET_STRUCTURE_VERSION,
     }
 
@@ -321,6 +324,14 @@ async def _evaluate_window_job(
     fee_bps = Decimal(str(execution_protocol["fee_bps"]))
     slippage_bps = Decimal(
         str(execution_protocol["slippage_bps"])
+    )
+    max_volume_participation_pct = Decimal(
+        str(
+            execution_protocol.get(
+                "max_volume_participation_pct",
+                "1",
+            )
+        )
     )
     market_structure_version = str(
         execution_protocol["market_structure_version"]
@@ -627,6 +638,9 @@ async def _evaluate_window_job(
         ),
         research_exit_policy=research_exit_policy,
         entry_gate=entry_gate,
+        max_volume_participation_pct=(
+            max_volume_participation_pct
+        ),
     )
     return result
 
