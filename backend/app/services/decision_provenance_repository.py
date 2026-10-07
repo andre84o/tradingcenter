@@ -197,6 +197,70 @@ class PostgresDecisionProvenanceRepository:
                         for row in await cur.fetchall()
                     ]
 
+                    order_ids = [
+                        row["execution_order_id"]
+                        for row in trades
+                        if row.get("execution_order_id") is not None
+                    ]
+                    execution_order_events: list[dict[str, Any]] = []
+                    execution_order_aggregates: list[dict[str, Any]] = []
+                    if order_ids:
+                        await cur.execute(
+                            """
+                            select
+                              id,
+                              event_sequence,
+                              order_id,
+                              status,
+                              source,
+                              source_event_id,
+                              details,
+                              occurred_at,
+                              created_at
+                            from public.execution_order_events
+                            where order_id = any(%s::uuid[])
+                            order by event_sequence asc, id asc
+                            """,
+                            (order_ids,),
+                        )
+                        execution_order_events = [
+                            dict(row)
+                            for row in await cur.fetchall()
+                        ]
+
+                        await cur.execute(
+                            """
+                            select
+                              order_id,
+                              decision_id,
+                              agent_id,
+                              position_episode_id,
+                              exchange,
+                              symbol,
+                              side,
+                              execution_mode,
+                              simulated,
+                              status,
+                              requested_quantity,
+                              filled_quantity,
+                              remaining_quantity,
+                              average_fill_price_usd,
+                              fill_count,
+                              first_fill_at,
+                              latest_fill_at,
+                              created_at,
+                              updated_at
+                            from public.execution_order_aggregates
+                            where order_id = any(%s::uuid[])
+                            order by created_at asc, order_id asc
+                            """,
+                            (order_ids,),
+                        )
+                        execution_order_aggregates = [
+                            dict(row)
+                            for row in await cur.fetchall()
+                        ]
+
                     await cur.execute(
                         """
                         select
@@ -319,6 +383,8 @@ class PostgresDecisionProvenanceRepository:
                 trades=trades,
                 outcomes=outcomes,
                 knowledge_items=knowledge_items,
+                execution_order_events=execution_order_events,
+                execution_order_aggregates=execution_order_aggregates,
                 knowledge_relations=knowledge_relations,
                 experiment_exposures=experiment_exposures,
             )
@@ -468,6 +534,10 @@ class PostgresDecisionProvenanceRepository:
                     ),
                     "runtime_ai_to_decision": "foreign-key linked",
                     "decision_to_trade": "foreign-key linked",
+                    "execution_order_lifecycle": (
+                        "append-only execution_order_events plus derived "
+                        "execution_order_aggregates from canonical fills"
+                    ),
                     "decision_to_outcome": (
                         "entry/exit decision arrays on trade learning outcome"
                     ),
