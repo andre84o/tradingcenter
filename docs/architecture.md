@@ -107,6 +107,12 @@ backtest_runs
 
 RLS is enabled on trading tables. Trusted backend services use server-side credentials.
 
+## Economic Surprise v1
+
+Market Events may optionally add a consensus economic-calendar source. Released US macro events persist the provider's `actual`, consensus `forecast`, `previous`, importance and point-in-time event timestamp. Deterministic Python computes a bounded relative surprise magnitude from actual versus consensus and passes that value through the existing Market Events → Market Intelligence Snapshot → Shared Intelligence path.
+
+The signed economic surprise is retained for audit, but v1 deliberately sets market impact to neutral rather than assuming that a numerically positive macro surprise is automatically bullish or bearish for BTC/ETH. The source is opt-in with `TRADING_ECONOMICS_CALENDAR_ENABLED=false` by default and requires `TRADING_ECONOMICS_API_KEY`. No new Intelligence worker or execution gate is introduced.
+
 ## Market data
 
 The initial market-data provider is Kraken Spot.
@@ -184,6 +190,12 @@ Research experiment history is persisted in PostgreSQL as an observability-only 
 The Research dashboard separates Walk-forward Runs, Strategy Experiments, Challenger History and the existing Research Learning source pipeline. Walk-forward details provide Overview, Windows, Regimes and Benchmarks without presenting research controls as execution controls.
 
 Walk-forward execution supports process-based `--workers N` parallelism. Completed windows are returned to one parent process, sorted by window index, checkpointed atomically and persisted into the same Research Experiment. On the current 4-vCPU / 8-GB VPS, `--workers 3` is the verified operational default for heavy runs: the three child processes each consume roughly one CPU core while the parent remains lightweight, leaving one vCPU available for PostgreSQL/API/other services. The current ETH validation observed roughly 450–470 MB RSS per worker. A low CPU percentage on the parent PID is expected and is not evidence that the run is idle.
+
+### Selection Bias Evidence v1
+
+The shared walk-forward summary now derives observational selection-bias evidence from frozen out-of-sample test-window returns. A single frozen strategy receives a Probabilistic Sharpe Ratio against a zero Sharpe reference; real parameter/exit sweeps propagate their actual trial count into a Deflated Sharpe calculation so the best-looking result is not treated as though it appeared without prior search.
+
+This layer is evidence only. It does not alter Challenger eligibility, Promotion Gate decisions, Risk Guard, sizing, PAPER execution or LIVE authority. `PBO` is explicitly reported as unavailable unless multiple competing variants are matched over identical evaluation partitions. `CPCV` is explicitly deferred until TradingCenter persists a separately frozen combinatorial-path protocol. Ordinary rolling walk-forward windows must not be relabeled as CPCV merely to produce a more impressive acronym.
 
 Completed Research Results can be passed directly into Learning Analyzer through the Historical Validation Adapter:
 
