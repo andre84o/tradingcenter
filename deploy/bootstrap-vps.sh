@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/opt/tradingcenter/app}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="${APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 BACKEND_DIR="$APP_DIR/backend"
 ENV_FILE="${ENV_FILE:-/etc/tradingcenter/.env}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
@@ -71,7 +72,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-"$APP_DIR/deploy/apply-postgres-migrations.sh" --verify-only
+bash "$APP_DIR/deploy/apply-postgres-migrations.sh" --verify-only
 
 expected_units=(
   tradingcenter-api.service
@@ -180,7 +181,7 @@ echo "[bootstrap] installing backend"
 "$BACKEND_DIR/.venv/bin/python" -m compileall -q "$BACKEND_DIR/app"
 
 if [[ "$APPLY_MIGRATIONS" == "true" ]]; then
-  "$APP_DIR/deploy/apply-postgres-migrations.sh" --apply
+  bash "$APP_DIR/deploy/apply-postgres-migrations.sh" --apply
 else
   echo "[bootstrap] migrations not applied; pass --apply-migrations for fresh DB"
 fi
