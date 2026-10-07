@@ -5,11 +5,13 @@ from typing import Any
 
 from app.config import Settings
 from app.services.agent_strategy import (
+    SCORE_NORMALIZATION_ACTIVE_V2,
+    SCORE_NORMALIZATION_LEGACY_V1,
     SEED_AGENT_GENOMES,
     evaluate_agent_signal,
 )
 
-AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.1"
+AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.2"
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -396,12 +398,15 @@ def _genome_reachability(
         role: _d(weights.get(role), "1")
         for role in _COMPONENTS
     }
-    denominator = sum(
-        (abs(weight) for weight in normalized_weights.values()),
-        ZERO,
-    )
-    if denominator <= ZERO:
-        denominator = ONE
+    normalization_policy = str(
+        genome.get("score_normalization_policy")
+        or SCORE_NORMALIZATION_LEGACY_V1
+    ).strip()
+    if normalization_policy not in {
+        SCORE_NORMALIZATION_LEGACY_V1,
+        SCORE_NORMALIZATION_ACTIVE_V2,
+    }:
+        normalization_policy = SCORE_NORMALIZATION_LEGACY_V1
 
     contributing_weight = sum(
         (
@@ -432,6 +437,19 @@ def _genome_reachability(
         ZERO,
     )
 
+    if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2:
+        denominator = contributing_weight
+    else:
+        denominator = sum(
+            (
+                abs(weight)
+                for weight in normalized_weights.values()
+            ),
+            ZERO,
+        )
+    if denominator <= ZERO:
+        denominator = ONE
+
     max_buy_score = contributing_weight / denominator
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     threshold_margin = max_buy_score - entry_threshold
@@ -448,6 +466,7 @@ def _genome_reachability(
 
     return {
         "lineage": str(genome.get("lineage") or ""),
+        "score_normalization_policy": normalization_policy,
         "entry_threshold": float(entry_threshold),
         "denominator_weight": float(denominator),
         "contributing_weight": float(contributing_weight),
@@ -496,16 +515,20 @@ def _genome_reachability(
                 and normalized_weights[role] != ZERO
             )
         ],
-        "blocking_components": [
-            role
-            for role in _COMPONENTS
-            if (
-                not components[role]["contribution_available"]
-                and components[role]["availability"]
-                != "neutral_reserve"
-                and normalized_weights[role] != ZERO
-            )
-        ],
+        "blocking_components": (
+            []
+            if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2
+            else [
+                role
+                for role in _COMPONENTS
+                if (
+                    not components[role]["contribution_available"]
+                    and components[role]["availability"]
+                    != "neutral_reserve"
+                    and normalized_weights[role] != ZERO
+                )
+            ]
+        ),
     }
 
 
@@ -548,13 +571,21 @@ def build_component_reachability_audit(
             else "legacy_ai_chief_v1"
         ),
         "normalization_policy": {
-            "denominator": (
-                "sum(abs(quant_weight), abs(news_weight), "
-                "abs(macro_weight), abs(chief_weight))"
+            "supported": [
+                SCORE_NORMALIZATION_LEGACY_V1,
+                SCORE_NORMALIZATION_ACTIVE_V2,
+            ],
+            "default_when_missing": SCORE_NORMALIZATION_LEGACY_V1,
+            "seed_policy": SCORE_NORMALIZATION_ACTIVE_V2,
+            "active_contributors_v2": (
+                "denominator includes only contribution-available "
+                "component weights"
             ),
-            "disabled_or_missing_weights_retained": True,
-            "python_chief_neutral_reserve_retained": True,
-            "score_behavior_changed": False,
+            "legacy_retained_v1": (
+                "denominator retains all configured component weights"
+            ),
+            "score_behavior_changed": True,
+            "change_is_explicitly_versioned": True,
             "reachability_scope": (
                 "pre_critic_pre_higher_timeframe_score_gate"
             ),
