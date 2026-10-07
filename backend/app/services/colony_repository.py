@@ -71,7 +71,10 @@ class SupabaseColonyRepository:
                 "GET",
                 "agents",
                 params={
-                    "select": "id,genome,birth_capital_usd",
+                    "select": (
+                        "id,genome,birth_capital_usd,"
+                        "execution_role,strategy_version_id"
+                    ),
                     "lineage": f"eq.{lineage}",
                     "generation": "eq.0",
                     "limit": "1",
@@ -79,34 +82,46 @@ class SupabaseColonyRepository:
             )
             if rows:
                 agent_id = str(rows[0]["id"])
-                existing_genome = rows[0].get("genome") or {}
-                synced_genome = dict(genome)
-                if "entry_cash_pct" in existing_genome:
-                    synced_genome["entry_cash_pct"] = (
-                        existing_genome["entry_cash_pct"]
+                strategy_bound = (
+                    rows[0].get("strategy_version_id") is not None
+                )
+                champion_bound = (
+                    str(
+                        rows[0].get("execution_role") or "evolution"
                     )
-                else:
-                    synced_genome.pop("entry_cash_pct", None)
-                style = str(genome.get("trading_style") or "day")
-                max_hold = (
-                    swing_max_hold_minutes
-                    if style == "swing"
-                    else day_max_hold_minutes
+                    == "champion"
                 )
-                await self._request(
-                    "PATCH",
-                    "agents",
-                    params={"id": f"eq.{agent_id}"},
-                    json_body={
-                        "genome": synced_genome,
-                        "trading_style": style,
-                        "max_holding_minutes": max_hold,
-                        "updated_at": datetime.now(
-                            timezone.utc
-                        ).isoformat(),
-                    },
-                    prefer="return=minimal",
-                )
+                if not (strategy_bound or champion_bound):
+                    existing_genome = rows[0].get("genome") or {}
+                    synced_genome = dict(genome)
+                    if "entry_cash_pct" in existing_genome:
+                        synced_genome["entry_cash_pct"] = (
+                            existing_genome["entry_cash_pct"]
+                        )
+                    else:
+                        synced_genome.pop("entry_cash_pct", None)
+                    style = str(
+                        genome.get("trading_style") or "day"
+                    )
+                    max_hold = (
+                        swing_max_hold_minutes
+                        if style == "swing"
+                        else day_max_hold_minutes
+                    )
+                    await self._request(
+                        "PATCH",
+                        "agents",
+                        params={"id": f"eq.{agent_id}"},
+                        json_body={
+                            "genome": synced_genome,
+                            "trading_style": style,
+                            "max_holding_minutes": max_hold,
+                            "updated_at": datetime.now(
+                                timezone.utc
+                            ).isoformat(),
+                        },
+                        prefer="return=minimal",
+                    )
                 account_rows = await self._request(
                     "GET",
                     "paper_accounts",

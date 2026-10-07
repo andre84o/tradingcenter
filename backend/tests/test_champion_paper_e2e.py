@@ -276,6 +276,30 @@ async def _exercise_champion_paper_e2e() -> None:
         str(agent["strategy_version_id"])
         == str(promoted_version["id"])
     )
+
+    # Colony calls ensure_seed_agents on every loop. Once this seed agent
+    # has been upgraded in-place to Champion, that routine must never
+    # restore the original seed genome over the immutable Strategy Version
+    # assignment.
+    champion_genome_before_seed_sync = dict(agent["genome"])
+    await colony.ensure_seed_agents(
+        seed_genomes=[incumbent_genome],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    agent = next(
+        row
+        for row in await colony.get_active_agents()
+        if str(row["id"]) == str(current["agent_id"])
+    )
+    assert agent["genome"] == champion_genome_before_seed_sync
+    assert (
+        str(agent["strategy_version_id"])
+        == str(promoted_version["id"])
+    )
+    assert agent["execution_role"] == "champion"
+
     assert agent["agent_number"] == seed_before["agent_number"]
     assert agent["parent_id"] == seed_before["parent_id"]
     assert agent["generation"] == seed_before["generation"]

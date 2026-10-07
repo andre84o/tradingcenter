@@ -1253,7 +1253,12 @@ class PostgresColonyRepository(_PostgresBase):
                         lineage = str(genome["lineage"])
                         await cur.execute(
                             """
-                            select id, genome, birth_capital_usd
+                            select
+                                id,
+                                genome,
+                                birth_capital_usd,
+                                execution_role,
+                                strategy_version_id
                               from public.agents
                              where lineage = %s and generation = 0
                              limit 1
@@ -1271,30 +1276,47 @@ class PostgresColonyRepository(_PostgresBase):
                         )
                         if existing:
                             agent_id = existing["id"]
-                            existing_genome = existing.get("genome") or {}
-                            synced_genome = dict(genome)
-                            if "entry_cash_pct" in existing_genome:
-                                synced_genome["entry_cash_pct"] = (
-                                    existing_genome["entry_cash_pct"]
-                                )
-                            else:
-                                synced_genome.pop("entry_cash_pct", None)
-                            await cur.execute(
-                                """
-                                update public.agents
-                                   set genome = %s,
-                                       trading_style = %s,
-                                       max_holding_minutes = %s,
-                                       updated_at = now()
-                                 where id = %s
-                                """,
-                                (
-                                    _json(synced_genome),
-                                    style,
-                                    max_hold,
-                                    agent_id,
-                                ),
+                            strategy_bound = (
+                                existing.get("strategy_version_id")
+                                is not None
                             )
+                            champion_bound = (
+                                str(
+                                    existing.get("execution_role")
+                                    or "evolution"
+                                )
+                                == "champion"
+                            )
+                            if not (strategy_bound or champion_bound):
+                                existing_genome = (
+                                    existing.get("genome") or {}
+                                )
+                                synced_genome = dict(genome)
+                                if "entry_cash_pct" in existing_genome:
+                                    synced_genome["entry_cash_pct"] = (
+                                        existing_genome["entry_cash_pct"]
+                                    )
+                                else:
+                                    synced_genome.pop(
+                                        "entry_cash_pct",
+                                        None,
+                                    )
+                                await cur.execute(
+                                    """
+                                    update public.agents
+                                       set genome = %s,
+                                           trading_style = %s,
+                                           max_holding_minutes = %s,
+                                           updated_at = now()
+                                     where id = %s
+                                    """,
+                                    (
+                                        _json(synced_genome),
+                                        style,
+                                        max_hold,
+                                        agent_id,
+                                    ),
+                                )
                             await cur.execute(
                                 """
                                 insert into public.paper_accounts (
