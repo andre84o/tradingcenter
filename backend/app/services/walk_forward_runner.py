@@ -672,8 +672,10 @@ async def execute_walk_forward(
     research_exit_policy: dict[str, Any] | None = None,
     research_entry_gate_spec: dict[str, Any] | None = None,
     project_knowledge_on_completion: bool = True,
+    selection_trial_count: int = 1,
 ) -> dict[str, Any]:
     worker_count = validate_worker_count(workers)
+    selection_trial_count = max(1, int(selection_trial_count))
 
     frozen_genome = deepcopy(genome)
     frozen_research_exit_policy = (
@@ -782,11 +784,17 @@ async def execute_walk_forward(
         research_repository,
         research_experiment_id,
         status="running",
-        summary=summarize_walk_forward(results),
+        summary=summarize_walk_forward(
+            results,
+            selection_trial_count=selection_trial_count,
+        ),
         strict_persistence=strict_persistence,
     )
     for stored_result in (
-        summarize_walk_forward(results).get("windows")
+        summarize_walk_forward(
+            results,
+            selection_trial_count=selection_trial_count,
+        ).get("windows")
         or []
     ):
         await persist_research_window(
@@ -881,7 +889,10 @@ async def execute_walk_forward(
             research_repository,
             research_experiment_id,
             status="running",
-            summary=summarize_walk_forward(results),
+            summary=summarize_walk_forward(
+            results,
+            selection_trial_count=selection_trial_count,
+        ),
             strict_persistence=strict_persistence,
         )
         if on_result is not None:
@@ -946,7 +957,10 @@ async def execute_walk_forward(
                 research_repository,
                 research_experiment_id,
                 status="interrupted",
-                summary=summarize_walk_forward(results),
+                summary=summarize_walk_forward(
+            results,
+            selection_trial_count=selection_trial_count,
+        ),
                 error=exc,
                 strict_persistence=strict_persistence,
             )
@@ -959,7 +973,10 @@ async def execute_walk_forward(
                 research_repository,
                 research_experiment_id,
                 status="failed",
-                summary=summarize_walk_forward(results),
+                summary=summarize_walk_forward(
+            results,
+            selection_trial_count=selection_trial_count,
+        ),
                 error=exc,
                 strict_persistence=strict_persistence,
             )
@@ -988,11 +1005,15 @@ async def execute_walk_forward(
         "benchmark_sma_lookback": benchmark_sma_lookback,
         "structure_cache_mode": structure_cache_mode,
         "execution_workers": worker_count,
+        "selection_trial_count": selection_trial_count,
         "execution_protocol": protocol,
         "research_exit_policy": (
             frozen_research_exit_policy
         ),
-        "summary": summarize_walk_forward(results),
+        "summary": summarize_walk_forward(
+            results,
+            selection_trial_count=selection_trial_count,
+        ),
     }
 
     try:
