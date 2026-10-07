@@ -226,6 +226,7 @@ def test_champion_paper_activation_defaults_fully_disabled() -> None:
 
     assert settings.paper_champion_activation_enabled is False
     assert settings.paper_automatic_rollback_enabled is False
+    assert settings.paper_champion_health_halt_enabled is False
     assert settings.paper_champion_execution_enabled is False
 
 
@@ -263,6 +264,21 @@ def test_automatic_rollback_requires_activation_enabled() -> None:
             database_backend="postgres",
             database_url="postgresql://test",
             paper_automatic_rollback_enabled=True,
+        )
+
+
+def test_champion_health_halt_requires_automatic_rollback() -> None:
+    with pytest.raises(
+        ValidationError,
+        match=(
+            "PAPER_CHAMPION_HEALTH_HALT_ENABLED requires "
+            "PAPER_AUTOMATIC_ROLLBACK_ENABLED=true"
+        ),
+    ):
+        Settings(
+            database_backend="postgres",
+            database_url="postgresql://test",
+            paper_champion_health_halt_enabled=True,
         )
 
 
