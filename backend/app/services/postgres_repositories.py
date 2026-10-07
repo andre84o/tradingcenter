@@ -1472,6 +1472,94 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Postgres colony exposure read failed: {exc}"
             ) from exc
 
+    async def get_colony_exposure_by_symbol_usd(
+        self,
+        *,
+        exchange: str,
+    ) -> dict[str, Decimal]:
+        try:
+            rows = await self._fetchall(
+                """
+                select symbol, sum(quantity) as quantity
+                  from public.paper_positions
+                 where quantity > 0
+                 group by symbol
+                """
+            )
+            result: dict[str, Decimal] = {}
+            for row in rows:
+                symbol = str(row["symbol"])
+                price = await self.get_latest_market_price(
+                    exchange=exchange,
+                    symbol=symbol,
+                )
+                result[symbol] = (
+                    Decimal(str(row["quantity"])) * price
+                )
+            return result
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres symbol exposure read failed: {exc}"
+            ) from exc
+
+    async def get_recent_market_closes(
+        self,
+        *,
+        exchange: str,
+        symbols: list[str],
+        interval_minutes: int = 60,
+        limit_per_symbol: int = 72,
+    ) -> dict[str, list[dict[str, Any]]]:
+        unique_symbols = sorted({
+            str(symbol).strip()
+            for symbol in symbols
+            if str(symbol).strip()
+        })
+        if not unique_symbols:
+            return {}
+        if interval_minutes < 1 or not 3 <= limit_per_symbol <= 500:
+            raise ValueError("invalid correlation candle request")
+        try:
+            rows = await self._fetchall(
+                """
+                select symbol, open_time, close
+                from (
+                    select
+                      symbol,
+                      open_time,
+                      close,
+                      row_number() over (
+                        partition by symbol
+                        order by open_time desc
+                      ) as row_number
+                    from public.market_candles
+                    where exchange = %s
+                      and interval_minutes = %s
+                      and symbol = any(%s::text[])
+                ) ranked
+                where row_number <= %s
+                order by symbol asc, open_time asc
+                """,
+                (
+                    exchange,
+                    interval_minutes,
+                    unique_symbols,
+                    limit_per_symbol,
+                ),
+            )
+            result = {symbol: [] for symbol in unique_symbols}
+            for row in rows:
+                result.setdefault(str(row["symbol"]), []).append(
+                    dict(row)
+                )
+            return result
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres correlation candle read failed: {exc}"
+            ) from exc
+
     async def get_or_create_colony_daily_baseline(
         self,
         *,
