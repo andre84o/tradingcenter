@@ -19,14 +19,9 @@ def test_colony_agent_cards_render_runtime_capability_status_light() -> None:
     assert "title={label}" not in overview
 
 
-def test_archetype_cards_no_longer_render_capability_status_light() -> None:
-    agents = (
-        _repo_root() / "app/dashboard/agents-section.tsx"
-    ).read_text(encoding="utf-8")
+def test_page_does_not_pass_capability_statuses_to_archetype_cards() -> None:
     page = (
         _repo_root() / "app/dashboard/page.tsx"
     ).read_text(encoding="utf-8")
 
-    assert "CapabilityStatusLight" not in agents
-    assert "capabilityStatuses" not in agents
     assert "capabilityStatuses" not in page

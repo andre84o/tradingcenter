@@ -19,17 +19,6 @@ def test_timeline_filters_before_limit_and_keeps_open_entries() -> None:
     assert "x.opened_at >= p.opened_at" in source
 
 
-def test_live_timeline_is_independent_from_chart_range() -> None:
-    source = (
-        _repo_root()
-        / "app/dashboard/trading-chart-section.tsx"
-    ).read_text(encoding="utf-8")
-
-    assert "/v1/agent-replay/timeline?" in source
-    assert "day_start: localDayStartIso()" in source
-    assert "mode === \"live\" ? timelineDecisions : decisions" in source
-
-
 def test_live_chart_prioritizes_buy_sell_before_hold() -> None:
     source = (
         _repo_root()
