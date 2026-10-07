@@ -108,6 +108,7 @@ def test_probation_caps_entry_at_quarter_size() -> None:
         result.audit_snapshot["effective_sizing_multiplier"]
         == "0.25"
     )
+    assert result.requested_notional_usd == Decimal("100")
     assert result.approved_notional_usd == Decimal("25.00")
 
 
