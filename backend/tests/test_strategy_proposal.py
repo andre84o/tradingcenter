@@ -629,6 +629,7 @@ async def _automatic_queue_skips_unsupported_candidate() -> None:
     new_candidate_id = uuid4()
     analysis_run_id = uuid4()
     evidence_policy_id = uuid4()
+    experiment_id = uuid4()
     old_lineage = f"research-starved-{old_candidate_id.hex[:12]}"
     new_lineage = f"research-ready-{new_candidate_id.hex[:12]}"
 
