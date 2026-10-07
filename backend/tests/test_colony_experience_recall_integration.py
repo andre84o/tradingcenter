@@ -166,6 +166,7 @@ def test_colony_persists_runtime_experience_recall_on_decision(
         colony_max_total_exposure_pct=Decimal("0"),
         paper_fee_bps=Decimal("0"),
         critic_high_risk_size_multiplier=Decimal("0.50"),
+        entry_market_reference_max_age_seconds=10,
     )
 
     async def fake_process_protective_exits(**kwargs):
