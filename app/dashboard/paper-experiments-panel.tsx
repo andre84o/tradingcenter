@@ -31,6 +31,11 @@ type PaperExperiment = {
   status: string;
   definition_fingerprint: string;
   created_at: string;
+  variants: Array<{
+    key: string;
+    weight: number | string;
+    parameters?: Record<string, unknown>;
+  }>;
   variant_metrics: VariantMetric[];
 };
 
@@ -54,6 +59,23 @@ function money(value: number | string | null | undefined) {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       }).format(parsed);
+}
+
+function parameterSummary(
+  parameters: Record<string, unknown> | undefined,
+) {
+  if (!parameters || Object.keys(parameters).length === 0) {
+    return "No frozen runtime parameters";
+  }
+  return Object.entries(parameters)
+    .map(([key, value]) => {
+      const rendered =
+        typeof value === "string" || typeof value === "number"
+          ? String(value)
+          : JSON.stringify(value);
+      return `${key}=${rendered}`;
+    })
+    .join(" · ");
 }
 
 function statusClass(status: string) {
@@ -193,6 +215,9 @@ export function PaperExperimentsPanel({
                   const pnl = numeric(
                     variant.economic_pnl_after_entry_ai_cost_usd,
                   );
+                  const definition = experiment.variants?.find(
+                    (item) => item.key === variant.variant_key,
+                  );
                   return (
                     <div
                       key={variant.variant_key}
@@ -206,6 +231,9 @@ export function PaperExperimentsPanel({
                           {variant.assignments} agents · {variant.exposures} exposures
                         </span>
                       </div>
+                      <p className="mt-2 break-words font-mono text-[9px] text-slate-500">
+                        {parameterSummary(definition?.parameters)}
+                      </p>
                       <div className="mt-3 grid grid-cols-3 gap-3">
                         <div>
                           <p className="text-[9px] uppercase tracking-[0.1em] text-slate-600">
