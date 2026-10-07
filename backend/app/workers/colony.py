@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.config import get_settings
-from app.domain.models import ExecutionMode, PaperOrderRequest, TradeAction
+from app.domain.models import ExecutionMode, TradeAction
 from app.services.agent_strategy import (
     AgentSignal,
     SEED_AGENT_GENOMES,
@@ -21,8 +21,8 @@ from app.services.lifecycle_v2 import (
     evaluate_lifecycle_v1,
     reproduction_eligible_v1,
 )
+from app.services.execution import create_execution_venue
 from app.services.knowledge_bank import canonical_fingerprint
-from app.services.paper import execute_paper_order
 from app.services.paper_activation import paper_action_authorized
 from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
@@ -371,52 +371,22 @@ async def _execute_approved(
     if not approval.approved or not approval.approved_action:
         return False
 
-    account = await repository.get_account(agent["id"])
-    position = await repository.get_position(
-        agent_id=agent["id"],
-        symbol=symbol,
-    )
-    quantity, average_entry = _position_values(position)
-
     execution_price = _execution_reference_price(
         action=approval.approved_action,
         fallback_price=price,
         market_reference=market_reference,
     )
-
-    fill = execute_paper_order(
-        PaperOrderRequest(
-            agent_id=agent["id"],
-            symbol=symbol,
-            action=approval.approved_action,
-            market_price_usd=execution_price,
-            notional_usd=approval.approved_notional_usd,
-            cash_balance_usd=_d(
-                account["cash_balance_usd"]
-            ),
-            position_quantity=quantity,
-            average_entry_price_usd=average_entry,
-            fee_bps=_d(
-                get_settings().paper_fee_bps
-            ),
-            slippage_bps=_d(
-                get_settings().paper_slippage_bps
-            ),
-            trading_style=str(
-                agent["trading_style"]
-            ),
-        )
-    )
-    if not fill.filled:
-        return False
-
-    await repository.apply_fill(
-        decision_id=decision_id,
+    settings = get_settings()
+    venue = create_execution_venue(settings)
+    return await venue.execute_approved(
+        repository=repository,
         agent=agent,
-        fill=fill,
+        symbol=symbol,
+        market_price_usd=execution_price,
+        decision_id=decision_id,
         approval=approval,
+        settings=settings,
     )
-    return True
 
 
 async def _process_protective_exits(
