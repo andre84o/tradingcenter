@@ -31,6 +31,8 @@ A promoted Champion still receives **no automatic trading authority**. `PAPER_CH
 
 Stateful/history-based `research_rule_spec_v1` PAPER execution is implemented for the exact current ACTIVE Champion. The runtime uses `public.finalized_candle_versions` as canonical immutable provenance, persists per-decision history audits and fails closed on missing history, cutoff/provenance mismatches or wrong Strategy Version.
 
+Execution provenance hardening is implemented and VPS-verified. Risk Guard now persists the pre-policy requested notional separately from the approved notional, each runtime position has a canonical `position_episode_id` shared across its fills and learning outcome, and Kraken WebSocket v2 quotes are stored as append-only `realtime_market_observations`. New PAPER decisions are FK-bound to the exact observation used; executed trades carry both the exact `market_observation_id` and their canonical `position_episode_id`.
+
 Automatic Champion rollback v1 is implemented behind a default-off flag and may only restore the previous Champion registry version plus a PENDING rollback activation after the exact ACTIVE Champion agent has `execution_halted=true`. The persisted halt reason is audit provenance, not a second trigger filter. Automatic ACTIVE authority remains locked; regime-controlled Champion routing and LIVE exchange execution remain locked.
 
 ## What is built
@@ -40,14 +42,14 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Authentication | Supabase Auth, SSR sessions, protected FastAPI `/v1/*` routes |
 | Dashboard | Live system state, agents, risk, AI cost, learning, research, backtests and trading chart |
 | Windows desktop | Tauri 2 / NSIS shell using the same Next.js dashboard |
-| Market data | Kraken Spot public REST ingestion for BTC/USD and ETH/USD |
-| Realtime PAPER protection | Kraken Spot WebSocket v2 quote path for stop loss, take profit and max-hold exits |
+| Market data | Kraken Spot public REST ingestion plus Kraken WebSocket v2 realtime quotes for BTC/USD and ETH/USD; latest-price cache is retained while exact realtime observations are persisted append-only |
+| Realtime PAPER protection | Kraken Spot WebSocket v2 quote path for stop loss, take profit and max-hold exits, with exact triggering observation provenance |
 | Quant | Deterministic 1m / 5m / 15m / 60m Quant plus 4h / 1d market-structure context |
 | Market structure | Confirmed pivots, clustered support/resistance zones and point-in-time regime metadata |
 | Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro with optional point-in-time FRED grounding, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
 | PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
-| Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls |
-| Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes, deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
+| Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls; audit records preserve requested notional separately from approved notional |
+| Post-trade learning | Forward labels, MFE/MAE, barrier outcomes and canonical `position_episode_id` linkage across PAPER fills and learning outcomes, plus deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
 | Execution provenance | Point-in-time Kraken WebSocket market snapshots (bid/ask/last) persisted at PAPER execution events; position episode identity tracking (opened_at/closed_at per agent+symbol) for append-only audit provenance |
@@ -61,7 +63,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
 | Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
 | Controlled PAPER Experiments | Immutable experiment definitions, fixed pre-start cohort enrollment, deterministic stable Control/Treatment assignment and append-only decision exposure tracking; metrics reuse existing PAPER trade outcomes and grant no execution/Risk Guard/promotion/LIVE authority |
-| Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, deterministic decision, Risk Guard, PAPER fills and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
+| Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, exact realtime market observation, deterministic decision, Risk Guard, canonical position episode, PAPER fills and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
 | Market Intelligence Snapshots | Default-off background ingestion of immutable news/event + point-in-time FRED context; each consuming Intelligence run is FK-bound to the exact persisted snapshot used instead of relying on request-time external data calls |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
@@ -82,6 +84,7 @@ Market Data
         |                          |
         v                          v
 Deterministic Quant          Realtime PAPER prices
+                              + append-only observations
         |                          |
         v                          v
 Market Structure / Regime    Protective exit worker
@@ -162,8 +165,9 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 
 - `backend/app/workers/colony.py` — PAPER colony orchestration.
 - `backend/app/services/strategy_registry.py` — deterministic strategy registry, including `weighted_signal_v1`, `trend_pullback_v1` and `research_rule_spec_v1`.
-- `backend/app/services/risk.py` — Risk Guard and recovery sizing.
+- `backend/app/services/risk.py` — Risk Guard and recovery sizing; preserves requested notional separately from approved notional for audit.
 - `backend/app/services/paper.py` — simulated fills, fees and slippage.
+- `backend/app/services/postgres_repositories.py` — transactional PAPER persistence, canonical position episodes and exact realtime market-observation linkage for decisions/trades.
 - `backend/app/services/paper_protective_execution.py` — protective exits.
 - `backend/app/services/lifecycle.py` / `lifecycle_v2.py` — legacy and versioned lifecycle policy.
 - `backend/app/services/paper_activation.py` — Champion PAPER activation and runtime compatibility.
@@ -588,4 +592,3 @@ Planned agent strategy families include:
 - volatility breakout.
 
 A strategy registry is now implemented in `backend/app/services/strategy_registry.py`. Genomes can identify a `strategy_type`, and each registered strategy declares its required timeframes plus whether it is research-only. The existing PAPER lineages continue to fall back to `weighted_signal_v1`; `trend_pullback_v1` is the first separate registered research strategy. Evolution may later mutate bounded parameters or combine compatible filters, but new strategy logic must still be deterministic, backtestable and validated out-of-sample before reaching PAPER.
-
