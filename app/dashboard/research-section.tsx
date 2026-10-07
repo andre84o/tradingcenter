@@ -376,10 +376,14 @@ function ExperimentPopup({
 }) {
   const t = useT();
   const summary = detail?.summary ?? {};
-  const strategy = summary.strategy ?? {};
+  // Walk-forward stores summary.strategy; backtests / strategy experiments use a
+  // flat summary (return_pct, win_rate_pct, ...). experimentSummaryMetric handles both.
+  const strategy: SummaryMetric = detail ? experimentSummaryMetric(detail) : {};
   const buyHold = summary.buy_and_hold ?? {};
   const sma = summary.sma_trend ?? {};
   const deltas = summary.paired_deltas ?? {};
+  const hasWindows = windows.length > 0;
+  const hasBenchmark = hasBenchmarkSummary(summary);
 
   // Close on Escape
   useEffect(() => {
@@ -389,9 +393,9 @@ function ExperimentPopup({
   }, [onClose]);
 
   const tabs: Array<{ id: DetailTab; label: string }> = [
-    { id: "resultat",   label: t.research.detail.tabs.resultat },
-    { id: "perioder",   label: t.research.detail.tabs.perioder },
-    { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
+    { id: "resultat", label: t.research.detail.tabs.resultat },
+    ...(hasWindows ? [{ id: "perioder" as const, label: t.research.detail.tabs.perioder }] : []),
+    ...(hasBenchmark ? [{ id: "jämförelse" as const, label: t.research.detail.tabs.jamforelse }] : []),
   ];
 
   const stripeColor = detail?.status === "completed"
@@ -477,20 +481,26 @@ function ExperimentPopup({
             <>
               {detailTab === "resultat" && (
                 <>
-                  <p className="text-[11px] text-slate-500">
-                    {t.research.detail.summaryPre}
-                    <span className="font-semibold text-slate-300">
-                      {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
-                    </span>
-                    {t.research.detail.summarySuffix}
-                    <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
-                    {t.research.detail.summaryEnd}
-                  </p>
+                  {hasWindows && (
+                    <p className="text-[11px] text-slate-500">
+                      {t.research.detail.summaryPre}
+                      <span className="font-semibold text-slate-300">
+                        {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
+                      </span>
+                      {t.research.detail.summarySuffix}
+                      <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
+                      {t.research.detail.summaryEnd}
+                    </p>
+                  )}
                   <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
                     <Metric label={t.research.detail.metrics.totalReturn}        value={pct(strategy.compound_return_pct)}      valueColor={returnColor(strategy.compound_return_pct)}      tooltip={t.research.detail.tooltips.totalReturn} />
                     <Metric label={t.research.detail.metrics.winRate}            value={pct(strategy.win_rate_pct)}             tooltip={t.research.detail.tooltips.winRate} />
                     <Metric label={t.research.detail.metrics.maxLoss}            value={pct(strategy.worst_max_drawdown_pct)}   valueColor={returnColor(strategy.worst_max_drawdown_pct)}   tooltip={t.research.detail.tooltips.maxLoss} />
-                    <Metric label={t.research.detail.metrics.profitablePeriods}  value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} />
+                    {hasWindows ? (
+                      <Metric label={t.research.detail.metrics.profitablePeriods}  value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} />
+                    ) : (
+                      <Metric label={t.research.detail.perioder.cols.trades} value={`${strategy.trade_count ?? 0}`} hint={`${strategy.wins ?? 0} / ${strategy.losses ?? 0}`} />
+                    )}
                   </div>
                   <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
                 </>
