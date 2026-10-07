@@ -227,12 +227,12 @@ def test_critic_high_risk_holds_when_reduced_size_is_too_small() -> None:
     assert result.reason == "critic_high_risk_below_min_notional"
 
 
-def test_event_risk_guard_blocks_new_entry() -> None:
+def test_event_risk_guard_blocks_at_calibrated_default_threshold() -> None:
     result = evaluate_risk(
         action=TradeAction.BUY,
         confidence=Decimal("0.90"),
         context=_context(
-            event_risk=Decimal("0.80"),
+            event_risk=Decimal("0.40"),
         ),
     )
 
@@ -240,11 +240,28 @@ def test_event_risk_guard_blocks_new_entry() -> None:
     assert result.reason == "event_risk_guard"
 
 
-def test_event_risk_below_threshold_keeps_normal_sizing() -> None:
+def test_event_risk_below_calibrated_threshold_keeps_normal_sizing() -> None:
     result = evaluate_risk(
         action=TradeAction.BUY,
         confidence=Decimal("0.90"),
         context=_context(
+            event_risk=Decimal("0.3999"),
+        ),
+    )
+
+    assert result.approved is True
+    assert result.reason == "approved_entry"
+
+
+def test_genome_can_override_default_event_risk_threshold() -> None:
+    genome = dict(_context().genome)
+    genome["max_event_risk"] = 0.75
+
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            genome=genome,
             event_risk=Decimal("0.50"),
         ),
     )
