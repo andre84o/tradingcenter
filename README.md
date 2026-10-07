@@ -46,6 +46,7 @@ Current execution/provenance hardening rollout status:
 9. Runtime Recall / Protective Exit / Decision Provenance hardening: implemented, merged in PR #230, deployed and VPS-verified. A Colony integration test proves `trade_learning_outcomes -> runtime recall -> persisted agent_decisions.strategy_snapshot`; a Protective Exit integration test proves `protective exit -> ExecutionVenue -> canonical apply_fill/order lifecycle`; Decision Provenance read model v4 reads `execution_order_events` and derived `execution_order_aggregates` directly from the canonical execution store and exposes them in the existing Provenance UI. VPS verification passed all 28 focused tests, the real-database provenance smoke returned `decision-provenance-read-model-v4` with linked order events/aggregate data, and no duplicate execution or learning subsystem was introduced.
 10. Learning/risk/provenance hardening v1: implemented, merged in PR #231, deployed and VPS-verified on `main` commit `2e0c1cf`. Closed Learning now consults canonical C4/evolution history and applies an explicit `NOVEL / VARIANT / RETEST_ELIGIBLE / DUPLICATE_NOOP` gate without a second hypothesis registry. Champion Health v1 evaluates the exact current Champion's forward `trade_learning_outcomes` as read-only `HEALTHY / WATCH / DEGRADED / INSUFFICIENT_EVIDENCE` context and is observed by the existing PAPER Shadow worker without gaining rollback or execution authority. Correlated Exposure Context v1 reuses open PAPER positions plus recent 60m market candles and is persisted inside the existing Risk Guard audit snapshot with `risk_guard_effect=false`. Decision Provenance v5 adds source-grounding explanations for AI outputs using existing quant snapshot IDs, Market Intelligence snapshots/source manifests and source URLs; this is provenance linkage, not a semantic fact-check, and creates no separate grounding ledger. Focused VPS verification passed `45` tests; `tradingcenter-api`, `tradingcenter-colony` and `tradingcenter-paper-shadow` all restarted active, and the five-minute post-deploy log check returned `NO_RECENT_ERRORS`.
 11. Selection Bias Evidence + Economic Surprise v1: implemented in repository code. Walk-forward summaries now persist observational PSR/Deflated-Sharpe trial-count proxy evidence from OOS test-window returns and carry real sweep trial counts through the shared runner; the evidence has no Challenger, Promotion Gate, Risk Guard, sizing, PAPER or LIVE authority. PBO remains explicitly unavailable until matched competing variants exist on identical partitions, and CPCV remains deferred until a separately frozen combinatorial-path protocol exists. Market Events can optionally ingest a consensus economic calendar and persist `actual / forecast / previous` plus deterministic surprise magnitude; market direction is deliberately not inferred from the sign of the macro surprise. The calendar source is default-off and requires explicit operator configuration.
+12. Trading hardening v1: Recursive Indicator Stability compares the exact Quant implementation at one candle cutoff across 60/120/250/500/1000-candle histories and exposes PASS/WARNING/FAIL diagnostics in the existing Strategy Lab with zero execution authority. Portfolio Heat Evidence v1 derives current stop-risk from open PAPER positions, persisted stops and current marks, exposes it in the existing Portfolio tile and records projected post-BUY heat inside the existing Risk Guard audit with `risk_guard_effect=false`. A shared UTC clock seam now standardizes domain-time fallbacks in Quant, Risk Guard, lifecycle, holding, protective execution, Colony and monitoring while preserving explicit `now=` injection and exchange-observed timestamps.
 
 
 Automatic Champion rollback v1 is implemented behind a default-off flag and may only restore the previous Champion registry version plus a PENDING rollback activation after the exact ACTIVE Champion agent has `execution_halted=true`. The persisted halt reason is audit provenance, not a second trigger filter. Automatic ACTIVE authority remains locked; regime-controlled Champion routing and LIVE exchange execution remain locked.
@@ -59,11 +60,11 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Windows desktop | Tauri 2 / NSIS shell using the same Next.js dashboard |
 | Market data | Kraken Spot public REST ingestion plus Kraken WebSocket v2 realtime quotes for BTC/USD and ETH/USD; latest-price cache is retained while exact realtime observations are persisted append-only |
 | Realtime PAPER protection | Kraken Spot WebSocket v2 quote path for stop loss, take profit and max-hold exits, with exact triggering observation provenance |
-| Quant | Deterministic 1m / 5m / 15m / 60m Quant plus 4h / 1d market-structure context |
+| Quant | Deterministic 1m / 5m / 15m / 60m Quant plus 4h / 1d market-structure context; Recursive Indicator Stability v1 compares identical cutoffs across multiple history lengths without execution authority |
 | Market structure | Confirmed pivots, clustered support/resistance zones and point-in-time regime metadata |
 | Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro with optional point-in-time FRED grounding, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
 | PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
-| Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls; audit records preserve requested notional separately from approved notional. Confidence Calibration v1 measures Brier/reliability evidence from closed PAPER episodes but has no authority to change thresholds |
+| Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls; audit records preserve requested notional separately from approved notional. Portfolio Heat Evidence v1 records current/projected stop-risk observationally with no Risk Guard effect. Confidence Calibration v1 measures Brier/reliability evidence from closed PAPER episodes but has no authority to change thresholds |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes and canonical `position_episode_id` linkage across PAPER fills and learning outcomes, plus deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
@@ -505,6 +506,27 @@ npm install
 npm run tauri:dev
 npm run tauri:build
 ```
+
+## VPS bootstrap and migrations
+
+Fresh PostgreSQL/VPS deployments use the repository-owned bootstrap path rather than per-feature setup scripts:
+
+```bash
+cd /opt/tradingcenter/app
+bash deploy/bootstrap-vps.sh --install --apply-migrations
+```
+
+The bootstrap requires the repository at `/opt/tradingcenter/app`, an existing `/etc/tradingcenter/.env` with secrets/config, Python 3.12, PostgreSQL client tools, and `ffmpeg` when Research Learning is enabled. It installs the backend, every versioned systemd unit, starts the core runtime, conditionally starts optional workers from the existing env flags, and verifies the API health endpoint.
+
+PostgreSQL migration identity is the **full filename**, not only the numeric prefix. Historical duplicate prefixes `040`, `045`, `068` and `069` are intentionally frozen and are all represented independently in `backend/postgres/migrations/manifest.txt`. Do not rename historical migrations to make the numbers unique. The canonical runner persists filename + SHA-256 in `tradingcenter_schema_migrations` and fails closed on checksum drift or an interrupted migration.
+
+Existing legacy VPS databases created before the migration ledger must **not** be silently baselined. Use the read-only deployment check instead:
+
+```bash
+bash deploy/bootstrap-vps.sh --verify-only
+```
+
+The CI PostgreSQL job uses the same canonical migration runner on a fresh PostgreSQL 17 database, so every backend/deploy PR continuously proves the fresh-schema path. The older `deploy/setup-*.sh` scripts remain incremental maintenance helpers, not the canonical fresh-server bootstrap.
 
 ## Detailed documentation
 

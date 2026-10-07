@@ -5,6 +5,8 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.services.clock import utc_now
+from app.services.portfolio_heat import build_portfolio_heat
 from app.config import get_settings
 from app.domain.models import ExecutionMode, TradeAction
 from app.services.agent_strategy import (
@@ -275,7 +277,7 @@ def _market_reference_age_seconds(
     if observed.tzinfo is None:
         observed = observed.replace(tzinfo=timezone.utc)
 
-    current_time = now or datetime.now(timezone.utc)
+    current_time = now or utc_now()
     age_seconds = max(
         0.0,
         (current_time - observed.astimezone(timezone.utc)).total_seconds(),
@@ -296,6 +298,16 @@ async def _colony_risk_snapshot(
             "starting_net_equity_usd": Decimal("0"),
             "current_net_equity_usd": Decimal("0"),
             "total_exposure_usd": Decimal("0"),
+            "stop_risk_usd": Decimal("0"),
+            "portfolio_heat_pct": Decimal("0"),
+            "portfolio_heat": {
+                "version": "portfolio-heat-evidence-v1",
+                "status": "NOT_EVALUATED",
+                "authority": {
+                    "observational_only": True,
+                    "risk_guard_effect": False,
+                },
+            },
             "daily_loss_usd": Decimal("0"),
             "daily_loss_pct": Decimal("0"),
             "exposure_pct": Decimal("0"),
@@ -311,7 +323,7 @@ async def _colony_risk_snapshot(
             },
         }
 
-    risk_date = datetime.now(timezone.utc).date()
+    risk_date = utc_now().date()
     current_net = await repository.get_colony_risk_net_equity(
         risk_date=risk_date,
     )
@@ -363,6 +375,56 @@ async def _colony_risk_snapshot(
                 "reason": f"{type(exc).__name__}: {exc}",
             }
 
+    portfolio_heat: dict[str, Any] = {
+        "version": "portfolio-heat-evidence-v1",
+        "status": "UNAVAILABLE",
+        "stop_risk_usd": Decimal("0"),
+        "portfolio_heat_pct": Decimal("0"),
+        "authority": {
+            "observational_only": True,
+            "risk_guard_effect": False,
+        },
+    }
+    if (
+        hasattr(repository, "get_active_agents")
+        and hasattr(repository, "get_open_positions")
+        and hasattr(repository, "get_latest_market_price")
+    ):
+        try:
+            heat_positions: list[dict[str, Any]] = []
+            for heat_agent in await repository.get_active_agents():
+                heat_positions.extend(
+                    await repository.get_open_positions(heat_agent["id"])
+                )
+            heat_symbols = sorted(
+                {
+                    str(position.get("symbol") or "")
+                    for position in heat_positions
+                    if position.get("symbol")
+                }
+            )
+            heat_marks: dict[str, Decimal] = {}
+            for heat_symbol in heat_symbols:
+                try:
+                    heat_marks[heat_symbol] = (
+                        await repository.get_latest_market_price(
+                            exchange=exchange,
+                            symbol=heat_symbol,
+                        )
+                    )
+                except Exception:
+                    continue
+            portfolio_heat = build_portfolio_heat(
+                positions=heat_positions,
+                marks_by_symbol=heat_marks,
+                net_equity_usd=current_net,
+            )
+        except Exception as exc:
+            portfolio_heat = {
+                **portfolio_heat,
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
+
     daily_loss = max(Decimal("0"), starting_net - current_net)
     daily_loss_pct = (
         Decimal("0")
@@ -378,6 +440,11 @@ async def _colony_risk_snapshot(
         "starting_net_equity_usd": starting_net,
         "current_net_equity_usd": current_net,
         "total_exposure_usd": exposure,
+        "stop_risk_usd": _d(portfolio_heat.get("stop_risk_usd")),
+        "portfolio_heat_pct": _d(
+            portfolio_heat.get("portfolio_heat_pct")
+        ),
+        "portfolio_heat": portfolio_heat,
         "daily_loss_usd": daily_loss,
         "daily_loss_pct": daily_loss_pct,
         "exposure_pct": exposure_pct,
@@ -464,6 +531,9 @@ async def _risk_context(
                 if genome_override is not None
                 else agent.get("genome") or {}
             ),
+            position_stop_loss_price_usd=_d(
+                (position or {}).get("stop_loss_price_usd")
+            ),
             event_risk=event_risk,
             critic_risk_level=critic_risk_level,
             critic_block_entry=critic_block_entry,
@@ -478,6 +548,12 @@ async def _risk_context(
             ),
             colony_total_exposure_usd=_d(
                 (colony_risk or {}).get("total_exposure_usd")
+            ),
+            colony_stop_risk_usd=_d(
+                (colony_risk or {}).get("stop_risk_usd")
+            ),
+            colony_portfolio_heat_pct=_d(
+                (colony_risk or {}).get("portfolio_heat_pct")
             ),
             correlated_exposure_context=dict(
                 (colony_risk or {}).get("correlated_exposure") or {}
@@ -583,7 +659,7 @@ async def _process_protective_exits(
             return 0
 
     closed = 0
-    now = datetime.now(timezone.utc)
+    now = utc_now()
     for agent in agents:
         for position in await repository.get_open_positions(agent["id"]):
             symbol = str(position["symbol"])
@@ -820,7 +896,7 @@ async def _process_lifecycle_v1(
                 exchange=exchange,
             )
 
-        transitioned_at = datetime.now(timezone.utc)
+        transitioned_at = utc_now()
         await repository.apply_lifecycle_transition(
             agent_id=refreshed["id"],
             evaluation=evaluation,
@@ -1168,7 +1244,7 @@ async def run_once() -> None:
                     in {"ACTIVE", "DRAINING", "SUSPENDED"}
                 )
 
-                decision_as_of = datetime.now(timezone.utc)
+                decision_as_of = utc_now()
                 quant_context = (
                     intelligence_run.get("quant_context") or {}
                 )

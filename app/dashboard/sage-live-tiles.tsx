@@ -449,6 +449,24 @@ type ChampionHistory = {
   created_at: string;
 };
 
+type IndicatorStabilityResult = {
+  version: string;
+  status: string;
+  symbol: string;
+  interval_minutes: number;
+  available_candles: number;
+  baseline_history_candles?: number;
+  source_candle_open_time?: string;
+  indicators: Array<{
+    indicator: string;
+    status: string;
+    scale: string;
+    max_drift: number;
+    warning_threshold: number;
+    fail_threshold: number;
+  }>;
+};
+
 /** Equity curve from compounding the walk-forward window test returns. */
 function curveFrom(windows: ResearchWindow[]) {
   const sorted = [...windows].sort((a, b) => a.window_index - b.window_index);
@@ -717,6 +735,22 @@ export function ResearchTiles({
     return (res.experiments ?? []).slice(0, 3);
   });
 
+  const stability = useLoad([apiUrl], async (getToken, force) => {
+    const token = await getToken();
+    const symbols = ["BTC/USD", "ETH/USD"];
+    const rows = await Promise.all(
+      symbols.map((symbol) =>
+        apiGet<IndicatorStabilityResult>(
+          apiUrl,
+          `/v1/research/indicator-stability?symbol=${encodeURIComponent(symbol)}&interval_minutes=60`,
+          token,
+          force,
+        ).catch(() => null),
+      ),
+    );
+    return rows.filter((row): row is IndicatorStabilityResult => row !== null);
+  });
+
   const ch = useChallengers(apiUrl);
   const latestChampion = ch.data?.history?.[0] ?? null;
   const challengers = ch.data?.challengers ?? [];
@@ -851,6 +885,62 @@ export function ResearchTiles({
               })
             )}
           </div>
+        </div>
+
+        <div className="mt-5">
+          <div className="mb-2 flex items-center justify-between">
+            <Label>Indicator stability</Label>
+            <Chip tone="neutral">observational</Chip>
+          </div>
+          {(stability.data ?? []).length === 0 ? (
+            <Status s={stability} empty="Indicator stability is unavailable." />
+          ) : (
+            <div className="space-y-2">
+              {(stability.data ?? []).map((row) => {
+                const tone: ChipTone =
+                  row.status === "PASS" ? "pos" : row.status === "FAIL" ? "neg" : "warn";
+                const affected = row.indicators
+                  .filter((item) => item.status !== "PASS")
+                  .sort((a, b) => b.max_drift - a.max_drift);
+                const worst = affected[0] ?? row.indicators.slice().sort((a, b) => b.max_drift - a.max_drift)[0];
+                return (
+                  <Expandable
+                    key={`${row.symbol}-${row.interval_minutes}`}
+                    title={
+                      <>
+                        <span className="text-sm font-medium text-slate-800">{row.symbol} · {row.interval_minutes}m</span>
+                        <Chip tone={tone}>{row.status.toLowerCase()}</Chip>
+                      </>
+                    }
+                    right={
+                      <span className="text-xs tabular-nums text-slate-500">
+                        {worst ? `max ${worst.indicator} ${worst.max_drift.toFixed(3)}` : "—"}
+                      </span>
+                    }
+                  >
+                    <div className="space-y-1.5">
+                      {row.indicators.map((item) => (
+                        <div key={item.indicator} className="flex items-center justify-between gap-3 text-xs">
+                          <span className="text-slate-600">{item.indicator}</span>
+                          <span className="flex items-center gap-2">
+                            <span className="tabular-nums text-slate-500">
+                              drift {item.max_drift.toFixed(4)} {item.scale === "points" ? "pt" : "% px"}
+                            </span>
+                            <Chip tone={item.status === "PASS" ? "pos" : item.status === "FAIL" ? "neg" : "warn"}>
+                              {item.status.toLowerCase()}
+                            </Chip>
+                          </span>
+                        </div>
+                      ))}
+                      <p className="pt-1 text-xs text-slate-400">
+                        same Quant implementation · trailing 60/120/250/500/1000-candle histories · no execution authority
+                      </p>
+                    </div>
+                  </Expandable>
+                );
+              })}
+            </div>
+          )}
         </div>
       </Tile>
 

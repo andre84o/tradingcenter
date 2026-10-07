@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.clock import utc_now
+from app.services.portfolio_heat import project_portfolio_heat
 from app.domain.models import TradeAction
 
 ZERO = Decimal("0")
@@ -30,6 +32,7 @@ class RiskContext:
     market_price_usd: Decimal
     last_trade_at: datetime | None
     genome: dict[str, Any]
+    position_stop_loss_price_usd: Decimal = ZERO
     event_risk: Decimal = ZERO
     critic_risk_level: str = "low"
     critic_block_entry: bool = False
@@ -37,6 +40,8 @@ class RiskContext:
     colony_starting_net_equity_usd: Decimal = ZERO
     colony_current_net_equity_usd: Decimal = ZERO
     colony_total_exposure_usd: Decimal = ZERO
+    colony_stop_risk_usd: Decimal = ZERO
+    colony_portfolio_heat_pct: Decimal = ZERO
     correlated_exposure_context: dict[str, Any] = field(
         default_factory=dict
     )
@@ -207,7 +212,7 @@ def evaluate_risk(
     forced_exit_reason: str | None = None,
     now: datetime | None = None,
 ) -> RiskApproval:
-    current_time = now or datetime.now(timezone.utc)
+    current_time = now or utc_now()
     peak = max(context.peak_net_equity_usd, ZERO)
     drawdown = (
         ZERO
@@ -522,6 +527,44 @@ def evaluate_risk(
                 context.correlated_exposure_context
             ),
         }
+
+    heat_projection = project_portfolio_heat(
+        current_stop_risk_usd=context.colony_stop_risk_usd,
+        approved_notional_usd=approved_notional,
+        stop_loss_pct=stop_loss_pct,
+        net_equity_usd=context.colony_current_net_equity_usd,
+        current_position_quantity=context.position_quantity,
+        current_position_mark_usd=context.market_price_usd,
+        current_position_stop_loss_usd=(
+            context.position_stop_loss_price_usd
+        ),
+    )
+    audit_snapshot["portfolio_heat"] = {
+        "version": "portfolio-heat-evidence-v1",
+        "current_stop_risk_usd": str(context.colony_stop_risk_usd),
+        "current_portfolio_heat_pct": str(
+            context.colony_portfolio_heat_pct
+        ),
+        "current_position_stop_risk_usd": str(
+            heat_projection["current_position_stop_risk_usd"]
+        ),
+        "projected_position_stop_risk_usd": str(
+            heat_projection["projected_position_stop_risk_usd"]
+        ),
+        "incremental_stop_risk_usd": str(
+            heat_projection["incremental_stop_risk_usd"]
+        ),
+        "projected_stop_risk_usd": str(
+            heat_projection["projected_stop_risk_usd"]
+        ),
+        "projected_portfolio_heat_pct": str(
+            heat_projection["projected_portfolio_heat_pct"]
+        ),
+        "authority": {
+            "observational_only": True,
+            "risk_guard_effect": False,
+        },
+    }
 
     if approved_notional < min_notional:
         if recovery_policy:
