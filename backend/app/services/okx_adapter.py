@@ -158,13 +158,18 @@ def simulate_closed_long_episode(
     simulated_entry_fill = market_entry * (
         ONE + slippage_ratio
     )
-    simulated_quantity = (
+    gross_entry_quantity = (
         entry_notional / simulated_entry_fill
     )
-    simulated_entry_fee = entry_notional * fee_ratio
-    simulated_entry_cash = (
-        entry_notional + simulated_entry_fee
+    # OKX Spot feeType=0 is the default: buy fees are taken
+    # from the received base asset, not as extra quote cash.
+    simulated_buy_fee_quantity = (
+        gross_entry_quantity * fee_ratio
     )
+    simulated_quantity = (
+        gross_entry_quantity - simulated_buy_fee_quantity
+    )
+    simulated_entry_cash = entry_notional
 
     simulated_exit_fill = market_exit * (
         ONE - slippage_ratio
@@ -260,6 +265,9 @@ def simulate_closed_long_episode(
         "improvement_vs_actual_economic_pct": improvement,
         "provenance": {
             "descriptive_only": True,
+            "fee_semantics": (
+                "okx_spot_fee_type_0_receive_currency"
+            ),
             "execution_authority": False,
             "source_market_exchange": source_market_exchange,
             "market_path_semantics": (
