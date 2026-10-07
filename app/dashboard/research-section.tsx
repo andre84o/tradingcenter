@@ -383,7 +383,6 @@ function ExperimentPopup({
   const sma = summary.sma_trend ?? {};
   const deltas = summary.paired_deltas ?? {};
   const hasWindows = windows.length > 0;
-  const hasBenchmark = hasBenchmarkSummary(summary);
 
   // Close on Escape
   useEffect(() => {
@@ -393,9 +392,9 @@ function ExperimentPopup({
   }, [onClose]);
 
   const tabs: Array<{ id: DetailTab; label: string }> = [
-    { id: "resultat", label: t.research.detail.tabs.resultat },
-    ...(hasWindows ? [{ id: "perioder" as const, label: t.research.detail.tabs.perioder }] : []),
-    ...(hasBenchmark ? [{ id: "jämförelse" as const, label: t.research.detail.tabs.jamforelse }] : []),
+    { id: "resultat",   label: t.research.detail.tabs.resultat },
+    { id: "perioder",   label: t.research.detail.tabs.perioder },
+    { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
   ];
 
   const stripeColor = detail?.status === "completed"
