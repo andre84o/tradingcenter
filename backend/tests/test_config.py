@@ -139,6 +139,7 @@ def test_learning_is_disabled_by_default() -> None:
     settings = Settings()
 
     assert settings.learning_enabled is False
+    assert settings.learning_auto_paper_analysis_enabled is False
     assert settings.learning_horizon_list == [
         15,
         30,
@@ -154,6 +155,16 @@ def test_learning_requires_local_postgres_backend() -> None:
         match="LEARNING_ENABLED requires DATABASE_BACKEND=postgres",
     ):
         Settings(learning_enabled=True)
+
+
+def test_auto_paper_analysis_requires_learning_engine() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="LEARNING_AUTO_PAPER_ANALYSIS_ENABLED",
+    ):
+        Settings(
+            learning_auto_paper_analysis_enabled=True,
+        )
 
 
 def test_learning_rejects_duplicate_horizons() -> None:

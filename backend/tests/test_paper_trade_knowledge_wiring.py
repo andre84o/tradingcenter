@@ -155,6 +155,7 @@ def test_projection_never_requeues_evolution_for_reused_snapshot(
 
 class _Settings:
     learning_enabled = True
+    learning_auto_paper_analysis_enabled = False
     database_url = "postgresql://example/test"
     learning_horizon_list: list[int] = []
     market_data_provider = "paper"

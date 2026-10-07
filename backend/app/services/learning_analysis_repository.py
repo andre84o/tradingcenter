@@ -35,6 +35,33 @@ class PostgresLearningAnalysisRepository:
         finally:
             await conn.close()
 
+    async def get_paper_analysis_targets(
+        self,
+    ) -> list[dict[str, Any]]:
+        query = """
+            select
+                a.lineage,
+                t.symbol,
+                count(*) as sample_size,
+                max(t.closed_at) as latest_closed_at
+              from public.trade_learning_outcomes t
+              join public.agents a
+                on a.id = t.agent_id
+             where nullif(trim(a.lineage), '') is not null
+               and nullif(trim(t.symbol), '') is not null
+             group by a.lineage, t.symbol
+             order by a.lineage asc, t.symbol asc
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query)
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Paper analysis target read failed: {exc}"
+            ) from exc
+
     async def get_paper_observations(
         self,
         *,
@@ -246,6 +273,52 @@ class PostgresLearningAnalysisRepository:
         except Exception as exc:
             raise LearningAnalysisRepositoryError(
                 f"Paper learning analysis read failed: {exc}"
+            ) from exc
+
+    async def get_paper_analysis_run_by_dataset(
+        self,
+        *,
+        lineage: str,
+        symbol: str,
+        analyzer_version: str,
+        analysis_policy_version: str,
+        feature_registry_version: str,
+        dataset_fingerprint: str,
+    ) -> str | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select id
+                          from public.learning_analysis_runs
+                         where data_source = 'paper'
+                           and lineage = %s
+                           and symbol = %s
+                           and analyzer_version = %s
+                           and analysis_policy_version = %s
+                           and feature_registry_version = %s
+                           and dataset_fingerprint = %s
+                         limit 1
+                        """,
+                        (
+                            lineage,
+                            symbol,
+                            analyzer_version,
+                            analysis_policy_version,
+                            feature_registry_version,
+                            dataset_fingerprint,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return (
+                        str(row["id"])
+                        if row is not None
+                        else None
+                    )
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Paper analysis identity lookup failed: {exc}"
             ) from exc
 
     async def get_runtime_recall_outcomes(
@@ -522,6 +595,7 @@ class PostgresLearningAnalysisRepository:
         result: dict[str, Any],
         config_snapshot: dict[str, Any] | None = None,
         research_experiment_id: UUID | None = None,
+        dataset_fingerprint: str | None = None,
     ) -> tuple[str, bool]:
         try:
             async with self._connection() as conn:
@@ -543,6 +617,7 @@ class PostgresLearningAnalysisRepository:
                             comparisons_performed,
                             multiple_comparisons_method,
                             evidence_quality,
+                            dataset_fingerprint,
                             config_snapshot,
                             result_json,
                             research_experiment_id
@@ -550,15 +625,9 @@ class PostgresLearningAnalysisRepository:
                         values (
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s
+                            %s, %s, %s, %s
                         )
-                        on conflict (
-                            research_experiment_id,
-                            analyzer_version,
-                            analysis_policy_version,
-                            feature_registry_version
-                        )
-                        do nothing
+                        on conflict do nothing
                         returning id
                         """,
                         (
@@ -576,6 +645,7 @@ class PostgresLearningAnalysisRepository:
                             result["comparisons_performed"],
                             result["multiple_comparisons_method"],
                             result["evidence_quality"],
+                            dataset_fingerprint,
                             Jsonb(config_snapshot or {}),
                             Jsonb(result),
                             research_experiment_id,
@@ -585,27 +655,52 @@ class PostgresLearningAnalysisRepository:
                     created = row is not None
 
                     if row is None:
-                        if research_experiment_id is None:
+                        if research_experiment_id is not None:
+                            await cur.execute(
+                                """
+                                select id
+                                  from public.learning_analysis_runs
+                                 where research_experiment_id = %s
+                                   and analyzer_version = %s
+                                   and analysis_policy_version = %s
+                                   and feature_registry_version = %s
+                                 limit 1
+                                """,
+                                (
+                                    research_experiment_id,
+                                    result["analyzer_version"],
+                                    result["analysis_policy_version"],
+                                    result["feature_registry_version"],
+                                ),
+                            )
+                        elif dataset_fingerprint is not None:
+                            await cur.execute(
+                                """
+                                select id
+                                  from public.learning_analysis_runs
+                                 where data_source = %s
+                                   and analyzer_version = %s
+                                   and analysis_policy_version = %s
+                                   and feature_registry_version = %s
+                                   and coalesce(lineage, '') = coalesce(%s, '')
+                                   and coalesce(symbol, '') = coalesce(%s, '')
+                                   and dataset_fingerprint = %s
+                                 limit 1
+                                """,
+                                (
+                                    result["data_source"],
+                                    result["analyzer_version"],
+                                    result["analysis_policy_version"],
+                                    result["feature_registry_version"],
+                                    result.get("lineage"),
+                                    result.get("symbol"),
+                                    dataset_fingerprint,
+                                ),
+                            )
+                        else:
                             raise LearningAnalysisRepositoryError(
                                 "Learning analysis insert returned no id"
                             )
-                        await cur.execute(
-                            """
-                            select id
-                              from public.learning_analysis_runs
-                             where research_experiment_id = %s
-                               and analyzer_version = %s
-                               and analysis_policy_version = %s
-                               and feature_registry_version = %s
-                             limit 1
-                            """,
-                            (
-                                research_experiment_id,
-                                result["analyzer_version"],
-                                result["analysis_policy_version"],
-                                result["feature_registry_version"],
-                            ),
-                        )
                         row = await cur.fetchone()
                         if row is None:
                             raise LearningAnalysisRepositoryError(
@@ -673,10 +768,12 @@ class PostgresLearningAnalysisRepository:
         result: dict[str, Any],
         config_snapshot: dict[str, Any] | None = None,
         research_experiment_id: UUID | None = None,
+        dataset_fingerprint: str | None = None,
     ) -> str:
         run_id, _ = await self.save_analysis_run_with_status(
             result=result,
             config_snapshot=config_snapshot,
             research_experiment_id=research_experiment_id,
+            dataset_fingerprint=dataset_fingerprint,
         )
         return run_id
