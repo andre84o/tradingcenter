@@ -308,7 +308,12 @@ async def _exercise_execution_provenance() -> None:
 
     trade_rows = await colony._fetchall(
         """
-        select decision_id, position_episode_id, market_observation_id
+        select
+          decision_id,
+          position_episode_id,
+          market_observation_id,
+          execution_order_id,
+          execution_fill_id
         from public.trades
         where agent_id = %s and symbol = %s
         order by created_at, id
@@ -321,6 +326,90 @@ async def _exercise_execution_provenance() -> None:
         for row in trade_rows
     } == {position_episode_id}
     assert [row["market_observation_id"] for row in trade_rows] == [
+        observation_id,
+        second_observation_id,
+        third_observation_id,
+    ]
+    assert all(
+        row["execution_order_id"] is not None
+        and row["execution_fill_id"] is not None
+        for row in trade_rows
+    )
+    assert len(
+        {
+            row["execution_order_id"]
+            for row in trade_rows
+        }
+    ) == 3
+    assert len(
+        {
+            row["execution_fill_id"]
+            for row in trade_rows
+        }
+    ) == 3
+
+    order_ids = [
+        row["execution_order_id"]
+        for row in trade_rows
+    ]
+    fill_ids = [
+        row["execution_fill_id"]
+        for row in trade_rows
+    ]
+    order_rows = await colony._fetchall(
+        """
+        select
+          id,
+          decision_id,
+          position_episode_id,
+          client_order_id,
+          status
+        from public.execution_orders
+        where id = any(%s::uuid[])
+        order by created_at, id
+        """,
+        (order_ids,),
+    )
+    assert len(order_rows) == 3
+    assert {
+        row["position_episode_id"]
+        for row in order_rows
+    } == {position_episode_id}
+    assert all(row["status"] == "filled" for row in order_rows)
+    assert all(
+        str(row["client_order_id"]).startswith(
+            "paper-decision:"
+        )
+        for row in order_rows
+    )
+
+    fill_rows = await colony._fetchall(
+        """
+        select
+          id,
+          order_id,
+          decision_id,
+          position_episode_id,
+          market_observation_id
+        from public.execution_fills
+        where id = any(%s::uuid[])
+        order by filled_at, id
+        """,
+        (fill_ids,),
+    )
+    assert len(fill_rows) == 3
+    assert {
+        row["position_episode_id"]
+        for row in fill_rows
+    } == {position_episode_id}
+    assert {
+        row["order_id"]
+        for row in fill_rows
+    } == set(order_ids)
+    assert [
+        row["market_observation_id"]
+        for row in fill_rows
+    ] == [
         observation_id,
         second_observation_id,
         third_observation_id,

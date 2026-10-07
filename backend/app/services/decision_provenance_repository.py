@@ -160,21 +160,35 @@ class PostgresDecisionProvenanceRepository:
                     await cur.execute(
                         """
                         select
-                          id,
-                          side,
-                          symbol,
-                          quantity,
-                          average_price,
-                          gross_notional_usd,
-                          realized_pnl_usd,
-                          exchange_fee_usd,
-                          slippage_cost_usd,
-                          execution_mode,
-                          simulated,
-                          created_at
-                        from public.trades
-                        where decision_id = %s
-                        order by created_at asc, id asc
+                          t.id,
+                          t.side,
+                          t.symbol,
+                          t.quantity,
+                          t.average_price,
+                          t.gross_notional_usd,
+                          t.realized_pnl_usd,
+                          t.exchange_fee_usd,
+                          t.slippage_cost_usd,
+                          t.execution_mode,
+                          t.simulated,
+                          t.position_episode_id,
+                          t.market_observation_id,
+                          t.execution_order_id,
+                          t.execution_fill_id,
+                          eo.client_order_id,
+                          eo.exchange_order_id,
+                          eo.status as execution_order_status,
+                          ef.exchange_trade_id,
+                          ef.market_observation_id
+                            as fill_market_observation_id,
+                          t.created_at
+                        from public.trades t
+                        left join public.execution_orders eo
+                          on eo.id = t.execution_order_id
+                        left join public.execution_fills ef
+                          on ef.id = t.execution_fill_id
+                        where t.decision_id = %s
+                        order by t.created_at asc, t.id asc
                         """,
                         (decision_id,),
                     )

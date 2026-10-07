@@ -2519,6 +2519,90 @@ class PostgresColonyRepository(_PostgresBase):
                         if decision_row is not None
                         else None
                     )
+                    execution_order_id = uuid4()
+                    execution_fill_id = uuid4()
+                    client_order_id = (
+                        f"paper-decision:{decision_id}"
+                    )
+
+                    await cur.execute(
+                        """
+                        insert into public.execution_orders (
+                            id, decision_id, agent_id,
+                            position_episode_id,
+                            exchange, symbol, side,
+                            execution_mode, simulated,
+                            client_order_id, exchange_order_id,
+                            requested_quantity,
+                            requested_notional_usd,
+                            status, created_at, updated_at
+                        )
+                        values (
+                            %s, %s, %s, %s,
+                            'paper', %s, %s,
+                            'paper', true,
+                            %s, null,
+                            %s, %s,
+                            'filled', %s, %s
+                        )
+                        """,
+                        (
+                            execution_order_id,
+                            decision_id,
+                            agent_id,
+                            position_episode_id,
+                            fill.symbol,
+                            side,
+                            client_order_id,
+                            fill.quantity,
+                            fill.gross_notional_usd,
+                            now,
+                            now,
+                        ),
+                    )
+
+                    await cur.execute(
+                        """
+                        insert into public.execution_fills (
+                            id, order_id, decision_id, agent_id,
+                            position_episode_id,
+                            exchange, symbol, side,
+                            quantity, fill_price_usd,
+                            gross_notional_usd,
+                            exchange_fee_usd,
+                            slippage_cost_usd,
+                            realized_pnl_usd,
+                            exchange_trade_id,
+                            market_observation_id,
+                            filled_at, created_at
+                        )
+                        values (
+                            %s, %s, %s, %s, %s,
+                            'paper', %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            null, %s, %s, %s
+                        )
+                        """,
+                        (
+                            execution_fill_id,
+                            execution_order_id,
+                            decision_id,
+                            agent_id,
+                            position_episode_id,
+                            fill.symbol,
+                            side,
+                            fill.quantity,
+                            fill.fill_price_usd,
+                            fill.gross_notional_usd,
+                            fill.exchange_fee_usd,
+                            fill.slippage_cost_usd,
+                            fill.realized_pnl_usd,
+                            market_observation_id,
+                            now,
+                            now,
+                        ),
+                    )
+
                     await cur.execute(
                         """
                         insert into public.trades (
@@ -2529,12 +2613,14 @@ class PostgresColonyRepository(_PostgresBase):
                             simulated, gross_notional_usd,
                             opened_at, closed_at,
                             position_episode_id,
-                            market_observation_id
+                            market_observation_id,
+                            execution_order_id,
+                            execution_fill_id
                         )
                         values (
                             %s, %s, 'paper', %s, %s, %s, %s,
                             %s, %s, %s, 'paper', true, %s, %s, %s,
-                            %s, %s
+                            %s, %s, %s, %s
                         )
                         """,
                         (
@@ -2552,6 +2638,8 @@ class PostgresColonyRepository(_PostgresBase):
                             now if side == "sell" else None,
                             position_episode_id,
                             market_observation_id,
+                            execution_order_id,
+                            execution_fill_id,
                         ),
                     )
 
