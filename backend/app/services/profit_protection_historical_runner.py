@@ -622,6 +622,14 @@ async def run_profit_protection_historical(
                 initial_results=initial_results,
                 ownership_check=ownership_check,
                 research_exit_policy=research_exit_policy,
+                selection_trial_count=max(
+                    1,
+                    sum(
+                        1
+                        for candidate_plan in plans
+                        if candidate_plan["symbol"] == plan["symbol"]
+                    ),
+                ),
             )
             outcomes.append(
                 {

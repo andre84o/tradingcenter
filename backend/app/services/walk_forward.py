@@ -17,6 +17,9 @@ from app.services.backtest import (
 from app.services.historical_structure_cache import (
     apply_historical_structure_cache,
 )
+from app.services.selection_bias import (
+    build_walk_forward_selection_bias_evidence,
+)
 from app.services.strategy_registry import (
     required_timeframes_for_genome,
 )
@@ -917,6 +920,8 @@ def _summarize_structure_cache(
 
 def summarize_walk_forward(
     results: list[dict[str, Any]],
+    *,
+    selection_trial_count: int = 1,
 ) -> dict[str, Any]:
     if not results:
         return {
@@ -929,6 +934,12 @@ def summarize_walk_forward(
             "regime_breakdown": {},
             "historical_structure_cache": (
                 _summarize_structure_cache([])
+            ),
+            "selection_bias_evidence": (
+                build_walk_forward_selection_bias_evidence(
+                    [],
+                    trial_count=selection_trial_count,
+                )
             ),
         }
 
@@ -1118,6 +1129,12 @@ def summarize_walk_forward(
         "historical_structure_cache": (
             _summarize_structure_cache(
                 labeled_windows
+            )
+        ),
+        "selection_bias_evidence": (
+            build_walk_forward_selection_bias_evidence(
+                labeled_windows,
+                trial_count=selection_trial_count,
             )
         ),
         "windows": labeled_windows,
