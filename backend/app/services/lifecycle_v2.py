@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.clock import utc_now
 LIFECYCLE_POLICY_V1 = "lifecycle-policy-v1"
 
 ZERO = Decimal("0")
@@ -291,7 +292,7 @@ def evaluate_lifecycle_v1(
             f"Unsupported lifecycle state: {state or '<empty>'}"
         )
 
-    current_time = now or datetime.now(timezone.utc)
+    current_time = now or utc_now()
     ordered = _ordered(outcomes)
     drawdown = _drawdown(agent)
     birth = _d(agent.get("birth_capital_usd"))
