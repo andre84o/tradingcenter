@@ -338,7 +338,7 @@ supabase/migrations/         Supabase schema history
 docs/                        Architecture and policy documents
 ```
 
-The repository currently contains **199 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
+The repository currently contains **201 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
 
 ## Authentication and data backend
 
@@ -437,16 +437,14 @@ These sections describe the current remaining work. Completed infrastructure sho
 
 #### Remaining work and deferred backlog
 
-Completed capabilities are intentionally excluded from this list. The verified Video/YouTube research path, Failure Diagnosis, no-lookahead coverage, Feature Builder aliases/stateful rules, Entry Failure Research, Learning Decision Layer, PAPER Shadow, Promotion Gate v2, Champion PAPER Activation and final Risk Guard/PAPER execution E2E are implemented and tested.
+Completed capabilities are intentionally excluded from this list. The verified Video/YouTube research path, Failure Diagnosis, no-lookahead coverage, Feature Builder aliases/stateful rules, Entry Failure Research, Learning Decision Layer, PAPER Shadow, Promotion Gate v2, Champion PAPER Activation, final Risk Guard/PAPER execution E2E, PAPER `feature_history` runtime support for `research_rule_spec_v1` Champions and the focused Stateful Champion PAPER E2E are implemented and tested.
 
 **Current execution order**
 
 The frozen Profit Protection Historical Adapter comparison is complete. The `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL`, remains research-only and is closed for this research cycle.
 
-1. PAPER `feature_history` runtime support for exact activated `research_rule_spec_v1` Champions is implemented and covered by the frozen Runtime Contract v1. The Shared Feature History Builder, strict cutoff/gap validation, source-agnostic `feature_history_fingerprint`, versioned finalized-candle provenance, exact ACTIVE Champion `strategy_version_id` binding and append-only per-decision audit are in place.
-2. The focused Stateful Champion PAPER E2E proves a source-grounded stateful rule can pass Historical Research history construction -> immutable Strategy Version -> Challenger -> Champion -> ACTIVE -> PAPER Feature History Provider -> Activation Authority Gate -> unchanged Risk Guard -> PAPER execution without future-candle access. Blanket `paper_feature_history_unavailable` activation blocking is removed only for otherwise valid source-grounded history specs; runtime provider checks remain fail-closed.
-3. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the current Shadow floors (192 observations / 24 actionable signals per side) provisional and unchanged until enough forward evidence exists to justify a separately versioned recalibration.
-4. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
+1. Accumulate independent forward PAPER/PAPER-Shadow evidence. Keep the current Shadow floors (192 observations / 24 actionable signals per side) provisional and unchanged until enough forward evidence exists to justify a separately versioned recalibration.
+2. Preserve Evidence Policy at `NOT_ENOUGH_EVIDENCE` until genuinely independent, non-overlapping same-symbol replication plus cross-symbol confirmation exists.
 
 **Production hardening required before LIVE**
 
