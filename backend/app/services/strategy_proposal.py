@@ -15,7 +15,7 @@ class StrategyProposalError(RuntimeError):
     pass
 
 
-PROPOSAL_POLICY_VERSION = "validated-candidate-challenger-v2"
+PROPOSAL_POLICY_VERSION = "validated-candidate-challenger-v3"
 
 
 def _fingerprint(payload: dict[str, Any]) -> str:
@@ -106,6 +106,28 @@ class PostgresStrategyProposalService:
                                    ->> 'status',
                                  'skipped'
                                ) in ('completed', 'skipped', 'failed')
+                           and (
+                                 select e.status
+                                   from public.learning_evidence_policy_evaluations e
+                                  where e.lineage = sc.lineage
+                                    and e.strategy_version = any(
+                                          array_remove(
+                                            ARRAY[
+                                              nullif(sc.genome->>'version', ''),
+                                              nullif(sc.genome->>'lineage', ''),
+                                              nullif(
+                                                sc.validation_summary
+                                                  ->>'strategy_version',
+                                                ''
+                                              ),
+                                              nullif(sc.lineage, '')
+                                            ],
+                                            null
+                                          )
+                                        )
+                                  order by e.created_at desc, e.id desc
+                                  limit 1
+                               ) = 'EVIDENCE_SUPPORTED'
                            {candidate_filter}
                          order by sc.created_at asc, sc.id asc
                          for update skip locked
