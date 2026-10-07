@@ -403,13 +403,17 @@ async def _colony_risk_snapshot(
                     if position.get("symbol")
                 }
             )
-            heat_marks = {
-                heat_symbol: await repository.get_latest_market_price(
-                    exchange=exchange,
-                    symbol=heat_symbol,
-                )
-                for heat_symbol in heat_symbols
-            }
+            heat_marks: dict[str, Decimal] = {}
+            for heat_symbol in heat_symbols:
+                try:
+                    heat_marks[heat_symbol] = (
+                        await repository.get_latest_market_price(
+                            exchange=exchange,
+                            symbol=heat_symbol,
+                        )
+                    )
+                except Exception:
+                    continue
             portfolio_heat = build_portfolio_heat(
                 positions=heat_positions,
                 marks_by_symbol=heat_marks,
@@ -526,6 +530,9 @@ async def _risk_context(
                 dict(genome_override)
                 if genome_override is not None
                 else agent.get("genome") or {}
+            ),
+            position_stop_loss_price_usd=_d(
+                (position or {}).get("stop_loss_price_usd")
             ),
             event_risk=event_risk,
             critic_risk_level=critic_risk_level,
