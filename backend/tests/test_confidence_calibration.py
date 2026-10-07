@@ -78,6 +78,7 @@ def test_summary_computes_brier_reliability_and_scope_sufficiency() -> None:
     summary = summarize_confidence_calibration(
         observations,
         minimum_samples=4,
+        minimum_class_samples=1,
         bin_count=5,
     )
 
@@ -98,6 +99,33 @@ def test_summary_computes_brier_reliability_and_scope_sufficiency() -> None:
     assert len(combined) == 1
     assert combined[0]["sample_size"] == 4
     assert combined[0]["evidence_status"] == "OBSERVATIONAL"
+
+
+def test_summary_requires_positive_and_negative_class_support() -> None:
+    observations = [
+        build_confidence_calibration_observation(
+            _source(
+                confidence="0.4",
+                pnl="-1",
+                index=index,
+            )
+        )
+        for index in range(1, 7)
+    ]
+
+    summary = summarize_confidence_calibration(
+        observations,
+        minimum_samples=5,
+        minimum_class_samples=1,
+    )
+
+    assert (
+        summary["global"]["evidence_status"]
+        == "INSUFFICIENT_CLASS_SUPPORT"
+    )
+    assert summary["global"]["success_count"] == 0
+    assert summary["global"]["failure_count"] == 6
+    assert summary["global"]["class_support_sufficient"] is False
 
 
 def test_summary_stays_insufficient_below_sample_floor() -> None:
