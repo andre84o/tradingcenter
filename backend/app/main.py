@@ -64,6 +64,10 @@ from app.services.challenger_repository import (
 )
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
+from app.services.decision_provenance_repository import (
+    DecisionProvenanceRepositoryError,
+    PostgresDecisionProvenanceRepository,
+)
 from app.services.capability_dashboard import (
     build_capability_dashboard_notices,
     build_capability_dashboard_summary,
@@ -94,8 +98,16 @@ from app.services.lifecycle_v2 import (
     REPRODUCTION_MULTIPLIER,
 )
 from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
+from app.services.market_intelligence_snapshot_repository import (
+    MarketIntelligenceSnapshotRepositoryError,
+    PostgresMarketIntelligenceSnapshotRepository,
+)
 from app.services.monitoring import build_paper_monitoring_snapshot
 from app.services.paper import PaperTradeError, execute_paper_order
+from app.services.paper_experiment_repository import (
+    PaperExperimentRepositoryError,
+    PostgresPaperExperimentRepository,
+)
 from app.services.repository_factory import (
     create_backtest_repository,
     create_colony_repository,
@@ -238,6 +250,39 @@ async def intelligence_latest():
         )
 
     return result
+
+
+@protected_api.get("/market-intelligence/latest")
+async def market_intelligence_latest():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Market intelligence snapshots require PostgreSQL",
+        )
+    repository = PostgresMarketIntelligenceSnapshotRepository(
+        database_url=settings.database_url
+    )
+    try:
+        snapshot = await repository.get_latest(
+            max_age_seconds=(
+                settings.market_intel_snapshot_max_age_seconds
+            )
+        )
+    except MarketIntelligenceSnapshotRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Market intelligence snapshot unavailable",
+        ) from exc
+    if snapshot is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No market intelligence snapshot available",
+        )
+    return snapshot
 
 
 @protected_api.get("/dashboard/overview")
@@ -583,6 +628,27 @@ def _require_learning_analysis_repository():
         ) from exc
 
 
+def _require_decision_provenance_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Decision provenance requires PostgreSQL",
+        )
+    try:
+        return PostgresDecisionProvenanceRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Decision provenance database is unavailable",
+        ) from exc
+
+
 def _require_evidence_policy_repository():
     settings = get_settings()
     if (
@@ -733,6 +799,61 @@ async def learning_analysis_findings(run_id: UUID):
 
 
 @protected_api.get(
+    "/learning/analyses/{run_id}/provenance"
+)
+async def learning_analysis_provenance(
+    run_id: UUID,
+    limit: int = 25,
+):
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 100",
+        )
+    repository = _require_decision_provenance_repository()
+    try:
+        result = await repository.get_analysis_provenance(
+            run_id=run_id,
+            limit=limit,
+        )
+    except DecisionProvenanceRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Learning provenance unavailable",
+        ) from exc
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Learning analysis not found",
+        )
+    return result
+
+
+@protected_api.get(
+    "/decision-provenance/{decision_id}"
+)
+async def decision_provenance(
+    decision_id: UUID,
+):
+    repository = _require_decision_provenance_repository()
+    try:
+        result = await repository.get_decision_provenance(
+            decision_id=decision_id
+        )
+    except DecisionProvenanceRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Decision provenance unavailable",
+        ) from exc
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Decision not found",
+        )
+    return result
+
+
+@protected_api.get(
     "/learning/analyses/{run_id}/evidence-policy",
     response_model=EvidencePolicyEvaluation,
 )
@@ -776,6 +897,27 @@ def _require_challenger_repository():
         ) from exc
 
 
+def _require_paper_experiment_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="PAPER experiments require PostgreSQL",
+        )
+    try:
+        return PostgresPaperExperimentRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="PAPER experiment database is unavailable",
+        ) from exc
+
+
 def _require_research_results_repository():
     settings = get_settings()
     if (
@@ -793,6 +935,52 @@ def _require_research_results_repository():
             status_code=503,
             detail="Research results database is unavailable",
         ) from exc
+
+
+@protected_api.get("/research/paper-experiments")
+async def research_paper_experiments(
+    limit: int = 50,
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+    repository = _require_paper_experiment_repository()
+    try:
+        experiments = await repository.list_experiments(
+            limit=limit
+        )
+    except PaperExperimentRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="PAPER experiments unavailable",
+        ) from exc
+    return {"experiments": experiments}
+
+
+@protected_api.get(
+    "/research/paper-experiments/{experiment_id}"
+)
+async def research_paper_experiment_detail(
+    experiment_id: UUID,
+):
+    repository = _require_paper_experiment_repository()
+    try:
+        experiment = await repository.get_experiment(
+            experiment_id=experiment_id
+        )
+    except PaperExperimentRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="PAPER experiment unavailable",
+        ) from exc
+    if experiment is None:
+        raise HTTPException(
+            status_code=404,
+            detail="PAPER experiment not found",
+        )
+    return experiment
 
 
 @protected_api.get(

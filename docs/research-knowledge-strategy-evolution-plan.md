@@ -1073,6 +1073,70 @@ Första riktiga daily consolidation behandlade **100 current Knowledge-items** o
 
 ---
 
+## Tvärgående hardening — Controlled PAPER Experiments, Decision Provenance & Market Intel Snapshots
+
+De här tre kontrakten ligger **bredvid** F/G-kedjan. De får förbättra experimentkvalitet, provenance och point-in-time input, men får inte skapa en ny väg till Challenger, Champion eller execution.
+
+### PAPER Experiment Framework v1
+
+**Implementationsstatus: 🟡 repo- och CI-verifierad på draft PR #217; VPS-verifiering återstår. Full backend-CI passerade 1265 tests, 2 warnings, och PostgreSQL 17 applicerade hela migrationskedjan 001–069 från tom databas.**
+
+Implementerat i feature-branchen:
+
+- immutable `paper_experiments` med definition fingerprint;
+- frusna viktade Control/Treatment-varianter;
+- deterministisk stabil assignment från experiment-ID + frusen salt + permanent agent-UUID;
+- DB-guard som kräver att assignment-varianten faktiskt finns i experimentdefinitionen;
+- composite FK som binder varje exposure till exakt experiment, agent, assignment och variant;
+- append-only lifecycle events, assignments och decision exposures;
+- Colony loggar exposure först **efter** normal persisted `agent_decisions`;
+- outcome-mått återanvänder befintlig `trade_learning_outcomes`: win/loss, net return, economic PnL efter entry-AI-kostnad, MFE/MAE, fees och slippage;
+- protected read-only API + dashboard-panel;
+- explicit `execution_authority=false`, `paper_mutation_authority=false`, `risk_guard_mutation_authority=false`, `promotion_authority=false`, `live_execution_authority=false`.
+
+V1 **applicerar inte treatment-parametern**. Ett framtida test som faktiskt ändrar exempelvis `entry_cash_pct` kräver separat versionerad PAPER-policy och explicit operatorbeslut. Assignment är evidensinfrastruktur, inte mutationsrätt.
+
+### Decision Provenance v1
+
+**Implementationsstatus: 🟡 repo- och CI-verifierad på draft PR #217; VPS-verifiering återstår. Full backend-CI passerade 1265 tests, 2 warnings.**
+
+Read-modelen länkar endast sådant databasen faktiskt kan bevisa:
+
+~~~text
+Learning Analysis / Knowledge provenance
+        -> immutable Strategy Version
+        -> PAPER decision
+
+runtime Intelligence outputs
+        -> PAPER decision
+        -> Risk Guard
+        -> PAPER fill
+        -> trade_learning_outcome
+~~~
+
+Dessutom visas eventuell controlled-experiment exposure på decisionen.
+
+Semantisk säkerhetsregel: Knowledge som ligger bakom en Strategy Version betyder **strategy provenance**. Det är inte automatiskt bevis för att samma Knowledge-item skickades till DeepSeek, Claude eller OpenAI vid runtime. `knowledge_runtime_consumption_proven` förblir därför false tills systemet har en separat explicit persisted runtime-länk.
+
+### Market Intelligence Snapshot Contract v1
+
+**Implementationsstatus: 🟡 repo- och CI-verifierad på draft PR #217; VPS-verifiering återstår. Runtime-läget är fortsatt default-off. Full backend-CI passerade 1265 tests, 2 warnings.**
+
+Implementerat:
+
+- immutable `market_intelligence_snapshots`;
+- `observed_at`, `available_at`, symbol-scope, source manifest och deterministic snapshot fingerprint;
+- befintliga Market Event Feed- och point-in-time FRED-klienter återanvänds av en separat worker;
+- protected read-only latest-snapshot API + dashboard-kort;
+- `MARKET_INTEL_SNAPSHOT_ENABLED=false` som default;
+- när snapshot mode är ON läser Intelligence senaste fresh persisted snapshot i stället för att hämta Market Event/FRED under Intelligence-körningen;
+- saknad/stale required snapshot får inte trigga en dold direct-provider fallback;
+- snapshoten har ingen execution/PAPER/Risk Guard/promotion/LIVE-authority.
+
+Målet är att news/macro-input ska bli lika auditerbar och point-in-time som resten av evidenskedjan i stället för att externa API-svar råkar bli flytande runtime-materia som ingen senare kan rekonstruera.
+
+---
+
 ## Fas G — Challenger / Shadow / Champion
 
 **Fasstatus: ✅ huvudkedjan och Automatic Champion Rollback v1 är implementerade, mergade, CI- och VPS-verifierade.** Rollback v1 mergades via PR #173 med trigger-korrigering i PR #175. VPS-verifieringen på `main` gav **19 passed, 2 skipped**; rollback-flaggan var medvetet OFF/`NOT_SET`, dry-run gav `NO_ACTION`, `tradingcenter-paper-shadow.service` var `active`, `automatic_rollback=false` och `execution_authority=false`. Rollback v1 använder den befintliga hårda `execution_halted=true`-signalen från den exakt ACTIVE promoverade Champion-agenten; `execution_halt_reason` sparas som audit/provenance men filtrerar inte triggern. Den återställer föregående immutable Champion i registry och låter befintlig Activation Authority skapa endast PENDING rollback-activation. Rollback till den ursprungliga seeded incumbent stöds med immutable seed-provenance. Featureflaggen är default-off; ingen automatisk ACTIVE/PAPER-authority införs.

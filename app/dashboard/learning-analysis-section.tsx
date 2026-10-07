@@ -119,6 +119,99 @@ type EvidencePolicyEvaluation = {
   };
 };
 
+
+type ProvenanceChain = {
+  strategy_provenance: {
+    strategy_version?: {
+      id?: string | null;
+      version?: string | null;
+      strategy_type?: string | null;
+      source_candidate_id?: string | null;
+      source_learning_analysis_run_id?: string | null;
+    } | null;
+    knowledge_usage_semantics: string;
+    knowledge_items: Array<{
+      id?: string;
+      knowledge_type?: string;
+      subject_key?: string;
+      evidence_state?: string;
+      evidence_quality?: string;
+    }>;
+    knowledge_relations: Array<{
+      id?: number;
+      relation_type?: string;
+      source_knowledge_id?: string;
+      target_knowledge_id?: string;
+    }>;
+  };
+  runtime_intelligence: {
+    run?: {
+      id?: string | null;
+      status?: string | null;
+      completed_at?: string | null;
+    } | null;
+    outputs: Array<{
+      role?: string;
+      provider?: string;
+      model?: string;
+      reused_cache?: boolean;
+    }>;
+  };
+  decision: {
+    id?: string;
+    agent_number?: number;
+    lineage?: string;
+    symbol?: string;
+    action?: string;
+    confidence?: string | number | null;
+    strategy_score?: string | number | null;
+    created_at?: string;
+  };
+  risk?: {
+    approved?: boolean;
+    approved_action?: string;
+    reason?: string;
+  } | null;
+  trades: Array<{
+    id?: string;
+    side?: string;
+    symbol?: string;
+    realized_pnl_usd?: string | number | null;
+  }>;
+  outcomes: Array<{
+    id?: string;
+    outcome?: string;
+    net_return_pct?: string | number | null;
+    economic_pnl_after_entry_ai_cost_usd?: string | number | null;
+    mfe_pct?: string | number | null;
+    mae_pct?: string | number | null;
+  }>;
+  paper_experiments: Array<{
+    experiment_key?: string;
+    name?: string;
+    variant_key?: string;
+  }>;
+  integrity: {
+    knowledge_runtime_consumption_proven: boolean;
+    knowledge_strategy_provenance_proven: boolean;
+    runtime_intelligence_linked: boolean;
+    risk_evaluation_linked: boolean;
+    trade_linked: boolean;
+    outcome_linked: boolean;
+    experiment_exposure_linked: boolean;
+  };
+};
+
+type AnalysisProvenance = {
+  strategy_versions: Array<{
+    id?: string;
+    version?: string;
+    strategy_type?: string;
+  }>;
+  decision_chains: ProvenanceChain[];
+  semantics?: Record<string, string>;
+};
+
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
 function numeric(value: string | number | null | undefined) {
@@ -303,7 +396,219 @@ function FilterSelect({
 
 let analysisListCache: { analyses: AnalysisSummary[] } | null = null;
 
-type AnalysisTab = "resultat" | "features" | "regimer";
+function ProvenancePanel({
+  provenance,
+}: {
+  provenance: AnalysisProvenance | null;
+}) {
+  if (!provenance) {
+    return (
+      <div className="p-5">
+        <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4">
+          <p className="text-xs text-slate-400">
+            No persisted provenance chain is available for this analysis yet.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const chains = provenance.decision_chains ?? [];
+  return (
+    <div className="space-y-4 p-5">
+      <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.035] p-4">
+        <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-cyan-200">
+          Provenance semantics
+        </p>
+        <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+          Knowledge is shown as Strategy Version provenance only when the
+          persisted source link is exact. Direct Knowledge → runtime AI
+          consumption is not claimed because that interaction is not currently
+          recorded.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {[
+          {
+            label: "Strategy versions",
+            value: provenance.strategy_versions?.length ?? 0,
+          },
+          { label: "Decision chains", value: chains.length },
+          {
+            label: "Runtime proof",
+            value: chains.filter(
+              (chain) => chain.integrity.runtime_intelligence_linked,
+            ).length,
+          },
+        ].map((item) => (
+          <div
+            key={item.label}
+            className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
+          >
+            <p className="text-[9px] uppercase tracking-[0.12em] text-slate-600">
+              {item.label}
+            </p>
+            <p className="mt-1 text-base font-semibold tabular-nums text-white">
+              {item.value}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      {chains.length === 0 ? (
+        <p className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 text-xs text-slate-500">
+          No linked runtime decision has been observed yet.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {chains.map((chain, index) => {
+            const strategy = chain.strategy_provenance.strategy_version;
+            const knowledge = chain.strategy_provenance.knowledge_items ?? [];
+            const outputs = chain.runtime_intelligence.outputs ?? [];
+            const trade = chain.trades?.[0];
+            const outcome = chain.outcomes?.[0];
+            const experiment = chain.paper_experiments?.[0];
+
+            const steps = [
+              {
+                label: "Knowledge",
+                value: knowledge.length
+                  ? `${knowledge.length} persisted item${knowledge.length === 1 ? "" : "s"}`
+                  : "No exact link",
+                detail: knowledge[0]?.subject_key ?? "Strategy provenance",
+                proven:
+                  chain.integrity.knowledge_strategy_provenance_proven,
+              },
+              {
+                label: "Strategy",
+                value: strategy?.version ?? "Legacy / evolution",
+                detail: strategy?.strategy_type ?? "No immutable version",
+                proven: Boolean(strategy?.id),
+              },
+              {
+                label: "AI runtime",
+                value: outputs.length
+                  ? outputs.map((item) => item.role).filter(Boolean).join(", ")
+                  : "No linked outputs",
+                detail: outputs.length
+                  ? outputs
+                      .map((item) => item.provider)
+                      .filter(Boolean)
+                      .join(", ")
+                  : "No Intelligence Run",
+                proven: chain.integrity.runtime_intelligence_linked,
+              },
+              {
+                label: "Decision",
+                value: String(chain.decision.action ?? "—").toUpperCase(),
+                detail: [
+                  chain.decision.symbol,
+                  chain.decision.agent_number
+                    ? `Agent #${chain.decision.agent_number}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                proven: true,
+              },
+              {
+                label: "Risk",
+                value:
+                  chain.risk?.approved === true
+                    ? "Approved"
+                    : chain.risk
+                      ? "Blocked / reduced"
+                      : "No record",
+                detail:
+                  chain.risk?.approved_action ??
+                  chain.risk?.reason ??
+                  "Risk evaluation not linked",
+                proven: chain.integrity.risk_evaluation_linked,
+              },
+              {
+                label: "Outcome",
+                value:
+                  outcome?.outcome?.toUpperCase() ??
+                  trade?.side?.toUpperCase() ??
+                  "Pending",
+                detail: outcome
+                  ? `${pct(outcome.net_return_pct)} · MFE ${pct(outcome.mfe_pct)} · MAE ${pct(outcome.mae_pct)}`
+                  : trade
+                    ? "Trade exists; learning outcome pending"
+                    : "No trade linked",
+                proven:
+                  chain.integrity.outcome_linked ||
+                  chain.integrity.trade_linked,
+              },
+            ];
+
+            return (
+              <div
+                key={chain.decision.id ?? index}
+                className="rounded-2xl border border-white/[0.07] bg-black/15 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-white">
+                      Decision {shortId(chain.decision.id)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">
+                      {chain.decision.lineage ?? "—"} ·{" "}
+                      {dateTime(chain.decision.created_at)}
+                    </p>
+                  </div>
+                  {experiment && (
+                    <span className="rounded-full border border-violet-300/20 bg-violet-400/[0.08] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-violet-200">
+                      {experiment.variant_key ?? "experiment"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                  {steps.map((step) => (
+                    <div
+                      key={step.label}
+                      className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={
+                            "h-1.5 w-1.5 rounded-full " +
+                            (step.proven
+                              ? "bg-emerald-400"
+                              : "bg-slate-600")
+                          }
+                        />
+                        <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                          {step.label}
+                        </p>
+                      </div>
+                      <p className="mt-1.5 break-words text-xs font-medium text-white">
+                        {step.value}
+                      </p>
+                      <p className="mt-0.5 break-words text-[10px] text-slate-500">
+                        {step.detail || "—"}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {!chain.integrity.knowledge_runtime_consumption_proven && (
+                  <p className="mt-3 text-[10px] text-slate-600">
+                    Runtime AI ↔ Knowledge consumption: not recorded.
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type AnalysisTab = "resultat" | "features" | "regimer" | "provenance";
 
 // ── Popup ─────────────────────────────────────────────────────────────────────
 
@@ -311,6 +616,7 @@ function AnalysisPopup({
   detail,
   findings,
   policy,
+  provenance,
   loading,
   tab,
   onTabChange,
@@ -319,6 +625,7 @@ function AnalysisPopup({
   detail: AnalysisDetail | null;
   findings: Finding[];
   policy: EvidencePolicyEvaluation | null;
+  provenance: AnalysisProvenance | null;
   loading: boolean;
   tab: AnalysisTab;
   onTabChange: (tab: AnalysisTab) => void;
@@ -334,6 +641,7 @@ function AnalysisPopup({
     { id: "resultat", label: "Resultat" },
     { id: "features", label: "Features" },
     { id: "regimer",  label: "Regimer" },
+    { id: "provenance", label: "Provenance" },
   ];
 
   const regimes      = detail?.result_json?.regime_summaries ?? [];
@@ -594,7 +902,7 @@ function AnalysisPopup({
               )}
             </div>
 
-          ) : (
+          ) : tab === "regimer" ? (
             // Regimer tab
             <div className="space-y-5 p-5">
               {/* Failure modes */}
@@ -715,6 +1023,8 @@ function AnalysisPopup({
                 )}
               </div>
             </div>
+          ) : (
+            <ProvenancePanel provenance={provenance} />
           )}
           </div>
         </div>
@@ -748,9 +1058,16 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
   const [popupDetail, setPopupDetail]   = useState<AnalysisDetail | null>(null);
   const [popupFindings, setPopupFindings] = useState<Finding[]>([]);
   const [popupPolicy, setPopupPolicy]   = useState<EvidencePolicyEvaluation | null>(null);
+  const [popupProvenance, setPopupProvenance] = useState<AnalysisProvenance | null>(null);
   const [popupLoading, setPopupLoading] = useState(false);
   const detailCacheRef = useRef(
-    new Map<string, { detail: AnalysisDetail; findings: Finding[]; policy: EvidencePolicyEvaluation | null; loadedAt: number }>()
+    new Map<string, {
+      detail: AnalysisDetail;
+      findings: Finding[];
+      policy: EvidencePolicyEvaluation | null;
+      provenance: AnalysisProvenance | null;
+      loadedAt: number;
+    }>()
   );
 
   async function fetchList(silent = false) {
@@ -782,31 +1099,44 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
     setPopupDetail(null);
     setPopupFindings([]);
     setPopupPolicy(null);
+    setPopupProvenance(null);
 
     const cached = detailCacheRef.current.get(id);
     if (cached && Date.now() - cached.loadedAt < 60_000) {
       setPopupDetail(cached.detail);
       setPopupFindings(cached.findings);
       setPopupPolicy(cached.policy);
+      setPopupProvenance(cached.provenance);
       return;
     }
 
     setPopupLoading(true);
     try {
       const token = await requireAccessToken(supabase);
-      const [detailRes, findingsRes, policyRes] = await Promise.all([
+      const [detailRes, findingsRes, policyRes, provenanceRes] = await Promise.all([
         fetch(`${apiUrl}/v1/learning/analyses/${id}`,               { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
         fetch(`${apiUrl}/v1/learning/analyses/${id}/findings`,       { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
         fetch(`${apiUrl}/v1/learning/analyses/${id}/evidence-policy`,{ headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
+        fetch(`${apiUrl}/v1/learning/analyses/${id}/provenance?limit=25`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
       ]);
       if (!detailRes.ok || !findingsRes.ok) throw new Error("Could not load analysis details");
       const nextDetail   = (await detailRes.json()) as AnalysisDetail;
       const nextFindings = ((await findingsRes.json()) as { findings: Finding[] }).findings ?? [];
       const nextPolicy   = policyRes.status === 404 ? null : ((await policyRes.json()) as EvidencePolicyEvaluation);
-      detailCacheRef.current.set(id, { detail: nextDetail, findings: nextFindings, policy: nextPolicy, loadedAt: Date.now() });
+      const nextProvenance = provenanceRes.ok
+        ? ((await provenanceRes.json()) as AnalysisProvenance)
+        : null;
+      detailCacheRef.current.set(id, {
+        detail: nextDetail,
+        findings: nextFindings,
+        policy: nextPolicy,
+        provenance: nextProvenance,
+        loadedAt: Date.now(),
+      });
       setPopupDetail(nextDetail);
       setPopupFindings(nextFindings);
       setPopupPolicy(nextPolicy);
+      setPopupProvenance(nextProvenance);
     } catch (e) {
       setListError(e instanceof Error ? e.message : "Could not load analysis");
     } finally {
@@ -995,6 +1325,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
           detail={popupDetail}
           findings={popupFindings}
           policy={popupPolicy}
+          provenance={popupProvenance}
           loading={popupLoading}
           tab={popupTab}
           onTabChange={setPopupTab}
@@ -1003,6 +1334,7 @@ export function LearningAnalysisSection({ apiUrl }: { apiUrl: string }) {
             setPopupDetail(null);
             setPopupFindings([]);
             setPopupPolicy(null);
+            setPopupProvenance(null);
           }}
         />
       )}
