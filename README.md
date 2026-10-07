@@ -59,6 +59,9 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Research Timeframe Synthesis | B4 shared deterministic in-memory synthesis for approved research timeframes (30m←15m, 180m←60m), with complete UTC-aligned closed buckets and identical validation/process-runner semantics |
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
 | Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
+| Controlled PAPER Experiments | Immutable experiment definitions, deterministic stable Control/Treatment assignment and append-only decision exposure tracking; metrics reuse existing PAPER trade outcomes and grant no execution/Risk Guard/promotion/LIVE authority |
+| Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, deterministic decision, Risk Guard, PAPER fills and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
+| Market Intelligence Snapshots | Default-off background ingestion of immutable news/event + point-in-time FRED context; Intelligence may consume the latest fresh snapshot instead of making request-time external data calls |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
 | Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision |
@@ -148,6 +151,8 @@ No research step may bypass the activation boundary, Risk Guard or PAPER executi
 - `backend/app/ai/` — provider catalog, provider clients and budget controls.
 - `backend/app/services/intelligence.py` — shared Intelligence pipeline.
 - `backend/app/workers/intelligence.py` — Intelligence worker.
+- `backend/app/workers/market_intelligence.py` — default-off Market Intelligence snapshot worker.
+- `backend/app/services/market_intelligence_snapshot.py` — immutable source/timestamp/fingerprint snapshot contract.
 - `backend/app/services/ai_contamination_probe.py` — diagnostic contamination probing.
 
 AI output is advisory input. Deterministic Python remains the execution authority.
@@ -161,6 +166,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/paper_protective_execution.py` — protective exits.
 - `backend/app/services/lifecycle.py` / `lifecycle_v2.py` — legacy and versioned lifecycle policy.
 - `backend/app/services/paper_activation.py` — Champion PAPER activation and runtime compatibility.
+- `backend/app/services/paper_experiments.py` / `paper_experiment_repository.py` — observation-only controlled PAPER experiment assignment, exposure tracking and outcome comparison.
 
 ### Research Learning
 
@@ -185,6 +191,7 @@ Unknown concepts are not silently guessed. They flow into a feature-resolution/r
 - `backend/app/services/paper_shadow.py` — non-executing forward Shadow comparison.
 - `backend/app/services/promotion_gate.py` — Promotion Gate v2.
 - `backend/app/services/paper_activation.py` — Champion-to-PAPER activation boundary.
+- `backend/app/services/decision_provenance.py` / `decision_provenance_repository.py` — read-only evidence/provenance chain from research identity through PAPER outcome.
 
 ### Research Candidate Failure Diagnosis
 
