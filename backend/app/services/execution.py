@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
 
 from app.domain.models import (
     ExecutionMode,
-    PaperFill,
     PaperOrderRequest,
 )
 from app.services.paper import execute_paper_order
@@ -46,11 +44,10 @@ def _d(value: Any, default: str = "0") -> Decimal:
         return Decimal(default)
 
 
-@dataclass(frozen=True)
 class PaperExecutionVenue:
-    provider: str = "paper"
-    execution_mode: ExecutionMode = ExecutionMode.PAPER
-    simulated: bool = True
+    provider = "paper"
+    execution_mode = ExecutionMode.PAPER
+    simulated = True
 
     async def execute_approved(
         self,
