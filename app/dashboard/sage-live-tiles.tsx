@@ -1186,6 +1186,7 @@ type ResearchJob = {
   source_url?: string | null;
   original_filename?: string | null;
   title?: string | null;
+  created_at?: string;
   candidates?: Array<{
     id: string;
     status: string;
@@ -1297,21 +1298,39 @@ function IngestionJob({ job }: { job: ResearchJob }) {
     .filter(([, v]) => v?.passed === false)
     .map(([k]) => k);
   const candTone: ChipTone = cand?.status === "blocked" || cand?.status === "rejected" ? "neg" : cand?.status === "pending" ? "neutral" : "pos";
+  const [open, setOpen] = useState(false);
+  const st = jobStatusStyle(job.status, finished);
+  const src = sourceStyle(job.source_type);
+  const when = svDateTime(job.created_at);
   return (
-    <Expandable
-      title={
-        <>
-          <span className="text-sm font-medium text-slate-800">{jobTitle(job)}</span>
-          {job.source_type && <Chip tone="neutral">{job.source_type}</Chip>}
-        </>
-      }
-      right={<Chip tone={job.status === "queued" ? "neutral" : job.status === "failed" ? "neg" : "accent"}>{humanize(job.status)}</Chip>}
-    >
-      <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Bar value={job.progress_pct} tone={job.progress_pct >= 100 ? POS : ACCENT} />
-          <span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{Math.round(job.progress_pct)}%</span>
+    <div className="overflow-hidden rounded-xl border-l-4" style={{ background: SURFACE_ALT, borderLeftColor: src.fg }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} className="w-full p-3 text-left">
+        <div className="flex items-start justify-between gap-2">
+          <span className="flex min-w-0 items-start gap-2">
+            <span className="min-w-0">
+              <span className="block break-words text-sm font-medium text-slate-800">{jobTitle(job)}</span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                <span style={{ color: src.fg }}>{src.label}</span>
+                {when && <span className="tabular-nums">{when}</span>}
+              </span>
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            <span className="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style={{ background: st.bg, color: st.fg }}>
+              {st.label}
+            </span>
+            <span className="text-sm text-slate-500">{open ? "–" : "+"}</span>
+          </span>
         </div>
+        <div className="mt-2 flex items-center gap-2">
+          <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ background: SURFACE }}>
+            <div className="h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, job.progress_pct))}%`, background: st.fg }} />
+          </div>
+          <span className="w-9 shrink-0 text-right text-xs tabular-nums text-slate-500">{Math.round(job.progress_pct)}%</span>
+        </div>
+      </button>
+      {open && (
+      <div className="space-y-3 px-3 pb-3">
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {STAGES.map((st, i) => (
             <span key={st} className="inline-flex items-center gap-1 text-xs text-slate-600">
@@ -1356,8 +1375,29 @@ function IngestionJob({ job }: { job: ResearchJob }) {
           </div>
         )}
       </div>
-    </Expandable>
+      )}
+    </div>
   );
+}
+
+/** Status colours for ingestion jobs: done green, running blue, failed red, queued grey. */
+function jobStatusStyle(status: string, finished: boolean) {
+  const v = status.toLowerCase();
+  if (finished || DONE_STATUSES.includes(v)) return { label: "Klar", bg: "#e4f0ea", fg: POS };
+  if (v === "failed" || v === "error" || v === "rejected") return { label: "Fel", bg: "#f6e8e8", fg: NEG };
+  if (v === "queued" || v === "pending") return { label: "I kö", bg: "#eef1f4", fg: "#64748b" };
+  return { label: humanize(status), bg: "#e6eef6", fg: "#3f6f99" };
+}
+
+/** Source-type badge colours and icons. */
+function sourceStyle(type: string | undefined) {
+  const v = (type ?? "").toLowerCase();
+  if (v.includes("youtube")) return { label: "YouTube", icon: "▶", bg: "#f6e8e8", fg: "#b4473f" };
+  if (v.includes("image")) return { label: "Bild", icon: "🖼", bg: "#efe8f6", fg: "#7a4fa3" };
+  if (v.includes("text")) return { label: "Text", icon: "✎", bg: "#e8edf2", fg: "#475569" };
+  if (v.includes("url")) return { label: "URL", icon: "🔗", bg: "#e2f1ef", fg: "#2f7a72" };
+  if (v.includes("upload") || v.includes("video")) return { label: "Video", icon: "🎬", bg: "#e6eef6", fg: "#3f6f99" };
+  return { label: type ? humanize(type) : "Källa", icon: "•", bg: "#eef1f4", fg: "#64748b" };
 }
 
 const SOURCE_TYPES = ["YouTube", "URL", "Fil", "Text"] as const;
