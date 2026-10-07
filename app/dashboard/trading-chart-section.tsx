@@ -1385,6 +1385,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         label: t.tradingChart.riskBlocked,
         detail: t.tradingChart.noTradeOpened,
         price: null,
+        executionReferenceSide: null,
+        executionReferencePrice: null,
+        fee: null,
+        slippage: null,
         result: null,
       };
     }
@@ -1429,6 +1433,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         label: t.tradingChart.riskApproved,
         detail: t.tradingChart.approvedNoExecution,
         price: null,
+        executionReferenceSide: null,
+        executionReferencePrice: null,
+        fee: null,
+        slippage: null,
         result: null,
       };
     }
