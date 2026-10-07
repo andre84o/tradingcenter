@@ -302,6 +302,7 @@ async def run_post_trade_candidate_experiments(
                 research_experiment_id=experiment_id,
                 strict_persistence=True,
                 ownership_check=ownership_check,
+                selection_trial_count=max(1, len(plans)),
             )
             outcomes.append(
                 {
