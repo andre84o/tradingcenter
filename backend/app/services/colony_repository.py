@@ -408,17 +408,19 @@ class SupabaseColonyRepository:
         )
         return rows or []
 
-    async def get_latest_market_price(
+    async def get_latest_market_reference(
         self,
         *,
         exchange: str,
         symbol: str,
-    ) -> Decimal:
+    ) -> dict[str, Any]:
         rows = await self._request(
             "GET",
             "market_snapshots",
             params={
-                "select": "last_price,observed_at",
+                "select": (
+                    "last_price,bid_price,ask_price,observed_at,exchange"
+                ),
                 "exchange": f"eq.{exchange}",
                 "symbol": f"eq.{symbol}",
                 "order": "observed_at.desc",
@@ -429,7 +431,23 @@ class SupabaseColonyRepository:
             raise ColonyRepositoryError(
                 f"No market price for {exchange} {symbol}"
             )
-        return Decimal(str(rows[0]["last_price"]))
+        return {
+            **rows[0],
+            "source": exchange,
+            "market_observation_id": None,
+        }
+
+    async def get_latest_market_price(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+    ) -> Decimal:
+        reference = await self.get_latest_market_reference(
+            exchange=exchange,
+            symbol=symbol,
+        )
+        return Decimal(str(reference["last_price"]))
 
     async def get_last_trade_at(
         self,
@@ -599,6 +617,13 @@ class SupabaseColonyRepository:
             "strategy_snapshot": strategy_snapshot,
             "market_snapshot": market_snapshot,
         }
+        market_observation_id = market_snapshot.get(
+            "market_observation_id"
+        )
+        if market_observation_id is not None:
+            body["market_observation_id"] = int(
+                market_observation_id
+            )
         if intelligence_run_id is not None:
             body["intelligence_run_id"] = str(
                 intelligence_run_id
@@ -643,7 +668,7 @@ class SupabaseColonyRepository:
                     approval.drawdown_pct
                 ),
                 "requested_notional_usd": str(
-                    approval.approved_notional_usd
+                    approval.requested_notional_usd
                 ),
                 "approved_notional_usd": str(
                     approval.approved_notional_usd

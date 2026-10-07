@@ -40,18 +40,25 @@ class RealtimePaperExecutionWorker:
         self,
         ticker: KrakenTicker,
         monotonic_now: float,
-    ) -> None:
+    ) -> int | None:
         last = self._last_persisted.get(ticker.symbol)
         if (
             last is not None
             and monotonic_now - last
             < self.settings.realtime_price_persist_seconds
         ):
-            return
-        await self.market_repository.upsert_realtime_price(
-            ticker.as_record()
+            return None
+        observation_id = (
+            await self.market_repository.upsert_realtime_price(
+                ticker.as_record()
+            )
         )
         self._last_persisted[ticker.symbol] = monotonic_now
+        return (
+            int(observation_id)
+            if observation_id is not None
+            else None
+        )
 
     async def _positions_for_symbol(
         self,
@@ -75,7 +82,10 @@ class RealtimePaperExecutionWorker:
 
     async def handle_ticker(self, ticker: KrakenTicker) -> int:
         monotonic_now = time.monotonic()
-        await self._persist_if_due(ticker, monotonic_now)
+        market_observation_id = await self._persist_if_due(
+            ticker,
+            monotonic_now,
+        )
 
         positions = await self._positions_for_symbol(
             symbol=ticker.symbol,
@@ -99,6 +109,31 @@ class RealtimePaperExecutionWorker:
             ) is None:
                 continue
 
+            if market_observation_id is None:
+                persisted_id = (
+                    await self.market_repository.upsert_realtime_price(
+                        ticker.as_record()
+                    )
+                )
+                self._last_persisted[ticker.symbol] = monotonic_now
+                market_observation_id = (
+                    int(persisted_id)
+                    if persisted_id is not None
+                    else None
+                )
+
+            market_reference = {
+                "price_usd": str(ticker.last_price),
+                "bid_price_usd": str(ticker.bid_price),
+                "ask_price_usd": str(ticker.ask_price),
+                "observed_at": ticker.observed_at.isoformat(),
+                "source": "kraken_ws_v2",
+            }
+            if market_observation_id is not None:
+                market_reference["market_observation_id"] = (
+                    market_observation_id
+                )
+
             if await execute_paper_protective_exit(
                 repository=self.colony_repository,
                 agent=row,
@@ -109,6 +144,7 @@ class RealtimePaperExecutionWorker:
                 settings=self.settings,
                 now=ticker.observed_at,
                 source="kraken_ws_v2",
+                market_reference=market_reference,
             ):
                 closed_agent_ids.add(str(row["agent_id"]))
 

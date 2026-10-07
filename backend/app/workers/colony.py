@@ -126,6 +126,49 @@ def _position_values(
     )
 
 
+async def _latest_market_reference(
+    *,
+    repository: Any,
+    exchange: str,
+    symbol: str,
+) -> tuple[Decimal, dict[str, Any]]:
+    if hasattr(repository, "get_latest_market_reference"):
+        reference = await repository.get_latest_market_reference(
+            exchange=exchange,
+            symbol=symbol,
+        )
+        price = _d(reference["last_price"])
+        observed_at = reference.get("observed_at")
+        snapshot: dict[str, Any] = {
+            "price_usd": str(price),
+            "source": str(reference.get("source") or exchange),
+        }
+        if reference.get("bid_price") is not None:
+            snapshot["bid_price_usd"] = str(reference["bid_price"])
+        if reference.get("ask_price") is not None:
+            snapshot["ask_price_usd"] = str(reference["ask_price"])
+        if observed_at is not None:
+            snapshot["observed_at"] = (
+                observed_at.isoformat()
+                if hasattr(observed_at, "isoformat")
+                else str(observed_at)
+            )
+        if reference.get("market_observation_id") is not None:
+            snapshot["market_observation_id"] = int(
+                reference["market_observation_id"]
+            )
+        return price, snapshot
+
+    price = await repository.get_latest_market_price(
+        exchange=exchange,
+        symbol=symbol,
+    )
+    return price, {
+        "price_usd": str(price),
+        "source": exchange,
+    }
+
+
 async def _colony_risk_snapshot(
     *,
     repository: Any,
@@ -370,7 +413,8 @@ async def _process_protective_exits(
     for agent in agents:
         for position in await repository.get_open_positions(agent["id"]):
             symbol = str(position["symbol"])
-            price = await repository.get_latest_market_price(
+            price, market_reference = await _latest_market_reference(
+                repository=repository,
                 exchange=exchange,
                 symbol=symbol,
             )
@@ -384,6 +428,7 @@ async def _process_protective_exits(
                 settings=settings,
                 now=now,
                 source="colony_fallback",
+                market_reference=market_reference,
             ):
                 closed += 1
     return closed
@@ -400,7 +445,8 @@ async def _close_all_positions_for_lifecycle(
         agent["id"]
     ):
         symbol = str(position["symbol"])
-        price = await repository.get_latest_market_price(
+        price, market_reference = await _latest_market_reference(
+            repository=repository,
             exchange=exchange,
             symbol=symbol,
         )
@@ -440,10 +486,7 @@ async def _close_all_positions_for_lifecycle(
                 },
             },
             intelligence_run_id=None,
-            market_snapshot={
-                "price_usd": str(price),
-                "source": exchange,
-            },
+            market_snapshot=market_reference,
         )
         await repository.save_risk_evaluation(
             decision_id=decision_id,
@@ -778,7 +821,8 @@ async def run_once() -> None:
                 agent = refreshed_agents[0]
 
             for symbol in settings.market_data_symbol_list:
-                price = await colony.get_latest_market_price(
+                price, market_reference = await _latest_market_reference(
+                    repository=colony,
                     exchange=exchange,
                     symbol=symbol,
                 )
@@ -932,8 +976,7 @@ async def run_once() -> None:
                     },
                     intelligence_run_id=run_id,
                     market_snapshot={
-                        "price_usd": str(price),
-                        "source": exchange,
+                        **market_reference,
                         "position_quantity": (
                             str(position["quantity"])
                             if position
