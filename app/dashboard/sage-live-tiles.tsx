@@ -1025,7 +1025,15 @@ export function ResearchTiles({
 
 /* ============================== learning ================================= */
 
-type AnalysisSummary = { id: string; sample_size: number };
+type AnalysisSummary = {
+  id: string;
+  sample_size: number;
+  created_at?: string;
+  data_source?: string;
+  symbol?: string | null;
+  lineage?: string | null;
+  features_tested?: number;
+};
 
 type RegimeSummary = {
   primary_regime?: string;
@@ -1440,17 +1448,28 @@ export function LearningTiles({
 }) {
   const analysis = useLoad([apiUrl], async (getToken, force) => {
     const token = await getToken();
-    const list = await apiGet<{ analyses: AnalysisSummary[] }>(apiUrl, "/v1/learning/analyses?limit=1", token, force);
-    const latest = list.analyses?.[0];
+    const list = await apiGet<{ analyses: AnalysisSummary[] }>(apiUrl, "/v1/learning/analyses?limit=20", token, force);
+    const runs = list.analyses ?? [];
+    const latest = runs[0];
     if (!latest) return null;
-    const [detail, findings, policy] = await Promise.all([
-      apiGet<AnalysisDetail>(apiUrl, `/v1/learning/analyses/${latest.id}`, token, force),
-      apiGet<{ findings: Finding[] }>(apiUrl, `/v1/learning/analyses/${latest.id}/findings`, token, force)
-        .then((r) => r.findings ?? [])
-        .catch(() => [] as Finding[]),
-      apiGet<EvidencePolicy>(apiUrl, `/v1/learning/analyses/${latest.id}/evidence-policy`, token, force).catch(() => null),
+    // The newest runs can have no persisted findings; show the newest run that has some.
+    let run = latest;
+    let findings: Finding[] = [];
+    for (const r of runs) {
+      const f = await apiGet<{ findings: Finding[] }>(apiUrl, `/v1/learning/analyses/${r.id}/findings`, token, force)
+        .then((x) => x.findings ?? [])
+        .catch(() => [] as Finding[]);
+      if (f.length > 0) {
+        run = r;
+        findings = f;
+        break;
+      }
+    }
+    const [detail, policy] = await Promise.all([
+      apiGet<AnalysisDetail>(apiUrl, `/v1/learning/analyses/${run.id}`, token, force),
+      apiGet<EvidencePolicy>(apiUrl, `/v1/learning/analyses/${run.id}/evidence-policy`, token, force).catch(() => null),
     ]);
-    return { detail, findings, policy };
+    return { detail, findings, policy, run, latest };
   });
   const jobs = useJobs(apiUrl);
   const caps = useCapabilities(apiUrl);
@@ -1460,8 +1479,15 @@ export function LearningTiles({
   const metrics = a?.policy?.result_json?.metrics;
   const sampleSize = a?.detail.sample_size ?? 0;
   const absIc = (f: Finding) => Math.abs(num(f.result_json?.effectiveness?.rank_ic ?? null) ?? 0);
+  // signal first, then no_signal, unscored, and features without data last
+  const statusRank: Record<string, number> = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
   const features = [...(a?.findings ?? [])]
-    .sort((x, y) => (x.status === "signal" ? 0 : 1) - (y.status === "signal" ? 0 : 1) || absIc(y) - absIc(x))
+    .sort(
+      (x, y) =>
+        (statusRank[x.status] ?? 2) - (statusRank[y.status] ?? 2) ||
+        absIc(y) - absIc(x) ||
+        Math.abs(num(y.effect_size) ?? 0) - Math.abs(num(x.effect_size) ?? 0),
+    )
     .slice(0, 8);
   const regimes = a?.detail.result_json?.regime_summaries ?? [];
   const failures = a?.detail.result_json?.failure_modes ?? [];
@@ -1495,12 +1521,30 @@ export function LearningTiles({
     <>
       {/* LEARNING — features */}
       <Tile id="sg-learning" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.learning}>
-        <div className="mb-3 flex items-center justify-between">
-          <TileTitle>Learning — feature findings</TileTitle>
-          {evidence && (
-            <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
-              {humanize(evidence).toLowerCase()}
-            </Chip>
+        {/* fixed header: title + which run is shown stay visible while findings scroll */}
+        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-1 pt-5" style={{ background: SURFACE }}>
+          <div className="mb-2 flex items-center justify-between">
+            <TileTitle>Learning — feature findings</TileTitle>
+            {evidence && (
+              <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
+                {humanize(evidence).toLowerCase()}
+              </Chip>
+            )}
+          </div>
+          {a && (
+            <>
+              <p className="mb-2 text-xs tabular-nums text-slate-500">
+                run {a.run.created_at?.slice(0, 16).replace("T", " ") ?? "—"} · {humanize(a.run.data_source)}
+                {a.run.symbol ? ` · ${a.run.symbol}` : ""}
+                {a.run.lineage ? ` · ${a.run.lineage}` : ""} · n={a.run.sample_size}
+              </p>
+              {a.run.id !== a.latest.id && (
+                <p className="mb-3 rounded-lg px-2.5 py-1.5 text-xs" style={{ background: "#f7f0df", color: "#7a5b12" }}>
+                  Senaste analysen ({a.latest.created_at?.slice(0, 16).replace("T", " ") ?? "—"}) har inga sparade fynd — visar
+                  senaste analys med fynd.
+                </p>
+              )}
+            </>
           )}
         </div>
         {!a ? (
@@ -1513,7 +1557,7 @@ export function LearningTiles({
                 {metrics.cross_symbol_confirmations ?? 0} cross-symbol
               </p>
             )}
-            {features.length === 0 && <Empty>No feature findings in the latest analysis.</Empty>}
+            {features.length === 0 && <Empty>No feature findings in recent analyses.</Empty>}
             <div className="space-y-2">
               {features.map((f) => {
                 const effect = num(f.effect_size);
@@ -1537,11 +1581,11 @@ export function LearningTiles({
                       {coverage !== null && <span>coverage {coverage.toFixed(0)}%</span>}
                       <span>n={n}</span>
                     </div>
-                    <div className="mt-1 flex flex-wrap gap-1.5">
-                      <Chip tone={supported.has(f.feature_name) ? "pos" : "neutral"}>
-                        {tf(supported.has(f.feature_name))} evidence supported
-                      </Chip>
-                    </div>
+                    {supported.has(f.feature_name) && (
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        <Chip tone="pos">✓ evidence supported</Chip>
+                      </div>
+                    )}
                     <div className="mt-1.5">
                       <Bar value={consistency} tone={f.status === "signal" ? ACCENT : "#94a3b8"} />
                     </div>
