@@ -21,6 +21,16 @@ service ownership is split deliberately:
 
 When isolation is enabled, the normal research worker MUST NOT claim candidate-validation jobs or heavy closed-learning evolution jobs. Do not move validation/evolution back into the normal research worker and do not start a second manual process for the same job.
 
+## Runtime PAPER learning ownership
+
+`tradingcenter-learning.service` owns runtime PAPER outcome production and the
+default-off automatic descriptive PAPER Learning Analyzer path. Do not move
+automatic PAPER analysis into `tradingcenter-research.service` or
+`tradingcenter-research-runner.service`. Automatic PAPER analysis may persist
+Learning Analyzer runs/findings when the dataset fingerprint changes, but it
+must not create post-trade candidates, start historical validation, mutate
+Risk Guard/PAPER behavior, promote a Champion or grant LIVE authority.
+
 ## Walk-forward execution
 
 - `RESEARCH_WALK_FORWARD_WORKERS` is hard-capped at 3.
