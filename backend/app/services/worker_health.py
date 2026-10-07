@@ -5,11 +5,26 @@ from typing import Any
 
 
 CORE_WORKER_UNITS = (
+    "tradingcenter-market-data.service",
     "tradingcenter-quant.service",
     "tradingcenter-intelligence.service",
-    "tradingcenter-learning.service",
     "tradingcenter-colony.service",
 )
+
+
+def configured_worker_units(settings: Any) -> tuple[str, ...]:
+    units = list(CORE_WORKER_UNITS)
+    if bool(getattr(settings, "learning_enabled", False)):
+        units.append("tradingcenter-learning.service")
+    if bool(getattr(settings, "research_learning_enabled", False)):
+        units.append("tradingcenter-research.service")
+    if bool(getattr(settings, "paper_shadow_enabled", False)):
+        units.append("tradingcenter-paper-shadow.service")
+    if bool(getattr(settings, "realtime_execution_enabled", False)):
+        units.append("tradingcenter-realtime-execution.service")
+    if bool(getattr(settings, "market_intel_snapshot_enabled", False)):
+        units.append("tradingcenter-market-intel.service")
+    return tuple(units)
 
 
 def _parse_systemctl_show(output: str) -> dict[str, str]:
