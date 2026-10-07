@@ -9,6 +9,15 @@ from uuid import UUID
 
 PAPER_EXPERIMENT_POLICY_VERSION = "paper-experiment-assignment-v1"
 PAPER_EXPERIMENT_ENROLLMENT_POLICY = "fixed_pre_start_v1"
+PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION = (
+    "paper-experiment-runtime-sizing-v1"
+)
+PAPER_EXPERIMENT_RUNTIME_PARAMETER_BOUNDS = {
+    "entry_cash_pct": (
+        Decimal("0.05"),
+        Decimal("0.10"),
+    ),
+}
 TERMINAL_EVENTS = {"completed", "stopped", "failed"}
 EVENT_TO_STATUS = {
     "created": "DRAFT",
@@ -91,6 +100,228 @@ def normalize_variants(
     normalized.sort(key=lambda item: item["key"])
     return normalized
 
+
+
+
+def _normalize_runtime_parameter(
+    *,
+    name: str,
+    value: Any,
+) -> str:
+    bounds = PAPER_EXPERIMENT_RUNTIME_PARAMETER_BOUNDS.get(name)
+    if bounds is None:
+        raise PaperExperimentError(
+            f"unsupported PAPER experiment runtime parameter={name}"
+        )
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise PaperExperimentError(
+            f"invalid PAPER experiment runtime parameter {name}"
+        ) from exc
+    if not parsed.is_finite():
+        raise PaperExperimentError(
+            f"invalid PAPER experiment runtime parameter {name}"
+        )
+    minimum, maximum = bounds
+    if parsed < minimum or parsed > maximum:
+        raise PaperExperimentError(
+            "PAPER experiment runtime parameter "
+            f"{name} must be between {minimum} and {maximum}"
+        )
+    return format(parsed.normalize(), "f")
+
+
+def normalize_runtime_variants(
+    variants: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    normalized = normalize_variants(variants)
+    parameter_keys: set[str] | None = None
+    fingerprints: set[str] = set()
+    result: list[dict[str, Any]] = []
+
+    for variant in normalized:
+        raw_parameters = variant.get("parameters") or {}
+        if not raw_parameters:
+            raise PaperExperimentError(
+                "PAPER experiment runtime variants require explicit "
+                "parameters for every variant"
+            )
+
+        keys = set(raw_parameters)
+        if parameter_keys is None:
+            parameter_keys = keys
+        elif keys != parameter_keys:
+            raise PaperExperimentError(
+                "PAPER experiment runtime variants must define the same "
+                "parameter keys"
+            )
+
+        parameters = {
+            name: _normalize_runtime_parameter(
+                name=name,
+                value=raw_parameters[name],
+            )
+            for name in sorted(raw_parameters)
+        }
+        fingerprints.add(canonical_fingerprint(parameters))
+        result.append(
+            {
+                **variant,
+                "parameters": parameters,
+            }
+        )
+
+    if len(fingerprints) < 2:
+        raise PaperExperimentError(
+            "PAPER experiment variants must produce different runtime "
+            "parameter values"
+        )
+    return result
+
+
+def build_runtime_sizing_overlay(
+    *,
+    base_genome: dict[str, Any],
+    assignments: list[dict[str, Any]],
+    execution_role: str = "evolution",
+) -> dict[str, Any]:
+    base = dict(base_genome or {})
+    if not assignments:
+        return {
+            "policy_version": PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION,
+            "status": "none",
+            "scope": "risk_sizing_only",
+            "effective_genome": base,
+            "applied_assignments": [],
+            "blocked_assignments": [],
+        }
+
+    if execution_role.strip().lower() != "evolution":
+        return {
+            "policy_version": PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION,
+            "status": "blocked",
+            "scope": "risk_sizing_only",
+            "effective_genome": base,
+            "applied_assignments": [],
+            "blocked_assignments": [
+                {
+                    "assignment_id": str(
+                        row.get("assignment_id") or ""
+                    ),
+                    "experiment_id": str(
+                        row.get("experiment_id") or ""
+                    ),
+                    "variant_key": str(
+                        row.get("variant_key") or ""
+                    ),
+                    "reason": "champion_strategy_immutable",
+                }
+                for row in assignments
+            ],
+        }
+
+    parsed: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for row in assignments:
+        assignment_id = str(row.get("assignment_id") or "")
+        experiment_id = str(row.get("experiment_id") or "")
+        variant_key = str(row.get("variant_key") or "")
+        variants = list(row.get("variants") or [])
+        try:
+            normalized_variants = normalize_runtime_variants(variants)
+            selected = next(
+                item
+                for item in normalized_variants
+                if item["key"] == variant_key
+            )
+        except (PaperExperimentError, StopIteration) as exc:
+            blocked.append(
+                {
+                    "assignment_id": assignment_id,
+                    "experiment_id": experiment_id,
+                    "variant_key": variant_key,
+                    "reason": (
+                        str(exc)
+                        if not isinstance(exc, StopIteration)
+                        else "assigned_variant_not_found"
+                    ),
+                }
+            )
+            continue
+
+        parsed.append(
+            {
+                "assignment_id": assignment_id,
+                "experiment_id": experiment_id,
+                "variant_key": variant_key,
+                "definition_fingerprint": str(
+                    row.get("definition_fingerprint") or ""
+                ),
+                "parameters": dict(selected["parameters"]),
+            }
+        )
+
+    parameter_owners: dict[str, list[int]] = {}
+    for index, effect in enumerate(parsed):
+        for name in effect["parameters"]:
+            parameter_owners.setdefault(name, []).append(index)
+
+    conflicted_indexes = {
+        index
+        for indexes in parameter_owners.values()
+        if len(indexes) > 1
+        for index in indexes
+    }
+
+    effective = dict(base)
+    applied: list[dict[str, Any]] = []
+    for index, effect in enumerate(parsed):
+        if index in conflicted_indexes:
+            blocked.append(
+                {
+                    "assignment_id": effect["assignment_id"],
+                    "experiment_id": effect["experiment_id"],
+                    "variant_key": effect["variant_key"],
+                    "reason": "overlapping_runtime_parameter",
+                }
+            )
+            continue
+
+        base_values = {
+            name: (
+                str(base.get(name))
+                if base.get(name) is not None
+                else None
+            )
+            for name in effect["parameters"]
+        }
+        effective.update(effect["parameters"])
+        applied.append(
+            {
+                **effect,
+                "base_values": base_values,
+                "effective_values": dict(effect["parameters"]),
+            }
+        )
+
+    if applied and blocked:
+        status = "partial"
+    elif applied:
+        status = "applied"
+    elif blocked:
+        status = "blocked"
+    else:
+        status = "none"
+
+    return {
+        "policy_version": PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION,
+        "status": status,
+        "scope": "risk_sizing_only",
+        "effective_genome": effective,
+        "applied_assignments": applied,
+        "blocked_assignments": blocked,
+    }
 
 def build_experiment_definition(
     *,

@@ -169,6 +169,7 @@ class Settings(BaseSettings):
     paper_champion_activation_enabled: bool = False
     paper_automatic_rollback_enabled: bool = False
     paper_champion_execution_enabled: bool = False
+    paper_experiment_runtime_enabled: bool = False
 
     cors_allowed_origins: str = "http://localhost:3000"
 

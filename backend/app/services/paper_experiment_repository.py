@@ -13,6 +13,7 @@ from app.services.paper_experiments import (
     build_experiment_definition,
     choose_variant,
     event_status,
+    normalize_runtime_variants,
     validate_event_transition,
 )
 
@@ -354,6 +355,9 @@ class PostgresPaperExperimentRepository:
                         normalized_event == "started"
                         and current != "started"
                     ):
+                        normalize_runtime_variants(
+                            list(experiment["variants"])
+                        )
                         await cur.execute(
                             """
                             select variant_key, count(*)::int as count
@@ -463,7 +467,11 @@ class PostgresPaperExperimentRepository:
                         )
                     await cur.execute(
                         """
-                        select id, execution_mode, status
+                        select
+                          id,
+                          execution_mode,
+                          status,
+                          execution_role
                         from public.agents
                         where id = %s
                         """,
@@ -477,9 +485,14 @@ class PostgresPaperExperimentRepository:
                     if (
                         str(agent["execution_mode"]).lower() != "paper"
                         or str(agent["status"]).lower() != "active"
+                        or str(
+                            agent.get("execution_role") or "evolution"
+                        ).lower()
+                        != "evolution"
                     ):
                         raise PaperExperimentRepositoryError(
-                            "paper experiment assignment requires active PAPER agent"
+                            "paper experiment assignment requires an "
+                            "active PAPER evolution agent"
                         )
                     variant_key, fingerprint = choose_variant(
                         experiment_id=experiment_id,
@@ -542,6 +555,49 @@ class PostgresPaperExperimentRepository:
                 f"paper experiment assignment failed: {exc}"
             ) from exc
 
+    async def get_active_runtime_assignments(
+        self,
+        *,
+        agent_id: UUID,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          a.id as assignment_id,
+                          a.experiment_id,
+                          a.variant_key,
+                          a.assignment_fingerprint,
+                          e.definition_fingerprint,
+                          e.policy_version,
+                          e.variants
+                        from public.paper_experiment_assignments a
+                        join public.paper_experiments e
+                          on e.id = a.experiment_id
+                        join lateral (
+                          select pe.event_type
+                          from public.paper_experiment_events pe
+                          where pe.experiment_id = a.experiment_id
+                          order by pe.created_at desc, pe.id desc
+                          limit 1
+                        ) latest on true
+                        where a.agent_id = %s
+                          and latest.event_type = 'started'
+                        order by a.assigned_at asc, a.id asc
+                        """,
+                        (agent_id,),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise PaperExperimentRepositoryError(
+                f"active PAPER experiment runtime assignment read failed: {exc}"
+            ) from exc
+
     async def list_active_paper_agents(
         self,
     ) -> list[dict[str, Any]]:
@@ -554,6 +610,7 @@ class PostgresPaperExperimentRepository:
                         from public.agents
                         where execution_mode = 'paper'
                           and status = 'active'
+                          and execution_role = 'evolution'
                         order by agent_number asc, id asc
                         """
                     )
@@ -572,7 +629,10 @@ class PostgresPaperExperimentRepository:
         agent_id: UUID,
         decision_id: UUID,
         context_snapshot: dict[str, Any] | None = None,
+        assignment_ids: list[UUID] | None = None,
     ) -> int:
+        if assignment_ids == []:
+            return 0
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -606,9 +666,17 @@ class PostgresPaperExperimentRepository:
                         ) latest on true
                         where a.agent_id = %s
                           and latest.event_type = 'started'
+                          and (
+                            %s::uuid[] is null
+                            or a.id = any(%s::uuid[])
+                          )
                         order by a.assigned_at asc, a.id asc
                         """,
-                        (agent_id,),
+                        (
+                            agent_id,
+                            assignment_ids,
+                            assignment_ids,
+                        ),
                     )
                     assignments = await cur.fetchall()
                     inserted = 0
