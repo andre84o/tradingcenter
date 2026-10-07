@@ -76,7 +76,7 @@ type Decision = {
   executed_side: string | null;
   market_bid_price_usd: string | null;
   market_ask_price_usd: string | null;
-  execution_reference_side: "bid" | "ask" | null;
+  execution_reference_side: "bid" | "ask" | "market" | null;
   execution_reference_price_usd: string | null;
   execution_price_usd: string | null;
   execution_gross_notional_usd: string | null;
