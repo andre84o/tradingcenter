@@ -211,6 +211,89 @@ async def _exercise_execution_provenance() -> None:
     assert scaled_position is not None
     assert scaled_position["position_episode_id"] == position_episode_id
 
+    third_observation_id = await market.upsert_realtime_price(
+        {
+            "exchange": "kraken",
+            "symbol": symbol,
+            "observed_at": observed_at + timedelta(seconds=2),
+            "last_price": Decimal("102"),
+            "bid_price": Decimal("101.5"),
+            "ask_price": Decimal("102.5"),
+            "source": "kraken_ws_v2",
+        }
+    )
+    close_decision_id = await colony.save_decision(
+        agent_id=agent["id"],
+        symbol=symbol,
+        action=TradeAction.CLOSE,
+        confidence=Decimal("1"),
+        rationale="provenance-close",
+        strategy_score=Decimal("0"),
+        strategy_snapshot={},
+        intelligence_run_id=None,
+        market_snapshot={
+            "price_usd": "102",
+            "source": "kraken_ws_v2",
+            "market_observation_id": third_observation_id,
+        },
+    )
+    close_notional = (
+        Decimal(str(scaled_position["quantity"])) * Decimal("102")
+    )
+    close_approval = RiskApproval(
+        approved=True,
+        requested_action=TradeAction.CLOSE,
+        approved_action=TradeAction.CLOSE,
+        reason="approved_exit",
+        confidence=Decimal("1"),
+        drawdown_pct=Decimal("0"),
+        requested_notional_usd=close_notional,
+        approved_notional_usd=close_notional,
+        stop_loss_price_usd=None,
+        take_profit_price_usd=None,
+    )
+    account = await colony.get_account(agent["id"])
+    close_fill = execute_paper_order(
+        PaperOrderRequest(
+            agent_id=agent["id"],
+            symbol=symbol,
+            action=TradeAction.CLOSE,
+            market_price_usd=Decimal("102"),
+            notional_usd=close_notional,
+            cash_balance_usd=Decimal(str(account["cash_balance_usd"])),
+            position_quantity=Decimal(str(scaled_position["quantity"])),
+            average_entry_price_usd=Decimal(
+                str(scaled_position["average_entry_price_usd"])
+            ),
+            fee_bps=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            trading_style="day",
+        )
+    )
+    await colony.apply_fill(
+        decision_id=close_decision_id,
+        agent=agent,
+        fill=close_fill,
+        approval=close_approval,
+    )
+    assert (
+        await colony.get_position(
+            agent_id=agent["id"],
+            symbol=symbol,
+        )
+        is None
+    )
+    episode_row = await colony._fetchone(
+        """
+        select id, opened_at, closed_at
+        from public.position_episodes
+        where id = %s
+        """,
+        (position_episode_id,),
+    )
+    assert episode_row is not None
+    assert episode_row["closed_at"] is not None
+
     risk_row = await colony._fetchone(
         """
         select requested_notional_usd, approved_notional_usd
@@ -232,7 +315,7 @@ async def _exercise_execution_provenance() -> None:
         """,
         (agent["id"], symbol),
     )
-    assert len(trade_rows) == 2
+    assert len(trade_rows) == 3
     assert {
         row["position_episode_id"]
         for row in trade_rows
@@ -240,6 +323,7 @@ async def _exercise_execution_provenance() -> None:
     assert [row["market_observation_id"] for row in trade_rows] == [
         observation_id,
         second_observation_id,
+        third_observation_id,
     ]
 
     decision_rows = await colony._fetchall(
@@ -249,9 +333,10 @@ async def _exercise_execution_provenance() -> None:
         where id = any(%s::uuid[])
         order by created_at, id
         """,
-        ([first_decision_id, second_decision_id],),
+        ([first_decision_id, second_decision_id, close_decision_id],),
     )
     assert [row["market_observation_id"] for row in decision_rows] == [
         observation_id,
         second_observation_id,
+        third_observation_id,
     ]
