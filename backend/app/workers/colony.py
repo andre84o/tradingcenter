@@ -413,7 +413,8 @@ async def _process_protective_exits(
     for agent in agents:
         for position in await repository.get_open_positions(agent["id"]):
             symbol = str(position["symbol"])
-            price = await repository.get_latest_market_price(
+            price, market_reference = await _latest_market_reference(
+                repository=repository,
                 exchange=exchange,
                 symbol=symbol,
             )
@@ -427,6 +428,7 @@ async def _process_protective_exits(
                 settings=settings,
                 now=now,
                 source="colony_fallback",
+                market_reference=market_reference,
             ):
                 closed += 1
     return closed
@@ -443,7 +445,8 @@ async def _close_all_positions_for_lifecycle(
         agent["id"]
     ):
         symbol = str(position["symbol"])
-        price = await repository.get_latest_market_price(
+        price, market_reference = await _latest_market_reference(
+            repository=repository,
             exchange=exchange,
             symbol=symbol,
         )
@@ -483,10 +486,7 @@ async def _close_all_positions_for_lifecycle(
                 },
             },
             intelligence_run_id=None,
-            market_snapshot={
-                "price_usd": str(price),
-                "source": exchange,
-            },
+            market_snapshot=market_reference,
         )
         await repository.save_risk_evaluation(
             decision_id=decision_id,
@@ -821,7 +821,8 @@ async def run_once() -> None:
                 agent = refreshed_agents[0]
 
             for symbol in settings.market_data_symbol_list:
-                price = await colony.get_latest_market_price(
+                price, market_reference = await _latest_market_reference(
+                    repository=colony,
                     exchange=exchange,
                     symbol=symbol,
                 )
@@ -975,8 +976,7 @@ async def run_once() -> None:
                     },
                     intelligence_run_id=run_id,
                     market_snapshot={
-                        "price_usd": str(price),
-                        "source": exchange,
+                        **market_reference,
                         "position_quantity": (
                             str(position["quantity"])
                             if position
