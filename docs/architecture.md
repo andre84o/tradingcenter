@@ -965,7 +965,9 @@ Real-money activation comes last and begins with deliberately small capital. Exp
 
 ### Later expansion
 
-A non-executing OKX EEA venue-economics shadow is implemented for closed PAPER episodes. It compares the same reconstructed source-market path under a frozen OKX fee/slippage profile and has zero execution authority. It does not yet replay OKX order-book depth or place OKX orders.
+A non-executing OKX EEA venue-economics shadow is implemented for closed PAPER episodes. It compares the same reconstructed source-market path under a frozen OKX fee/slippage profile and has zero execution authority.
+
+A separate public OKX venue observer now captures sampled `bbo-tbt` and `books5` evidence for BTC-USDT and ETH-USDT. Raw five-level depth is persisted for later deterministic execution-impact calibration. This observer has no private credentials or order authority and leaves Kraken PAPER execution unchanged.
 
 Only after the first exchange and strategy loop are stable:
 
