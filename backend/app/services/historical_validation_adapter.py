@@ -234,6 +234,16 @@ def normalize_historical_validation_observations(
                     "confidence"
                 )
 
+            entry_strategy_score = trade.get("entry_score")
+            if entry_strategy_score is None:
+                entry_strategy_score = strategy_snapshot.get(
+                    "quality_score"
+                )
+            if entry_strategy_score is None:
+                entry_strategy_score = strategy_snapshot.get(
+                    "setup_score"
+                )
+
             observations.append(
                 {
                     "research_experiment_id": experiment_id,
@@ -261,11 +271,7 @@ def normalize_historical_validation_observations(
                     "net_return_pct": _net_return_pct(trade),
                     "mfe_pct": path_metrics.get("mfe_pct"),
                     "mae_pct": path_metrics.get("mae_pct"),
-                    "entry_strategy_score": (
-                        trade.get("entry_score")
-                        or strategy_snapshot.get("quality_score")
-                        or strategy_snapshot.get("setup_score")
-                    ),
+                    "entry_strategy_score": entry_strategy_score,
                     "entry_confidence": entry_confidence,
                     "entry_market_regime": (
                         _entry_market_regime(trade)
