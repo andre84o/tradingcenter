@@ -204,20 +204,54 @@ def _decision_rows(
         executed_side = str(
             row.get("executed_side") or action
         ).lower()
-        reference_side = (
-            "ask"
-            if executed_side == "buy"
-            else "bid"
-            if executed_side in {"sell", "close"}
-            else None
+        execution_price = _d(
+            row.get("execution_price_usd")
         )
-        reference_price = (
-            market_snapshot.get("ask_price_usd")
-            if reference_side == "ask"
-            else market_snapshot.get("bid_price_usd")
-            if reference_side == "bid"
-            else None
+        execution_quantity = _d(
+            row.get("execution_quantity")
         )
+        execution_slippage = _d(
+            row.get("execution_slippage_cost_usd")
+        )
+        reference_price: Decimal | None = None
+        reference_side: str | None = None
+        if (
+            execution_price is not None
+            and execution_quantity is not None
+            and execution_quantity > ZERO
+            and execution_slippage is not None
+        ):
+            per_unit_slippage = (
+                execution_slippage / execution_quantity
+            )
+            if executed_side == "buy":
+                reference_price = (
+                    execution_price - per_unit_slippage
+                )
+                ask_price = _d(
+                    market_snapshot.get("ask_price_usd")
+                )
+                reference_side = (
+                    "ask"
+                    if ask_price is not None
+                    and _metric(reference_price)
+                    == _metric(ask_price)
+                    else "market"
+                )
+            elif executed_side in {"sell", "close"}:
+                reference_price = (
+                    execution_price + per_unit_slippage
+                )
+                bid_price = _d(
+                    market_snapshot.get("bid_price_usd")
+                )
+                reference_side = (
+                    "bid"
+                    if bid_price is not None
+                    and _metric(reference_price)
+                    == _metric(bid_price)
+                    else "market"
+                )
         result.append(
             {
                 "id": str(row.get("id") or ""),
@@ -284,6 +318,9 @@ def _decision_rows(
                 "execution_reference_side": reference_side,
                 "execution_reference_price_usd": _json_price(
                     reference_price
+                ),
+                "execution_quantity": _json_price(
+                    row.get("execution_quantity")
                 ),
                 "execution_price_usd": _json_price(
                     row.get("execution_price_usd")
