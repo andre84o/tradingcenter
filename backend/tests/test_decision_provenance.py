@@ -13,6 +13,11 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
             "strategy_type": "weighted_signal_v1",
             "source_learning_analysis_run_id": "analysis-1",
             "intelligence_run_id": "intel-1",
+            "market_intelligence_snapshot_id": "snapshot-1",
+            "market_intelligence_snapshot_schema_version": (
+                "market-intel-snapshot-v1"
+            ),
+            "market_intelligence_snapshot_fingerprint": "c" * 64,
         },
         intelligence_outputs=[
             {
@@ -41,6 +46,10 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
         is False
     )
     assert result["integrity"]["runtime_intelligence_linked"] is True
+    assert (
+        result["integrity"]["market_intelligence_snapshot_linked"]
+        is True
+    )
     assert result["integrity"]["trade_linked"] is True
     assert result["integrity"]["outcome_linked"] is True
 
@@ -51,6 +60,7 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
     assert "strategy_version_used_by_decision" in relations
     assert "shared_learning_analysis_provenance" in relations
     assert "intelligence_run_linked_to_decision" in relations
+    assert "market_snapshot_used_by_intelligence_run" in relations
     assert "generated_trade" in relations
     assert "decision_attributed_to_trade_outcome" in relations
 
