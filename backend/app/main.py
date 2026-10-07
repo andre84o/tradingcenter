@@ -776,6 +776,27 @@ def _require_challenger_repository():
         ) from exc
 
 
+def _require_paper_experiment_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="PAPER experiments require PostgreSQL",
+        )
+    try:
+        return PostgresPaperExperimentRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="PAPER experiment database is unavailable",
+        ) from exc
+
+
 def _require_research_results_repository():
     settings = get_settings()
     if (
@@ -793,6 +814,52 @@ def _require_research_results_repository():
             status_code=503,
             detail="Research results database is unavailable",
         ) from exc
+
+
+@protected_api.get("/research/paper-experiments")
+async def research_paper_experiments(
+    limit: int = 50,
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 200",
+        )
+    repository = _require_paper_experiment_repository()
+    try:
+        experiments = await repository.list_experiments(
+            limit=limit
+        )
+    except PaperExperimentRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="PAPER experiments unavailable",
+        ) from exc
+    return {"experiments": experiments}
+
+
+@protected_api.get(
+    "/research/paper-experiments/{experiment_id}"
+)
+async def research_paper_experiment_detail(
+    experiment_id: UUID,
+):
+    repository = _require_paper_experiment_repository()
+    try:
+        experiment = await repository.get_experiment(
+            experiment_id=experiment_id
+        )
+    except PaperExperimentRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="PAPER experiment unavailable",
+        ) from exc
+    if experiment is None:
+        raise HTTPException(
+            status_code=404,
+            detail="PAPER experiment not found",
+        )
+    return experiment
 
 
 @protected_api.get(
