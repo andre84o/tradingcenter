@@ -15,8 +15,9 @@ class FakeMarketRepository:
     def __init__(self) -> None:
         self.saved_prices: list[dict] = []
 
-    async def upsert_realtime_price(self, price: dict) -> None:
+    async def upsert_realtime_price(self, price: dict) -> int:
         self.saved_prices.append(price)
+        return len(self.saved_prices)
 
 
 class FakeRealtimeColonyRepository:
@@ -144,6 +145,8 @@ def test_realtime_worker_uses_best_bid_for_protective_exit(
     assert captured["execution_price"] == Decimal("99")
     assert captured["source"] == "kraken_ws_v2"
     assert captured["exchange"] == "kraken"
+    assert captured["market_reference"]["market_observation_id"] == 1
+    assert captured["market_reference"]["bid_price_usd"] == "99"
     assert market_repository.saved_prices[0]["bid_price"] == Decimal("99")
     assert worker._positions["BTC/USD"] == []
 
