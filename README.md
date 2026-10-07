@@ -176,6 +176,7 @@ Current VPS rollout status for Market Intelligence Snapshots:
 - `MARKET_INTEL_SNAPSHOT_ENABLED=false`;
 - `tradingcenter-market-intel.service` is installed but intentionally `disabled` and `inactive`;
 - no Market Intelligence snapshots are produced while the feature flag is off;
+- `GET /v1/market-intelligence/latest` may therefore return `404 Not Found` while snapshot mode is disabled; this is expected and does not affect Quant, Risk Guard, PAPER execution or the existing Intelligence pipeline;
 - activation is an explicit operator decision because enabling snapshot mode changes the Intelligence ingestion contract to consume the persisted snapshot instead of hidden request-time fallback paths.
 
 AI output is advisory input. Deterministic Python remains the execution authority.
