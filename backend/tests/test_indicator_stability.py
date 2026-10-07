@@ -47,6 +47,16 @@ def test_indicator_stability_compares_same_cutoff_across_histories() -> None:
     }
     assert result["authority"]["execution_authority"] is False
 
+    rows = {row["indicator"]: row for row in result["indicators"]}
+    assert [
+        sample["history_candles"]
+        for sample in rows["ema_200"]["samples"]
+    ] == [500, 1000]
+    assert [
+        sample["history_candles"]
+        for sample in rows["ema_200_distance_pct"]["samples"]
+    ] == [500, 1000]
+
 
 def test_indicator_stability_fails_closed_on_short_history() -> None:
     result = analyze_indicator_stability(

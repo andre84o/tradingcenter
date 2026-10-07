@@ -19,13 +19,13 @@ _INDICATORS = {
         "fail": 1.00,
     },
     "ema_200": {
-        "min_history": 250,
+        "min_history": 500,
         "scale": "price_pct",
         "warning": 0.10,
         "fail": 0.50,
     },
     "ema_200_distance_pct": {
-        "min_history": 250,
+        "min_history": 500,
         "scale": "points",
         "warning": 0.10,
         "fail": 0.50,
