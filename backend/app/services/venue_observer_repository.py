@@ -52,6 +52,8 @@ class PostgresVenueObserverRepository:
                             base_asset,
                             quote_asset,
                             observed_at,
+                            bbo_observed_at,
+                            book_observed_at,
                             best_bid,
                             best_ask,
                             mid_price,
@@ -62,13 +64,15 @@ class PostgresVenueObserverRepository:
                             bid_depth_quote,
                             ask_depth_quote,
                             depth_levels,
+                            bids,
+                            asks,
                             source,
                             provenance
                         )
                         values (
-                            %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s
                         )
                         """,
                         (
@@ -77,6 +81,8 @@ class PostgresVenueObserverRepository:
                             observation["base_asset"],
                             observation["quote_asset"],
                             observation["observed_at"],
+                            observation["bbo_observed_at"],
+                            observation["book_observed_at"],
                             observation["best_bid"],
                             observation["best_ask"],
                             observation["mid_price"],
@@ -87,6 +93,8 @@ class PostgresVenueObserverRepository:
                             observation["bid_depth_quote"],
                             observation["ask_depth_quote"],
                             observation["depth_levels"],
+                            Jsonb(observation["bids"]),
+                            Jsonb(observation["asks"]),
                             observation["source"],
                             Jsonb(
                                 observation.get("provenance") or {}
