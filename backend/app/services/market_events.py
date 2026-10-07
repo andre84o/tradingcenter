@@ -624,7 +624,10 @@ class MarketEventFeedClient:
         headers: dict[str, str] | None = None,
         timeout: float = 20.0,
     ) -> str:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+        ) as client:
             response = await client.get(url, headers=headers)
 
         if response.status_code >= 400:
@@ -892,7 +895,7 @@ class MarketEventFeedClient:
             )
 
         xml_text = await self._get_text(
-            "https://www.sec.gov/rss/news/press.xml",
+            "https://www.sec.gov/news/pressreleases.rss",
             headers={"User-Agent": self.settings.sec_user_agent},
         )
         root = ET.fromstring(xml_text)
