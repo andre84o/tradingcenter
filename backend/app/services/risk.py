@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.services.clock import utc_now
+from app.services.portfolio_heat import project_portfolio_heat
 from app.domain.models import TradeAction
 
 ZERO = Decimal("0")
@@ -38,6 +39,8 @@ class RiskContext:
     colony_starting_net_equity_usd: Decimal = ZERO
     colony_current_net_equity_usd: Decimal = ZERO
     colony_total_exposure_usd: Decimal = ZERO
+    colony_stop_risk_usd: Decimal = ZERO
+    colony_portfolio_heat_pct: Decimal = ZERO
     correlated_exposure_context: dict[str, Any] = field(
         default_factory=dict
     )
@@ -523,6 +526,33 @@ def evaluate_risk(
                 context.correlated_exposure_context
             ),
         }
+
+    heat_projection = project_portfolio_heat(
+        current_stop_risk_usd=context.colony_stop_risk_usd,
+        approved_notional_usd=approved_notional,
+        stop_loss_pct=stop_loss_pct,
+        net_equity_usd=context.colony_current_net_equity_usd,
+    )
+    audit_snapshot["portfolio_heat"] = {
+        "version": "portfolio-heat-evidence-v1",
+        "current_stop_risk_usd": str(context.colony_stop_risk_usd),
+        "current_portfolio_heat_pct": str(
+            context.colony_portfolio_heat_pct
+        ),
+        "incremental_stop_risk_usd": str(
+            heat_projection["incremental_stop_risk_usd"]
+        ),
+        "projected_stop_risk_usd": str(
+            heat_projection["projected_stop_risk_usd"]
+        ),
+        "projected_portfolio_heat_pct": str(
+            heat_projection["projected_portfolio_heat_pct"]
+        ),
+        "authority": {
+            "observational_only": True,
+            "risk_guard_effect": False,
+        },
+    }
 
     if approved_notional < min_notional:
         if recovery_policy:
