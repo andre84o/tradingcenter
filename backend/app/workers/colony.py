@@ -970,17 +970,28 @@ async def run_once() -> None:
     births = 0
 
     for agent in agents:
-        claimed_ai_cycle = await colony.claim_cycle(
+        cycle_claim = await colony.claim_cycle(
             agent_id=agent["id"],
             intelligence_run_id=run_id,
+            decision_context_fingerprint=(
+                runtime_decision_context[
+                    "decision_context_fingerprint"
+                ]
+            ),
             allocated_ai_cost_usd=allocated_cost,
+        )
+        if cycle_claim is None:
+            continue
+
+        cycle_ai_cost = _d(
+            cycle_claim.get("allocated_ai_cost_usd")
         )
 
         try:
-            if claimed_ai_cycle:
+            if cycle_ai_cost > 0:
                 await colony.allocate_ai_cost(
                     agent_id=agent["id"],
-                    amount_usd=allocated_cost,
+                    amount_usd=cycle_ai_cost,
                     intelligence_run_id=run_id,
                 )
             await colony.refresh_agent_equity(
@@ -997,20 +1008,6 @@ async def run_once() -> None:
                 agent = refreshed_agents[0]
 
             for symbol in settings.market_data_symbol_list:
-                if (
-                    hasattr(colony, "runtime_decision_context_exists")
-                    and await colony.runtime_decision_context_exists(
-                        agent_id=agent["id"],
-                        symbol=symbol,
-                        decision_context_fingerprint=(
-                            runtime_decision_context[
-                                "decision_context_fingerprint"
-                            ]
-                        ),
-                    )
-                ):
-                    continue
-
                 price, market_reference = await _latest_market_reference(
                     repository=colony,
                     exchange=exchange,
@@ -1388,19 +1385,25 @@ async def run_once() -> None:
                 elif lifecycle_result.startswith("reproduced:"):
                     births += 1
 
-            if claimed_ai_cycle:
-                await colony.complete_cycle(
-                    agent_id=agent["id"],
-                    intelligence_run_id=run_id,
-                )
+            await colony.complete_cycle(
+                agent_id=agent["id"],
+                decision_context_fingerprint=(
+                    runtime_decision_context[
+                        "decision_context_fingerprint"
+                    ]
+                ),
+            )
             processed += 1
         except Exception as exc:
-            if claimed_ai_cycle:
-                await colony.fail_cycle(
-                    agent_id=agent["id"],
-                    intelligence_run_id=run_id,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
+            await colony.fail_cycle(
+                agent_id=agent["id"],
+                decision_context_fingerprint=(
+                    runtime_decision_context[
+                        "decision_context_fingerprint"
+                    ]
+                ),
+                error=f"{type(exc).__name__}: {exc}",
+            )
             print(
                 "[colony] agent cycle failed "
                 f"agent={agent['lineage']} "
