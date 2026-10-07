@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, Callable
 
 from app.config import get_settings
 from app.services.market_data.okx_websocket import (
@@ -21,16 +21,18 @@ class OKXVenueObserverWorker:
         *,
         settings: Any,
         repository: PostgresVenueObserverRepository,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.settings = settings
         self.repository = repository
+        self.clock = clock
         self._last_persisted: dict[str, float] = {}
 
     async def handle_observation(
         self,
         observation: OKXBookObservation,
     ) -> bool:
-        now = time.monotonic()
+        now = self.clock()
         last = self._last_persisted.get(
             observation.instrument_id
         )
