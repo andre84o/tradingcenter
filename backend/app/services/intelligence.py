@@ -1363,6 +1363,7 @@ async def run_intelligence_cycle(
     ai = providers or AIProviderClient(settings)
 
     market_intel_snapshot: dict[str, Any] | None = None
+    snapshot_repository: Any | None = None
     if settings.market_intel_snapshot_enabled:
         snapshot_repository = (
             market_intelligence_repository
@@ -1432,6 +1433,14 @@ async def run_intelligence_cycle(
         ],
         quant_context=quant_context,
     )
+    if (
+        market_intel_snapshot is not None
+        and snapshot_repository is not None
+    ):
+        await snapshot_repository.link_intelligence_run(
+            intelligence_run_id=run_id,
+            snapshot_id=market_intel_snapshot["id"],
+        )
     now = datetime.now(timezone.utc).isoformat()
 
     try:
