@@ -467,7 +467,11 @@ class PostgresPaperExperimentRepository:
                         )
                     await cur.execute(
                         """
-                        select id, execution_mode, status
+                        select
+                          id,
+                          execution_mode,
+                          status,
+                          execution_role
                         from public.agents
                         where id = %s
                         """,
@@ -481,9 +485,14 @@ class PostgresPaperExperimentRepository:
                     if (
                         str(agent["execution_mode"]).lower() != "paper"
                         or str(agent["status"]).lower() != "active"
+                        or str(
+                            agent.get("execution_role") or "evolution"
+                        ).lower()
+                        != "evolution"
                     ):
                         raise PaperExperimentRepositoryError(
-                            "paper experiment assignment requires active PAPER agent"
+                            "paper experiment assignment requires an "
+                            "active PAPER evolution agent"
                         )
                     variant_key, fingerprint = choose_variant(
                         experiment_id=experiment_id,
@@ -601,6 +610,7 @@ class PostgresPaperExperimentRepository:
                         from public.agents
                         where execution_mode = 'paper'
                           and status = 'active'
+                          and execution_role = 'evolution'
                         order by agent_number asc, id asc
                         """
                     )
