@@ -864,8 +864,265 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   );
 }
 
-// Module-level cache for strategy experiments list
-let experimentsListCache: { experiments: ResearchExperiment[] } | null = null;
+// Module-level cache for experiment history list
+let expHistCache: {
+  items: ResearchExperiment[];
+  offset: number;
+  hasMore: boolean;
+} | null = null;
+
+function ExperimentHistoryList({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const supabase = useMemo(() => createClient(), []);
+
+  const [items, setItems] = useState<ResearchExperiment[]>(expHistCache?.items ?? []);
+  const [apiOffset, setApiOffset] = useState(expHistCache?.offset ?? 0);
+  const [hasMore, setHasMore] = useState(expHistCache?.hasMore ?? true);
+  const [listLoading, setListLoading] = useState(!expHistCache);
+  const [listError, setListError] = useState("");
+  const loadingRef = useRef(false);
+
+  const [popupId, setPopupId] = useState<string | null>(null);
+  const [popupDetail, setPopupDetail] = useState<ResearchExperimentDetail | null>(null);
+  const [popupWindows, setPopupWindows] = useState<ResearchWindow[]>([]);
+  const [popupTab, setPopupTab] = useState<DetailTab>("resultat");
+  const [popupLoading, setPopupLoading] = useState(false);
+  const detailCacheRef = useRef(new Map<string, { detail: ResearchExperimentDetail; windows: ResearchWindow[]; loadedAt: number }>());
+
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  async function fetchPage(offset: number, silent = false) {
+    if (loadingRef.current) return;
+    if (!apiUrl) { setListError("Trading API URL is not configured"); setListLoading(false); return; }
+    loadingRef.current = true;
+    if (!silent) setListLoading(true);
+    try {
+      const token = await requireAccessToken(supabase);
+      const res = await fetch(
+        `${apiUrl}/v1/research/experiments?exclude_experiment_type=walk_forward&limit=${FETCH_LIMIT}&offset=${offset}`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
+      );
+      if (!res.ok) throw new Error("Could not load experiments");
+      const payload = (await res.json()) as { experiments: ResearchExperiment[] };
+      const batch = payload.experiments ?? [];
+      const nextItems = offset === 0 ? batch : [...(expHistCache?.items ?? []), ...batch];
+      const nextOffset = offset + batch.length;
+      const nextHasMore = batch.length >= FETCH_LIMIT;
+      expHistCache = { items: nextItems, offset: nextOffset, hasMore: nextHasMore };
+      setItems(nextItems);
+      setApiOffset(nextOffset);
+      setHasMore(nextHasMore);
+    } catch (e) {
+      setListError(e instanceof Error ? e.message : "Error loading experiments");
+    } finally {
+      loadingRef.current = false;
+      setListLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    fetchPage(0, !!expHistCache);
+  }, [apiUrl]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || !root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && hasMore && !loadingRef.current) fetchPage(apiOffset);
+      },
+      { root, threshold: 0.1 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, apiOffset]);
+
+  async function openExperiment(id: string) {
+    setPopupId(id);
+    setPopupTab("resultat");
+    setPopupDetail(null);
+    setPopupWindows([]);
+    const cached = detailCacheRef.current.get(id);
+    if (cached && Date.now() - cached.loadedAt < 60_000) {
+      setPopupDetail(cached.detail);
+      setPopupWindows(cached.windows);
+      return;
+    }
+    setPopupLoading(true);
+    try {
+      const token = await requireAccessToken(supabase);
+      const [detailRes, windowsRes] = await Promise.all([
+        fetch(`${apiUrl}/v1/research/experiments/${id}`,         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
+        fetch(`${apiUrl}/v1/research/experiments/${id}/windows`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
+      ]);
+      if (!detailRes.ok || !windowsRes.ok) throw new Error("Could not load experiment details");
+      const nextDetail  = (await detailRes.json())   as ResearchExperimentDetail;
+      const nextWindows = ((await windowsRes.json()) as { windows: ResearchWindow[] }).windows ?? [];
+      detailCacheRef.current.set(id, { detail: nextDetail, windows: nextWindows, loadedAt: Date.now() });
+      setPopupDetail(nextDetail);
+      setPopupWindows(nextWindows);
+    } catch (e) {
+      setListError(e instanceof Error ? e.message : "Could not load experiment");
+    } finally {
+      setPopupLoading(false);
+    }
+  }
+
+  function closePopup() {
+    setPopupId(null);
+    setPopupDetail(null);
+    setPopupWindows([]);
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {listError && (
+        <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-xs text-rose-200">
+          {listError}
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-black/20 shadow-[0_20px_80px_rgba(0,0,0,1),0_8px_30px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.22),0_0_50px_rgba(255,255,255,0.14)]">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
+          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+            {t.research.list.experimentsTitle}
+          </p>
+          <div className="flex items-center gap-2">
+            <span className="text-[9px] text-slate-600">{items.length}{hasMore ? "+" : ""}</span>
+            <button
+              type="button"
+              onClick={() => fetchPage(0, false)}
+              disabled={listLoading}
+              className="flex h-5 w-5 items-center justify-center rounded-md text-slate-600 transition-all hover:text-slate-300 disabled:opacity-40"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                className={`h-3 w-3 transition-transform duration-500 ${listLoading ? "animate-spin" : ""}`}
+                fill="none"
+              >
+                <path d="M13.5 8A5.5 5.5 0 1 1 10 3.07" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <path d="M10 1v2.5H12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        {/* Column labels — desktop */}
+        <div className="hidden items-center gap-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:flex">
+          <span className="h-1.5 w-1.5 shrink-0" />
+          <span className="flex-1 min-w-0">Strategy</span>
+          <div className="flex shrink-0 items-center gap-5">
+            <span className="w-[5.5rem]">Type</span>
+            <span className="w-[4.5rem] text-right">Return</span>
+            <span className="w-14" />
+            <span className="w-10 text-right">Win%</span>
+            <span className="w-6 text-center">Per.</span>
+            <span className="w-[4.5rem] text-right">Date</span>
+          </div>
+        </div>
+        {/* Column labels — mobile */}
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 border-b border-white/[0.04] px-4 py-1.5 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-600 sm:hidden">
+          <span>Strategy</span>
+          <span className="text-right">Return</span>
+        </div>
+
+        {/* Scrollable list */}
+        <div
+          ref={scrollContainerRef}
+          className="overflow-y-auto h-[calc(100svh-220px)] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.07)_transparent]"
+        >
+          {listLoading && items.length === 0 && (
+            <div className="flex items-center justify-center py-10">
+              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+            </div>
+          )}
+
+          {!listLoading && items.length === 0 && (
+            <div className="flex items-center justify-center py-10">
+              <span className="text-[10px] text-slate-600">{t.research.status.noExperiments}</span>
+            </div>
+          )}
+
+          {items.map((exp) => {
+            const metrics  = experimentSummaryMetric(exp);
+            const ret      = metrics.compound_return_pct;
+            const winRate  = metrics.win_rate_pct;
+            const retVal   = numberValue(ret) ?? 0;
+            const dateStr  = exp.completed_at ? formatRunDate(exp.completed_at) : formatRunDate(exp.created_at);
+            const typeLabel = exp.experiment_type === "historical_backtest"
+              ? "backtest"
+              : exp.experiment_type.replaceAll("_", " ");
+            return (
+              <button
+                key={exp.id}
+                type="button"
+                onClick={() => openExperiment(exp.id)}
+                className="w-full px-4 py-3 text-left transition-colors hover:bg-white/[0.04] border-b border-white/[0.04] last:border-0 group"
+              >
+                {/* Desktop row */}
+                <div className="hidden items-center gap-3 sm:flex">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
+                  <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span className="truncate text-xs font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
+                    <span className="shrink-0 text-[10px] text-slate-600">{exp.symbol}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-5">
+                    <span className="w-[5.5rem] text-[9px] text-slate-500 truncate">{typeLabel}</span>
+                    <span className={`w-[4.5rem] text-right text-xs font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
+                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
+                      <div className={`h-full rounded-full transition-all ${retVal >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`} style={{ width: returnBarWidth(ret) }} />
+                    </div>
+                    <span className="w-10 text-right text-[10px] tabular-nums text-slate-400">{pct(winRate)}</span>
+                    <span className="w-6 text-center text-[10px] tabular-nums text-slate-500">{exp.window_count}</span>
+                    <span suppressHydrationWarning className="w-[4.5rem] text-right text-[10px] text-slate-600 truncate">{dateStr}</span>
+                  </div>
+                </div>
+                {/* Mobile row */}
+                <div className="sm:hidden">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(exp.status)}`} />
+                    <span className="truncate text-[11px] font-medium text-slate-200 group-hover:text-white transition-colors">{exp.lineage}</span>
+                    <span className="flex-1" />
+                    <span className={`shrink-0 text-[11px] font-semibold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</span>
+                  </div>
+                  <div className="pl-3 flex items-center gap-3 text-[10px] text-slate-500">
+                    <span>{exp.symbol}</span>
+                    <span>{typeLabel}</span>
+                    <span>W% {pct(winRate)}</span>
+                    <span suppressHydrationWarning className="ml-auto">{dateStr}</span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+
+          <div ref={sentinelRef} className="h-1" />
+
+          {listLoading && items.length > 0 && (
+            <div className="flex items-center justify-center py-3">
+              <span className="text-[10px] text-slate-600">{t.research.status.loading}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {popupId !== null && (
+        <ExperimentPopup
+          detail={popupDetail}
+          windows={popupWindows}
+          loading={popupLoading}
+          detailTab={popupTab}
+          onTabChange={setPopupTab}
+          apiUrl={apiUrl}
+          onClose={closePopup}
+        />
+      )}
+    </div>
+  );
+}
 
 // ── Research Section ───────────────────────────────────────────────────────────
 
@@ -874,12 +1131,6 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const supabase = useMemo(() => createClient(), []);
   const searchParams = useSearchParams();
 
-  const detailTabs: Array<{ id: DetailTab; label: string }> = [
-    { id: "resultat",   label: t.research.detail.tabs.resultat },
-    { id: "perioder",   label: t.research.detail.tabs.perioder },
-    { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
-  ];
-
   const validAreas: ResearchArea[] = ["walk-forward", "experiments", "challengers", "analysis", "learning", "capabilities"];
   const initialArea = (searchParams.get("tab") as ResearchArea | null);
   const resolvedInitialArea: ResearchArea =
@@ -887,60 +1138,6 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
 
   const [area, setArea] = useState<ResearchArea>(resolvedInitialArea);
   const [visitedAreas, setVisitedAreas] = useState<Set<ResearchArea>>(() => new Set([resolvedInitialArea]));
-
-  // Strategy experiments state (separate from walk-forward)
-  const [detailTab, setDetailTab] = useState<DetailTab>("resultat");
-  const [experiments, setExperiments] = useState<ResearchExperiment[]>(experimentsListCache?.experiments ?? []);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<ResearchExperimentDetail | null>(null);
-  const [windows, setWindows] = useState<ResearchWindow[]>([]);
-  const [loading, setLoading] = useState(!experimentsListCache && resolvedInitialArea === "experiments");
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [error, setError] = useState("");
-  const experimentsLoadingRef = useRef(false);
-  const experimentCacheRef = useRef(new Map<string, { detail: ResearchExperimentDetail; windows: ResearchWindow[]; loadedAt: number }>());
-
-  async function loadExperiments(silent = false) {
-    if (experimentsLoadingRef.current) return;
-    if (!apiUrl) { setError("Trading API URL is not configured"); setLoading(false); return; }
-    experimentsLoadingRef.current = true;
-    if (!silent) setLoading(true);
-    try {
-      const token = await requireAccessToken(supabase);
-      const response = await fetch(
-        `${apiUrl}/v1/research/experiments?exclude_experiment_type=walk_forward&limit=20`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        },
-      );
-      if (!response.ok) throw new Error("Could not load research experiments");
-      const payload = (await response.json()) as { experiments: ResearchExperiment[] };
-      experimentsListCache = { experiments: payload.experiments ?? [] };
-      setExperiments(payload.experiments ?? []);
-    } finally {
-      experimentsLoadingRef.current = false;
-      if (!silent) setLoading(false);
-    }
-  }
-
-  async function loadExperiment(experimentId: string) {
-    const cached = experimentCacheRef.current.get(experimentId);
-    if (cached && Date.now() - cached.loadedAt < 60_000) {
-      setDetail(cached.detail); setWindows(cached.windows); setDetailLoading(false); return;
-    }
-    setDetailLoading(true);
-    const token = await requireAccessToken(supabase);
-    const [detailRes, windowsRes] = await Promise.all([
-      fetch(`${apiUrl}/v1/research/experiments/${experimentId}`,         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
-      fetch(`${apiUrl}/v1/research/experiments/${experimentId}/windows`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),
-    ]);
-    if (!detailRes.ok || !windowsRes.ok) throw new Error("Could not load research experiment details");
-    const nextDetail  = (await detailRes.json())   as ResearchExperimentDetail;
-    const nextWindows = ((await windowsRes.json()) as { windows: ResearchWindow[] }).windows ?? [];
-    experimentCacheRef.current.set(experimentId, { detail: nextDetail, windows: nextWindows, loadedAt: Date.now() });
-    setDetail(nextDetail); setWindows(nextWindows); setDetailLoading(false);
-  }
 
   const urlTab = searchParams.get("tab");
   useEffect(() => {
@@ -953,47 +1150,6 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       const next = new Set(prev); next.add(tab); return next;
     });
   }, [urlTab]);
-
-  useEffect(() => {
-    if (area !== "experiments") return;
-    loadExperiments(!!experimentsListCache).catch((e) => {
-      setLoading(false);
-      setError(e instanceof Error ? e.message : "Research results unavailable");
-    });
-  }, [apiUrl, area]);
-
-  const visibleExperiments = useMemo(() =>
-    area === "experiments" ? experiments.filter((e) => e.experiment_type !== "walk_forward") : [],
-    [area, experiments],
-  );
-
-  useEffect(() => {
-    if (area !== "experiments") return;
-    const exists = visibleExperiments.some((e) => e.id === selectedId);
-    const nextId = exists ? selectedId : visibleExperiments[0]?.id ?? null;
-    setSelectedId(nextId);
-    setDetailTab("resultat");
-    if (!nextId) { setDetail(null); setWindows([]); return; }
-    loadExperiment(nextId).catch((e) => {
-      setDetailLoading(false);
-      setError(e instanceof Error ? e.message : "Research experiment unavailable");
-    });
-  }, [area, experiments]);
-
-  function selectExperiment(id: string) {
-    setSelectedId(id); setDetailTab("resultat");
-    loadExperiment(id).catch((e) => {
-      setDetailLoading(false);
-      setError(e instanceof Error ? e.message : "Research experiment unavailable");
-    });
-  }
-
-  const summary = detail?.summary ?? {};
-  const strategy = detail ? experimentSummaryMetric(detail) : {};
-  const buyHold = summary.buy_and_hold ?? {};
-  const sma = summary.sma_trend ?? {};
-  const deltas = summary.paired_deltas ?? {};
-  const hasBenchmarkComparison = hasBenchmarkSummary(summary);
 
   return (
     <section className="space-y-5">
@@ -1024,216 +1180,8 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
         </div>
       ) : null}
 
-      {/* Walk-forward: new slim list with popup */}
       {area === "walk-forward" && <WalkForwardList apiUrl={apiUrl} />}
-
-      {/* Strategy experiments: existing grid layout */}
-      {area === "experiments" && (
-        <>
-          {error && (
-            <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
-              {error}
-            </div>
-          )}
-          {loading ? (
-            <EmptyState title={t.research.status.loading} body={t.research.status.loadingBody} />
-          ) : visibleExperiments.length === 0 ? (
-            <EmptyState title={t.research.status.noExperiments} body={t.research.status.noExperimentsBody} />
-          ) : (
-            <div className="grid gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
-              <aside className="glass-panel h-fit p-3">
-                <div className="px-2 pb-3 pt-1">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
-                    {t.research.list.experimentsTitle}
-                  </p>
-                </div>
-                <div className="space-y-2">
-                  {visibleExperiments.map((experiment) => {
-                    const metrics = experimentSummaryMetric(experiment);
-                    const ret = metrics.compound_return_pct;
-                    const winRate = metrics.win_rate_pct;
-                    return (
-                      <button
-                        key={experiment.id}
-                        type="button"
-                        onClick={() => selectExperiment(experiment.id)}
-                        className={
-                          "w-full rounded-2xl border p-3 text-left transition " +
-                          (selectedId === experiment.id
-                            ? "border-cyan-300/20 bg-cyan-300/[0.07]"
-                            : "border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.045]")
-                        }
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot(experiment.status)}`} />
-                          <p className="truncate text-sm font-semibold text-white">{experiment.lineage}</p>
-                        </div>
-                        <p className="mt-0.5 pl-4 text-[11px] text-slate-300">{experiment.symbol}</p>
-                        <div className="mt-3">
-                          <p className={`text-2xl font-bold tabular-nums ${returnColor(ret)}`}>{pct(ret)}</p>
-                          <p className="text-[10px] text-slate-300">{t.research.list.totalReturn}</p>
-                        </div>
-                        <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-                          <div className={`h-full rounded-full transition-all ${(numberValue(ret) ?? 0) >= 0 ? "bg-emerald-400/60" : "bg-rose-400/60"}`} style={{ width: returnBarWidth(ret) }} />
-                        </div>
-                        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-300">
-                          <span>{t.research.list.won}{pct(winRate)}</span>
-                          <span>{experiment.window_count}{t.research.list.testPeriods}</span>
-                        </div>
-                        <p className="mt-1 text-[10px] text-slate-300">{dateRange(experiment.evaluation_start, experiment.evaluation_end)}</p>
-                        <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-300">
-                          {experiment.completed_at ? `✓ ${formatRunDate(experiment.completed_at)}` : `▶ ${formatRunDate(experiment.created_at)}`}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </aside>
-
-              <div className="min-w-0 space-y-4">
-                {detailLoading || !detail ? (
-                  <EmptyState title={t.research.status.loadingExperiment} body={t.research.status.loadingExperimentBody} />
-                ) : (
-                  <>
-                    <div className="glass-panel p-5">
-                      <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-medium text-cyan-200">{detail.experiment_type.replaceAll("_", " ")}</span>
-                            <span className={"rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] " + statusClass(detail.status)}>{detail.status}</span>
-                          </div>
-                          <h2 className="mt-2 text-xl font-semibold text-white">{detail.lineage}</h2>
-                          <p className="mt-1 text-sm text-slate-300">{detail.symbol} · {dateRange(detail.evaluation_start, detail.evaluation_end)}</p>
-                        </div>
-                        <div className="text-right text-xs text-slate-300">
-                          <p>{detail.strategy_type}</p>
-                          <p className="mt-1">{t.research.detail.mode}: {detail.mode.toUpperCase()}</p>
-                        </div>
-                      </div>
-                      <div className="mt-5 flex flex-wrap gap-2">
-                        {detailTabs
-                          .filter((tab) => tab.id !== "jämförelse" || hasBenchmarkComparison)
-                          .map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setDetailTab(tab.id)}
-                            className={"px-3 py-1.5 text-[11px] font-medium transition " + (detailTab === tab.id ? "text-white" : "text-white/50 hover:text-white")}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {detailTab === "resultat" && (
-                      <>
-                        <p className="px-1 text-[11px] text-slate-500">
-                          {t.research.detail.summaryPre}
-                          <span className="font-semibold text-slate-300">{strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}</span>
-                          {t.research.detail.summarySuffix}
-                          <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
-                          {t.research.detail.summaryEnd}
-                        </p>
-                        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                          <Metric label={t.research.detail.metrics.totalReturn}       value={pct(strategy.compound_return_pct)}     valueColor={returnColor(strategy.compound_return_pct)}     tooltip={t.research.detail.tooltips.totalReturn} />
-                          <Metric label={t.research.detail.metrics.winRate}           value={pct(strategy.win_rate_pct)}            tooltip={t.research.detail.tooltips.winRate} />
-                          <Metric label={t.research.detail.metrics.maxLoss}           value={pct(strategy.worst_max_drawdown_pct)}  valueColor={returnColor(strategy.worst_max_drawdown_pct)}  tooltip={t.research.detail.tooltips.maxLoss} />
-                          <Metric label={t.research.detail.metrics.profitablePeriods} value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} tooltip={t.research.detail.tooltips.profitablePeriods} />
-                        </div>
-                        <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
-                      </>
-                    )}
-
-                    {detailTab === "perioder" && (
-                      <div className="glass-panel overflow-hidden">
-                        <div className="border-b border-white/[0.07] px-5 py-4">
-                          <h3 className="text-base font-semibold text-white">{t.research.detail.perioder.title}</h3>
-                          <p className="mt-0.5 text-xs text-slate-300">{t.research.detail.perioder.description}</p>
-                        </div>
-                        <div className="overflow-y-auto max-h-[440px] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.1)_transparent]">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-white/[0.025] text-slate-300">
-                              <tr>{[t.research.detail.perioder.cols.num, t.research.detail.perioder.cols.date, t.research.detail.perioder.cols.ret, t.research.detail.perioder.cols.trades, t.research.detail.perioder.cols.wonLost].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/[0.06]">
-                              {windows.map((w) => (
-                                <tr key={w.id} className="hover:bg-white/[0.025]">
-                                  <td className="px-4 py-3 text-slate-500">{w.window_index}</td>
-                                  <td className="px-4 py-3 text-slate-300">{dateRange(w.test_start, w.test_end)}</td>
-                                  <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(w.strategy_return_pct)}`}>{pct(w.strategy_return_pct)}</td>
-                                  <td className="px-4 py-3 tabular-nums text-slate-300">{w.trade_count}</td>
-                                  <td className="px-4 py-3 tabular-nums"><span className="text-emerald-300">{w.wins}</span><span className="text-slate-300"> / </span><span className="text-rose-300">{w.losses}</span></td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-
-                    {detailTab === "jämförelse" && (
-                      <div className="glass-panel overflow-hidden">
-                        <div className="border-b border-white/[0.07] px-5 py-4">
-                          <h3 className="text-base font-semibold text-white">{t.research.detail.jamforelse.title}</h3>
-                          <p className="mt-0.5 text-xs text-slate-300">{t.research.detail.jamforelse.description}</p>
-                        </div>
-                        {/* Desktop */}
-                        <table className="hidden w-full text-left text-xs sm:table">
-                          <thead className="bg-white/[0.025] text-slate-300">
-                            <tr>
-                              <th className="px-4 py-3 font-medium" />
-                              <ThTip label={t.research.detail.jamforelse.cols.totalReturn} tip={t.research.detail.jamforelse.colTips.totalReturn} />
-                              <ThTip label={t.research.detail.jamforelse.cols.winRate}    tip={t.research.detail.jamforelse.colTips.winRate} />
-                              <ThTip label={t.research.detail.jamforelse.cols.maxLoss}    tip={t.research.detail.jamforelse.colTips.maxLoss} />
-                              <ThTip label={t.research.detail.jamforelse.cols.advantage}  tip={t.research.detail.jamforelse.colTips.advantage} />
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-white/[0.06]">
-                            {[
-                              { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
-                              { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                              { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
-                            ].map((row) => (
-                              <tr key={row.name} className="hover:bg-white/[0.025]">
-                                <td className="px-4 py-3 font-semibold text-white">{row.tip ? <RowNameTip label={row.name} tip={row.tip} /> : row.name}</td>
-                                <td className={`px-4 py-3 font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</td>
-                                <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.win_rate_pct)}</td>
-                                <td className="px-4 py-3 tabular-nums text-slate-300">{pct(row.data.worst_max_drawdown_pct)}</td>
-                                <td className={`px-4 py-3 tabular-nums ${row.rawDelta === null ? "text-slate-500" : returnColor(row.rawDelta)}`}>{row.rawDelta === null ? "—" : pct(row.rawDelta)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                        {/* Mobile */}
-                        <div className="sm:hidden divide-y divide-white/[0.06]">
-                          {[
-                            { name: t.research.detail.jamforelse.rows.strategy, tip: null,                                              data: strategy, rawDelta: null },
-                            { name: t.research.detail.jamforelse.rows.buyHold,  tip: t.research.detail.jamforelse.rowTips.buyHold,  data: buyHold,  rawDelta: deltas.strategy_minus_buy_and_hold_mean_pct ?? null },
-                            { name: t.research.detail.jamforelse.rows.smaTrend, tip: t.research.detail.jamforelse.rowTips.smaTrend, data: sma,      rawDelta: deltas.strategy_minus_sma_trend_mean_pct ?? null },
-                          ].map((row) => (
-                            <div key={row.name} className="px-4 py-3">
-                              <div className="flex items-center justify-between gap-2 mb-1">
-                                <span className="text-[11px] font-semibold text-white">{row.name}</span>
-                                <span className={`text-[11px] font-semibold tabular-nums ${returnColor(row.data.compound_return_pct)}`}>{pct(row.data.compound_return_pct)}</span>
-                              </div>
-                              <div className="flex items-center gap-3 text-[10px] text-slate-500">
-                                <span>W% {pct(row.data.win_rate_pct)}</span>
-                                <span>DD {pct(row.data.worst_max_drawdown_pct)}</span>
-                                {row.rawDelta !== null && <span className={returnColor(row.rawDelta)}>Fördel {pct(row.rawDelta)}</span>}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-        </>
-      )}
+      {area === "experiments" && <ExperimentHistoryList apiUrl={apiUrl} />}
     </section>
   );
 }
