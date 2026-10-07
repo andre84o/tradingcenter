@@ -74,7 +74,14 @@ type Decision = {
   event_risk?: number | string | null;
   executed_trade_id: string | null;
   executed_side: string | null;
+  market_bid_price_usd: string | null;
+  market_ask_price_usd: string | null;
+  execution_reference_side: "bid" | "ask" | "market" | null;
+  execution_reference_price_usd: string | null;
   execution_price_usd: string | null;
+  execution_gross_notional_usd: string | null;
+  execution_fee_usd: string | null;
+  execution_slippage_cost_usd: string | null;
   execution_at: string | null;
   execution_realized_pnl_usd: string | null;
 };
@@ -1378,6 +1385,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         label: t.tradingChart.riskBlocked,
         detail: t.tradingChart.noTradeOpened,
         price: null,
+        executionReferenceSide: null,
+        executionReferencePrice: null,
+        fee: null,
+        slippage: null,
         result: null,
       };
     }
@@ -1401,6 +1412,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
             ? t.tradingChart.riskApproved
             : null,
         price: executionPrice,
+        executionReferenceSide: decision.execution_reference_side,
+        executionReferencePrice: decision.execution_reference_price_usd,
+        fee: decision.execution_fee_usd,
+        slippage: decision.execution_slippage_cost_usd,
         result:
           isReplayExit && replayEpisode
             ? {
@@ -1418,6 +1433,10 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
         label: t.tradingChart.riskApproved,
         detail: t.tradingChart.approvedNoExecution,
         price: null,
+        executionReferenceSide: null,
+        executionReferencePrice: null,
+        fee: null,
+        slippage: null,
         result: null,
       };
     }
@@ -1901,6 +1920,28 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                         </span>
                       )}
 
+                      {consequence.executionReferenceSide && consequence.executionReferencePrice && (
+                        <span className="text-slate-300">
+                          · {t.tradingChart.executionReference}{" "}
+                          {consequence.executionReferenceSide.toUpperCase()}{" "}
+                          <span className="font-mono">{price(consequence.executionReferencePrice)}</span>
+                        </span>
+                      )}
+
+                      {consequence.fee && (
+                        <span className="text-slate-300">
+                          · {t.tradingChart.executionFee}{" "}
+                          <span className="font-mono">{price(consequence.fee)}</span>
+                        </span>
+                      )}
+
+                      {consequence.slippage && (
+                        <span className="text-slate-300">
+                          · {t.tradingChart.executionSlippage}{" "}
+                          <span className="font-mono">{price(consequence.slippage)}</span>
+                        </span>
+                      )}
+
                       {consequence.result && (
                         <>
                           <span className="text-slate-500">→</span>
@@ -2172,6 +2213,22 @@ export function TradingChartSection({ apiUrl }: { apiUrl: string }) {
                           )}
                           {consequence.price && (
                             <span className="font-mono font-semibold text-white">@ {price(consequence.price)}</span>
+                          )}
+                          {consequence.executionReferenceSide && consequence.executionReferencePrice && (
+                            <span className="text-slate-300">
+                              · {t.tradingChart.executionReference} {consequence.executionReferenceSide.toUpperCase()}{" "}
+                              <span className="font-mono">{price(consequence.executionReferencePrice)}</span>
+                            </span>
+                          )}
+                          {consequence.fee && (
+                            <span className="text-slate-300">
+                              · {t.tradingChart.executionFee} <span className="font-mono">{price(consequence.fee)}</span>
+                            </span>
+                          )}
+                          {consequence.slippage && (
+                            <span className="text-slate-300">
+                              · {t.tradingChart.executionSlippage} <span className="font-mono">{price(consequence.slippage)}</span>
+                            </span>
                           )}
                           {consequence.result && (
                             <>

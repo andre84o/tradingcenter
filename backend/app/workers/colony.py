@@ -338,6 +338,26 @@ async def _risk_context(
     )
 
 
+def _execution_reference_price(
+    *,
+    action: TradeAction,
+    fallback_price: Decimal,
+    market_reference: dict[str, Any] | None,
+) -> Decimal:
+    reference = market_reference or {}
+    if action == TradeAction.BUY:
+        candidate = _d(reference.get("ask_price_usd"))
+    elif action in {
+        TradeAction.SELL,
+        TradeAction.CLOSE,
+    }:
+        candidate = _d(reference.get("bid_price_usd"))
+    else:
+        return fallback_price
+
+    return candidate if candidate > 0 else fallback_price
+
+
 async def _execute_approved(
     *,
     repository: Any,
@@ -346,6 +366,7 @@ async def _execute_approved(
     price: Decimal,
     decision_id,
     approval,
+    market_reference: dict[str, Any] | None = None,
 ) -> bool:
     if not approval.approved or not approval.approved_action:
         return False
@@ -357,12 +378,18 @@ async def _execute_approved(
     )
     quantity, average_entry = _position_values(position)
 
+    execution_price = _execution_reference_price(
+        action=approval.approved_action,
+        fallback_price=price,
+        market_reference=market_reference,
+    )
+
     fill = execute_paper_order(
         PaperOrderRequest(
             agent_id=agent["id"],
             symbol=symbol,
             action=approval.approved_action,
-            market_price_usd=price,
+            market_price_usd=execution_price,
             notional_usd=approval.approved_notional_usd,
             cash_balance_usd=_d(
                 account["cash_balance_usd"]
@@ -422,13 +449,18 @@ async def _process_protective_exits(
                 exchange=exchange,
                 symbol=symbol,
             )
+            execution_price = _execution_reference_price(
+                action=TradeAction.CLOSE,
+                fallback_price=price,
+                market_reference=market_reference,
+            )
             if await execute_paper_protective_exit(
                 repository=repository,
                 agent=agent,
                 position=position,
                 exchange=exchange,
                 trigger_price=price,
-                execution_price=price,
+                execution_price=execution_price,
                 settings=settings,
                 now=now,
                 source="colony_fallback",
@@ -508,6 +540,7 @@ async def _close_all_positions_for_lifecycle(
             price=price,
             decision_id=decision_id,
             approval=approval,
+            market_reference=market_reference,
         )
 
     remaining = await repository.get_open_positions(
@@ -1102,6 +1135,7 @@ async def run_once() -> None:
                     price=price,
                     decision_id=decision_id,
                     approval=approval,
+                    market_reference=market_reference,
                 ):
                     trades += 1
 
