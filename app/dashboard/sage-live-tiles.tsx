@@ -2116,6 +2116,16 @@ const actionKind = (a: string): SignalKind => {
   const v = a.toLowerCase();
   return v === "buy" ? "buy" : v === "sell" ? "sell" : "hold";
 };
+type SignalOutcome = "executed" | "approved" | "blocked" | "unevaluated";
+const signalOutcome = (d: { executed_trade_id: string | null; risk_approved: boolean | null }): SignalOutcome =>
+  d.executed_trade_id ? "executed" : d.risk_approved === true ? "approved" : d.risk_approved === false ? "blocked" : "unevaluated";
+const OUTCOME_STYLE: Record<SignalOutcome, { label: string; fg: string }> = {
+  executed: { label: "Executed", fg: POS },
+  approved: { label: "Approved", fg: "#3f6f99" },
+  blocked: { label: "Blocked", fg: NEG },
+  unevaluated: { label: "Ej utvärderad", fg: "#64748b" },
+};
+
 const counts_hold = (ds: { kind: SignalKind }[]) => ds.filter((d) => d.kind === "hold").length;
 const hhmm = (iso: string) =>
   new Date(iso).toLocaleString("sv-SE", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -2125,10 +2135,13 @@ export function SignalsChartTile({
   apiUrl,
   symbols,
   maxH,
+  latestMaxH,
 }: {
   apiUrl: string;
   symbols: string[];
   maxH?: number;
+  /** Height of the separate "Latest buy / sell" tile rendered after the chart. */
+  latestMaxH?: number;
 }) {
   const [symbol, setSymbol] = useState<string>(symbols.includes("BTC/USD") ? "BTC/USD" : symbols[0] ?? "BTC/USD");
   const [rangeKey, setRangeKey] = useState<(typeof RANGES)[number]["k"]>("24h");
@@ -2148,6 +2161,9 @@ export function SignalsChartTile({
   const [wrapRef, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [latestFilter, setLatestFilter] = useState<"all" | "buy" | "sell">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | SignalOutcome>("all");
+  const [reasonFilter, setReasonFilter] = useState<string | null>(null);
 
   const candles = (s.data?.candles ?? [])
     .map((c) => ({ t: new Date(c.time).getTime(), v: num(c.close) }))
@@ -2234,9 +2250,24 @@ export function SignalsChartTile({
   };
 
   const markerColor = (k: string) => (k === "buy" ? POS : k === "sell" ? NEG : "#94a3b8");
+
+  // Latest buy / sell list: side filter -> status filter -> blocked-reason filter
+  const actionable = decisions.filter((d) => (latestFilter === "all" ? d.kind !== "hold" : d.kind === latestFilter));
+  const statusCounts: Record<SignalOutcome, number> = { executed: 0, approved: 0, blocked: 0, unevaluated: 0 };
+  actionable.forEach((d) => (statusCounts[signalOutcome(d)] += 1));
+  const byStatus = statusFilter === "all" ? actionable : actionable.filter((d) => signalOutcome(d) === statusFilter);
+  const reasonCounts = new Map<string, number>();
+  if (statusFilter === "blocked")
+    byStatus.forEach((d) => {
+      const r = d.risk_reason || "unknown";
+      reasonCounts.set(r, (reasonCounts.get(r) ?? 0) + 1);
+    });
+  const shownSignals =
+    statusFilter === "blocked" && reasonFilter ? byStatus.filter((d) => (d.risk_reason || "unknown") === reasonFilter) : byStatus;
   const ticks = [vMax, (vMax + vMin) / 2, vMin];
 
   return (
+    <>
     <Tile id="sg-actions" className="md:col-span-4 xl:col-span-8" maxH={maxH}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <TileTitle>Buy / Sell signals</TileTitle>
@@ -2465,24 +2496,121 @@ export function SignalsChartTile({
         )}
       </div>
 
+    </Tile>
+
       {selectedId && (
         <AgentModal onClose={() => setSelectedId(null)}>
           <DecisionDetail apiUrl={apiUrl} decisionId={selectedId} onClose={() => setSelectedId(null)} />
         </AgentModal>
       )}
 
-      {/* latest actionable signals */}
-      {decisions.some((d) => d.kind !== "hold") && (
-        <div className="mt-4">
-          <div className="flex items-center justify-between">
-            <Label>Latest buy / sell</Label>
-            <span className="text-xs tabular-nums text-slate-500">
-              {decisions.filter((d) => d.kind !== "hold").length} in {rangeKey} · click for detail
-            </span>
+      {/* LATEST BUY / SELL — own tile, follows the chart's symbol + range */}
+      <Tile id="sg-latest" className="md:col-span-6 xl:col-span-12" maxH={latestMaxH}>
+        <div
+          className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex flex-wrap items-center justify-between gap-2 px-5 pb-3 pt-5"
+          style={{ background: SURFACE }}
+        >
+          <span className="flex items-center gap-2">
+            <TileTitle>Latest buy / sell</TileTitle>
+            <Chip tone="accent">{symbol}</Chip>
+            <Chip>{rangeKey}</Chip>
+          </span>
+
+          {/* all filters together, top right: side | status | blocked reason */}
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {(
+              [
+                { k: "all", label: "Alla", n: counts.buy + counts.sell, on: ACCENT, onBg: ACCENT },
+                { k: "buy", label: "Buy", n: counts.buy, on: POS, onBg: POS },
+                { k: "sell", label: "Sell", n: counts.sell, on: NEG, onBg: NEG },
+              ] as const
+            ).map((f) => {
+              const active = latestFilter === f.k;
+              return (
+                <button
+                  key={f.k}
+                  type="button"
+                  onClick={() => setLatestFilter(f.k)}
+                  aria-pressed={active}
+                  className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
+                  style={{ background: active ? f.onBg : SURFACE_ALT, color: active ? "#fff" : f.k === "all" ? "#64748b" : f.on }}
+                >
+                  {f.label} <span className="tabular-nums opacity-80">{f.n}</span>
+                </button>
+              );
+            })}
+
+            {actionable.length > 0 && (
+              <>
+                <span className="mx-1.5 h-4 w-px" style={{ background: BORDER }} aria-hidden />
+                <span className="mr-0.5 text-xs text-slate-500">Status</span>
+                {(
+                  [
+                    { k: "all", label: "Alla", n: actionable.length },
+                    { k: "executed", label: "Executed", n: statusCounts.executed },
+                    { k: "approved", label: "Approved", n: statusCounts.approved },
+                    { k: "blocked", label: "Blocked", n: statusCounts.blocked },
+                    { k: "unevaluated", label: "Ej utvärderad", n: statusCounts.unevaluated },
+                  ] as const
+                )
+                  .filter((f) => f.k !== "unevaluated" || f.n > 0)
+                  .map((f) => {
+                    const active = statusFilter === f.k;
+                    const st = f.k === "all" ? { fg: ACCENT } : OUTCOME_STYLE[f.k];
+                    return (
+                      <button
+                        key={f.k}
+                        type="button"
+                        onClick={() => {
+                          setStatusFilter(f.k);
+                          setReasonFilter(null);
+                        }}
+                        aria-pressed={active}
+                        className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
+                        style={{ background: active ? st.fg : SURFACE_ALT, color: active ? "#fff" : f.k === "all" ? "#64748b" : st.fg }}
+                      >
+                        {f.label} <span className="tabular-nums opacity-80">{f.n}</span>
+                      </button>
+                    );
+                  })}
+              </>
+            )}
+
+            {statusFilter === "blocked" && reasonCounts.size > 0 && (
+              <>
+                <span className="mx-1.5 h-4 w-px" style={{ background: BORDER }} aria-hidden />
+                <span className="mr-0.5 text-xs text-slate-500">Orsak</span>
+                {[...reasonCounts.entries()]
+                  .sort((x, y) => y[1] - x[1])
+                  .map(([r, n]) => {
+                    const active = reasonFilter === r;
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setReasonFilter(active ? null : r)}
+                        aria-pressed={active}
+                        className="rounded-full px-2 py-0.5 text-xs font-medium transition-colors"
+                        style={{ background: active ? NEG : "#f6e8e8", color: active ? "#fff" : NEG }}
+                      >
+                        {humanize(r)} <span className="tabular-nums opacity-80">{n}</span>
+                      </button>
+                    );
+                  })}
+              </>
+            )}
           </div>
-          <div className="sage-scroll mt-2 grid max-h-[136px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-            {decisions
-              .filter((d) => d.kind !== "hold")
+        </div>
+        {shownSignals.length === 0 ? (
+          <Status
+            s={s}
+            empty={`No ${latestFilter === "all" ? "buy or sell" : latestFilter} signals${
+              statusFilter === "all" ? "" : ` (${statusFilter})`
+            } for ${symbol} in the last ${rangeKey}.`}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            {shownSignals
               .slice()
               .reverse()
               .map((d) => {
@@ -2507,6 +2635,13 @@ export function SignalsChartTile({
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-slate-800">
                         {d.action} <span className="font-normal text-slate-500">{hhmm(d.time as string)}</span>
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        {d.lineage ?? "—"} ·{" "}
+                        <span style={{ color: OUTCOME_STYLE[signalOutcome(d)].fg }}>
+                          {OUTCOME_STYLE[signalOutcome(d)].label.toLowerCase()}
+                          {signalOutcome(d) === "blocked" && d.risk_reason ? ` · ${humanize(d.risk_reason)}` : ""}
+                        </span>
                       </p>
                       {cf !== null && (
                         <div className="mt-1 flex items-center gap-2" title="Konfidens: hur säker agenten är (0–100 %)">
@@ -2534,9 +2669,9 @@ export function SignalsChartTile({
                 );
               })}
           </div>
-        </div>
-      )}
-    </Tile>
+        )}
+      </Tile>
+    </>
   );
 }
 

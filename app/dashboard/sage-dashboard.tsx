@@ -123,8 +123,9 @@ const H = {
   colony: 440,
   market: 302,
   intel: 278,
-  signals: 650,
-  actions: 650,
+  signals: 480,
+  actions: 480,
+  latest: 280,
   edge: 658,
   strategy: 882,
   champion: 882,
@@ -231,6 +232,7 @@ const SECTIONS = [
   { id: "sg-intel", label: "Market intelligence" },
   { id: "sg-signals", label: "Signals & accuracy" },
   { id: "sg-actions", label: "Buy / Sell signals" },
+  { id: "sg-latest", label: "Latest buy / sell" },
   { id: "sg-strategy", label: "Strategy Lab" },
   { id: "sg-challengers", label: "Challengers" },
   { id: "sg-learning", label: "Learning" },
@@ -759,7 +761,7 @@ export function SageDashboard({
             </Tile>
 
             {/* BUY / SELL signals — price curve, signal markers, score curve */}
-            <SignalsChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} />
+            <SignalsChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
 
             {/* AI shadow edge — real shadow_summary */}
             <Tile className="md:col-span-6 xl:col-span-12" maxH={H.edge}>
