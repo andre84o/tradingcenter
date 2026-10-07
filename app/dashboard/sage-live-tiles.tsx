@@ -1119,7 +1119,24 @@ type CapabilityNotice = {
   occurrence_count?: number;
   state: "decision" | "definition" | "working" | "internal" | "done";
   message_sv: string;
+  updated_at?: string | null;
 };
+
+/** Swedish 24h date + time, e.g. "7 okt 14:32" (adds the year when not current). */
+function svDateTime(iso: string | null | undefined) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat("sv-SE", {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}
 
 type CapabilityPayload = {
   notices: CapabilityNotice[];
@@ -1875,12 +1892,17 @@ export function LearningTiles({
                         <p className="mt-1 break-words text-xs" style={{ color: st.text }}>
                           {n.message_sv}
                         </p>
-                        {(sources.length > 0 || n.occurrence_count) && (
-                          <p className="mt-1 break-words text-xs tabular-nums text-slate-500">
+                        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs tabular-nums text-slate-500">
+                          <span className="min-w-0 break-words">
                             {sources.join(", ")}
                             {n.occurrence_count ? `${sources.length ? " · " : ""}${n.occurrence_count}×` : ""}
-                          </p>
-                        )}
+                          </span>
+                          {svDateTime(n.updated_at) && (
+                            <span className="shrink-0 whitespace-nowrap text-slate-400" title={`Uppdaterad ${n.updated_at}`}>
+                              {svDateTime(n.updated_at)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
