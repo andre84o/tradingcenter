@@ -37,7 +37,7 @@ async def main() -> None:
                         ),
                         a.lineage
                     ) as lineage,
-                    pvs.symbol,
+                    tlo.symbol,
                     count(*)::integer as trades,
                     avg(
                         pvs.actual_economic_return_pct
