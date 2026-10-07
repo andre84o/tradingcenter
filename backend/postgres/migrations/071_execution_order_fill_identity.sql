@@ -105,6 +105,7 @@ with legacy as (
   from public.trades tr
   where tr.decision_id is not null
     and tr.position_episode_id is not null
+    and tr.average_price is not null
 )
 insert into public.execution_orders (
   id,
