@@ -572,6 +572,54 @@ separate explicit capability and Risk Guard decision.
 
 Agents consume the same shared Intelligence run but can reach different decisions because deterministic Python applies each genome's own component/timeframe weights and thresholds. OpenAI synthesis is explicitly excluded from this calculation. Claude is not converted into trade direction: `block_entry=true` deterministically changes a candidate Python BUY to HOLD and remains a second hard check in Risk Guard. `risk_level=high` reduces approved BUY notional by the configured multiplier (default 0.50); exits are never blocked by the critic.
 
+## Market Intelligence snapshot contract
+
+External news/event and macro collection can be separated from Intelligence request execution through an immutable read-model boundary:
+
+~~~text
+external event / macro APIs
+        |
+        v
+Market Intelligence snapshot worker
+        |
+        v
+public.market_intelligence_snapshots
+        |
+        v
+Shared Intelligence
+~~~
+
+`MARKET_INTEL_SNAPSHOT_ENABLED=false` is the default. When enabled, the worker persists source identifiers, source timestamps, `observed_at`, `available_at`, source manifest and a deterministic snapshot fingerprint. The snapshot has no execution, PAPER mutation, Risk Guard, promotion or LIVE authority.
+
+When snapshot mode is enabled, Shared Intelligence reads the latest fresh persisted snapshot. It does not silently fall back to request-time Market Event/FRED collection if the snapshot is missing. News/event input becomes neutral and Macro fails soft to a persisted neutral/disabled output. This keeps the external-data boundary auditable and prevents an invisible second ingestion path.
+
+## Controlled PAPER experiments
+
+Controlled PAPER experiments are an observation layer around the existing colony rather than a second execution engine.
+
+- experiment definitions are immutable and fingerprinted;
+- Control/Treatment assignment is deterministic per stable agent UUID + frozen assignment salt;
+- assignment and decision exposure are append-only;
+- database foreign keys bind exposure to the exact experiment, agent and variant;
+- outcomes are derived from existing `trade_learning_outcomes`, including net/economic PnL, MFE/MAE, fees, slippage and AI cost;
+- experiment state grants no strategy, Risk Guard, promotion, Champion or LIVE authority.
+
+The Colony records exposure after the normal deterministic `agent_decisions` write. Experiment state cannot modify the signal or approved notional in this v1 contract.
+
+## Decision provenance read model
+
+Decision provenance is reconstructed read-only from persisted identities and foreign keys:
+
+~~~text
+Knowledge / Learning Analysis provenance
+        -> immutable Strategy Version
+        -> PAPER decision
+runtime Intelligence outputs -> PAPER decision
+PAPER decision -> Risk evaluation -> fill -> learning outcome
+~~~
+
+The read model explicitly distinguishes **strategy provenance** from **runtime consumption**. A Knowledge item may explain where a Strategy Version came from without proving that the Knowledge item was supplied to a runtime AI call. The API therefore reports runtime Knowledge consumption as unproven unless such a link is explicitly persisted.
+
 ## Risk and execution
 
 Trade intent does not equal permission to trade.

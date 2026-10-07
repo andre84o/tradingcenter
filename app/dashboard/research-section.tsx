@@ -11,6 +11,7 @@ import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { ChallengerHistorySection } from "./challenger-history-section";
 import { CapabilityCenterSection } from "./capability-center-section";
 import { LearningAnalysisSection } from "./learning-analysis-section";
+import { PaperExperimentsPanel } from "./paper-experiments-panel";
 import { ResearchLearningSection } from "./research-learning-section";
 
 type ResearchArea =
@@ -1181,7 +1182,18 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       ) : null}
 
       {area === "walk-forward" && <WalkForwardList apiUrl={apiUrl} />}
-      {area === "experiments" && <ExperimentHistoryList apiUrl={apiUrl} />}
+
+      {area === "experiments" && (
+        <>
+          <PaperExperimentsPanel apiUrl={apiUrl} />
+
+          <div className="px-1 pt-1">
+            <p className="eyebrow">Historical experiments</p>
+          </div>
+
+          <ExperimentHistoryList apiUrl={apiUrl} />
+        </>
+      )}
     </section>
   );
 }

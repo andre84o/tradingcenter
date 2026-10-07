@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     news_research_enabled: bool = False
     news_cache_ttl_seconds: int = 3600
     market_event_max_age_hours: int = 24
+    market_intel_snapshot_enabled: bool = False
+    market_intel_snapshot_poll_seconds: int = 900
+    market_intel_snapshot_max_age_seconds: int = 1800
 
     colony_poll_seconds: int = 60
     agent_birth_capital_usd: Decimal = Decimal("1000")
@@ -662,6 +665,26 @@ class Settings(BaseSettings):
         if not 1 <= self.market_event_max_age_hours <= 168:
             raise ValueError(
                 "MARKET_EVENT_MAX_AGE_HOURS must be between 1 and 168"
+            )
+        if self.market_intel_snapshot_poll_seconds < 60:
+            raise ValueError(
+                "MARKET_INTEL_SNAPSHOT_POLL_SECONDS must be at least 60"
+            )
+        if (
+            self.market_intel_snapshot_max_age_seconds
+            < self.market_intel_snapshot_poll_seconds
+        ):
+            raise ValueError(
+                "MARKET_INTEL_SNAPSHOT_MAX_AGE_SECONDS must be >= "
+                "MARKET_INTEL_SNAPSHOT_POLL_SECONDS"
+            )
+        if (
+            self.market_intel_snapshot_enabled
+            and backend != "postgres"
+        ):
+            raise ValueError(
+                "MARKET_INTEL_SNAPSHOT_ENABLED requires "
+                "DATABASE_BACKEND=postgres"
             )
 
         if self.colony_poll_seconds < 10:

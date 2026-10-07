@@ -1,0 +1,122 @@
+from app.services.decision_provenance import (
+    build_decision_provenance,
+)
+
+
+def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
+    result = build_decision_provenance(
+        decision={
+            "id": "decision-1",
+            "agent_id": "agent-1",
+            "strategy_version_id": "strategy-1",
+            "strategy_version": "v1",
+            "strategy_type": "weighted_signal_v1",
+            "source_learning_analysis_run_id": "analysis-1",
+            "intelligence_run_id": "intel-1",
+            "market_intelligence_snapshot_id": "snapshot-1",
+            "market_intelligence_snapshot_schema_version": (
+                "market-intel-snapshot-v1"
+            ),
+            "market_intelligence_snapshot_fingerprint": "c" * 64,
+        },
+        intelligence_outputs=[
+            {
+                "role": "quant",
+                "provider": "deepseek",
+            }
+        ],
+        risk_evaluation={"approved": True},
+        trades=[{"id": "trade-1"}],
+        outcomes=[{"id": "outcome-1"}],
+        knowledge_items=[{"id": "knowledge-1"}],
+        knowledge_relations=[],
+        experiment_exposures=[],
+    )
+
+    assert (
+        result["strategy_provenance"]["knowledge_usage_semantics"]
+        == "strategy_provenance"
+    )
+    assert (
+        result["integrity"]["knowledge_strategy_provenance_proven"]
+        is True
+    )
+    assert (
+        result["integrity"]["knowledge_runtime_consumption_proven"]
+        is False
+    )
+    assert result["integrity"]["runtime_intelligence_linked"] is True
+    assert (
+        result["integrity"]["market_intelligence_snapshot_linked"]
+        is True
+    )
+    assert result["integrity"]["trade_linked"] is True
+    assert result["integrity"]["outcome_linked"] is True
+
+    relations = {
+        edge["relation"]
+        for edge in result["graph"]["edges"]
+    }
+    assert "strategy_version_used_by_decision" in relations
+    assert "shared_learning_analysis_provenance" in relations
+    assert "intelligence_run_linked_to_decision" in relations
+    assert "market_snapshot_used_by_intelligence_run" in relations
+    assert "generated_trade" in relations
+    assert "decision_attributed_to_trade_outcome" in relations
+
+    knowledge_nodes = {
+        node["id"]
+        for node in result["graph"]["nodes"]
+        if node["kind"] == "knowledge"
+    }
+    ai_nodes = {
+        node["id"]
+        for node in result["graph"]["nodes"]
+        if node["kind"] in {
+            "intelligence_run",
+            "intelligence_output",
+        }
+    }
+    assert not any(
+        edge["source"] in knowledge_nodes
+        and edge["target"] in ai_nodes
+        for edge in result["graph"]["edges"]
+    )
+
+
+def test_legacy_decision_fails_closed_on_knowledge_link() -> None:
+    result = build_decision_provenance(
+        decision={
+            "id": "decision-legacy",
+            "agent_id": "agent-1",
+            "strategy_version_id": None,
+            "intelligence_run_id": None,
+        },
+        intelligence_outputs=[],
+        risk_evaluation=None,
+        trades=[],
+        outcomes=[],
+        knowledge_items=[],
+        knowledge_relations=[],
+        experiment_exposures=[],
+    )
+
+    assert (
+        result["strategy_provenance"]["knowledge_usage_semantics"]
+        == "not_recorded_for_runtime_decision"
+    )
+    assert not any(
+        (
+            result["integrity"]["knowledge_runtime_consumption_proven"],
+            result["integrity"]["knowledge_strategy_provenance_proven"],
+            result["integrity"]["runtime_intelligence_linked"],
+            result["integrity"]["trade_linked"],
+            result["integrity"]["outcome_linked"],
+        )
+    )
+
+    assert {
+        node["kind"]
+        for node in result["graph"]["nodes"]
+    } == {"decision"}
+    assert result["graph"]["edges"] == []

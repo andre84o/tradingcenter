@@ -12,6 +12,10 @@ import type { RuntimeStatus } from "./runtime-status";
 import { CombinedPanelsCard, AccuracyContent, QuantContent, DecisionsContent } from "./combined-panels-card";
 import { BacktestSection } from "./backtest-section";
 import { OverviewContent, HeaderLeft, HeaderRight } from "./overview-content";
+import {
+  MarketIntelligenceCard,
+  type MarketIntelligenceSnapshot,
+} from "./market-intelligence-card";
 
 const modules = [
   {
@@ -209,6 +213,7 @@ export default async function DashboardPage({
 
   let overview: Overview | null = null;
   let runtime: RuntimeStatus | null = null;
+  let marketIntelligence: MarketIntelligenceSnapshot | null = null;
   let researchStatus: ResearchStatus = {
     available: false,
     experiment: null,
@@ -224,12 +229,17 @@ export default async function DashboardPage({
         cache: "no-store",
       }).catch(() => null);
 
-    const [overviewResponse, runtimeResponse, researchResponse] =
-      await Promise.all([
-        request("/v1/dashboard/overview"),
-        request("/v1/runtime"),
-        request("/v1/research/experiments?status=running&limit=1"),
-      ]);
+    const [
+      overviewResponse,
+      runtimeResponse,
+      researchResponse,
+      marketIntelligenceResponse,
+    ] = await Promise.all([
+      request("/v1/dashboard/overview"),
+      request("/v1/runtime"),
+      request("/v1/research/experiments?status=running&limit=1"),
+      request("/v1/market-intelligence/latest"),
+    ]);
 
     if (overviewResponse?.ok) {
       try {
@@ -261,6 +271,15 @@ export default async function DashboardPage({
           available: false,
           experiment: null,
         };
+      }
+    }
+
+    if (marketIntelligenceResponse?.ok) {
+      try {
+        marketIntelligence =
+          (await marketIntelligenceResponse.json()) as MarketIntelligenceSnapshot;
+      } catch {
+        marketIntelligence = null;
       }
     }
   }
@@ -321,6 +340,13 @@ export default async function DashboardPage({
           monitoring={overview?.monitoring}
           hasOverview={!!overview}
         />
+
+        {marketIntelligence && (
+          <MarketIntelligenceCard
+            key="market-intelligence"
+            snapshot={marketIntelligence}
+          />
+        )}
 
         <PaperMonitoringSection key="paper" monitoring={overview?.monitoring} />
 
