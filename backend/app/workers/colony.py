@@ -24,6 +24,10 @@ from app.services.lifecycle_v2 import (
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.paper import execute_paper_order
 from app.services.paper_activation import paper_action_authorized
+from app.services.paper_experiment_repository import (
+    PaperExperimentRepositoryError,
+    PostgresPaperExperimentRepository,
+)
 from app.services.paper_feature_history import (
     build_paper_feature_history,
 )
@@ -676,6 +680,9 @@ async def run_once() -> None:
         )
     colony = create_colony_repository(settings)
     intelligence = create_intelligence_repository(settings)
+    paper_experiments = PostgresPaperExperimentRepository(
+        database_url=settings.database_url
+    )
 
     agents = await colony.ensure_seed_agents(
         seed_genomes=SEED_AGENT_GENOMES,
@@ -941,6 +948,40 @@ async def run_once() -> None:
                         ),
                     },
                 )
+                try:
+                    exposure_count = (
+                        await paper_experiments.record_decision_exposures(
+                            agent_id=agent["id"],
+                            decision_id=decision_id,
+                            context_snapshot={
+                                "symbol": symbol,
+                                "requested_action": signal.action.value,
+                                "strategy_score": str(signal.score),
+                                "strategy_version_id": (
+                                    str(agent["strategy_version_id"])
+                                    if agent.get("strategy_version_id")
+                                    is not None
+                                    else None
+                                ),
+                            },
+                        )
+                    )
+                    if exposure_count:
+                        print(
+                            "[colony] paper experiment exposure "
+                            f"agent={agent['lineage']} "
+                            f"decision_id={decision_id} "
+                            f"count={exposure_count}",
+                            flush=True,
+                        )
+                except PaperExperimentRepositoryError as exc:
+                    print(
+                        "[colony] paper experiment exposure unavailable "
+                        f"agent={agent['lineage']} "
+                        f"error={type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+
                 history_audit = signal.snapshot.get(
                     "paper_feature_history"
                 )
