@@ -736,11 +736,21 @@ async def _get_news_context(
             "snapshot_fingerprint": market_intel_snapshot.get(
                 "snapshot_fingerprint"
             ),
-            "observed_at": market_intel_snapshot.get(
-                "observed_at"
+            "observed_at": (
+                market_intel_snapshot["observed_at"].isoformat()
+                if isinstance(
+                    market_intel_snapshot.get("observed_at"),
+                    datetime,
+                )
+                else market_intel_snapshot.get("observed_at")
             ),
-            "available_at": market_intel_snapshot.get(
-                "available_at"
+            "available_at": (
+                market_intel_snapshot["available_at"].isoformat()
+                if isinstance(
+                    market_intel_snapshot.get("available_at"),
+                    datetime,
+                )
+                else market_intel_snapshot.get("available_at")
             ),
             "freshness_seconds": market_intel_snapshot.get(
                 "freshness_seconds"
