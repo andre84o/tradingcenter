@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.clock import utc_now
+from app.services.portfolio_heat import build_portfolio_heat
 from app.ai.budget import AIBudgetBlockedError, AIBudgetGuard
 from app.config import Settings
 from app.services.colony_repository import ColonyRepositoryError
@@ -121,7 +123,7 @@ async def build_paper_monitoring_snapshot(
 ) -> dict[str, Any]:
     """Build dashboard-only PAPER observability without changing trade authority."""
 
-    now = datetime.now(timezone.utc)
+    now = utc_now()
     colony = create_colony_repository(settings)
     intelligence = create_intelligence_repository(settings)
 
@@ -145,6 +147,50 @@ async def build_paper_monitoring_snapshot(
         exposure = await colony.get_colony_total_exposure_usd(
             exchange=settings.market_data_provider.lower(),
         )
+        portfolio_heat: dict[str, Any] = {
+            "version": "portfolio-heat-evidence-v1",
+            "status": "UNAVAILABLE",
+            "authority": {
+                "observational_only": True,
+                "risk_guard_effect": False,
+            },
+        }
+        if (
+            hasattr(colony, "get_active_agents")
+            and hasattr(colony, "get_open_positions")
+            and hasattr(colony, "get_latest_market_price")
+        ):
+            try:
+                heat_positions: list[dict[str, Any]] = []
+                for heat_agent in await colony.get_active_agents():
+                    heat_positions.extend(
+                        await colony.get_open_positions(heat_agent["id"])
+                    )
+                heat_symbols = sorted(
+                    {
+                        str(position.get("symbol") or "")
+                        for position in heat_positions
+                        if position.get("symbol")
+                    }
+                )
+                heat_marks = {
+                    heat_symbol: await colony.get_latest_market_price(
+                        exchange=settings.market_data_provider.lower(),
+                        symbol=heat_symbol,
+                    )
+                    for heat_symbol in heat_symbols
+                }
+                portfolio_heat = build_portfolio_heat(
+                    positions=heat_positions,
+                    marks_by_symbol=heat_marks,
+                    net_equity_usd=current_net,
+                )
+            except Exception as exc:
+                portfolio_heat = {
+                    **portfolio_heat,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                }
+
         daily_pnl = current_net - starting_net
         daily_loss = max(ZERO, -daily_pnl)
         daily_loss_pct = (
@@ -196,6 +242,12 @@ async def build_paper_monitoring_snapshot(
             "daily_loss_limit_usd": daily_loss_limit_usd,
             "daily_loss_utilization_pct": daily_loss_utilization_pct,
             "total_exposure_usd": exposure,
+            "portfolio_heat_status": portfolio_heat.get("status"),
+            "stop_risk_usd": portfolio_heat.get("stop_risk_usd"),
+            "portfolio_heat_pct": portfolio_heat.get(
+                "portfolio_heat_pct"
+            ),
+            "portfolio_heat": portfolio_heat,
             "exposure_pct": exposure_pct * ONE_HUNDRED,
             "exposure_limit_pct": max_exposure * ONE_HUNDRED,
             "exposure_limit_usd": exposure_limit_usd,
