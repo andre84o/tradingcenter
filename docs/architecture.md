@@ -615,7 +615,7 @@ Controlled PAPER experiments remain inside the existing Colony and never become 
 - Control/Treatment assignment is deterministic per stable agent UUID + frozen assignment salt;
 - assignment and decision exposure are append-only;
 - database foreign keys bind exposure to the exact experiment, agent and variant;
-- runtime sizing v1 supports only bounded `entry_cash_pct` in the inclusive `0.05..0.10` range;
+- runtime sizing v1 is separately operator-gated by `PAPER_EXPERIMENT_RUNTIME_ENABLED=false` by default and supports only bounded `entry_cash_pct` in the inclusive `0.05..0.10` range;
 - every started experiment must define the same explicit runtime parameter keys for every variant, and at least two variants must have genuinely different normalized values;
 - the selected variant is applied only to an ephemeral Risk Guard genome view; the stored agent genome, deterministic signal, Strategy Version and Champion identity are unchanged;
 - Champion agents are excluded from enrollment, and an evolution agent that later becomes Champion stops receiving experiment effects;
