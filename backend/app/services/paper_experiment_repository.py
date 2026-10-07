@@ -428,18 +428,10 @@ class PostgresPaperExperimentRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select
-                          e.*,
-                          latest.event_type as latest_event_type
-                        from public.paper_experiments e
-                        left join lateral (
-                          select event_type
-                          from public.paper_experiment_events pe
-                          where pe.experiment_id = e.id
-                          order by pe.created_at desc, pe.id desc
-                          limit 1
-                        ) latest on true
-                        where e.id = %s
+                        select *
+                        from public.paper_experiments
+                        where id = %s
+                        for update
                         """,
                         (experiment_id,),
                     )
@@ -448,9 +440,21 @@ class PostgresPaperExperimentRepository:
                         raise PaperExperimentRepositoryError(
                             "paper experiment not found"
                         )
+                    await cur.execute(
+                        """
+                        select event_type
+                        from public.paper_experiment_events
+                        where experiment_id = %s
+                        order by created_at desc, id desc
+                        limit 1
+                        """,
+                        (experiment_id,),
+                    )
+                    latest_row = await cur.fetchone()
                     latest = str(
-                        experiment.get("latest_event_type")
-                        or "created"
+                        latest_row["event_type"]
+                        if latest_row is not None
+                        else "created"
                     ).lower()
                     if latest != "created":
                         raise PaperExperimentRepositoryError(
