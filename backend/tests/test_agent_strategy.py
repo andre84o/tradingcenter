@@ -3,6 +3,8 @@ from decimal import Decimal
 from app.domain.models import TradeAction
 from app.services.agent_strategy import (
     NEWS_SCORE_VERSION,
+    SCORE_NORMALIZATION_ACTIVE_V2,
+    SCORE_NORMALIZATION_LEGACY_V1,
     SEED_AGENT_GENOMES,
     _news_score,
     evaluate_agent_signal,
@@ -494,14 +496,18 @@ def test_critic_block_vetoes_python_buy_before_risk_guard() -> None:
     assert signal.snapshot["critic_veto_applied"] is True
 
 
-def test_python_chief_preserves_neutral_legacy_score_scale() -> None:
+def test_legacy_normalization_preserves_neutral_chief_reserve() -> None:
+    genome = dict(SEED_AGENT_GENOMES[0])
+    genome["score_normalization_policy"] = (
+        SCORE_NORMALIZATION_LEGACY_V1
+    )
     legacy = evaluate_agent_signal(
-        genome=SEED_AGENT_GENOMES[0],
+        genome=genome,
         symbol="BTC/USD",
         intelligence_run=_run(),
     )
     python_signal = evaluate_agent_signal(
-        genome=SEED_AGENT_GENOMES[0],
+        genome=genome,
         symbol="BTC/USD",
         intelligence_run=_run(python_chief=True),
     )
@@ -509,6 +515,85 @@ def test_python_chief_preserves_neutral_legacy_score_scale() -> None:
     assert legacy.score == python_signal.score
     assert legacy.action == python_signal.action
     assert python_signal.snapshot["weights"]["neutral_reserve"] == 0.9
+    assert (
+        python_signal.snapshot["score_normalization_policy"]
+        == SCORE_NORMALIZATION_LEGACY_V1
+    )
+    assert python_signal.snapshot["score_denominator"] == 3.2
+
+
+def test_active_normalization_excludes_unavailable_components() -> None:
+    genome = dict(_genome("conservative-day"))
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = (
+        "python_agent_strategy_v2"
+    )
+    run["outputs"] = [
+        item
+        for item in run["outputs"]
+        if item["role"] != "news"
+    ]
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert (
+        signal.snapshot["score_normalization_policy"]
+        == SCORE_NORMALIZATION_ACTIVE_V2
+    )
+    assert signal.snapshot["score_denominator"] == 1.5
+    assert signal.snapshot["score_denominator_components"] == {
+        "quant": 1.0,
+        "news": 0.0,
+        "macro": 0.5,
+        "chief": 0.0,
+    }
+    assert signal.snapshot["score_contribution_available"] == {
+        "quant": True,
+        "news": False,
+        "macro": True,
+        "chief": False,
+    }
+    assert signal.score == 1
+    assert signal.action == TradeAction.BUY
+
+
+def test_missing_normalization_policy_defaults_to_legacy_v1() -> None:
+    genome = dict(_genome("conservative-day"))
+    genome.pop("score_normalization_policy", None)
+    run = _bullish_run()
+    run["final_decisions"]["decision_engine"] = (
+        "python_agent_strategy_v2"
+    )
+    run["outputs"] = [
+        item
+        for item in run["outputs"]
+        if item["role"] != "news"
+    ]
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol="BTC/USD",
+        intelligence_run=run,
+    )
+
+    assert (
+        signal.snapshot["score_normalization_policy"]
+        == SCORE_NORMALIZATION_LEGACY_V1
+    )
+    assert signal.snapshot["score_denominator"] == 3.4
+    assert signal.score == Decimal("1.5") / Decimal("3.4")
+    assert signal.action == TradeAction.HOLD
+
+
+def test_seed_genomes_explicitly_opt_into_active_normalization_v2() -> None:
+    assert {
+        genome["score_normalization_policy"]
+        for genome in SEED_AGENT_GENOMES
+    } == {SCORE_NORMALIZATION_ACTIVE_V2}
 
 
 def test_python_chief_carries_event_risk_to_risk_guard_metadata() -> None:
