@@ -110,6 +110,37 @@ def _provenance_graph(
             }
         )
 
+    snapshot_id = decision.get(
+        "market_intelligence_snapshot_id"
+    )
+    if snapshot_id and intelligence_node is not None:
+        snapshot_node = f"market_intelligence_snapshot:{snapshot_id}"
+        nodes.append(
+            {
+                "id": snapshot_node,
+                "kind": "market_intelligence_snapshot",
+                "ref_id": str(snapshot_id),
+                "label": str(
+                    decision.get(
+                        "market_intelligence_snapshot_schema_version"
+                    )
+                    or snapshot_id
+                ),
+                "snapshot_fingerprint": decision.get(
+                    "market_intelligence_snapshot_fingerprint"
+                ),
+            }
+        )
+        edges.append(
+            {
+                "source": snapshot_node,
+                "target": intelligence_node,
+                "relation": "market_snapshot_used_by_intelligence_run",
+                "evidence": "exact_foreign_key",
+                "causal_claim": True,
+            }
+        )
+
     for index, output in enumerate(intelligence_outputs):
         role = str(output.get("role") or f"output-{index}")
         output_node = (
@@ -313,6 +344,25 @@ def build_decision_provenance(
             }
             if decision.get("intelligence_run_id")
             else None,
+            "market_intelligence_snapshot": {
+                "id": decision.get(
+                    "market_intelligence_snapshot_id"
+                ),
+                "schema_version": decision.get(
+                    "market_intelligence_snapshot_schema_version"
+                ),
+                "snapshot_fingerprint": decision.get(
+                    "market_intelligence_snapshot_fingerprint"
+                ),
+                "observed_at": decision.get(
+                    "market_intelligence_snapshot_observed_at"
+                ),
+                "available_at": decision.get(
+                    "market_intelligence_snapshot_available_at"
+                ),
+            }
+            if decision.get("market_intelligence_snapshot_id")
+            else None,
             "outputs": intelligence_outputs,
         },
         "decision": {
@@ -349,6 +399,9 @@ def build_decision_provenance(
             ),
             "runtime_intelligence_linked": bool(
                 decision.get("intelligence_run_id")
+            ),
+            "market_intelligence_snapshot_linked": bool(
+                decision.get("market_intelligence_snapshot_id")
             ),
             "risk_evaluation_linked": risk_evaluation is not None,
             "trade_linked": bool(trades),
