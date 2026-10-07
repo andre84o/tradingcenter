@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from app.services.clock import utc_now
 from app.domain.models import TimeExitResult, TradingStyle
 
 
@@ -14,7 +15,7 @@ def evaluate_time_exit(
     if opened_at.tzinfo is None:
         opened_at = opened_at.replace(tzinfo=timezone.utc)
 
-    current_time = now or datetime.now(timezone.utc)
+    current_time = now or utc_now()
     if current_time.tzinfo is None:
         current_time = current_time.replace(tzinfo=timezone.utc)
 
