@@ -193,7 +193,7 @@ Walk-forward execution supports process-based `--workers N` parallelism. Complet
 
 ### Selection Bias Evidence v1
 
-The shared walk-forward summary now derives observational selection-bias evidence from frozen out-of-sample test-window returns. A single frozen strategy receives a Probabilistic Sharpe Ratio against a zero Sharpe reference; real parameter/exit sweeps propagate their actual trial count into a Deflated Sharpe calculation so the best-looking result is not treated as though it appeared without prior search.
+The shared walk-forward summary now derives observational selection-bias evidence from frozen out-of-sample test-window returns. A single frozen strategy receives a Probabilistic Sharpe Ratio against a zero Sharpe reference; real parameter/exit sweeps propagate their actual trial count into a Deflated-Sharpe trial-count proxy so the best-looking result is not treated as though it appeared without prior search. v1 does not claim the stronger cross-variant Sharpe-dispersion estimate until matched variants are persisted on identical partitions.
 
 This layer is evidence only. It does not alter Challenger eligibility, Promotion Gate decisions, Risk Guard, sizing, PAPER execution or LIVE authority. `PBO` is explicitly reported as unavailable unless multiple competing variants are matched over identical evaluation partitions. `CPCV` is explicitly deferred until TradingCenter persists a separately frozen combinatorial-path protocol. Ordinary rolling walk-forward windows must not be relabeled as CPCV merely to produce a more impressive acronym.
 
