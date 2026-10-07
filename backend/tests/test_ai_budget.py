@@ -206,6 +206,36 @@ def test_provider_hard_limit_blocks_before_global_budget() -> None:
         )
 
 
+def test_provider_budget_telemetry_reads_spend_when_guards_disabled(
+    monkeypatch,
+) -> None:
+    guard = AIBudgetGuard(_postgres_settings())
+
+    async def batch_reader():
+        return {
+            "deepseek": (
+                Decimal("0.01844040"),
+                Decimal("0.01379760"),
+            ),
+            "anthropic": (Decimal("0"), Decimal("0")),
+        }
+
+    monkeypatch.setattr(
+        guard,
+        "_read_postgres_provider_spends",
+        batch_reader,
+    )
+
+    providers = asyncio.run(guard.provider_snapshots())
+    by_provider = {item.provider: item for item in providers}
+
+    deepseek = by_provider["deepseek"]
+    assert deepseek.enabled is False
+    assert deepseek.status == "disabled"
+    assert deepseek.hourly_spend_usd == Decimal("0.01844040")
+    assert deepseek.daily_spend_usd == Decimal("0.01379760")
+
+
 def test_provider_budget_disabled_does_not_read_provider_spend() -> None:
     async def fail_provider_reader(provider: str):
         raise AssertionError(
