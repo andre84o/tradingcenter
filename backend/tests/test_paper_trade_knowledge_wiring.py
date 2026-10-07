@@ -171,6 +171,20 @@ class _LearningRepository:
         return []
 
 
+class _CalibrationRepository:
+    async def get_pending_sources(self, **kwargs):
+        return []
+
+    async def list_observations(self, **kwargs):
+        return []
+
+    async def save_observation(self, observation):
+        return True
+
+    async def save_run(self, summary):
+        return True
+
+
 def test_learning_worker_projects_pending_paper_snapshots(
     monkeypatch,
 ) -> None:
@@ -189,6 +203,11 @@ def test_learning_worker_projects_pending_paper_snapshots(
         learning_worker,
         "PostgresLearningRepository",
         lambda **kwargs: _LearningRepository(),
+    )
+    monkeypatch.setattr(
+        learning_worker,
+        "PostgresConfidenceCalibrationRepository",
+        lambda **kwargs: _CalibrationRepository(),
     )
     monkeypatch.setattr(
         learning_worker,
@@ -250,6 +269,11 @@ def test_learning_worker_isolates_projection_failure(
         learning_worker,
         "PostgresLearningRepository",
         lambda **kwargs: _LearningRepository(),
+    )
+    monkeypatch.setattr(
+        learning_worker,
+        "PostgresConfidenceCalibrationRepository",
+        lambda **kwargs: _CalibrationRepository(),
     )
     monkeypatch.setattr(
         learning_worker,

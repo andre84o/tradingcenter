@@ -15,6 +15,14 @@ from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
 )
+from app.services.confidence_calibration import (
+    CONFIDENCE_CALIBRATION_VERSION,
+    build_confidence_calibration_observation,
+    summarize_confidence_calibration,
+)
+from app.services.confidence_calibration_repository import (
+    PostgresConfidenceCalibrationRepository,
+)
 from app.services.knowledge_forward_repository import (
     PostgresKnowledgeForwardRepository,
 )
@@ -43,6 +51,9 @@ async def run_learning_cycle() -> dict[str, int]:
             "forward_labels": 0,
             "ai_shadow_outcomes": 0,
             "trade_outcomes": 0,
+            "confidence_calibration_observations": 0,
+            "confidence_calibration_runs": 0,
+            "confidence_calibration_errors": 0,
             "lifecycle_r_outcomes": 0,
             "paper_venue_shadow_outcomes": 0,
             "paper_venue_shadow_errors": 0,
@@ -187,6 +198,76 @@ async def run_learning_cycle() -> dict[str, int]:
             outcome
         )
         trade_outcomes += 1
+
+    confidence_calibration_observations = 0
+    confidence_calibration_runs = 0
+    confidence_calibration_errors = 0
+    try:
+        calibration_repository = (
+            PostgresConfidenceCalibrationRepository(
+                database_url=settings.database_url
+            )
+        )
+        pending_calibration = (
+            await calibration_repository.get_pending_sources(
+                calibration_version=(
+                    CONFIDENCE_CALIBRATION_VERSION
+                ),
+                limit=getattr(
+                    settings,
+                    "learning_decision_batch_size",
+                    100,
+                ),
+            )
+        )
+        for source in pending_calibration:
+            try:
+                observation = (
+                    build_confidence_calibration_observation(
+                        source
+                    )
+                )
+                inserted = (
+                    await calibration_repository.save_observation(
+                        observation
+                    )
+                )
+                if inserted:
+                    confidence_calibration_observations += 1
+            except Exception as exc:
+                confidence_calibration_errors += 1
+                print(
+                    "[learning] confidence_calibration_observation_error="
+                    f"{type(exc).__name__}: {exc} "
+                    "trade_learning_outcome_id="
+                    f"{source.get('id')}",
+                    flush=True,
+                )
+
+        all_calibration_observations = (
+            await calibration_repository.list_observations(
+                calibration_version=(
+                    CONFIDENCE_CALIBRATION_VERSION
+                )
+            )
+        )
+        if all_calibration_observations:
+            calibration_summary = (
+                summarize_confidence_calibration(
+                    all_calibration_observations
+                )
+            )
+            if await calibration_repository.save_run(
+                calibration_summary
+            ):
+                confidence_calibration_runs += 1
+    except Exception as exc:
+        confidence_calibration_errors += 1
+        print(
+            "[learning] confidence_calibration_error="
+            f"{type(exc).__name__}: {exc}",
+            flush=True,
+        )
 
     lifecycle_r_outcomes = 0
     pending_lifecycle = (
@@ -364,6 +445,13 @@ async def run_learning_cycle() -> dict[str, int]:
         "forward_labels": forward_labels,
         "ai_shadow_outcomes": ai_shadow_outcomes,
         "trade_outcomes": trade_outcomes,
+        "confidence_calibration_observations": (
+            confidence_calibration_observations
+        ),
+        "confidence_calibration_runs": confidence_calibration_runs,
+        "confidence_calibration_errors": (
+            confidence_calibration_errors
+        ),
         "lifecycle_r_outcomes": lifecycle_r_outcomes,
         "paper_venue_shadow_outcomes": (
             paper_venue_shadow_outcomes
@@ -398,6 +486,12 @@ async def run_forever() -> None:
                     "ai_shadow_outcomes="
                     f"{result['ai_shadow_outcomes']} "
                     f"trade_outcomes={result['trade_outcomes']} "
+                    "confidence_calibration_observations="
+                    f"{result['confidence_calibration_observations']} "
+                    "confidence_calibration_runs="
+                    f"{result['confidence_calibration_runs']} "
+                    "confidence_calibration_errors="
+                    f"{result['confidence_calibration_errors']} "
                     "lifecycle_r_outcomes="
                     f"{result['lifecycle_r_outcomes']} "
                     "paper_venue_shadow_outcomes="
@@ -447,6 +541,12 @@ def main() -> None:
             "ai_shadow_outcomes="
             f"{result['ai_shadow_outcomes']} "
             f"trade_outcomes={result['trade_outcomes']} "
+            "confidence_calibration_observations="
+            f"{result['confidence_calibration_observations']} "
+            "confidence_calibration_runs="
+            f"{result['confidence_calibration_runs']} "
+            "confidence_calibration_errors="
+            f"{result['confidence_calibration_errors']} "
             "lifecycle_r_outcomes="
             f"{result['lifecycle_r_outcomes']} "
             "paper_venue_shadow_outcomes="

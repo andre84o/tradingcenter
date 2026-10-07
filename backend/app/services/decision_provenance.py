@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 
-DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v1"
+DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v2"
 
 
 
@@ -193,6 +193,108 @@ def _provenance_graph(
         trade_id = str(trade.get("id") or "")
         if not trade_id:
             continue
+
+        order_id = str(
+            trade.get("execution_order_id") or ""
+        )
+        fill_id = str(
+            trade.get("execution_fill_id") or ""
+        )
+        position_episode_id = str(
+            trade.get("position_episode_id") or ""
+        )
+
+        order_node: str | None = None
+        if order_id:
+            order_node = f"execution_order:{order_id}"
+            nodes.append(
+                {
+                    "id": order_node,
+                    "kind": "execution_order",
+                    "ref_id": order_id,
+                    "label": str(
+                        trade.get("execution_order_status")
+                        or "execution order"
+                    ),
+                    "client_order_id": trade.get(
+                        "client_order_id"
+                    ),
+                    "exchange_order_id": trade.get(
+                        "exchange_order_id"
+                    ),
+                }
+            )
+            edges.append(
+                {
+                    "source": decision_node,
+                    "target": order_node,
+                    "relation": "created_execution_order",
+                    "evidence": "exact_foreign_key",
+                }
+            )
+
+        fill_node: str | None = None
+        if fill_id:
+            fill_node = f"execution_fill:{fill_id}"
+            nodes.append(
+                {
+                    "id": fill_node,
+                    "kind": "execution_fill",
+                    "ref_id": fill_id,
+                    "label": str(
+                        trade.get("exchange_trade_id")
+                        or "execution fill"
+                    ),
+                    "exchange_trade_id": trade.get(
+                        "exchange_trade_id"
+                    ),
+                    "market_observation_id": trade.get(
+                        "fill_market_observation_id"
+                    ),
+                }
+            )
+            edges.append(
+                {
+                    "source": (
+                        order_node
+                        if order_node is not None
+                        else decision_node
+                    ),
+                    "target": fill_node,
+                    "relation": (
+                        "order_produced_fill"
+                        if order_node is not None
+                        else "decision_produced_fill"
+                    ),
+                    "evidence": "exact_foreign_key",
+                }
+            )
+
+        if position_episode_id:
+            episode_node = (
+                f"position_episode:{position_episode_id}"
+            )
+            nodes.append(
+                {
+                    "id": episode_node,
+                    "kind": "position_episode",
+                    "ref_id": position_episode_id,
+                    "label": "position episode",
+                }
+            )
+            edges.append(
+                {
+                    "source": (
+                        fill_node
+                        if fill_node is not None
+                        else decision_node
+                    ),
+                    "target": episode_node,
+                    "relation": "applied_to_position_episode",
+                    "evidence": "exact_foreign_key",
+                }
+            )
+
         trade_node = f"trade:{trade_id}"
         nodes.append(
             {
@@ -204,9 +306,17 @@ def _provenance_graph(
         )
         edges.append(
             {
-                "source": decision_node,
+                "source": (
+                    fill_node
+                    if fill_node is not None
+                    else decision_node
+                ),
                 "target": trade_node,
-                "relation": "generated_trade",
+                "relation": (
+                    "fill_recorded_as_trade"
+                    if fill_node is not None
+                    else "generated_trade"
+                ),
                 "evidence": "exact_foreign_key",
             }
         )
@@ -404,6 +514,18 @@ def build_decision_provenance(
                 decision.get("market_intelligence_snapshot_id")
             ),
             "risk_evaluation_linked": risk_evaluation is not None,
+            "execution_order_linked": any(
+                bool(row.get("execution_order_id"))
+                for row in trades
+            ),
+            "execution_fill_linked": any(
+                bool(row.get("execution_fill_id"))
+                for row in trades
+            ),
+            "position_episode_linked": any(
+                bool(row.get("position_episode_id"))
+                for row in trades
+            ),
             "trade_linked": bool(trades),
             "outcome_linked": bool(outcomes),
             "experiment_exposure_linked": bool(

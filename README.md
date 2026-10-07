@@ -48,7 +48,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Market structure | Confirmed pivots, clustered support/resistance zones and point-in-time regime metadata |
 | Shared AI intelligence | DeepSeek Quant interpretation, Claude Macro with optional point-in-time FRED grounding, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
 | PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
-| Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls; audit records preserve requested notional separately from approved notional |
+| Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls; audit records preserve requested notional separately from approved notional. Confidence Calibration v1 measures Brier/reliability evidence from closed PAPER episodes but has no authority to change thresholds |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes and canonical `position_episode_id` linkage across PAPER fills and learning outcomes, plus deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
@@ -62,7 +62,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
 | Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
 | Controlled PAPER Experiments | Immutable experiment definitions, fixed pre-start cohort enrollment, deterministic stable Control/Treatment assignment and append-only decision exposure tracking; metrics reuse existing PAPER trade outcomes and grant no execution/Risk Guard/promotion/LIVE authority |
-| Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, exact realtime market observation, deterministic decision, Risk Guard, canonical position episode, PAPER fills and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
+| Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, exact realtime market observation, deterministic decision, Risk Guard, canonical execution order/fill IDs, position episode, PAPER trade rows and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
 | Market Intelligence Snapshots | Default-off background ingestion of immutable news/event + point-in-time FRED context; each consuming Intelligence run is FK-bound to the exact persisted snapshot used instead of relying on request-time external data calls |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
@@ -184,6 +184,27 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/workers/research.py` / `research_runner.py` — ingestion and isolated heavy validation.
 
 Unknown concepts are not silently guessed. They flow into a feature-resolution/re-extraction path and fail closed when deterministic source-grounded semantics cannot be established.
+
+### Confidence Calibration v1
+
+Confidence calibration is an observational learning layer over closed PAPER position episodes. It uses exactly one prediction per episode: the first BUY decision confidence. The success label is cost-aware and requires `economic_pnl_after_entry_ai_cost_usd > 0`.
+
+The learning worker persists versioned calibration observations and fingerprinted summaries with Brier score, reliability bins and expected calibration error. Evidence is segmented by agent, lineage, Strategy Version, symbol, market regime and combined agent + Strategy Version + regime scope. Scopes below the minimum sample floor remain `INSUFFICIENT`.
+
+Calibration evidence has **no PAPER or LIVE authority** and does not mutate `min_confidence` or Risk Guard sizing. Any future use of calibrated probabilities in execution requires a separately versioned policy and forward evidence.
+
+### Execution order/fill identity
+
+PostgreSQL PAPER execution now persists the canonical chain:
+
+```text
+decision_id
+    -> execution_order_id
+    -> execution_fill_id
+    -> position_episode_id
+```
+
+`execution_orders` carries the internal/client order identity plus optional unique `exchange_order_id`. `execution_fills` carries the fill identity plus optional unique `exchange_trade_id`. PAPER currently produces one immediate simulated fill per order, while the schema supports multiple fills per decision/order for a future private exchange adapter. The legacy one-trade-per-decision unique index is removed; PAPER idempotency remains enforced through the unique client order ID.
 
 ### Learning, evidence and promotion
 
@@ -468,7 +489,7 @@ The frozen Profit Protection Historical Adapter comparison is complete. The `+1.
 - exchange reconciliation and startup recovery;
 - emergency stop;
 - duplicate-order protection and idempotent execution;
-- persistent exchange-order IDs plus fill/balance/order reconciliation;
+- LIVE exchange order/fill/balance reconciliation and startup recovery; canonical internal order/fill IDs plus unique venue-ID slots are implemented, but no private exchange adapter uses them yet;
 - operational alerts;
 - LIVE-side enforcement equivalent to the existing PAPER colony daily-loss and total-exposure guards.
 
@@ -613,7 +634,7 @@ Still missing before real-money use:
 - Kraken private authentication and order adapter;
 - exchange WebSocket/private order and fill tracking;
 - startup and continuous exchange reconciliation;
-- persistent exchange order IDs and idempotent order submission;
+- private LIVE order submission/retry semantics wired to the existing canonical `execution_orders` / `execution_fills` identities and venue IDs;
 - native exchange-side conditional stop/exit protection for LIVE fail-safe handling;
 - emergency kill switch;
 - operational alerting;
