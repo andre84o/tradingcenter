@@ -27,6 +27,18 @@ def _row(
         ),
         "return_attribution_available": True,
         "return_attribution_version": "trade-outcome-attribution-v1",
+        "cost_drag_attribution_available": True,
+        "cost_drag_attribution_version": "cost-drag-attribution-v1",
+        "market_reference_return_pct": (
+            "1.6" if outcome == "win" else "-0.4"
+        ),
+        "slippage_drag_pct": "0.1",
+        "fee_drag_pct": "0.3",
+        "ai_drag_pct": "0.05",
+        "economic_return_pct": (
+            "1.15" if outcome == "win" else "-0.85"
+        ),
+        "total_friction_pct": "0.45",
         "mfe_pct": "2.0" if outcome == "win" else "0.4",
         "mae_pct": "0.3" if outcome == "win" else "1.3",
         "entry_strategy_score": strategy_score,
@@ -104,7 +116,7 @@ def test_learning_analyzer_keeps_feature_analysis_descriptive() -> None:
         symbol="BTC/USD",
     )
 
-    assert result["analyzer_version"] == "learning-analyzer-v1.1"
+    assert result["analyzer_version"] == "learning-analyzer-v1.2"
     assert result["sample_size"] == 4
     assert result["features_tested"] == len(FEATURE_REGISTRY)
     assert result["comparisons_performed"] > 0
@@ -128,6 +140,28 @@ def test_learning_analyzer_keeps_feature_analysis_descriptive() -> None:
     assert attribution["versions"] == [
         "trade-outcome-attribution-v1"
     ]
+
+    cost_drag = result["cost_drag_attribution"]
+    assert cost_drag["version"] == "cost-drag-attribution-v1"
+    assert cost_drag["descriptive_only"] is True
+    assert cost_drag["feature_registry_input"] is False
+    assert cost_drag["execution_authority"] is False
+    assert cost_drag["available_count"] == 4
+    assert cost_drag["coverage_pct"] == "100.00000000"
+    assert cost_drag[
+        "mean_market_reference_return_pct"
+    ] == "0.60000000"
+    assert cost_drag["mean_slippage_drag_pct"] == "0.10000000"
+    assert cost_drag["mean_fee_drag_pct"] == "0.30000000"
+    assert cost_drag["mean_ai_drag_pct"] == "0.05000000"
+    assert cost_drag["mean_economic_return_pct"] == "0.15000000"
+    assert cost_drag["mean_total_friction_pct"] == "0.45000000"
+
+    for regime_summary in result["regime_summaries"]:
+        assert regime_summary["cost_drag_attribution_samples"] == 2
+        assert regime_summary[
+            "mean_total_friction_pct"
+        ] == "0.45000000"
 
     by_name = {
         item["feature"]: item
