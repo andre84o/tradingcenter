@@ -131,6 +131,55 @@ class PostgresMarketIntelligenceSnapshotRepository:
                 f"market intelligence snapshot write failed: {exc}"
             ) from exc
 
+    async def link_intelligence_run(
+        self,
+        *,
+        intelligence_run_id,
+        snapshot_id,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.intelligence_market_intelligence_snapshots (
+                          intelligence_run_id,
+                          snapshot_id
+                        )
+                        values (%s, %s)
+                        on conflict (intelligence_run_id) do nothing
+                        returning intelligence_run_id, snapshot_id, linked_at
+                        """,
+                        (intelligence_run_id, snapshot_id),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        await cur.execute(
+                            """
+                            select intelligence_run_id, snapshot_id, linked_at
+                            from public.intelligence_market_intelligence_snapshots
+                            where intelligence_run_id = %s
+                            """,
+                            (intelligence_run_id,),
+                        )
+                        row = await cur.fetchone()
+                    if row is None:
+                        raise MarketIntelligenceSnapshotRepositoryError(
+                            "Intelligence snapshot link returned no row"
+                        )
+                    if row["snapshot_id"] != snapshot_id:
+                        raise MarketIntelligenceSnapshotRepositoryError(
+                            "Intelligence run is already bound to another "
+                            "market intelligence snapshot"
+                        )
+                    return dict(row)
+        except MarketIntelligenceSnapshotRepositoryError:
+            raise
+        except Exception as exc:
+            raise MarketIntelligenceSnapshotRepositoryError(
+                f"Intelligence snapshot link failed: {exc}"
+            ) from exc
+
     async def get_latest(
         self,
         *,
