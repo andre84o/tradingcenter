@@ -109,17 +109,27 @@ export function Expandable({
   title,
   right,
   defaultOpen = false,
+  open: openProp,
+  onOpenChange,
   children,
 }: {
   title: ReactNode;
   right?: ReactNode;
   defaultOpen?: boolean;
+  /** Controlled open state (optional). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [openState, setOpenState] = useState(defaultOpen);
+  const open = openProp ?? openState;
+  const toggle = () => {
+    setOpenState(!open);
+    onOpenChange?.(!open);
+  };
   return (
     <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-2 text-left">
+      <button onClick={toggle} className="flex w-full items-center justify-between gap-2 text-left">
         <span className="flex min-w-0 flex-wrap items-center gap-2">{title}</span>
         <span className="flex shrink-0 items-center gap-2">
           {right}
@@ -1127,6 +1137,15 @@ const STAGE_INDEX: Record<string, number> = {
 };
 const DONE_STATUSES = ["completed", "done", "ready", "succeeded"];
 
+/** Per-state colours for capability notices: bg tint, accent, and message text. */
+const NOTICE_STYLE: Record<CapabilityNotice["state"], { label: string; bg: string; fg: string; text: string }> = {
+  decision: { label: "Behöver beslut", bg: "#f7f0df", fg: AMBER, text: "#7a5b12" },
+  definition: { label: "Behöver definition", bg: "#e6eef6", fg: "#3f6f99", text: "#365e82" },
+  working: { label: "Systemet arbetar", bg: "#e2f1ea", fg: ACCENT, text: "#2f6b55" },
+  internal: { label: "Internt fel", bg: "#f6e8e8", fg: NEG, text: "#8e3b3d" },
+  done: { label: "Klar", bg: "#e4f0ea", fg: POS, text: "#2f6b55" },
+};
+
 const jobTitle = (j: ResearchJob) => j.title || j.original_filename || j.source_url || "Research source";
 
 export function useCapabilities(apiUrl: string) {
@@ -1224,7 +1243,7 @@ function IngestionJob({ job }: { job: ResearchJob }) {
   );
 }
 
-const SOURCE_TYPES = ["YouTube", "URL", "Fil"] as const;
+const SOURCE_TYPES = ["YouTube", "URL", "Fil", "Text"] as const;
 type SourceType = (typeof SOURCE_TYPES)[number];
 
 /** Compact add-source form wired to the real upload / url endpoints. */
@@ -1239,7 +1258,12 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const ready = type === "Fil" ? Boolean(file) || notes.trim().length > 0 : url.trim().length > 0;
+  const ready =
+    type === "Fil"
+      ? Boolean(file) || notes.trim().length > 0
+      : type === "Text"
+      ? notes.trim().length > 0
+      : url.trim().length > 0;
 
   async function submit() {
     if (!ready || busy) return;
@@ -1248,9 +1272,9 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
     try {
       const token = await getToken();
       let res: Response;
-      if (type === "Fil") {
+      if (type === "Fil" || type === "Text") {
         const body = new FormData();
-        if (file) body.append("file", file);
+        if (type === "Fil" && file) body.append("file", file);
         if (notes.trim()) body.append("notes", notes.trim());
         res = await fetch(`${apiUrl}/v1/research/sources/upload`, {
           method: "POST",
@@ -1312,7 +1336,16 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
             })}
           </div>
 
-          {type === "Fil" ? (
+          {type === "Text" ? (
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={4}
+              placeholder="Beskriv strategin eller klistra in text…"
+              className="w-full resize-y rounded-md border px-2.5 py-1.5 text-sm outline-none"
+              style={{ background: SURFACE, borderColor: BORDER, color: "#334155" }}
+            />
+          ) : type === "Fil" ? (
             <>
               <input ref={fileRef} type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               <button
@@ -1323,6 +1356,14 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
               >
                 📎 {file ? file.name : "Välj fil"}
               </button>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={4}
+                placeholder="✎ Beskriv vad bilden/videon visar (valfritt)…"
+                className="w-full resize-y rounded-md border px-2.5 py-1.5 text-sm outline-none"
+                style={{ background: SURFACE, borderColor: BORDER, color: "#334155" }}
+              />
             </>
           ) : (
             <input
@@ -1335,19 +1376,7 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
             />
           )}
 
-          <div className="flex items-center gap-2">
-            {type === "Fil" ? (
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="✎ Anteckning (valfritt)"
-                className="min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-xs outline-none"
-                style={{ background: SURFACE, borderColor: BORDER, color: "#334155" }}
-              />
-            ) : (
-              <span className="flex-1" />
-            )}
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={submit}
@@ -1451,19 +1480,13 @@ export function LearningTiles({
 
   const capSum = caps.data?.summary;
   const notices = caps.data?.notices ?? [];
-  const noticeTone: Record<string, ChipTone> = {
-    done: "pos",
-    working: "accent",
-    decision: "neutral",
-    definition: "neutral",
-    internal: "neg",
-  };
-  const noticeLabel: Record<string, string> = {
-    done: "done",
-    working: "working",
-    decision: "needs decision",
-    definition: "needs definition",
-    internal: "internal error",
+  const [capFilter, setCapFilter] = useState<CapabilityNotice["state"] | null>(null);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const shownNotices = capFilter ? notices.filter((n) => n.state === capFilter) : notices;
+  const toggleCapFilter = (state: CapabilityNotice["state"]) => {
+    const next = capFilter === state ? null : state;
+    setCapFilter(next);
+    if (next) setNoticesOpen(true);
   };
 
   return (
@@ -1709,42 +1732,104 @@ export function LearningTiles({
       <Tile id="sg-capability" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.capability}>
         <div className="mb-3 flex items-center justify-between">
           <TileTitle>Capability center</TileTitle>
-          {capSum && <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{capSum.done} done</Chip>}
+          {capSum && <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{capSum.done} klara</Chip>}
         </div>
         {!capSum ? (
           <Status s={caps} />
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-              {[
-                { k: "Decision", v: capSum.needs_decision, tone: "#334155" },
-                { k: "Definition", v: capSum.needs_definition, tone: "#334155" },
-                { k: "Working", v: capSum.system_working, tone: ACCENT },
-                { k: "Error", v: capSum.internal_error, tone: NEG },
-                { k: "Done", v: capSum.done, tone: POS },
-              ].map((c) => (
-                <div key={c.k} className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                  <Label>{c.k}</Label>
-                  <p className="text-sm font-semibold tabular-nums" style={{ color: c.tone }}>{c.v}</p>
-                </div>
-              ))}
+            <div className="grid grid-cols-5 gap-1.5">
+              {(
+                [
+                  { k: "Beslut", full: "Needs decision", v: capSum.needs_decision, state: "decision" },
+                  { k: "Definition", full: "Needs definition", v: capSum.needs_definition, state: "definition" },
+                  { k: "Pågår", full: "System working", v: capSum.system_working, state: "working" },
+                  { k: "Fel", full: "Internal error", v: capSum.internal_error, state: "internal" },
+                  { k: "Klar", full: "Done", v: capSum.done, state: "done" },
+                ] as const
+              ).map((c) => {
+                const st = NOTICE_STYLE[c.state];
+                const active = capFilter === c.state;
+                const dimmed = capFilter !== null && !active;
+                return (
+                  <button
+                    key={c.k}
+                    type="button"
+                    onClick={() => toggleCapFilter(c.state)}
+                    aria-pressed={active}
+                    title={active ? `${c.full} — klicka igen för att visa alla` : `${c.full}: ${c.v} — klicka för att filtrera`}
+                    className="flex min-w-0 flex-col items-center justify-center rounded-lg px-1 py-2 text-center transition-opacity"
+                    style={{
+                      background: c.v > 0 || active ? st.bg : SURFACE_ALT,
+                      boxShadow: active ? `inset 0 0 0 2px ${st.fg}` : undefined,
+                      opacity: dimmed ? 0.45 : 1,
+                    }}
+                  >
+                    <span
+                      className="text-lg font-semibold leading-none tabular-nums"
+                      style={{ color: c.v > 0 || active ? st.fg : "#94a3b8" }}
+                    >
+                      {c.v}
+                    </span>
+                    <span className="mt-1 w-full truncate text-xs text-slate-600">{c.k}</span>
+                  </button>
+                );
+              })}
             </div>
             <div className="mt-3">
-              <Expandable title={<Label>Notices ({notices.length})</Label>} right={<Chip tone="neutral">collapsed</Chip>}>
+              <Expandable
+                open={noticesOpen}
+                onOpenChange={setNoticesOpen}
+                title={
+                  <>
+                    <Label>
+                      Notiser ({capFilter ? `${shownNotices.length} av ${notices.length}` : notices.length})
+                    </Label>
+                    {capFilter && (
+                      <span
+                        className="rounded-full px-2 py-0.5 text-xs font-medium"
+                        style={{ background: NOTICE_STYLE[capFilter].bg, color: NOTICE_STYLE[capFilter].fg }}
+                      >
+                        {NOTICE_STYLE[capFilter].label}
+                      </span>
+                    )}
+                  </>
+                }
+              >
                 <div className="space-y-2">
-                  {notices.map((n) => (
-                    <div key={n.id} className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-sm text-slate-700">{n.feature_name_sv || n.feature_name}</span>
-                        <Chip tone={noticeTone[n.state] ?? "neutral"}>{noticeLabel[n.state] ?? n.state}</Chip>
+                  {shownNotices.length === 0 && <Empty>Inga notiser med den statusen.</Empty>}
+                  {shownNotices.map((n) => {
+                    const st = NOTICE_STYLE[n.state] ?? NOTICE_STYLE.definition;
+                    const sources = n.source_labels?.length ? n.source_labels : n.source_label ? [n.source_label] : [];
+                    return (
+                      <div
+                        key={n.id}
+                        className="min-w-0 overflow-hidden rounded-lg border-l-4 p-2.5"
+                        style={{ background: SURFACE, borderLeftColor: st.fg }}
+                      >
+                        <div className="flex min-w-0 items-start justify-between gap-2">
+                          <span className="min-w-0 break-words text-sm font-medium text-slate-800">
+                            {n.feature_name_sv || n.feature_name}
+                          </span>
+                          <span
+                            className="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
+                            style={{ background: st.bg, color: st.fg }}
+                          >
+                            {st.label}
+                          </span>
+                        </div>
+                        <p className="mt-1 break-words text-xs" style={{ color: st.text }}>
+                          {n.message_sv}
+                        </p>
+                        {(sources.length > 0 || n.occurrence_count) && (
+                          <p className="mt-1 break-words text-xs tabular-nums text-slate-500">
+                            {sources.join(", ")}
+                            {n.occurrence_count ? `${sources.length ? " · " : ""}${n.occurrence_count}×` : ""}
+                          </p>
+                        )}
                       </div>
-                      <p className="mt-1 text-xs text-slate-500">{n.message_sv}</p>
-                      <p className="mt-1 text-xs text-slate-400 tabular-nums">
-                        {(n.source_labels?.length ? n.source_labels : n.source_label ? [n.source_label] : []).join(", ")}
-                        {n.occurrence_count ? ` · ${n.occurrence_count}×` : ""}
-                      </p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </Expandable>
             </div>
