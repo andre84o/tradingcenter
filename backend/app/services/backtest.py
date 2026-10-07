@@ -2333,6 +2333,30 @@ def run_multitimeframe_backtest(
             "for every weighted timeframe"
         )
 
+    if pending_liquidity_order is not None:
+        if (
+            last_evaluated_candle is None
+            or last_evaluated_at is None
+        ):
+            raise ValueError(
+                "Pending liquidity order has no evaluated candle"
+            )
+        pending_market_price = _d(
+            last_evaluated_candle["close"]
+        )
+        pending_fill_price = paper_fill_price(
+            pending_market_price,
+            pending_liquidity_order["action"],
+            slippage_bps,
+        )
+        liquidity_cancelled_remainder_quantity += (
+            _pending_liquidity_quantity(
+                pending_liquidity_order,
+                fill_price_usd=pending_fill_price,
+            )
+        )
+        pending_liquidity_order = None
+
     if quantity > ZERO:
         if (
             last_evaluated_candle is None
@@ -2580,8 +2604,10 @@ def run_multitimeframe_backtest(
                 liquidity_constrained_fill_count
             ),
             "no_fill_count": liquidity_no_fill_count,
-            "unfilled_quantity": str(
-                liquidity_unfilled_quantity.quantize(
+            "pending_order_count": liquidity_pending_order_count,
+            "carried_fill_count": liquidity_carried_fill_count,
+            "cancelled_remainder_quantity": str(
+                liquidity_cancelled_remainder_quantity.quantize(
                     Decimal("0.00000001")
                 )
             ),
