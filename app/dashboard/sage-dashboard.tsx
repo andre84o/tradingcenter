@@ -477,7 +477,7 @@ export function SageDashboard({
 
             {/* 2. OPEN POSITIONS — wide live-risk table */}
             <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12" maxH={H.positions}>
-              <div className="mb-3 flex items-center justify-between">
+              <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
                 <TileTitle>Open positions — live risk</TileTitle>
                 <Chip tone={positions.length > 0 ? "neg" : "neutral"}>
                   {positions.length > 0 ? "unrealized risk on the book" : "flat"}
@@ -632,7 +632,7 @@ export function SageDashboard({
 
             {/* 4b. MARKET INTELLIGENCE — real snapshot */}
             <Tile id="sg-intel" className="md:col-span-6 xl:col-span-12" maxH={H.intel}>
-              <div className="mb-3 flex items-center justify-between">
+              <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
                 <TileTitle>Market intelligence</TileTitle>
                 {marketIntelligence ? (
                   <div className="flex items-center gap-2">
@@ -736,7 +736,7 @@ export function SageDashboard({
 
             {/* AI shadow edge — real shadow_summary */}
             <Tile className="md:col-span-6 xl:col-span-12" maxH={H.edge}>
-              <div className="mb-3 flex items-center justify-between">
+              <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
                 <TileTitle>Edge &amp; calibration</TileTitle>
                 <Chip tone="accent">accuracy vs baseline</Chip>
               </div>
