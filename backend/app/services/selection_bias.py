@@ -62,7 +62,7 @@ def build_selection_bias_evidence(
         "observation_count": len(values),
         "trial_count": trials,
         "multiple_comparisons_method": (
-            "deflated_sharpe_v1"
+            "deflated_sharpe_trial_count_proxy_v1"
             if trials > 1
             else "probabilistic_sharpe_single_trial_v1"
         ),
@@ -81,6 +81,17 @@ def build_selection_bias_evidence(
                 "silently relabeled as CPCV."
             ),
         },
+        "expected_max_sharpe_method": (
+            "single_strategy_sharpe_se_trial_count_proxy_v1"
+            if trials > 1
+            else "not_required_single_trial"
+        ),
+        "methodology_note": (
+            "The v1 multiple-trial adjustment uses the current strategy's "
+            "Sharpe estimator uncertainty as a conservative proxy because "
+            "matched cross-variant Sharpe dispersion is not yet persisted. "
+            "It is diagnostic evidence, not a promotion threshold."
+        ),
         "authority": _authority(),
     }
 
