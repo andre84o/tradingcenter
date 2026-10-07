@@ -414,9 +414,9 @@ def test_projected_portfolio_heat_is_audit_only() -> None:
     heat = result.audit_snapshot["portfolio_heat"]
     assert heat["current_stop_risk_usd"] == "3"
     assert heat["current_portfolio_heat_pct"] == "3"
-    assert heat["incremental_stop_risk_usd"] == "0.4000"
-    assert heat["projected_stop_risk_usd"] == "3.4000"
-    assert heat["projected_portfolio_heat_pct"] == "3.4000"
+    assert heat["incremental_stop_risk_usd"] == "0.400"
+    assert heat["projected_stop_risk_usd"] == "3.400"
+    assert heat["projected_portfolio_heat_pct"] == "3.400"
     assert heat["authority"] == {
         "observational_only": True,
         "risk_guard_effect": False,
