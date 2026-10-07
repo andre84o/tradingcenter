@@ -73,7 +73,7 @@ create table public.paper_experiment_assignments (
   assigned_at timestamptz not null default now(),
   unique (experiment_id, agent_id),
   unique (experiment_id, assignment_fingerprint),
-  unique (id, experiment_id, agent_id)
+  unique (id, experiment_id, agent_id, variant_key)
 );
 
 create index paper_experiment_assignments_agent_idx
@@ -81,6 +81,38 @@ create index paper_experiment_assignments_agent_idx
     agent_id,
     assigned_at desc
   );
+
+create or replace function public.validate_paper_experiment_assignment_variant()
+returns trigger
+language plpgsql
+as $
+declare
+  variant_exists boolean;
+begin
+  select exists (
+    select 1
+    from public.paper_experiments e
+    cross join lateral jsonb_array_elements(e.variants) v
+    where e.id = new.experiment_id
+      and v->>'key' = new.variant_key
+  )
+  into variant_exists;
+
+  if not variant_exists then
+    raise exception
+      'variant % is not defined for PAPER experiment %',
+      new.variant_key,
+      new.experiment_id;
+  end if;
+
+  return new;
+end;
+$;
+
+create trigger paper_experiment_assignment_variant_guard
+before insert on public.paper_experiment_assignments
+for each row execute function
+  public.validate_paper_experiment_assignment_variant();
 
 create table public.paper_experiment_exposures (
   id bigserial primary key,
@@ -98,11 +130,17 @@ create table public.paper_experiment_exposures (
   context_snapshot jsonb not null default '{}'::jsonb
     check (jsonb_typeof(context_snapshot) = 'object'),
   exposed_at timestamptz not null default now(),
-  foreign key (assignment_id, experiment_id, agent_id)
+  foreign key (
+    assignment_id,
+    experiment_id,
+    agent_id,
+    variant_key
+  )
     references public.paper_experiment_assignments(
       id,
       experiment_id,
-      agent_id
+      agent_id,
+      variant_key
     )
     on delete restrict,
   unique (experiment_id, decision_id)
