@@ -11,6 +11,7 @@ import { AdapterPreflightCard } from "./adapter-preflight-card";
 import { ChallengerHistorySection } from "./challenger-history-section";
 import { CapabilityCenterSection } from "./capability-center-section";
 import { LearningAnalysisSection } from "./learning-analysis-section";
+import { PaperExperimentsPanel } from "./paper-experiments-panel";
 import { ResearchLearningSection } from "./research-learning-section";
 
 type ResearchArea =
@@ -1027,9 +1028,15 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
       {/* Walk-forward: new slim list with popup */}
       {area === "walk-forward" && <WalkForwardList apiUrl={apiUrl} />}
 
-      {/* Strategy experiments: existing grid layout */}
+      {/* Historical + PAPER experiments share the existing Research surface. */}
       {area === "experiments" && (
         <>
+          <PaperExperimentsPanel apiUrl={apiUrl} />
+
+          <div className="px-1 pt-1">
+            <p className="eyebrow">Historical experiments</p>
+          </div>
+
           {error && (
             <div className="rounded-2xl border border-rose-300/20 bg-rose-300/[0.06] px-4 py-3 text-sm text-rose-100">
               {error}
