@@ -366,3 +366,72 @@ def test_fetch_news_payload_skips_disabled_economic_calendar(monkeypatch) -> Non
     )
 
     assert "trading_economics" not in payload["source_status"]
+
+
+
+def test_get_text_follows_redirects(monkeypatch) -> None:
+    observed = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "<rss><channel /></rss>"
+
+    class FakeClient:
+        def __init__(
+            self,
+            *,
+            timeout: float,
+            follow_redirects: bool,
+        ) -> None:
+            observed["timeout"] = timeout
+            observed["follow_redirects"] = follow_redirects
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def get(self, url, *, headers=None):
+            observed["url"] = url
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        "app.services.market_events.httpx.AsyncClient",
+        FakeClient,
+    )
+
+    client = MarketEventFeedClient(Settings())
+    text = asyncio.run(
+        client._get_text("https://example.test/redirecting-feed")
+    )
+
+    assert text == "<rss><channel /></rss>"
+    assert observed["follow_redirects"] is True
+
+
+def test_sec_uses_canonical_press_release_rss(monkeypatch) -> None:
+    settings = Settings(
+        sec_user_agent="TradingCenter/1.0 contact=test@example.com"
+    )
+    client = MarketEventFeedClient(settings)
+    observed = {}
+
+    async def fake_get_text(url, *, headers=None, timeout=20.0):
+        observed["url"] = url
+        observed["headers"] = headers
+        return "<rss><channel /></rss>"
+
+    monkeypatch.setattr(client, "_get_text", fake_get_text)
+
+    events = asyncio.run(
+        client._fetch_sec(
+            symbols=["BTC/USD", "ETH/USD"],
+        )
+    )
+
+    assert events == []
+    assert observed["url"] == (
+        "https://www.sec.gov/news/pressreleases.rss"
+    )
+    assert observed["headers"]["User-Agent"] == settings.sec_user_agent
