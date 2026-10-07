@@ -50,6 +50,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes, deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
+| Execution provenance | Point-in-time Kraken WebSocket market snapshots (bid/ask/last) persisted at PAPER execution events; position episode identity tracking (opened_at/closed_at per agent+symbol) for append-only audit provenance |
 | Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
@@ -178,6 +179,7 @@ Unknown concepts are not silently guessed. They flow into a feature-resolution/r
 ### Learning, evidence and promotion
 
 - `backend/app/services/learning.py` — forward outcome labels and PAPER episode reconstruction.
+- `backend/app/services/learning_repository.py` — learning data persistence and query layer.
 - `backend/app/services/learning_decision_layer.py` — explicit learning decision boundary.
 - `backend/app/services/evidence_policy.py` — evidence classification.
 - `backend/app/services/strategy_proposal.py` — evidence-to-strategy proposal bridge.
