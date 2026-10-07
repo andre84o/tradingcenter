@@ -272,6 +272,9 @@ export function SageDashboard({
   const dayPnl = risk?.available ? num(risk.daily_pnl_usd) ?? 0 : null;
   const exposure = risk?.available ? num(risk.total_exposure_usd) : null;
   const exposureLimit = risk?.available ? num(risk.exposure_limit_usd) : null;
+  const stopRisk = risk?.available ? num(risk.stop_risk_usd) : null;
+  const portfolioHeat = risk?.available ? num(risk.portfolio_heat_pct) : null;
+  const portfolioHeatStatus = risk?.available ? risk.portfolio_heat_status ?? null : null;
   const dailyLoss = risk?.available ? num(risk.daily_loss_usd) : null;
   const dailyLossLimit = risk?.available ? num(risk.daily_loss_limit_usd) : null;
   const dailyLossUtil = risk?.available ? num(risk.daily_loss_utilization_pct) : null;
@@ -416,6 +419,13 @@ export function SageDashboard({
                   </div>
                   <p className="mt-1 text-xs tabular-nums text-slate-500">
                     {exposureUtil !== null ? `${exposureUtil.toFixed(1)}% of limit` : "—"}
+                  </p>
+                  <p className="mt-1 text-xs tabular-nums text-slate-500">
+                    {portfolioHeat !== null && stopRisk !== null
+                      ? `Heat ${portfolioHeat.toFixed(2)}% · ${usd(stopRisk, 2)} to stops`
+                      : portfolioHeatStatus
+                      ? `Heat ${portfolioHeatStatus.toLowerCase().replace(/_/g, " ")}`
+                      : "Heat —"}
                   </p>
                 </div>
 
