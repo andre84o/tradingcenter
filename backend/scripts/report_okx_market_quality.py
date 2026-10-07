@@ -103,6 +103,16 @@ def _walk_sell(
     return proceeds / sold
 
 
+def _fmt_bps(
+    value: Decimal | None,
+) -> str:
+    return (
+        f"{value:.4f}bps"
+        if value is not None
+        else "n/a"
+    )
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -265,11 +275,13 @@ async def main() -> None:
             f"ask_depth_med="
             f"{statistics.median(ask_depths):.2f} | "
             "buy_exec_med="
-            f"{buy_median:.4f}bps | "
-            f"buy_exec_p95={buy_p95:.4f}bps | "
+            f"{_fmt_bps(buy_median)} | "
+            "buy_exec_p95="
+            f"{_fmt_bps(buy_p95)} | "
             "sell_exec_med="
-            f"{sell_median:.4f}bps | "
-            f"sell_exec_p95={sell_p95:.4f}bps | "
+            f"{_fmt_bps(sell_median)} | "
+            "sell_exec_p95="
+            f"{_fmt_bps(sell_p95)} | "
             f"insufficient_buy={insufficient_buy} | "
             f"insufficient_sell={insufficient_sell}"
         )
