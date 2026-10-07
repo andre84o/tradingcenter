@@ -46,8 +46,12 @@ def test_strategy_experiment_history_supports_flat_summary_shape() -> None:
     assert "summary.win_rate_pct ?? null" in source
     assert "const metrics = experimentSummaryMetric(experiment);" in source
     assert "const strategy = detail ? experimentSummaryMetric(detail) : {};" in source
-    assert (
-        '.filter((tab) => tab.id !== "jämförelse" || hasBenchmarkComparison)'
-        in source
-    )
+    assert "const visibleDetailTabs" in source
+    assert "isDirectionalSwingExperiment(detail)" in source
+    assert '<DirectionalTradesPanel windows={windows} />' in source
+    assert '<DirectionalDiagnosticsPanel detail={detail} />' in source
+    assert 'label="Mean holding"' in source
+    assert 'label="Mean allocation"' in source
+    assert 'label="Slippage"' in source
+    assert "max-h-[80vh] min-h-0" in source
 
