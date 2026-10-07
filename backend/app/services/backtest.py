@@ -2057,6 +2057,54 @@ def run_multitimeframe_backtest(
         fills += 1
         last_trade_at = execution_time
 
+        if liquidity_fill is not None:
+            if pending_continuation:
+                liquidity_carried_fill_count += 1
+
+            if liquidity_fill.partial_fill:
+                if pending_continuation:
+                    next_pending = dict(
+                        pending_liquidity_order
+                    )
+                else:
+                    next_pending = {
+                        "action": approved_action,
+                        "stop_loss_price_usd": (
+                            approved_stop_loss_price_usd
+                        ),
+                        "take_profit_price_usd": (
+                            approved_take_profit_price_usd
+                        ),
+                        "candidate_risk_plan": (
+                            dict(candidate_risk_plan)
+                            if isinstance(
+                                candidate_risk_plan,
+                                dict,
+                            )
+                            else None
+                        ),
+                        "entry_context": entry_audit_context,
+                    }
+                    liquidity_pending_order_count += 1
+
+                if approved_action == TradeAction.BUY:
+                    next_pending[
+                        "remaining_notional_usd"
+                    ] = max(
+                        ZERO,
+                        approved_notional_usd
+                        - execution_notional_usd,
+                    )
+                    next_pending["remaining_quantity"] = None
+                else:
+                    next_pending["remaining_notional_usd"] = None
+                    next_pending["remaining_quantity"] = (
+                        liquidity_fill.remaining_quantity
+                    )
+                pending_liquidity_order = next_pending
+            elif pending_continuation:
+                pending_liquidity_order = None
+
         if fill.action == TradeAction.BUY:
             opened_at = opened_at or execution_time
             last_protective_check_at = execution_time
@@ -2069,7 +2117,11 @@ def run_multitimeframe_backtest(
                     ]
                 )
                 if candidate_risk_plan is not None
-                else approval.stop_loss_price_usd
+                else (
+                    _d(approved_stop_loss_price_usd)
+                    if approved_stop_loss_price_usd is not None
+                    else None
+                )
             )
             take_profit = (
                 _d(
@@ -2078,7 +2130,11 @@ def run_multitimeframe_backtest(
                     ]
                 )
                 if candidate_risk_plan is not None
-                else approval.take_profit_price_usd
+                else (
+                    _d(approved_take_profit_price_usd)
+                    if approved_take_profit_price_usd is not None
+                    else None
+                )
             )
             if not was_open:
                 risk_plan_audit = None
@@ -2092,16 +2148,26 @@ def run_multitimeframe_backtest(
                         for key, value
                         in candidate_risk_plan.items()
                     }
+                audit_context = entry_audit_context or {}
                 open_trade = {
                     "entry_time": execution_time,
                     "entry_market_price_usd": execution_price,
                     "entry_fill_price_usd": (
                         fill.fill_price_usd
                     ),
-                    "entry_score": score,
-                    "entry_quant_score": quant_score,
+                    "entry_score": audit_context.get(
+                        "entry_score",
+                        score,
+                    ),
+                    "entry_quant_score": audit_context.get(
+                        "entry_quant_score",
+                        quant_score,
+                    ),
                     "entry_timeframe_scores": dict(
-                        latest_timeframe_scores
+                        audit_context.get(
+                            "entry_timeframe_scores",
+                            latest_timeframe_scores,
+                        )
                     ),
                     "quantity": fill.quantity,
                     "entry_fee_usd": (
@@ -2117,16 +2183,71 @@ def run_multitimeframe_backtest(
                     "take_profit_price_usd": take_profit,
                     "entry_risk_plan": risk_plan_audit,
                     "entry_market_regime": (
-                        classify_point_in_time_regime(
-                            prepared_snapshots
+                        audit_context.get(
+                            "entry_market_regime"
                         )
                     ),
                     "entry_strategy_snapshot": (
-                        registered_signal.snapshot
-                        if registered_signal is not None
-                        else None
+                        audit_context.get(
+                            "entry_strategy_snapshot"
+                        )
                     ),
                 }
+            elif open_trade is not None:
+                previous_quantity = _d(
+                    open_trade.get("quantity")
+                )
+                combined_quantity = (
+                    previous_quantity + fill.quantity
+                )
+                if combined_quantity > ZERO:
+                    previous_market_price = _d(
+                        open_trade.get(
+                            "entry_market_price_usd"
+                        )
+                    )
+                    previous_fill_price = _d(
+                        open_trade.get(
+                            "entry_fill_price_usd"
+                        )
+                    )
+                    open_trade[
+                        "entry_market_price_usd"
+                    ] = (
+                        (
+                            previous_market_price
+                            * previous_quantity
+                        )
+                        + (
+                            execution_price
+                            * fill.quantity
+                        )
+                    ) / combined_quantity
+                    open_trade[
+                        "entry_fill_price_usd"
+                    ] = (
+                        (
+                            previous_fill_price
+                            * previous_quantity
+                        )
+                        + (
+                            fill.fill_price_usd
+                            * fill.quantity
+                        )
+                    ) / combined_quantity
+                open_trade["quantity"] = combined_quantity
+                open_trade["entry_fee_usd"] = (
+                    _d(open_trade.get("entry_fee_usd"))
+                    + fill.exchange_fee_usd
+                )
+                open_trade["entry_slippage_cost_usd"] = (
+                    _d(
+                        open_trade.get(
+                            "entry_slippage_cost_usd"
+                        )
+                    )
+                    + fill.slippage_cost_usd
+                )
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
             exit_score = score
