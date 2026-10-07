@@ -1063,17 +1063,28 @@ async def run_once() -> None:
             execution_role = str(
                 agent.get("execution_role") or "evolution"
             )
+            experiment_runtime_enabled = bool(
+                settings.paper_experiment_runtime_enabled
+            )
             experiment_runtime = {
                 "policy_version": (
                     PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION
                 ),
-                "status": "none",
+                "enabled": experiment_runtime_enabled,
+                "status": (
+                    "none"
+                    if experiment_runtime_enabled
+                    else "disabled"
+                ),
                 "scope": "risk_sizing_only",
                 "effective_genome": dict(base_genome),
                 "applied_assignments": [],
                 "blocked_assignments": [],
             }
-            if paper_experiments is not None:
+            if (
+                paper_experiments is not None
+                and experiment_runtime_enabled
+            ):
                 try:
                     runtime_assignments = (
                         await paper_experiments
