@@ -72,6 +72,7 @@ async def _exercise_lifecycle_r_round_trip() -> None:
         reason="approved_entry",
         confidence=Decimal("0.90"),
         drawdown_pct=Decimal("0"),
+        requested_notional_usd=Decimal("50"),
         approved_notional_usd=Decimal("50"),
         stop_loss_price_usd=Decimal("95"),
         take_profit_price_usd=Decimal("110"),
