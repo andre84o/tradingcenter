@@ -59,9 +59,9 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Research Timeframe Synthesis | B4 shared deterministic in-memory synthesis for approved research timeframes (30m←15m, 180m←60m), with complete UTC-aligned closed buckets and identical validation/process-runner semantics |
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner |
 | Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
-| Controlled PAPER Experiments | Immutable experiment definitions, deterministic stable Control/Treatment assignment and append-only decision exposure tracking; metrics reuse existing PAPER trade outcomes and grant no execution/Risk Guard/promotion/LIVE authority |
+| Controlled PAPER Experiments | Immutable experiment definitions, fixed pre-start cohort enrollment, deterministic stable Control/Treatment assignment and append-only decision exposure tracking; metrics reuse existing PAPER trade outcomes and grant no execution/Risk Guard/promotion/LIVE authority |
 | Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, deterministic decision, Risk Guard, PAPER fills and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
-| Market Intelligence Snapshots | Default-off background ingestion of immutable news/event + point-in-time FRED context; Intelligence may consume the latest fresh snapshot instead of making request-time external data calls |
+| Market Intelligence Snapshots | Default-off background ingestion of immutable news/event + point-in-time FRED context; each consuming Intelligence run is FK-bound to the exact persisted snapshot used instead of relying on request-time external data calls |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
 | Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision |
