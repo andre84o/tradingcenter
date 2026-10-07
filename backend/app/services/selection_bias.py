@@ -6,6 +6,7 @@ from typing import Any, Iterable
 
 
 SELECTION_BIAS_EVIDENCE_VERSION = "selection-bias-evidence-v1"
+DEFLATED_SHARPE_METHOD = "deflated_sharpe_trial_count_proxy_v1"
 MIN_SELECTION_BIAS_OBSERVATIONS = 4
 _EULER_GAMMA = 0.5772156649015329
 _EPSILON = 1e-12
@@ -62,7 +63,7 @@ def build_selection_bias_evidence(
         "observation_count": len(values),
         "trial_count": trials,
         "multiple_comparisons_method": (
-            "deflated_sharpe_trial_count_proxy_v1"
+            DEFLATED_SHARPE_METHOD
             if trials > 1
             else "probabilistic_sharpe_single_trial_v1"
         ),
@@ -194,6 +195,7 @@ def build_walk_forward_selection_bias_evidence(
 
 
 __all__ = [
+    "DEFLATED_SHARPE_METHOD",
     "MIN_SELECTION_BIAS_OBSERVATIONS",
     "SELECTION_BIAS_EVIDENCE_VERSION",
     "build_selection_bias_evidence",
