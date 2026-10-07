@@ -17,10 +17,16 @@ from app.services.paper_activation import (
     PaperActivationError,
     PostgresPaperActivationRepository,
 )
+from app.services.paper_feature_history import (
+    build_point_in_time_feature_history,
+)
 from app.services.paper_shadow import (
     PaperShadowError,
     PostgresPaperShadowRepository,
     evaluate_shadow_signal,
+)
+from app.services.postgres_repositories import (
+    PostgresColonyRepository,
 )
 from app.services.promotion_gate import (
     PostgresPromotionGateRepository,
@@ -48,6 +54,9 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
         )
 
     repository = PostgresPaperShadowRepository(
+        database_url=settings.database_url
+    )
+    feature_repository = PostgresColonyRepository(
         database_url=settings.database_url
     )
     champion = await repository.ensure_incumbent_champion()
@@ -103,15 +112,49 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                 if not isinstance(snapshots, dict) or not snapshots:
                     continue
 
+                exchange = str(
+                    intelligence_run.get("exchange")
+                    or settings.market_data_provider
+                ).lower()
+                champion_history = (
+                    await build_point_in_time_feature_history(
+                        repository=feature_repository,
+                        genome=run["champion_config"],
+                        symbol=symbol,
+                        exchange=exchange,
+                        intelligence_run=intelligence_run,
+                        audit_context={
+                            "runtime_context": "paper_shadow",
+                            "shadow_role": "champion",
+                            "paper_shadow_run_id": str(run["id"]),
+                        },
+                    )
+                )
+                challenger_history = (
+                    await build_point_in_time_feature_history(
+                        repository=feature_repository,
+                        genome=run["challenger_config"],
+                        symbol=symbol,
+                        exchange=exchange,
+                        intelligence_run=intelligence_run,
+                        audit_context={
+                            "runtime_context": "paper_shadow",
+                            "shadow_role": "challenger",
+                            "paper_shadow_run_id": str(run["id"]),
+                        },
+                    )
+                )
                 champion_decision = evaluate_shadow_signal(
                     genome=run["champion_config"],
                     symbol=symbol,
                     intelligence_run=intelligence_run,
+                    feature_history_result=champion_history,
                 )
                 challenger_decision = evaluate_shadow_signal(
                     genome=run["challenger_config"],
                     symbol=symbol,
                     intelligence_run=intelligence_run,
+                    feature_history_result=challenger_history,
                 )
                 market_regime = classify_point_in_time_regime(
                     snapshots
@@ -140,6 +183,9 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                         "execution_authority": False,
                         "additional_ai_provider_calls": 0,
                         "same_market_input": True,
+                        "feature_input_parity_version": (
+                            "paper-shadow-feature-parity-v1"
+                        ),
                     },
                 )
                 observations += int(inserted)
