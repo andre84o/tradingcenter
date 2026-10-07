@@ -169,7 +169,9 @@ def build_trigger_hypothesis_synthesis(
         "selected_hypothesis": selected,
         "hypothesis_history_gate": history_gate,
         "prior_hypothesis_registry_used": False,
-        "prior_hypothesis_history_used": True,
+        "prior_hypothesis_history_used": (
+            prior_hypotheses is not None
+        ),
     }
     return {
         **core,
