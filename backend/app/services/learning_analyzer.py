@@ -322,7 +322,7 @@ def _sign_consistency(
         for value in values
         if value != 0
     ]
-    if not comparable:
+    if len(comparable) < 2:
         return None
     matching = sum(
         1
