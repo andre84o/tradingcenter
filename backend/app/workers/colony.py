@@ -680,8 +680,15 @@ async def run_once() -> None:
         )
     colony = create_colony_repository(settings)
     intelligence = create_intelligence_repository(settings)
-    paper_experiments = PostgresPaperExperimentRepository(
-        database_url=settings.database_url
+    paper_experiments = (
+        PostgresPaperExperimentRepository(
+            database_url=settings.database_url
+        )
+        if (
+            settings.database_backend == "postgres"
+            and settings.database_url
+        )
+        else None
     )
 
     agents = await colony.ensure_seed_agents(
@@ -948,39 +955,40 @@ async def run_once() -> None:
                         ),
                     },
                 )
-                try:
-                    exposure_count = (
-                        await paper_experiments.record_decision_exposures(
-                            agent_id=agent["id"],
-                            decision_id=decision_id,
-                            context_snapshot={
-                                "symbol": symbol,
-                                "requested_action": signal.action.value,
-                                "strategy_score": str(signal.score),
-                                "strategy_version_id": (
-                                    str(agent["strategy_version_id"])
-                                    if agent.get("strategy_version_id")
-                                    is not None
-                                    else None
-                                ),
-                            },
+                if paper_experiments is not None:
+                    try:
+                        exposure_count = (
+                            await paper_experiments.record_decision_exposures(
+                                agent_id=agent["id"],
+                                decision_id=decision_id,
+                                context_snapshot={
+                                    "symbol": symbol,
+                                    "requested_action": signal.action.value,
+                                    "strategy_score": str(signal.score),
+                                    "strategy_version_id": (
+                                        str(agent["strategy_version_id"])
+                                        if agent.get("strategy_version_id")
+                                        is not None
+                                        else None
+                                    ),
+                                },
+                            )
                         )
-                    )
-                    if exposure_count:
+                        if exposure_count:
+                            print(
+                                "[colony] paper experiment exposure "
+                                f"agent={agent['lineage']} "
+                                f"decision_id={decision_id} "
+                                f"count={exposure_count}",
+                                flush=True,
+                            )
+                    except PaperExperimentRepositoryError as exc:
                         print(
-                            "[colony] paper experiment exposure "
+                            "[colony] paper experiment exposure unavailable "
                             f"agent={agent['lineage']} "
-                            f"decision_id={decision_id} "
-                            f"count={exposure_count}",
+                            f"error={type(exc).__name__}: {exc}",
                             flush=True,
                         )
-                except PaperExperimentRepositoryError as exc:
-                    print(
-                        "[colony] paper experiment exposure unavailable "
-                        f"agent={agent['lineage']} "
-                        f"error={type(exc).__name__}: {exc}",
-                        flush=True,
-                    )
 
                 history_audit = signal.snapshot.get(
                     "paper_feature_history"
