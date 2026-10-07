@@ -47,13 +47,13 @@ def authority_contract() -> dict[str, bool]:
 
 def normalize_variants(
     variants: list[dict[str, Any]],
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     if len(variants) < 2:
         raise PaperExperimentError(
             "paper experiments require at least two variants"
         )
 
-    normalized: list[dict[str, str]] = []
+    normalized: list[dict[str, Any]] = []
     seen: set[str] = set()
     for raw in variants:
         key = str(raw.get("key") or "").strip().lower()
@@ -74,10 +74,16 @@ def normalize_variants(
             raise PaperExperimentError(
                 f"variant weight must be positive for {key}"
             )
+        parameters = raw.get("parameters") or {}
+        if not isinstance(parameters, dict):
+            raise PaperExperimentError(
+                f"variant parameters must be an object for {key}"
+            )
         normalized.append(
             {
                 "key": key,
                 "weight": format(weight.normalize(), "f"),
+                "parameters": parameters,
             }
         )
 
