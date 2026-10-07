@@ -53,6 +53,7 @@ class RiskApproval:
     reason: str
     confidence: Decimal
     drawdown_pct: Decimal
+    requested_notional_usd: Decimal
     approved_notional_usd: Decimal
     stop_loss_price_usd: Decimal | None
     take_profit_price_usd: Decimal | None
@@ -207,6 +208,7 @@ def evaluate_risk(
     def reject(
         reason: str,
         *,
+        requested_notional_usd: Decimal = ZERO,
         audit_snapshot: dict[str, Any] | None = None,
     ) -> RiskApproval:
         return RiskApproval(
@@ -216,6 +218,7 @@ def evaluate_risk(
             reason=reason,
             confidence=confidence,
             drawdown_pct=drawdown,
+            requested_notional_usd=requested_notional_usd,
             approved_notional_usd=ZERO,
             stop_loss_price_usd=None,
             take_profit_price_usd=None,
@@ -241,6 +244,9 @@ def evaluate_risk(
             reason=forced_exit_reason,
             confidence=confidence,
             drawdown_pct=drawdown,
+            requested_notional_usd=(
+                context.position_quantity * context.market_price_usd
+            ),
             approved_notional_usd=(
                 context.position_quantity * context.market_price_usd
             ),
@@ -258,6 +264,9 @@ def evaluate_risk(
             reason="approved_exit",
             confidence=confidence,
             drawdown_pct=drawdown,
+            requested_notional_usd=(
+                context.position_quantity * context.market_price_usd
+            ),
             approved_notional_usd=(
                 context.position_quantity * context.market_price_usd
             ),
@@ -473,12 +482,14 @@ def evaluate_risk(
         if recovery_policy:
             return reject(
                 "risk_policy_below_min_notional",
+                requested_notional_usd=base_notional,
                 audit_snapshot=audit_snapshot,
             )
         return reject(
             "critic_high_risk_below_min_notional"
             if critic_reduced
             else "insufficient_risk_capacity",
+            requested_notional_usd=base_notional,
             audit_snapshot=audit_snapshot,
         )
 
@@ -503,6 +514,7 @@ def evaluate_risk(
         ):
             return reject(
                 "colony_total_exposure_guard",
+                requested_notional_usd=base_notional,
                 audit_snapshot=audit_snapshot,
             )
 
@@ -534,6 +546,7 @@ def evaluate_risk(
         reason=reason,
         confidence=confidence,
         drawdown_pct=drawdown,
+        requested_notional_usd=base_notional,
         approved_notional_usd=approved_notional,
         stop_loss_price_usd=stop_loss_price,
         take_profit_price_usd=take_profit_price,
