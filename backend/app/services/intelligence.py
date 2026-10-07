@@ -556,6 +556,9 @@ async def _call_and_store(
     provider_budget_fallback: (
         Callable[[str], dict[str, Any]] | None
     ) = None,
+    invalid_output_fallback: (
+        Callable[[str], dict[str, Any]] | None
+    ) = None,
     parsed_output_transform: (
         Callable[[dict[str, Any]], dict[str, Any]] | None
     ) = None,
@@ -638,9 +641,23 @@ async def _call_and_store(
         )
         return result, parsed
 
-    raise IntelligenceError(
+    reason = (
         f"{role} returned invalid JSON after 2 attempts: {last_error}"
     )
+    if invalid_output_fallback is not None:
+        parsed = invalid_output_fallback(reason)
+        if parsed_output_transform is not None:
+            parsed = parsed_output_transform(parsed)
+        parsed = await _save_invalid_provider_output_fallback(
+            run_id=run_id,
+            role=role,
+            parsed_output=parsed,
+            repository=repository,
+            reason=reason,
+        )
+        return None, parsed
+
+    raise IntelligenceError(reason)
 
 
 async def _get_news_context(
@@ -1025,6 +1042,46 @@ async def _save_disabled_role_output(
         flush=True,
     )
     return parsed_output
+
+
+async def _save_invalid_provider_output_fallback(
+    *,
+    run_id: UUID,
+    role: str,
+    parsed_output: dict[str, Any],
+    repository: Any,
+    reason: str,
+) -> dict[str, Any]:
+    persisted_role = get_model_spec(role).role
+    payload = {
+        **parsed_output,
+        "provider_output_invalid": True,
+        "provider_output_reason": reason[:400],
+    }
+    result = ProviderResult(
+        role=persisted_role,
+        provider="python",
+        model="provider-output-fallback-v1",
+        text=json.dumps(payload, separators=(",", ":")),
+        input_tokens=0,
+        output_tokens=0,
+        cached_tokens=0,
+        search_queries=0,
+        source_urls=[],
+        estimated_cost_usd=Decimal("0"),
+        finish_reason="provider_output_invalid",
+    )
+    await repository.save_output(
+        run_id=run_id,
+        result=result,
+        parsed_output=payload,
+    )
+    print(
+        "[intelligence] provider output fallback "
+        f"role={role} reason={reason}",
+        flush=True,
+    )
+    return payload
 
 
 async def _save_budget_blocked_role_output(
@@ -1465,6 +1522,13 @@ async def run_intelligence_cycle(
                     symbols,
                     reason=(
                         "DeepSeek Quant provider budget hard limit reached; "
+                        + reason
+                    ),
+                ),
+                invalid_output_fallback=lambda reason: neutral_quant_analysis(
+                    symbols,
+                    reason=(
+                        "DeepSeek Quant returned unusable JSON after bounded retry; "
                         + reason
                     ),
                 ),
