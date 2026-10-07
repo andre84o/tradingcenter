@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, AsyncIterator
+
+from websockets.asyncio.client import connect
 
 
 ZERO = Decimal("0")
@@ -212,3 +215,103 @@ def build_observation(
         bids=tuple(depth_bids),
         asks=tuple(depth_asks),
     )
+
+
+async def stream_okx_book_observations(
+    *,
+    url: str,
+    instrument_ids: list[str],
+) -> AsyncIterator[OKXBookObservation]:
+    latest_bbo: dict[str, dict[str, Any]] = {}
+    latest_book: dict[str, dict[str, Any]] = {}
+
+    async with connect(
+        url,
+        ping_interval=20,
+        ping_timeout=20,
+        close_timeout=5,
+        max_queue=2048,
+    ) as websocket:
+        await websocket.send(
+            json.dumps(
+                build_subscription(
+                    instrument_ids
+                )
+            )
+        )
+
+        async for raw_message in websocket:
+            if isinstance(raw_message, bytes):
+                raw_message = raw_message.decode(
+                    "utf-8"
+                )
+
+            try:
+                payload = json.loads(raw_message)
+            except (
+                json.JSONDecodeError,
+                TypeError,
+            ) as exc:
+                raise OKXVenueObserverError(
+                    "OKX WebSocket returned invalid JSON"
+                ) from exc
+
+            if not isinstance(payload, dict):
+                continue
+
+            event = payload.get("event")
+            if event == "error":
+                raise OKXVenueObserverError(
+                    "OKX subscription failed: "
+                    f"{payload.get('code') or 'unknown'} "
+                    f"{payload.get('msg') or 'unknown error'}"
+                )
+            if event:
+                continue
+
+            arg = payload.get("arg")
+            data = payload.get("data")
+            if (
+                not isinstance(arg, dict)
+                or not isinstance(data, list)
+                or not data
+            ):
+                continue
+
+            instrument_id = str(
+                arg.get("instId") or ""
+            ).strip().upper()
+            channel = str(
+                arg.get("channel") or ""
+            )
+            row = data[0]
+            if (
+                not instrument_id
+                or not isinstance(row, dict)
+            ):
+                continue
+
+            if channel == "bbo-tbt":
+                latest_bbo[instrument_id] = row
+            elif channel == "books5":
+                latest_book[instrument_id] = row
+            else:
+                continue
+
+            bbo_row = latest_bbo.get(
+                instrument_id
+            )
+            book_row = latest_book.get(
+                instrument_id
+            )
+            if (
+                bbo_row is None
+                or book_row is None
+            ):
+                continue
+
+            yield build_observation(
+                instrument_id=instrument_id,
+                bbo_row=bbo_row,
+                book_row=book_row,
+            )
