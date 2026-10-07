@@ -1996,6 +1996,46 @@ def run_multitimeframe_backtest(
                     ),
                 }
 
+        exit_audit_context: dict[str, Any] | None = None
+        if (
+            approved_action in {
+                TradeAction.SELL,
+                TradeAction.CLOSE,
+            }
+            and forced_reason is None
+        ):
+            if pending_continuation:
+                raw_exit_context = pending_liquidity_order.get(
+                    "exit_context"
+                )
+                exit_audit_context = (
+                    dict(raw_exit_context)
+                    if isinstance(raw_exit_context, dict)
+                    else {}
+                )
+            else:
+                exit_audit_context = {
+                    "exit_score": score,
+                    "exit_quant_score": quant_score,
+                    "exit_timeframe_scores": dict(
+                        latest_timeframe_scores
+                    ),
+                    "exit_strategy_snapshot": (
+                        _strategy_audit_snapshot(
+                            strategy_type=definition.strategy_type,
+                            signal=registered_signal,
+                            as_of=execution_time,
+                            current_price=execution_price,
+                            quant_score=quant_score,
+                            timeframe_scores=(
+                                latest_timeframe_scores
+                            ),
+                            snapshots=prepared_snapshots,
+                            source="strategy_evaluation",
+                        )
+                    ),
+                }
+
         execution_action = approved_action
         execution_notional_usd = approved_notional_usd
         liquidity_fill = None
@@ -2050,6 +2090,7 @@ def run_multitimeframe_backtest(
                             else None
                         ),
                         "entry_context": entry_audit_context,
+                        "exit_context": exit_audit_context,
                     }
                     liquidity_pending_order_count += 1
                 continue
@@ -2117,6 +2158,7 @@ def run_multitimeframe_backtest(
                             else None
                         ),
                         "entry_context": entry_audit_context,
+                        "exit_context": exit_audit_context,
                     }
                     liquidity_pending_order_count += 1
 
