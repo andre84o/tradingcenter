@@ -1409,8 +1409,12 @@ def test_snapshot_mode_news_never_calls_live_sources() -> None:
         "id": uuid4(),
         "schema_version": "market-intel-snapshot-v1",
         "snapshot_fingerprint": "a" * 64,
-        "observed_at": "2026-10-07T08:00:00+00:00",
-        "available_at": "2026-10-07T08:00:01+00:00",
+        "observed_at": datetime(
+            2026, 10, 7, 8, 0, tzinfo=timezone.utc
+        ),
+        "available_at": datetime(
+            2026, 10, 7, 8, 0, 1, tzinfo=timezone.utc
+        ),
         "freshness_seconds": 10.0,
         "source_manifest": [
             {
@@ -1462,6 +1466,15 @@ def test_snapshot_mode_news_never_calls_live_sources() -> None:
         result["market_intel_snapshot"]["snapshot_fingerprint"]
         == "a" * 64
     )
+    assert (
+        result["market_intel_snapshot"]["observed_at"]
+        == "2026-10-07T08:00:00+00:00"
+    )
+    assert (
+        result["market_intel_snapshot"]["available_at"]
+        == "2026-10-07T08:00:01+00:00"
+    )
+    json.dumps(repository.saved[0][2])
     assert repository.saved[0][0] == "market_intel_snapshot"
 
 
