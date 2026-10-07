@@ -83,6 +83,8 @@ def test_promotion_policy_snapshot_marks_thresholds_provisional() -> None:
     assert snapshot["require_positive_net_pnl"] is True
     assert snapshot["require_execution_cost_evidence"] is True
     assert snapshot["require_drawdown_evidence"] is True
+    assert snapshot["selection_bias_evidence_required"] is False
+    assert snapshot["selection_bias_evidence_observational_only"] is True
 
 
 def test_promotion_policy_promotes_with_complete_hardening_evidence() -> None:
