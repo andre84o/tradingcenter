@@ -510,6 +510,31 @@ async def agent_replay_live(
     )
 
 
+@protected_api.get("/risk/correlated-exposure/latest")
+async def risk_correlated_exposure_latest():
+    repository = _require_agent_replay_repository()
+    try:
+        row = await repository.get_latest_correlated_exposure()
+    except AgentReplayRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Correlated exposure unavailable",
+        ) from exc
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No correlated exposure evaluated yet",
+        )
+    return {
+        "decision_id": str(row["decision_id"]),
+        "symbol": row["symbol"],
+        "evaluated_at": row["created_at"],
+        "context": row["context"] or {},
+        "execution_authority": False,
+    }
+
+
 @protected_api.get("/market-regime/latest")
 async def market_regime_latest(symbol: str = "BTC/USD"):
     settings = get_settings()

@@ -32,6 +32,7 @@ import {
   SignalsChartTile,
   CalibrationTable,
   RegimeTile,
+  CorrelatedExposurePanel,
   useCapabilities,
 } from "./sage-live-tiles";
 import type { PaperMonitoring } from "./paper-monitoring-section";
@@ -572,6 +573,7 @@ export function SageDashboard({
                   <p className="mt-2 text-xs text-slate-500">Mark = latest quant close (shortest timeframe).</p>
                 </div>
               )}
+              <CorrelatedExposurePanel apiUrl={apiUrl} />
             </Tile>
 
             {/* 3. TRADE BLOTTER — realized round trips */}

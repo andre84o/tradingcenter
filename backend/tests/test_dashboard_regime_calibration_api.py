@@ -31,6 +31,11 @@ class FakeReplayRepository:
         self.error = error
         self.symbols: list[str] = []
 
+    async def get_latest_correlated_exposure(self):
+        if self.error:
+            raise AgentReplayRepositoryError("boom")
+        return self.row
+
     async def get_latest_market_regime(self, *, symbol):
         self.symbols.append(symbol)
         if self.error:
@@ -173,5 +178,56 @@ def test_confidence_calibration_latest_503_on_error(monkeypatch) -> None:
     )
 
     response = client.get("/v1/learning/confidence-calibration/latest")
+
+    assert response.status_code == 503
+
+
+def test_correlated_exposure_latest_returns_context(monkeypatch) -> None:
+    context = {
+        "status": "READY",
+        "raw_total_exposure_usd": "40",
+        "effective_correlated_exposure_usd": "71.2",
+        "largest_correlated_cluster": ["BTC/USD", "ETH/USD"],
+        "pairwise_correlations": [
+            {"left_symbol": "BTC/USD", "right_symbol": "ETH/USD", "correlation": "0.78", "overlap_count": 72}
+        ],
+    }
+    repo = FakeReplayRepository(
+        row={
+            "decision_id": "33333333-3333-3333-3333-333333333333",
+            "symbol": "BTC/USD",
+            "created_at": OBSERVED_AT,
+            "context": context,
+        }
+    )
+    monkeypatch.setattr(main, "_require_agent_replay_repository", lambda: repo)
+
+    response = client.get("/v1/risk/correlated-exposure/latest")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["context"] == context
+    assert body["symbol"] == "BTC/USD"
+    assert body["execution_authority"] is False
+
+
+def test_correlated_exposure_latest_404_when_none(monkeypatch) -> None:
+    monkeypatch.setattr(
+        main, "_require_agent_replay_repository", lambda: FakeReplayRepository()
+    )
+
+    response = client.get("/v1/risk/correlated-exposure/latest")
+
+    assert response.status_code == 404
+
+
+def test_correlated_exposure_latest_503_on_error(monkeypatch) -> None:
+    monkeypatch.setattr(
+        main,
+        "_require_agent_replay_repository",
+        lambda: FakeReplayRepository(error=True),
+    )
+
+    response = client.get("/v1/risk/correlated-exposure/latest")
 
     assert response.status_code == 503

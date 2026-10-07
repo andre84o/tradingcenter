@@ -349,6 +349,14 @@ type ResearchExperiment = {
     direction_entries?: Record<string, number>;
     exit_reason_counts?: Record<string, number>;
     setup_rejection_counts?: Record<string, number>;
+    selection_bias_evidence?: {
+      status?: string;
+      trial_count?: number;
+      observation_count?: number;
+      raw_sharpe_ratio?: string | number | null;
+      probabilistic_sharpe_ratio?: string | number | null;
+      deflated_sharpe_ratio?: string | number | null;
+    };
   };
 };
 
@@ -500,11 +508,55 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
     b.direction_entries || b.exit_reason_counts || b.setup_rejection_counts
       ? { dir: b.direction_entries ?? {}, exits: b.exit_reason_counts ?? {}, rej: b.setup_rejection_counts ?? {} }
       : null;
-  if (s.windows.length === 0 && bench.length === 0 && !diag) {
+  const sbe = b.selection_bias_evidence;
+  if (s.windows.length === 0 && bench.length === 0 && !diag && !sbe) {
     return <p className="text-xs text-slate-400">No walk-forward, benchmark or diagnostics detail.</p>;
   }
+  const sharpeTone = (v: number | null) => (v === null ? "#cbd5e1" : v >= 0.95 ? POS : v >= 0.5 ? AMBER : NEG);
+  const sharpeGauge = (label: string, v: number | null, hint: string) => (
+    <div title={hint}>
+      <div className="mb-1 flex items-center justify-between text-xs">
+        <span className="text-slate-500">{label}</span>
+        <span className="tabular-nums font-semibold" style={{ color: v === null ? "#94a3b8" : sharpeTone(v) }}>
+          {v === null ? "—" : v.toFixed(3)}
+        </span>
+      </div>
+      <div className="relative">
+        <Bar value={(v ?? 0) * 100} tone={sharpeTone(v)} />
+        <span className="absolute inset-y-0 w-px" style={{ left: "95%", background: "#475569" }} aria-hidden />
+      </div>
+    </div>
+  );
   return (
     <div className="space-y-3">
+      {sbe && (
+        <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
+          <div className="mb-2 flex items-center justify-between">
+            <Label>Selection-bias check</Label>
+            <Chip tone={sbe.status === "READY" ? "neutral" : "warn"}>{humanize(sbe.status).toLowerCase()}</Chip>
+          </div>
+          {sbe.status === "READY" ? (
+            <div className="space-y-2">
+              {sharpeGauge(
+                "Deflated Sharpe (DSR)",
+                num(sbe.deflated_sharpe_ratio ?? null),
+                "Probability the Sharpe is real after correcting for how many variants were tried",
+              )}
+              {sharpeGauge(
+                "Probabilistic Sharpe (PSR)",
+                num(sbe.probabilistic_sharpe_ratio ?? null),
+                "Probability the true Sharpe is above zero",
+              )}
+              <p className="text-xs tabular-nums text-slate-500">
+                raw Sharpe {num(sbe.raw_sharpe_ratio ?? null)?.toFixed(2) ?? "—"} · {sbe.observation_count ?? 0} windows ·{" "}
+                {sbe.trial_count ?? 1} trial{(sbe.trial_count ?? 1) === 1 ? "" : "s"} · line = 0.95
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">Not enough out-of-sample windows to judge selection bias.</p>
+          )}
+        </div>
+      )}
       {s.windows.length > 0 && (
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
           <Label>Walk-forward windows</Label>
@@ -682,6 +734,8 @@ export function ResearchTiles({
               const dd = num(m.worst_max_drawdown_pct) ?? num(s.summary.max_drawdown_pct);
               const trades = m.trade_count ?? s.summary.trade_count;
               const bmk = num(s.summary.paired_deltas?.strategy_minus_buy_and_hold_mean_pct);
+              const sbe = s.summary.selection_bias_evidence;
+              const dsr = sbe?.status === "READY" ? num(sbe.deflated_sharpe_ratio ?? null) : null;
               return (
                 <Expandable
                   key={s.id}
@@ -704,6 +758,14 @@ export function ResearchTiles({
                       {dd !== null && <span style={{ color: NEG }}>{dd.toFixed(1)}%</span>}
                       {trades !== undefined && <span>{trades}t</span>}
                       {bmk !== null && <span style={{ color: toneColor(bmk) }}>bmk {pct(bmk)}</span>}
+                      {dsr !== null && (
+                        <span
+                          style={{ color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG }}
+                          title="Deflated Sharpe: probability the edge is real after correcting for the number of variants tried"
+                        >
+                          DSR {dsr.toFixed(2)}
+                        </span>
+                      )}
                     </span>
                   }
                 >
@@ -783,6 +845,7 @@ export function ResearchTiles({
       {/* CHAMPION & SHADOWS */}
       <Tile className="md:col-span-2 xl:col-span-4" maxH={maxH.champion}>
         <TileTitle>Champion &amp; shadows</TileTitle>
+        <ChampionHealthPanel apiUrl={apiUrl} />
         {latestChampion ? (
           <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
             <Label>Latest champion event</Label>
@@ -981,6 +1044,14 @@ type Finding = {
   loser_samples: number;
   effect_size?: string | number | null;
   direction_consistency?: string | number | null;
+  result_json?: {
+    effectiveness?: {
+      status?: string;
+      rank_ic?: string | number | null;
+      icir?: string | number | null;
+      sample_count?: number;
+    };
+  };
 };
 
 type EvidencePolicy = {
@@ -1298,6 +1369,36 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
   );
 }
 
+/** Centred rank-IC bar (−0.3 … 0 … +0.3) with ICIR; hidden for pre-v1.3 runs. */
+function RankIcBar({ finding }: { finding: Finding }) {
+  const eff = finding.result_json?.effectiveness;
+  const ic = eff?.status === "available" ? num(eff.rank_ic ?? null) : null;
+  const icir = eff?.status === "available" ? num(eff.icir ?? null) : null;
+  if (ic === null) return null;
+  const w = Math.min(1, Math.abs(ic) / 0.3) * 50;
+  return (
+    <div className="mt-2" title="Rank IC: Spearman correlation between the feature and trade return">
+      <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
+        <span className="text-slate-500">rank IC</span>
+        <span>
+          <span className="font-semibold" style={{ color: toneColor(ic) }}>
+            {ic >= 0 ? "+" : ""}
+            {ic.toFixed(3)}
+          </span>
+          {icir !== null && <span className="text-slate-500"> · ICIR {icir.toFixed(2)}</span>}
+        </span>
+      </div>
+      <div className="relative h-2 w-full overflow-hidden rounded-full" style={{ background: SURFACE }}>
+        <div className="absolute inset-y-0 left-1/2 w-px" style={{ background: BORDER }} />
+        <div
+          className="absolute inset-y-0 rounded-full"
+          style={{ background: ic >= 0 ? POS : NEG, left: ic >= 0 ? "50%" : `${50 - w}%`, width: `${w}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 /** Learning + Cost-drag + Research ingestion + Capability center (demo order). */
 export function LearningTiles({
   apiUrl,
@@ -1327,8 +1428,9 @@ export function LearningTiles({
   const supported = new Set(a?.policy?.result_json?.supported_features ?? []);
   const metrics = a?.policy?.result_json?.metrics;
   const sampleSize = a?.detail.sample_size ?? 0;
+  const absIc = (f: Finding) => Math.abs(num(f.result_json?.effectiveness?.rank_ic ?? null) ?? 0);
   const features = [...(a?.findings ?? [])]
-    .sort((x, y) => (x.status === "signal" ? 0 : 1) - (y.status === "signal" ? 0 : 1))
+    .sort((x, y) => (x.status === "signal" ? 0 : 1) - (y.status === "signal" ? 0 : 1) || absIc(y) - absIc(x))
     .slice(0, 8);
   const regimes = a?.detail.result_json?.regime_summaries ?? [];
   const failures = a?.detail.result_json?.failure_modes ?? [];
@@ -1418,6 +1520,7 @@ export function LearningTiles({
                     <div className="mt-1.5">
                       <Bar value={consistency} tone={f.status === "signal" ? ACCENT : "#94a3b8"} />
                     </div>
+                    <RankIcBar finding={f} />
                   </div>
                 );
               })}
@@ -1744,6 +1847,7 @@ export function SignalsChartTile({
 
   const [wrapRef, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const candles = (s.data?.candles ?? [])
     .map((c) => ({ t: new Date(c.time).getTime(), v: num(c.close) }))
@@ -1918,9 +2022,12 @@ export function SignalsChartTile({
               width={W}
               height={PRICE_H}
               viewBox={`0 0 ${W} ${PRICE_H}`}
-              className="block"
+              className="block cursor-pointer"
               onMouseMove={onMove}
               onMouseLeave={() => setHover(null)}
+              onClick={() => {
+                if (hover !== null) setSelectedId(decisions[hover].id);
+              }}
             >
               <defs>
                 <linearGradient id="sg-price-fill" x1="0" y1="0" x2="0" y2="1">
@@ -2052,10 +2159,13 @@ export function SignalsChartTile({
               </span>
               <span className="inline-flex items-center gap-1">◎ executed</span>
               <span>faded = blocked by risk</span>
+              <span>· click a signal for detail</span>
             </div>
           </>
         )}
       </div>
+
+      {selectedId && <DecisionDetail apiUrl={apiUrl} decisionId={selectedId} onClose={() => setSelectedId(null)} />}
 
       {/* latest actionable signals */}
       {decisions.some((d) => d.kind !== "hold") && (
@@ -2071,7 +2181,13 @@ export function SignalsChartTile({
                 const cf = num(d.confidence);
                 const c = markerColor(d.kind);
                 return (
-                  <div key={d.id} className="flex items-center gap-3 rounded-xl p-2.5" style={{ background: SURFACE_ALT }}>
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setSelectedId(d.id)}
+                    className="flex items-center gap-3 rounded-xl p-2.5 text-left transition-colors hover:brightness-[0.98]"
+                    style={{ background: SURFACE_ALT, outline: selectedId === d.id ? `2px solid ${ACCENT}` : undefined }}
+                  >
                     <span
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
                       style={{ background: d.kind === "buy" ? "#e4f0ea" : "#f6e8e8", color: c }}
@@ -2098,7 +2214,7 @@ export function SignalsChartTile({
                         {sc.toFixed(2)}
                       </span>
                     )}
-                  </div>
+                  </button>
                 );
               })}
           </div>
@@ -2405,3 +2521,495 @@ export function RegimeTile({
     </Tile>
   );
 }
+
+/* ============================= champion health =========================== */
+
+type ChampionHealth = {
+  status: "HEALTHY" | "WATCH" | "DEGRADED" | "INSUFFICIENT_EVIDENCE" | "NO_CHAMPION" | string;
+  sample_size: number;
+  recent_sample_size: number;
+  prior_sample_size: number;
+  min_sample_size: number;
+  recent_window: number;
+  metrics?: {
+    recent_mean_net_return_pct?: string | null;
+    prior_mean_net_return_pct?: string | null;
+    recent_vs_prior_return_delta_pct?: string | null;
+    recent_mean_excess_return_pct?: string | null;
+    recent_economic_pnl_after_ai_cost_usd?: string | null;
+    recent_positive_return_rate?: string | null;
+    max_consecutive_losses?: number | null;
+  };
+  reasons?: string[];
+  champion?: { champion_since?: string | null; lineage?: string | null; strategy_version?: string | null } | null;
+};
+
+const HEALTH_TONE: Record<string, ChipTone> = {
+  HEALTHY: "pos",
+  WATCH: "warn",
+  DEGRADED: "neg",
+  INSUFFICIENT_EVIDENCE: "neutral",
+  NO_CHAMPION: "neutral",
+};
+
+/** Forward-performance health of the active champion (advisory only). */
+function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
+  const s = useLoad(
+    [apiUrl],
+    async (getToken, force) => apiGet<ChampionHealth>(apiUrl, "/v1/champion-health/current", await getToken(), force),
+    60_000,
+  );
+  const h = s.data;
+  if (!h) {
+    return (
+      <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+        <Label>Champion health</Label>
+        <p className="mt-1 text-xs text-slate-500">
+          {s.loading ? "Loading…" : `Unavailable${s.error ? ` (${s.error})` : ""}.`}
+        </p>
+      </div>
+    );
+  }
+  const m = h.metrics ?? {};
+  const recent = num(m.recent_mean_net_return_pct ?? null);
+  const prior = num(m.prior_mean_net_return_pct ?? null);
+  const delta = num(m.recent_vs_prior_return_delta_pct ?? null);
+  const excess = num(m.recent_mean_excess_return_pct ?? null);
+  const econ = num(m.recent_economic_pnl_after_ai_cost_usd ?? null);
+  const posRate = num(m.recent_positive_return_rate ?? null);
+  const streak = m.max_consecutive_losses ?? null;
+  const evidencePct = Math.min(100, (h.sample_size / Math.max(1, h.min_sample_size)) * 100);
+
+  return (
+    <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+      <div className="flex items-center justify-between">
+        <Label>Champion health</Label>
+        <Chip tone={HEALTH_TONE[h.status] ?? "neutral"}>{humanize(h.status).toLowerCase()}</Chip>
+      </div>
+      <p className="mt-1 text-xs tabular-nums text-slate-500">
+        last {h.recent_sample_size} of {h.recent_window} forward trades vs {h.prior_sample_size} before
+      </p>
+
+      {h.status === "INSUFFICIENT_EVIDENCE" && (
+        <div className="mt-2 flex items-center gap-2">
+          <Bar value={evidencePct} tone={ACCENT} />
+          <span className="w-16 shrink-0 text-right text-xs tabular-nums text-slate-500">
+            {h.sample_size}/{h.min_sample_size}
+          </span>
+        </div>
+      )}
+
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <Stat k="recent mean" v={recent !== null ? pct(recent, 2) : "—"} tone={recent !== null ? toneColor(recent) : undefined} />
+        <Stat k="prior mean" v={prior !== null ? pct(prior, 2) : "—"} />
+        <Stat k="Δ vs prior" v={delta !== null ? signPp(delta, 2) : "—"} tone={delta !== null ? toneColor(delta) : undefined} />
+        <Stat k="excess" v={excess !== null ? pct(excess, 2) : "—"} tone={excess !== null ? toneColor(excess) : undefined} />
+        <Stat k="econ PnL" v={econ !== null ? signUsd(econ, 2) : "—"} tone={econ !== null ? toneColor(econ) : undefined} />
+        <Stat k="loss streak" v={streak ?? "—"} tone={streak !== null && streak >= 5 ? NEG : undefined} />
+      </div>
+
+      {posRate !== null && (
+        <div className="mt-2">
+          <div className="mb-1 flex items-center justify-between text-xs">
+            <span className="text-slate-500">positive trades</span>
+            <span className="tabular-nums text-slate-700">{Math.round(posRate * 100)}%</span>
+          </div>
+          <Bar value={posRate * 100} tone={posRate >= 0.5 ? POS : AMBER} />
+        </div>
+      )}
+
+      {(h.reasons ?? []).length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {(h.reasons ?? []).map((r) => (
+            <Chip key={r} tone={r === "forward_metrics_stable" ? "pos" : "neutral"}>
+              {humanize(r)}
+            </Chip>
+          ))}
+        </div>
+      )}
+      <p className="mt-2 text-xs text-slate-400">advisory only · no automatic rollback</p>
+    </div>
+  );
+}
+
+/* =========================== correlated exposure ========================= */
+
+type CorrelatedExposure = {
+  symbol: string;
+  evaluated_at: string;
+  context: {
+    status?: string;
+    correlation_threshold?: string | number | null;
+    raw_total_exposure_usd?: string | number | null;
+    effective_correlated_exposure_usd?: string | number | null;
+    correlation_weighted_overlap_usd?: string | number | null;
+    largest_correlated_cluster?: string[];
+    largest_correlated_cluster_exposure_usd?: string | number | null;
+    pairwise_correlations?: { left_symbol: string; right_symbol: string; correlation: string | number | null; overlap_count?: number }[];
+  };
+};
+
+/** Hidden concentration: raw vs correlation-adjusted exposure from the latest risk evaluation. */
+export function CorrelatedExposurePanel({ apiUrl }: { apiUrl: string }) {
+  const s = useLoad(
+    [apiUrl],
+    async (getToken, force) =>
+      apiGet<CorrelatedExposure>(apiUrl, "/v1/risk/correlated-exposure/latest", await getToken(), force),
+    60_000,
+  );
+  const d = s.data;
+  if (!d) {
+    return (
+      <div className="mt-4 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+        <Label>Correlated exposure</Label>
+        <p className="mt-1 text-xs text-slate-500">
+          {s.loading
+            ? "Loading…"
+            : s.error === "HTTP 404"
+            ? "Not evaluated yet — computed on BUY decisions with open exposure."
+            : `Unavailable${s.error ? ` (${s.error})` : ""}.`}
+        </p>
+      </div>
+    );
+  }
+  const c = d.context;
+  const raw = num(c.raw_total_exposure_usd ?? null);
+  const eff = num(c.effective_correlated_exposure_usd ?? null);
+  const cluster = c.largest_correlated_cluster ?? [];
+  const clusterUsd = num(c.largest_correlated_cluster_exposure_usd ?? null);
+  const scale = Math.max(raw ?? 0, eff ?? 0, 1);
+  const ready = c.status === "READY";
+  return (
+    <div className="mt-4 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+      <div className="flex items-center justify-between">
+        <Label>Correlated exposure</Label>
+        <span className="flex items-center gap-2">
+          <span className="text-xs tabular-nums text-slate-500">{d.evaluated_at.slice(0, 16).replace("T", " ")}</span>
+          <Chip tone={ready ? "neutral" : "warn"}>{humanize(c.status).toLowerCase()}</Chip>
+        </span>
+      </div>
+      {ready ? (
+        <div className="mt-2 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            {[
+              { k: "Raw exposure", v: raw, tone: ACCENT },
+              { k: "Effective (correlation-adjusted)", v: eff, tone: eff !== null && raw !== null && eff > raw * 1.25 ? AMBER : ACCENT },
+            ].map((r) => (
+              <div key={r.k}>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="text-slate-600">{r.k}</span>
+                  <span className="font-semibold tabular-nums text-slate-800">{r.v !== null ? usd(r.v, 2) : "—"}</span>
+                </div>
+                <Bar value={((r.v ?? 0) / scale) * 100} tone={r.tone} />
+              </div>
+            ))}
+            {cluster.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-xs text-slate-500">largest cluster</span>
+                {cluster.map((sym) => (
+                  <Chip key={sym} tone="accent">
+                    {sym}
+                  </Chip>
+                ))}
+                {clusterUsd !== null && <span className="text-xs tabular-nums text-slate-500">{usd(clusterUsd, 2)}</span>}
+              </div>
+            )}
+          </div>
+          <div>
+            <p className="mb-1 text-xs text-slate-500">
+              1h return correlation · cluster at ≥ {num(c.correlation_threshold ?? null)?.toFixed(2) ?? "0.70"}
+            </p>
+            <div className="space-y-1.5">
+              {(c.pairwise_correlations ?? []).map((p) => {
+                const r = num(p.correlation ?? null) ?? 0;
+                const w = Math.min(1, Math.abs(r)) * 50;
+                return (
+                  <div key={`${p.left_symbol}-${p.right_symbol}`} className="flex items-center gap-2 text-xs">
+                    <span className="w-32 shrink-0 text-slate-700">
+                      {p.left_symbol} ↔ {p.right_symbol}
+                    </span>
+                    <div className="relative h-2 flex-1 overflow-hidden rounded-full" style={{ background: SURFACE }}>
+                      <div className="absolute inset-y-0 left-1/2 w-px" style={{ background: BORDER }} />
+                      <div
+                        className="absolute inset-y-0 rounded-full"
+                        style={{ background: Math.abs(r) >= 0.7 ? AMBER : ACCENT, left: r >= 0 ? "50%" : `${50 - w}%`, width: `${w}%` }}
+                      />
+                    </div>
+                    <span className="w-10 shrink-0 text-right tabular-nums text-slate-700">{r.toFixed(2)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-1 text-xs text-slate-500">
+          {c.status === "INSUFFICIENT_SYMBOLS"
+            ? "Only one symbol with exposure — nothing to correlate."
+            : "Not enough overlapping price history to correlate."}
+          {raw !== null ? ` Raw exposure ${usd(raw, 2)}.` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ============================ decision drill-down ======================== */
+
+type Provenance = {
+  decision: {
+    id: string;
+    lineage?: string | null;
+    agent_number?: number | null;
+    symbol: string;
+    action: string;
+    confidence?: string | number | null;
+    strategy_score?: string | number | null;
+    rationale_summary?: string | null;
+    created_at: string;
+  };
+  risk?: {
+    approved?: boolean;
+    reason?: string;
+    requested_notional_usd?: string | number | null;
+    approved_notional_usd?: string | number | null;
+    snapshot?: {
+      market_reference_age_seconds?: string | number | null;
+      entry_market_reference_max_age_seconds?: string | number | null;
+    } | null;
+  } | null;
+  runtime_experience_recall?: {
+    status?: string;
+    candidate_count?: number;
+    recalled_count?: number;
+    recalled_outcomes?: {
+      outcome_id: string;
+      closed_at?: string | null;
+      outcome?: string | null;
+      net_return_pct?: string | number | null;
+      entry_primary_regime?: string | null;
+      matches?: { strategy_version?: boolean; genome_fingerprint?: boolean; primary_regime?: boolean };
+    }[];
+    summary?: { wins?: number; losses?: number; flats?: number; mean_net_return_pct?: string | number | null };
+  } | null;
+  runtime_intelligence?: {
+    grounding?: {
+      linked_output_count?: number;
+      output_count?: number;
+      explanation_sv?: string | null;
+      outputs?: { role: string; provider?: string | null; model?: string | null; status: string; explanation_sv?: string | null }[];
+    } | null;
+  } | null;
+  execution_order_events?: { status: string; occurred_at?: string | null; source?: string | null }[];
+  integrity?: Record<string, boolean>;
+};
+
+const INTEGRITY_LABELS: [string, string][] = [
+  ["runtime_intelligence_linked", "intel"],
+  ["ai_grounding_linked", "grounding"],
+  ["risk_evaluation_linked", "risk"],
+  ["experience_recall_linked", "recall"],
+  ["execution_order_linked", "order"],
+  ["execution_fill_linked", "fill"],
+  ["trade_linked", "trade"],
+  ["outcome_linked", "outcome"],
+];
+
+/** Read-only drill-down for one decision via /v1/decision-provenance/{id}. */
+export function DecisionDetail({ apiUrl, decisionId, onClose }: { apiUrl: string; decisionId: string; onClose: () => void }) {
+  const s = useLoad([apiUrl, decisionId], async (getToken, force) =>
+    apiGet<Provenance>(apiUrl, `/v1/decision-provenance/${decisionId}`, await getToken(), force),
+  );
+  const p = s.data;
+  return (
+    <div className="mt-4 rounded-xl border p-3" style={{ background: SURFACE_ALT, borderColor: BORDER }}>
+      <div className="flex items-center justify-between">
+        <Label>Decision detail</Label>
+        <button onClick={onClose} className="rounded-md px-2 py-0.5 text-xs text-slate-500 hover:bg-black/[0.04]">
+          close ✕
+        </button>
+      </div>
+      {!p ? (
+        <p className="mt-1 text-xs text-slate-500">{s.loading ? "Loading…" : `Unavailable${s.error ? ` (${s.error})` : ""}.`}</p>
+      ) : (
+        <DecisionDetailBody p={p} />
+      )}
+    </div>
+  );
+}
+
+function DecisionDetailBody({ p }: { p: Provenance }) {
+  const d = p.decision;
+  const kind = actionKind(d.action);
+  const conf = num(d.confidence ?? null);
+  const score = num(d.strategy_score ?? null);
+  const integ = p.integrity ?? {};
+  const linked = INTEGRITY_LABELS.filter(([k]) => integ[k]).length;
+
+  const risk = p.risk;
+  const req = num(risk?.requested_notional_usd ?? null);
+  const appr = num(risk?.approved_notional_usd ?? null);
+  const age = num(risk?.snapshot?.market_reference_age_seconds ?? null);
+  const maxAge = num(risk?.snapshot?.entry_market_reference_max_age_seconds ?? null);
+
+  const rec = p.runtime_experience_recall;
+  const sum = rec?.summary ?? {};
+  const wins = sum.wins ?? 0;
+  const losses = sum.losses ?? 0;
+  const flats = sum.flats ?? 0;
+  const tot = Math.max(1, wins + losses + flats);
+
+  const g = p.runtime_intelligence?.grounding;
+  const gLinked = g?.linked_output_count ?? 0;
+  const gTotal = g?.output_count ?? 0;
+
+  return (
+    <div className="mt-2 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip tone={kind === "buy" ? "pos" : kind === "sell" ? "neg" : "neutral"}>{d.action}</Chip>
+        <span className="text-sm font-semibold text-slate-800">{d.symbol}</span>
+        <span className="text-xs tabular-nums text-slate-500">
+          {d.lineage ?? "—"}
+          {d.agent_number ? ` #${d.agent_number}` : ""} · {hhmm(d.created_at)}
+        </span>
+        {score !== null && (
+          <span className="text-xs font-semibold tabular-nums" style={{ color: toneColor(score) }}>
+            score {score >= 0 ? "+" : ""}
+            {score.toFixed(2)}
+          </span>
+        )}
+        {conf !== null && <span className="text-xs tabular-nums text-slate-500">conf {Math.round(conf * 100)}%</span>}
+      </div>
+      {d.rationale_summary && <p className="text-xs text-slate-500">{d.rationale_summary}</p>}
+
+      {/* integrity checklist */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <Chip tone={linked >= 4 ? "pos" : "neutral"}>
+          {linked}/{INTEGRITY_LABELS.length} linked
+        </Chip>
+        {INTEGRITY_LABELS.map(([k, label]) => (
+          <span key={k} className="tabular-nums" style={{ color: integ[k] ? POS : "#94a3b8" }}>
+            {integ[k] ? "✓" : "—"} {label}
+          </span>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {/* risk + freshness gate */}
+        <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
+          <Label>Risk gate</Label>
+          {risk ? (
+            <>
+              <p className="mt-1 text-xs tabular-nums text-slate-700">
+                {req !== null ? usd(req, 2) : "—"} → <span className="font-semibold">{appr !== null ? usd(appr, 2) : "—"}</span>
+              </p>
+              <p className="text-xs" style={{ color: risk.approved ? POS : NEG }}>
+                {risk.approved ? "approved" : "blocked"} · {humanize(risk.reason)}
+              </p>
+              {age !== null && (
+                <div className="mt-2">
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <span className="text-slate-500">quote age</span>
+                    <span className="tabular-nums" style={{ color: maxAge !== null && age > maxAge ? NEG : "#334155" }}>
+                      {age.toFixed(1)}s{maxAge !== null ? ` / ${maxAge}s` : ""}
+                    </span>
+                  </div>
+                  {maxAge !== null && <Bar value={(age / maxAge) * 100} tone={age > maxAge ? NEG : ACCENT} />}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">No risk evaluation.</p>
+          )}
+        </div>
+
+        {/* experience recall */}
+        <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
+          <div className="flex items-center justify-between">
+            <Label>Experience recall</Label>
+            <span className="text-xs text-slate-500">{humanize(rec?.status)}</span>
+          </div>
+          {(rec?.recalled_count ?? 0) > 0 ? (
+            <>
+              <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full" style={{ background: BORDER }}>
+                <div style={{ width: `${(wins / tot) * 100}%`, background: POS }} />
+                <div style={{ width: `${(flats / tot) * 100}%`, background: "#cbd5e1" }} />
+                <div style={{ width: `${(losses / tot) * 100}%`, background: NEG }} />
+              </div>
+              <p className="mt-1 text-xs tabular-nums text-slate-500">
+                <span style={{ color: POS }}>{wins}W</span> · {flats}F · <span style={{ color: NEG }}>{losses}L</span>
+                {num(sum.mean_net_return_pct ?? null) !== null && (
+                  <> · mean {pct(num(sum.mean_net_return_pct ?? null)!, 2)}</>
+                )}
+              </p>
+              <div className="mt-1.5 space-y-0.5">
+                {(rec?.recalled_outcomes ?? []).map((o) => {
+                  const r = num(o.net_return_pct ?? null);
+                  return (
+                    <div key={o.outcome_id} className="flex items-center justify-between text-xs tabular-nums">
+                      <span className="text-slate-600">
+                        {o.closed_at?.slice(5, 10) ?? "—"} · {humanize(o.entry_primary_regime)}
+                        {o.matches?.strategy_version ? " · same ver." : ""}
+                      </span>
+                      <span style={{ color: r !== null ? toneColor(r) : "#94a3b8" }}>{r !== null ? pct(r, 2) : "—"}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">No similar closed trades recalled.</p>
+          )}
+        </div>
+
+        {/* AI grounding + order lifecycle */}
+        <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
+          <div className="flex items-center justify-between">
+            <Label>AI grounding</Label>
+            {gTotal > 0 && (
+              <span className="text-xs font-semibold tabular-nums" style={{ color: gLinked === gTotal ? POS : AMBER }}>
+                {gLinked}/{gTotal}
+              </span>
+            )}
+          </div>
+          {gTotal > 0 ? (
+            <>
+              <div className="mt-1">
+                <Bar value={(gLinked / gTotal) * 100} tone={gLinked === gTotal ? POS : AMBER} />
+              </div>
+              <div className="mt-1.5 space-y-0.5">
+                {(g?.outputs ?? []).map((o, i) => (
+                  <div key={`${o.role}-${i}`} className="flex items-center justify-between gap-2 text-xs" title={o.explanation_sv ?? undefined}>
+                    <span className="truncate text-slate-600">{roleName(o.role)}</span>
+                    <span style={{ color: o.status === "NOT_VERIFIABLE" ? AMBER : POS }}>{humanize(o.status).toLowerCase()}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">No AI outputs on this decision.</p>
+          )}
+          {(p.execution_order_events ?? []).length > 0 && (
+            <div className="mt-2 border-t pt-2" style={{ borderColor: BORDER }}>
+              <Label>Order lifecycle</Label>
+              <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
+                {(p.execution_order_events ?? []).map((e, i) => (
+                  <span key={i} className="inline-flex items-center gap-1">
+                    {i > 0 && <span className="text-slate-400">→</span>}
+                    <Chip tone={e.status === "filled" ? "pos" : e.status === "rejected" || e.status === "cancelled" ? "neg" : "neutral"}>
+                      {e.status}
+                    </Chip>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      <p className="text-xs text-slate-400">Read-only provenance · recall and grounding have no effect on the decision.</p>
+    </div>
+  );
+}
+
+const roleName = (r: string) =>
+  r === "quant" ? "Quant" : r === "macro" ? "Macro" : r === "critic" ? "Critic" : r === "synthesis" ? "Synthesis" : humanize(r);

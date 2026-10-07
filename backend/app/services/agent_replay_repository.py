@@ -334,6 +334,41 @@ class PostgresAgentReplayRepository:
                 f"Replay decision history read failed: {exc}"
             ) from exc
 
+    async def get_latest_correlated_exposure(
+        self,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            r.decision_id,
+                            r.symbol,
+                            r.created_at,
+                            r.snapshot
+                              -> 'correlated_exposure_context' as context
+                          from public.risk_evaluations r
+                         where jsonb_typeof(
+                             r.snapshot -> 'correlated_exposure_context'
+                           ) = 'object'
+                           and coalesce(
+                             r.snapshot
+                               -> 'correlated_exposure_context'
+                               ->> 'status',
+                             ''
+                           ) <> 'NOT_EVALUATED'
+                         order by r.created_at desc, r.id desc
+                         limit 1
+                        """
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row else None
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"correlated exposure read failed: {exc}"
+            ) from exc
+
     async def get_latest_market_regime(
         self,
         *,
