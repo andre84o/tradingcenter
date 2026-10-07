@@ -271,6 +271,8 @@ def test_feature_effectiveness_reports_rank_ic_and_icir_without_authority() -> N
     assert effectiveness["partition_ic_mean"] is not None
     assert effectiveness["partition_ic_std"] is not None
     assert effectiveness["icir"] is not None
+    assert effectiveness["symbol_ic_count"] == 1
+    assert effectiveness["cross_symbol_sign_consistency"] is None
     assert effectiveness["descriptive_only"] is True
     assert effectiveness["automatic_feature_selection"] is False
     assert effectiveness["execution_authority"] is False
