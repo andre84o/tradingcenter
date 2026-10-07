@@ -27,8 +27,11 @@ export function SlideOverPanel({
           onClick={onClose}
         />
         <div
+          aria-hidden={!isOpen}
           className={`fixed inset-0 z-50 flex flex-col shadow-2xl transition-all duration-300 backdrop-blur-[34px] ${BG} ${
-            isOpen ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3 pointer-events-none"
+            isOpen
+              ? "visible opacity-100 translate-y-0 pointer-events-auto"
+              : "invisible opacity-0 translate-y-3 pointer-events-none"
           }`}
         >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/50 to-violet-400/30" />

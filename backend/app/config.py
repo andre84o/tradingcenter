@@ -182,6 +182,11 @@ class Settings(BaseSettings):
     okx_demo_websocket_url: str = (
         "wss://wseeapap.okx.com/ws/v5/public"
     )
+    okx_venue_observer_enabled: bool = False
+    okx_venue_observer_instruments: str = (
+        "BTC-USDT,ETH-USDT"
+    )
+    okx_venue_observer_persist_seconds: float = 10.0
 
     def ai_provider_budget_limits(
         self,
@@ -258,6 +263,17 @@ class Settings(BaseSettings):
             if not raw:
                 continue
             values.append(int(raw))
+        return values
+
+    @property
+    def okx_venue_observer_instrument_list(self) -> list[str]:
+        values: list[str] = []
+        seen: set[str] = set()
+        for raw in self.okx_venue_observer_instruments.split(","):
+            instrument = raw.strip().upper()
+            if instrument and instrument not in seen:
+                values.append(instrument)
+                seen.add(instrument)
         return values
 
     @property
@@ -356,6 +372,42 @@ class Settings(BaseSettings):
                 "Changing the frozen default OKX shadow economics "
                 "requires a new OKX_SHADOW_PROFILE_VERSION"
             )
+
+        if self.okx_venue_observer_persist_seconds <= 0:
+            raise ValueError(
+                "OKX_VENUE_OBSERVER_PERSIST_SECONDS must be positive"
+            )
+        if (
+            self.okx_venue_observer_enabled
+            and backend != "postgres"
+        ):
+            raise ValueError(
+                "OKX_VENUE_OBSERVER_ENABLED requires "
+                "DATABASE_BACKEND=postgres"
+            )
+        if self.okx_venue_observer_enabled:
+            instruments = self.okx_venue_observer_instrument_list
+            if not instruments:
+                raise ValueError(
+                    "OKX_VENUE_OBSERVER_INSTRUMENTS cannot be empty"
+                )
+            for instrument in instruments:
+                parts = instrument.split("-")
+                if (
+                    len(parts) != 2
+                    or not parts[0]
+                    or not parts[1]
+                ):
+                    raise ValueError(
+                        "OKX venue observer instruments must "
+                        "use BASE-QUOTE"
+                    )
+            if not self.okx_websocket_url.startswith(
+                ("ws://", "wss://")
+            ):
+                raise ValueError(
+                    "OKX_WEBSOCKET_URL must be a WebSocket URL"
+                )
 
         if min(
             self.paper_shadow_poll_seconds,

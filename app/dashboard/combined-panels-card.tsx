@@ -469,7 +469,7 @@ export function CombinedPanelsCard({
         </div>
         {/* tabs — absolutely centered */}
         <div className="absolute inset-x-0 flex justify-center pointer-events-none">
-          <div className="pointer-events-auto">
+          <div className={isOpen ? "pointer-events-auto" : "pointer-events-none"}>
             <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1">
               {TABS.map((tab) => {
                 const isActive = active === tab.id;
