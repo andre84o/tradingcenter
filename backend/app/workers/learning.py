@@ -30,6 +30,10 @@ from app.services.knowledge_repository import (
 from app.services.lifecycle_metrics import (
     compute_lifecycle_r_evidence,
 )
+from app.services.okx_adapter import (
+    OKXAdapter,
+    simulate_closed_long_episode,
+)
 
 
 async def run_learning_cycle() -> dict[str, int]:
@@ -40,6 +44,8 @@ async def run_learning_cycle() -> dict[str, int]:
             "ai_shadow_outcomes": 0,
             "trade_outcomes": 0,
             "lifecycle_r_outcomes": 0,
+            "paper_venue_shadow_outcomes": 0,
+            "paper_venue_shadow_errors": 0,
             "paper_knowledge_projections": 0,
             "paper_knowledge_reused": 0,
             "paper_knowledge_errors": 0,
@@ -200,6 +206,81 @@ async def run_learning_cycle() -> dict[str, int]:
         )
         lifecycle_r_outcomes += 1
 
+    paper_venue_shadow_outcomes = 0
+    paper_venue_shadow_errors = 0
+
+    if getattr(settings, "paper_venue_shadow_enabled", False):
+        adapter = OKXAdapter(
+            maker_fee_bps=settings.okx_shadow_maker_fee_bps,
+            taker_fee_bps=settings.okx_shadow_taker_fee_bps,
+            slippage_bps=settings.okx_shadow_slippage_bps,
+            profile_version=settings.okx_shadow_profile_version,
+        )
+        profile = adapter.profile(
+            liquidity_mode=(
+                settings.paper_venue_shadow_liquidity_mode
+            )
+        )
+        pending_venue_shadows = (
+            await repository.get_pending_paper_venue_shadow_outcomes(
+                venue=profile.venue,
+                profile_version=profile.profile_version,
+                liquidity_mode=profile.liquidity_mode,
+                limit=settings.learning_decision_batch_size,
+            )
+        )
+        for source in pending_venue_shadows:
+            try:
+                if (
+                    source.get("market_entry_price_usd") is None
+                    or source.get("market_exit_price_usd") is None
+                ):
+                    raise ValueError(
+                        "missing reconstructed market prices"
+                    )
+                shadow = simulate_closed_long_episode(
+                    trade_learning_outcome_id=str(
+                        source["trade_learning_outcome_id"]
+                    ),
+                    symbol=str(source["symbol"]),
+                    source_market_exchange=str(
+                        source.get("source_market_exchange")
+                        or "unknown"
+                    ),
+                    market_entry_price_usd=source[
+                        "market_entry_price_usd"
+                    ],
+                    market_exit_price_usd=source[
+                        "market_exit_price_usd"
+                    ],
+                    entry_notional_usd=source[
+                        "entry_notional_usd"
+                    ],
+                    entry_ai_cost_usd=source[
+                        "entry_ai_cost_usd"
+                    ],
+                    actual_entry_cash_out_usd=source[
+                        "actual_entry_cash_out_usd"
+                    ],
+                    actual_economic_pnl_usd=source[
+                        "actual_economic_pnl_usd"
+                    ],
+                    profile=profile,
+                )
+                await repository.save_paper_venue_shadow_outcome(
+                    shadow
+                )
+                paper_venue_shadow_outcomes += 1
+            except Exception as exc:
+                paper_venue_shadow_errors += 1
+                print(
+                    "[learning] paper_venue_shadow_error="
+                    f"{type(exc).__name__}: {exc} "
+                    "trade_learning_outcome_id="
+                    f"{source.get('trade_learning_outcome_id')}",
+                    flush=True,
+                )
+
     paper_knowledge_projections = 0
     paper_knowledge_reused = 0
     paper_knowledge_errors = 0
@@ -284,6 +365,10 @@ async def run_learning_cycle() -> dict[str, int]:
         "ai_shadow_outcomes": ai_shadow_outcomes,
         "trade_outcomes": trade_outcomes,
         "lifecycle_r_outcomes": lifecycle_r_outcomes,
+        "paper_venue_shadow_outcomes": (
+            paper_venue_shadow_outcomes
+        ),
+        "paper_venue_shadow_errors": paper_venue_shadow_errors,
         "paper_knowledge_projections": paper_knowledge_projections,
         "paper_knowledge_reused": paper_knowledge_reused,
         "paper_knowledge_errors": paper_knowledge_errors,
@@ -315,6 +400,10 @@ async def run_forever() -> None:
                     f"trade_outcomes={result['trade_outcomes']} "
                     "lifecycle_r_outcomes="
                     f"{result['lifecycle_r_outcomes']} "
+                    "paper_venue_shadow_outcomes="
+                    f"{result['paper_venue_shadow_outcomes']} "
+                    "paper_venue_shadow_errors="
+                    f"{result['paper_venue_shadow_errors']} "
                     "paper_knowledge_projections="
                     f"{result['paper_knowledge_projections']} "
                     "paper_knowledge_reused="
@@ -360,6 +449,10 @@ def main() -> None:
             f"trade_outcomes={result['trade_outcomes']} "
             "lifecycle_r_outcomes="
             f"{result['lifecycle_r_outcomes']} "
+            "paper_venue_shadow_outcomes="
+            f"{result['paper_venue_shadow_outcomes']} "
+            "paper_venue_shadow_errors="
+            f"{result['paper_venue_shadow_errors']} "
             "paper_knowledge_projections="
             f"{result['paper_knowledge_projections']} "
             "paper_knowledge_reused="

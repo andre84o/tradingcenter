@@ -965,12 +965,14 @@ Real-money activation comes last and begins with deliberately small capital. Exp
 
 ### Later expansion
 
+A non-executing OKX EEA venue-economics shadow is implemented for closed PAPER episodes. It compares the same reconstructed source-market path under a frozen OKX fee/slippage profile and has zero execution authority. It does not yet replay OKX order-book depth or place OKX orders.
+
 Only after the first exchange and strategy loop are stable:
 
 - additional spot symbols;
 - multi-exchange market data;
 - optional second execution venue;
-- exchange-specific fee/liquidity models;
+- OKX BBO/depth-backed slippage calibration and private demo/live execution adapter;
 - additional agent lineages and improved evolutionary selection;
 - reliable historical news/macro archives;
 - local models for selected numeric AI roles when forward labels justify them.
