@@ -24,7 +24,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "momentum-day",
         "trading_style": "day",
-        "score_normalization_policy": SCORE_NORMALIZATION_ACTIVE_V2,
         "timeframe_weights": {"1": 0.40, "5": 0.30, "15": 0.20, "60": 0.10},
         "weights": {"quant": 1.5, "news": 0.5, "macro": 0.3, "chief": 0.9},
         "entry_threshold": 0.26,
@@ -41,7 +40,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "balanced-day",
         "trading_style": "day",
-        "score_normalization_policy": SCORE_NORMALIZATION_ACTIVE_V2,
         "timeframe_weights": {"1": 0.25, "5": 0.30, "15": 0.30, "60": 0.15},
         "higher_timeframe_entry_filter": {
             "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
@@ -67,7 +65,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "news-reactive-day",
         "trading_style": "day",
-        "score_normalization_policy": SCORE_NORMALIZATION_ACTIVE_V2,
         "timeframe_weights": {"1": 0.35, "5": 0.30, "15": 0.25, "60": 0.10},
         "weights": {"quant": 0.7, "news": 1.6, "macro": 0.6, "chief": 0.8},
         "entry_threshold": 0.31,
@@ -84,7 +81,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "conservative-day",
         "trading_style": "day",
-        "score_normalization_policy": SCORE_NORMALIZATION_ACTIVE_V2,
         "timeframe_weights": {"1": 0.15, "5": 0.25, "15": 0.35, "60": 0.25},
         "higher_timeframe_entry_filter": {
             "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
@@ -110,7 +106,6 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "macro-swing",
         "trading_style": "swing",
-        "score_normalization_policy": SCORE_NORMALIZATION_ACTIVE_V2,
         "timeframe_weights": {"15": 0.40, "60": 0.60},
         "higher_timeframe_entry_filter": {
             "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
