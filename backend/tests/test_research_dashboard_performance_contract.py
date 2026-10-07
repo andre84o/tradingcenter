@@ -6,6 +6,8 @@ def _repo_root() -> Path:
 
 
 def test_research_tabs_lazy_load_and_cache_navigation_state() -> None:
+    # Keep this contract behavioral: implementation names changed when the
+    # experiments view moved to module-level list/detail caches.
     source = (
         _repo_root()
         / "app/dashboard/research-section.tsx"
