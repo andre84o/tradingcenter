@@ -606,6 +606,14 @@ async def run_replay_take_profit_historical(
                 strict_persistence=True,
                 initial_results=initial_results,
                 ownership_check=ownership_check,
+                selection_trial_count=max(
+                    1,
+                    sum(
+                        1
+                        for candidate_plan in plans
+                        if candidate_plan["symbol"] == plan["symbol"]
+                    ),
+                ),
             )
             outcomes.append(
                 {
