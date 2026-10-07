@@ -22,12 +22,22 @@ from app.services.lifecycle_v2 import (
     reproduction_eligible_v1,
 )
 from app.services.execution import create_execution_venue
+from app.services.experience_recall import (
+    DEFAULT_CANDIDATE_LIMIT,
+    build_runtime_experience_recall,
+    unavailable_runtime_experience_recall,
+)
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.learning_analysis_repository import (
+    LearningAnalysisRepositoryError,
+    PostgresLearningAnalysisRepository,
+)
 from app.services.paper_activation import paper_action_authorized
 from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
     PostgresPaperExperimentRepository,
 )
+from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_feature_history import (
     build_paper_feature_history,
 )
@@ -737,6 +747,17 @@ async def run_once() -> None:
         else None
     )
 
+    experience_recall_repository = (
+        PostgresLearningAnalysisRepository(
+            database_url=settings.database_url
+        )
+        if (
+            settings.database_backend == "postgres"
+            and settings.database_url
+        )
+        else None
+    )
+
     agents = await colony.ensure_seed_agents(
         seed_genomes=SEED_AGENT_GENOMES,
         birth_capital_usd=Decimal(
@@ -850,11 +871,81 @@ async def run_once() -> None:
                     agent.get("paper_activation_status") or ""
                 ).upper()
                 genome = agent.get("genome") or {}
+                genome_fingerprint = canonical_fingerprint(genome)
                 paper_execution_authorized = (
                     execution_role == "champion"
                     and activation_status
                     in {"ACTIVE", "DRAINING", "SUSPENDED"}
                 )
+
+                decision_as_of = datetime.now(timezone.utc)
+                quant_context = (
+                    intelligence_run.get("quant_context") or {}
+                )
+                symbol_snapshots = (
+                    quant_context.get(symbol) or {}
+                    if isinstance(quant_context, dict)
+                    else {}
+                )
+                current_regime = classify_point_in_time_regime(
+                    symbol_snapshots
+                    if isinstance(symbol_snapshots, dict)
+                    else {}
+                )
+                experience_recall = (
+                    unavailable_runtime_experience_recall(
+                        lineage=str(agent["lineage"]),
+                        symbol=symbol,
+                        as_of=decision_as_of,
+                        reason="postgres_learning_repository_unavailable",
+                    )
+                )
+                if experience_recall_repository is not None:
+                    try:
+                        recall_rows = (
+                            await experience_recall_repository
+                            .get_runtime_recall_outcomes(
+                                lineage=str(agent["lineage"]),
+                                symbol=symbol,
+                                before=decision_as_of,
+                                limit=DEFAULT_CANDIDATE_LIMIT,
+                            )
+                        )
+                        experience_recall = (
+                            build_runtime_experience_recall(
+                                recall_rows,
+                                lineage=str(agent["lineage"]),
+                                symbol=symbol,
+                                as_of=decision_as_of,
+                                current_strategy_version_id=(
+                                    str(agent["strategy_version_id"])
+                                    if agent.get("strategy_version_id")
+                                    is not None
+                                    else None
+                                ),
+                                current_genome_fingerprint=(
+                                    genome_fingerprint
+                                ),
+                                current_regime=current_regime,
+                            )
+                        )
+                    except LearningAnalysisRepositoryError as exc:
+                        experience_recall = (
+                            unavailable_runtime_experience_recall(
+                                lineage=str(agent["lineage"]),
+                                symbol=symbol,
+                                as_of=decision_as_of,
+                                reason="repository_error",
+                            )
+                        )
+                        print(
+                            "[colony] experience recall unavailable "
+                            f"agent={agent['lineage']} "
+                            f"symbol={symbol} "
+                            f"error={type(exc).__name__}: {exc}",
+                            flush=True,
+                        )
+
                 history_runtime = None
                 if (
                     execution_role == "champion"
@@ -929,6 +1020,18 @@ async def run_once() -> None:
                                 ),
                             },
                         )
+                signal = AgentSignal(
+                    action=signal.action,
+                    confidence=signal.confidence,
+                    score=signal.score,
+                    rationale=signal.rationale,
+                    snapshot={
+                        **signal.snapshot,
+                        "runtime_experience_recall": (
+                            experience_recall
+                        ),
+                    },
+                )
                 signal = _apply_champion_activation_gate(
                     agent=agent,
                     signal=signal,
