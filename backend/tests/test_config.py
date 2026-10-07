@@ -139,6 +139,7 @@ def test_learning_is_disabled_by_default() -> None:
     settings = Settings()
 
     assert settings.learning_enabled is False
+    assert settings.learning_auto_paper_analysis_enabled is False
     assert settings.learning_horizon_list == [
         15,
         30,
