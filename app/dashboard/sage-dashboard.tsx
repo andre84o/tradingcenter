@@ -310,6 +310,23 @@ export function SageDashboard({
     : [];
   const workers = monitoring?.worker_health ?? [];
   const budgetProviders = monitoring?.ai_budget.providers ?? [];
+  const globalHourSpend = budget?.available ? num(budget.hourly_spend_usd) ?? 0 : null;
+  const globalDaySpend = budget?.available ? num(budget.daily_spend_usd) ?? 0 : null;
+  const globalHourLimit = budget?.available ? num(budget.hourly_limit_usd) ?? 0 : null;
+  const globalDayLimit = budget?.available ? num(budget.daily_limit_usd) ?? 0 : null;
+  const globalBudgetEnabled =
+    globalHourLimit !== null &&
+    globalDayLimit !== null &&
+    (globalHourLimit > 0 || globalDayLimit > 0);
+  const globalBudgetBlocked = Boolean(budget?.available && budget.blocked_reason);
+  const globalHourUtil =
+    globalHourSpend !== null && globalHourLimit !== null && globalHourLimit > 0
+      ? (globalHourSpend / globalHourLimit) * 100
+      : 0;
+  const globalDayUtil =
+    globalDaySpend !== null && globalDayLimit !== null && globalDayLimit > 0
+      ? (globalDaySpend / globalDayLimit) * 100
+      : 0;
   const aiAgents = monitoring?.ai_agents ?? [];
   const freshness = monitoring?.freshness ?? {};
   const capSummary = useCapabilities(apiUrl).data?.summary ?? null;
@@ -992,12 +1009,42 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* AI BUDGET — day + hourly spend vs warn/stop */}
+            {/* AI BUDGET — global guard + provider spend/guard telemetry */}
             <Tile id="sg-ai-ops" className="md:col-span-2 xl:col-span-2" maxH={H.budgets}>
               <TileTitle>AI budgets</TileTitle>
               <div className="mt-3 space-y-3">
+                {budget?.available ? (
+                  <div className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-sm font-semibold text-slate-800">global</span>
+                      <Chip tone={globalBudgetBlocked ? "neg" : globalBudgetEnabled ? "pos" : "neutral"}>
+                        {globalBudgetBlocked ? "blocked" : globalBudgetEnabled ? "ok" : "guard off"}
+                      </Chip>
+                    </div>
+                    <div className="mb-1 flex items-center justify-between text-xs tabular-nums text-slate-500">
+                      <span>day</span>
+                      <span>
+                        {usd(globalDaySpend ?? 0, 2)} / {usd(globalDayLimit ?? 0, 2)}
+                      </span>
+                    </div>
+                    <Bar value={globalDayUtil} tone={globalDayUtil > 80 ? NEG : ACCENT} />
+                    <div className="mb-1 mt-2 flex items-center justify-between text-xs tabular-nums text-slate-500">
+                      <span>hour</span>
+                      <span>
+                        {usd(globalHourSpend ?? 0, 2)} / {usd(globalHourLimit ?? 0, 2)}
+                      </span>
+                    </div>
+                    <Bar value={globalHourUtil} tone={globalBudgetBlocked || globalHourUtil > 80 ? NEG : ACCENT} />
+                    {budget.blocked_reason ? (
+                      <p className="mt-2 text-xs text-rose-600">{budget.blocked_reason}</p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <Empty>Global budget unavailable.</Empty>
+                )}
+
                 {budgetProviders.length === 0 ? (
-                  <Empty>No budget data.</Empty>
+                  <Empty>No provider budget data.</Empty>
                 ) : (
                   budgetProviders.map((b) => {
                     const daySpend = num(b.daily_spend_usd) ?? 0;
@@ -1011,12 +1058,13 @@ export function SageDashboard({
                     const hardHour = hourStop > 0 && hourSpend >= hourStop;
                     const softHour = !hardHour && hourWarn > 0 && hourSpend >= hourWarn;
                     const softDay = dayWarn > 0 && daySpend >= dayWarn;
-                    const statusTone = b.status === "ok" ? "pos" : b.status === "soft_limit" ? "neutral" : "neg";
+                    const statusTone = b.status === "ok" ? "pos" : b.status === "soft_limit" ? "neutral" : b.status === "disabled" ? "neutral" : "neg";
+                    const statusLabel = b.status === "disabled" ? "guard off" : b.status.replace(/_/g, " ");
                     return (
                       <div key={b.provider} className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
                         <div className="mb-1 flex items-center justify-between">
                           <span className="text-sm font-medium text-slate-700">{b.provider}</span>
-                          <Chip tone={statusTone}>{b.status.replace(/_/g, " ")}</Chip>
+                          <Chip tone={statusTone}>{statusLabel}</Chip>
                         </div>
                         <div className="mb-1 flex items-center justify-between text-xs tabular-nums text-slate-500">
                           <span>day</span>
