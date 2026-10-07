@@ -2323,6 +2323,49 @@ def run_multitimeframe_backtest(
                     )
                     + fill.slippage_cost_usd
                 )
+        elif (
+            was_open
+            and fill.action in {
+                TradeAction.SELL,
+                TradeAction.CLOSE,
+            }
+            and quantity > ZERO
+            and open_trade is not None
+        ):
+            open_trade["partial_exit_quantity"] = (
+                _d(open_trade.get("partial_exit_quantity"))
+                + fill.quantity
+            )
+            open_trade["partial_exit_market_value_usd"] = (
+                _d(
+                    open_trade.get(
+                        "partial_exit_market_value_usd"
+                    )
+                )
+                + execution_price * fill.quantity
+            )
+            open_trade["partial_exit_fill_value_usd"] = (
+                _d(
+                    open_trade.get(
+                        "partial_exit_fill_value_usd"
+                    )
+                )
+                + fill.fill_price_usd * fill.quantity
+            )
+            open_trade["partial_exit_fee_usd"] = (
+                _d(open_trade.get("partial_exit_fee_usd"))
+                + fill.exchange_fee_usd
+            )
+            open_trade[
+                "partial_exit_slippage_cost_usd"
+            ] = (
+                _d(
+                    open_trade.get(
+                        "partial_exit_slippage_cost_usd"
+                    )
+                )
+                + fill.slippage_cost_usd
+            )
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
             exit_score = score
@@ -2354,6 +2397,33 @@ def run_multitimeframe_backtest(
                 exit_timeframe_scores = replayed_exit_state[
                     "timeframe_scores"
                 ]
+            elif exit_audit_context is not None:
+                exit_score = _d(
+                    exit_audit_context.get(
+                        "exit_score",
+                        score,
+                    )
+                )
+                exit_quant_score = _d(
+                    exit_audit_context.get(
+                        "exit_quant_score",
+                        quant_score,
+                    )
+                )
+                exit_timeframe_scores = dict(
+                    exit_audit_context.get(
+                        "exit_timeframe_scores",
+                        latest_timeframe_scores,
+                    )
+                )
+                raw_exit_snapshot = exit_audit_context.get(
+                    "exit_strategy_snapshot"
+                )
+                exit_strategy_snapshot = (
+                    dict(raw_exit_snapshot)
+                    if isinstance(raw_exit_snapshot, dict)
+                    else None
+                )
             else:
                 exit_strategy_snapshot = (
                     _strategy_audit_snapshot(
