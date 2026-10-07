@@ -597,6 +597,304 @@ class PostgresLearningRepository:
             ) from exc
 
 
+    async def get_pending_paper_venue_shadow_outcomes(
+        self,
+        *,
+        venue: str,
+        profile_version: str,
+        liquidity_mode: str,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            tlo.id as trade_learning_outcome_id,
+                            tlo.symbol,
+                            tlo.entry_ai_cost_usd,
+                            tlo.entry_cash_out_usd
+                                as actual_entry_cash_out_usd,
+                            tlo.economic_pnl_after_entry_ai_cost_usd
+                                as actual_economic_pnl_usd,
+                            coalesce(
+                                nullif(
+                                    entry_decision.market_snapshot
+                                        ->> 'source',
+                                    ''
+                                ),
+                                'unknown'
+                            ) as source_market_exchange,
+                            entry_stats.entry_notional_usd,
+                            case
+                                when entry_stats.quantity > 0
+                                 and (
+                                    entry_stats.fill_notional_usd
+                                    - entry_stats.slippage_cost_usd
+                                 ) > 0
+                                then (
+                                    entry_stats.fill_notional_usd
+                                    - entry_stats.slippage_cost_usd
+                                ) / entry_stats.quantity
+                                else null
+                            end as market_entry_price_usd,
+                            case
+                                when exit_stats.quantity > 0
+                                 and (
+                                    exit_stats.fill_notional_usd
+                                    + exit_stats.slippage_cost_usd
+                                 ) > 0
+                                then (
+                                    exit_stats.fill_notional_usd
+                                    + exit_stats.slippage_cost_usd
+                                ) / exit_stats.quantity
+                                else null
+                            end as market_exit_price_usd
+                        from public.trade_learning_outcomes tlo
+                        left join lateral (
+                            select ad.market_snapshot
+                            from public.agent_decisions ad
+                            where ad.id = any(tlo.entry_decision_ids)
+                            order by ad.created_at asc, ad.id asc
+                            limit 1
+                        ) entry_decision on true
+                        cross join lateral (
+                            select
+                                coalesce(
+                                    sum(tr.quantity * tr.average_price),
+                                    0
+                                ) as fill_notional_usd,
+                                case
+                                    when coalesce(
+                                        sum(tr.gross_notional_usd),
+                                        0
+                                    ) > 0
+                                    then sum(tr.gross_notional_usd)
+                                    else coalesce(
+                                        sum(
+                                            tr.quantity
+                                            * tr.average_price
+                                        ),
+                                        0
+                                    )
+                                end as entry_notional_usd,
+                                coalesce(
+                                    sum(tr.slippage_cost_usd),
+                                    0
+                                ) as slippage_cost_usd,
+                                coalesce(sum(tr.quantity), 0)
+                                    as quantity
+                            from public.trades tr
+                            where tr.id = any(tlo.entry_trade_ids)
+                        ) entry_stats
+                        cross join lateral (
+                            select
+                                coalesce(
+                                    sum(tr.quantity * tr.average_price),
+                                    0
+                                ) as fill_notional_usd,
+                                coalesce(
+                                    sum(tr.slippage_cost_usd),
+                                    0
+                                ) as slippage_cost_usd,
+                                coalesce(sum(tr.quantity), 0)
+                                    as quantity
+                            from public.trades tr
+                            where tr.id = any(tlo.exit_trade_ids)
+                        ) exit_stats
+                        where tlo.return_attribution_version =
+                              'trade-outcome-attribution-v1'
+                          and entry_stats.entry_notional_usd > 0
+                          and entry_stats.quantity > 0
+                          and exit_stats.quantity > 0
+                          and not exists (
+                              select 1
+                              from public.paper_venue_shadow_outcomes pvs
+                              where pvs.trade_learning_outcome_id = tlo.id
+                                and pvs.venue = %s
+                                and pvs.profile_version = %s
+                                and pvs.liquidity_mode = %s
+                          )
+                        order by tlo.closed_at asc, tlo.id asc
+                        limit %s
+                        """,
+                        (
+                            venue,
+                            profile_version,
+                            liquidity_mode,
+                            limit,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningRepositoryError(
+                "Pending PAPER venue shadow read failed: "
+                f"{exc}"
+            ) from exc
+
+    async def save_paper_venue_shadow_outcome(
+        self,
+        outcome: dict[str, Any],
+    ) -> None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.paper_venue_shadow_outcomes (
+                            trade_learning_outcome_id,
+                            venue,
+                            profile_version,
+                            liquidity_mode,
+                            source_market_exchange,
+                            fee_bps,
+                            slippage_bps,
+                            market_entry_price_usd,
+                            market_exit_price_usd,
+                            entry_notional_usd,
+                            simulated_entry_fill_price_usd,
+                            simulated_exit_fill_price_usd,
+                            simulated_entry_cash_out_usd,
+                            simulated_exit_cash_in_usd,
+                            simulated_net_pnl_usd,
+                            simulated_net_return_pct,
+                            entry_ai_cost_usd,
+                            simulated_economic_pnl_usd,
+                            simulated_economic_return_pct,
+                            market_reference_return_pct,
+                            simulated_total_friction_pct,
+                            actual_economic_return_pct,
+                            improvement_vs_actual_economic_pct,
+                            provenance
+                        )
+                        values (
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (
+                            trade_learning_outcome_id,
+                            venue,
+                            profile_version,
+                            liquidity_mode
+                        )
+                        do nothing
+                        """,
+                        (
+                            UUID(
+                                str(
+                                    outcome[
+                                        "trade_learning_outcome_id"
+                                    ]
+                                )
+                            ),
+                            outcome["venue"],
+                            outcome["profile_version"],
+                            outcome["liquidity_mode"],
+                            outcome["source_market_exchange"],
+                            outcome["fee_bps"],
+                            outcome["slippage_bps"],
+                            outcome["market_entry_price_usd"],
+                            outcome["market_exit_price_usd"],
+                            outcome["entry_notional_usd"],
+                            outcome[
+                                "simulated_entry_fill_price_usd"
+                            ],
+                            outcome[
+                                "simulated_exit_fill_price_usd"
+                            ],
+                            outcome[
+                                "simulated_entry_cash_out_usd"
+                            ],
+                            outcome[
+                                "simulated_exit_cash_in_usd"
+                            ],
+                            outcome["simulated_net_pnl_usd"],
+                            outcome["simulated_net_return_pct"],
+                            outcome["entry_ai_cost_usd"],
+                            outcome[
+                                "simulated_economic_pnl_usd"
+                            ],
+                            outcome[
+                                "simulated_economic_return_pct"
+                            ],
+                            outcome[
+                                "market_reference_return_pct"
+                            ],
+                            outcome[
+                                "simulated_total_friction_pct"
+                            ],
+                            outcome[
+                                "actual_economic_return_pct"
+                            ],
+                            outcome[
+                                "improvement_vs_actual_economic_pct"
+                            ],
+                            Jsonb(outcome.get("provenance") or {}),
+                        ),
+                    )
+        except Exception as exc:
+            raise LearningRepositoryError(
+                "PAPER venue shadow write failed: "
+                f"{exc}"
+            ) from exc
+
+    async def get_paper_venue_shadow_summary(
+        self,
+        *,
+        venue: str,
+        profile_version: str,
+        liquidity_mode: str,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            count(*)::integer as samples,
+                            avg(market_reference_return_pct)
+                                as mean_market_reference_return_pct,
+                            avg(simulated_net_return_pct)
+                                as mean_simulated_net_return_pct,
+                            avg(simulated_economic_return_pct)
+                                as mean_simulated_economic_return_pct,
+                            avg(simulated_total_friction_pct)
+                                as mean_simulated_total_friction_pct,
+                            avg(actual_economic_return_pct)
+                                as mean_actual_economic_return_pct,
+                            avg(improvement_vs_actual_economic_pct)
+                                as mean_improvement_vs_actual_economic_pct,
+                            sum(
+                                simulated_economic_pnl_usd
+                            ) as total_simulated_economic_pnl_usd
+                        from public.paper_venue_shadow_outcomes
+                        where venue = %s
+                          and profile_version = %s
+                          and liquidity_mode = %s
+                        """,
+                        (
+                            venue,
+                            profile_version,
+                            liquidity_mode,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row or {})
+        except Exception as exc:
+            raise LearningRepositoryError(
+                "PAPER venue shadow summary read failed: "
+                f"{exc}"
+            ) from exc
+
+
     async def get_pending_ai_outputs(
         self,
         *,

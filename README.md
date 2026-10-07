@@ -48,6 +48,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score |
 | Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes, deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
+| Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
@@ -271,6 +272,25 @@ Legacy `finalized_feature_history_candles` data is retained for historical repro
 - **LIVE** — reserved for real exchange execution; not implemented.
 
 PAPER is the operational execution mode. Research, Shadow and promotion components have no direct exchange authority.
+
+## Alternative venue PAPER shadow
+
+TradingCenter can compare the economics of the same closed PAPER episodes against a frozen alternative-venue profile without changing the actual PAPER execution path.
+
+The first profile is `okx-eea-spot-regular-2026-09-25-v1`:
+
+- regular EEA spot-only maker fee: 10 bps;
+- regular EEA spot-only taker fee: 20 bps;
+- provisional shadow slippage: 5 bps per side until OKX BBO/depth evidence is collected;
+- OKX Spot default `feeType=0` semantics are modeled: buy fees reduce the received base asset and sell fees reduce sale proceeds;
+- the source market path is reconstructed from persisted PAPER fills and their recorded slippage, so this is a **same-signal / same-market-path cost shadow**, not a claim that OKX historical prices or order-book depth were replayed;
+- every persisted row is descriptive only and has no execution, Risk Guard, promotion or LIVE authority.
+
+Runtime is opt-in with `PAPER_VENUE_SHADOW_ENABLED=true`. Changing any frozen fee/slippage assumption requires a new `OKX_SHADOW_PROFILE_VERSION`; old shadow evidence remains immutable and comparable.
+
+The default EEA REST/WebSocket configuration uses `https://eea.okx.com` and portless `wss://wseea.okx.com/ws/v5/public` / `wss://wseeapap.okx.com/ws/v5/public`, avoiding the OKX port-8443 shutdown scheduled for 2026-10-31. No private OKX credentials or order submission are implemented by this shadow layer.
+
+Official fee source: OKX Europe, “Important Notice — Upcoming Spot Fee Adjustment EEA”, effective 2026-09-25. API fee semantics: OKX API v5 / Trading Fee Rules FAQ.
 
 ## Safety boundaries
 

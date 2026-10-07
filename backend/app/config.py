@@ -169,6 +169,20 @@ class Settings(BaseSettings):
     paper_fee_bps: Decimal = Decimal("40")
     paper_slippage_bps: Decimal = Decimal("5")
 
+    paper_venue_shadow_enabled: bool = False
+    paper_venue_shadow_liquidity_mode: str = "taker"
+    okx_shadow_maker_fee_bps: Decimal = Decimal("10")
+    okx_shadow_taker_fee_bps: Decimal = Decimal("20")
+    okx_shadow_slippage_bps: Decimal = Decimal("5")
+    okx_shadow_profile_version: str = (
+        "okx-eea-spot-regular-2026-09-25-v1"
+    )
+    okx_api_url: str = "https://eea.okx.com"
+    okx_websocket_url: str = "wss://wseea.okx.com/ws/v5/public"
+    okx_demo_websocket_url: str = (
+        "wss://wseeapap.okx.com/ws/v5/public"
+    )
+
     def ai_provider_budget_limits(
         self,
         provider: str,
@@ -294,6 +308,53 @@ class Settings(BaseSettings):
         if backend == "postgres" and not self.database_url.strip():
             raise ValueError(
                 "DATABASE_URL is required when DATABASE_BACKEND=postgres"
+            )
+
+        if self.paper_venue_shadow_liquidity_mode.strip().lower() not in {
+            "maker",
+            "taker",
+        }:
+            raise ValueError(
+                "PAPER_VENUE_SHADOW_LIQUIDITY_MODE must be maker or taker"
+            )
+        self.paper_venue_shadow_liquidity_mode = (
+            self.paper_venue_shadow_liquidity_mode.strip().lower()
+        )
+        if min(
+            self.okx_shadow_maker_fee_bps,
+            self.okx_shadow_taker_fee_bps,
+            self.okx_shadow_slippage_bps,
+        ) < Decimal("0"):
+            raise ValueError(
+                "OKX shadow fee/slippage bps cannot be negative"
+            )
+        if max(
+            self.okx_shadow_maker_fee_bps,
+            self.okx_shadow_taker_fee_bps,
+            self.okx_shadow_slippage_bps,
+        ) > Decimal("1000"):
+            raise ValueError(
+                "OKX shadow fee/slippage bps cannot exceed 1000"
+            )
+        if self.paper_venue_shadow_enabled and backend != "postgres":
+            raise ValueError(
+                "PAPER_VENUE_SHADOW_ENABLED requires "
+                "DATABASE_BACKEND=postgres"
+            )
+        default_okx_profile = (
+            "okx-eea-spot-regular-2026-09-25-v1"
+        )
+        if (
+            self.okx_shadow_profile_version == default_okx_profile
+            and (
+                self.okx_shadow_maker_fee_bps != Decimal("10")
+                or self.okx_shadow_taker_fee_bps != Decimal("20")
+                or self.okx_shadow_slippage_bps != Decimal("5")
+            )
+        ):
+            raise ValueError(
+                "Changing the frozen default OKX shadow economics "
+                "requires a new OKX_SHADOW_PROFILE_VERSION"
             )
 
         if min(
