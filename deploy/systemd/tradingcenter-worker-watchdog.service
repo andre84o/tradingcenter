@@ -1,11 +1,12 @@
 [Unit]
 Description=TradingCenter Core Worker Recovery Watchdog
-After=network-online.target
-Wants=network-online.target
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
 ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.watchdog
 
 [Install]
