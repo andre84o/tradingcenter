@@ -607,6 +607,31 @@ Shared Intelligence
 
 When snapshot mode is enabled, Shared Intelligence reads the latest fresh persisted snapshot. It does not silently fall back to request-time Market Event/FRED collection if the snapshot is missing. News/event input becomes neutral and Macro fails soft to a persisted neutral/disabled output. This keeps the external-data boundary auditable and prevents an invisible second ingestion path.
 
+### Snapshot chain hardening (Macro reachability)
+
+- `snapshot_fingerprint` binds `observed_at`/`available_at`, so it changes on every worker poll. The Claude Macro cache therefore also matches a timestamp-free `market-intel-content-v1` content fingerprint (news events + point-in-time FRED context, excluding per-cycle `generated_at`/`source_status`/`summary`). Without it Claude Macro re-ran on every Intelligence cycle and bypassed `MACRO_ANALYSIS_CACHE_SECONDS`, increasing cost and provider-budget fallback risk. Cached disabled/neutral fallbacks are never reused. The persisted Macro output records `market_intel_snapshot_content_fingerprint` next to the exact snapshot id/fingerprint.
+- A News output written because the required snapshot was missing is reported as `temporarily_unavailable` (`market_intel_snapshot_missing`), not as `available_neutral`.
+- The snapshot worker logs the source of each effective setting (`process_env`, `working_directory_dotenv`, `code_default`). If its effective environment has `MARKET_INTEL_SNAPSHOT_ENABLED=false` it exits with `78`; the unit sets `RestartPreventExitStatus=78`, so a misconfigured unit is visibly `failed` instead of silently `active` while persisting nothing.
+- `backend/scripts/verify_market_intel_macro_chain.py` is a read-only VPS check of the whole chain: unit state, `/proc/<pid>/environ` vs `/etc/tradingcenter/.env`, processes started before the last env change (settings are cached per process), systemd drop-ins, `backend/.env` fallback, snapshot freshness/cadence, run→snapshot FK link, News/Macro grounding, Macro disabled/budget fallbacks and component reachability. `--wait-for-new-run-minutes` verifies the next new Intelligence run without triggering one.
+
+## Required-component gate and score normalization
+
+Three stages are separate: (1) `required-component-gate-v1` capability gate from `seed_genome_capability.py`, (2) score normalization (`legacy-retained-v1` or `active-contributors-v2`), (3) strategy threshold, followed by the critic and higher-timeframe entry filters. The gate is BUY-only and never blocks exits. Under `active-contributors-v2` it is always enforced and fails closed when no contract resolves, so rescaling over available contributors can never let a lineage buy without a component it requires. Under `legacy-retained-v1` it is recorded as observational (`mode=observe_only`) to preserve historical PAPER behavior unless a genome explicitly sets `required_component_gate_policy: required-component-gate-v1`. Seeds remain `legacy-retained-v1`.
+
+The reachability audit (`component-availability-genome-reachability-audit-v1.3`) classifies each lineage/symbol as `technically_broken`, `component_blocked`, `mathematically_unreachable`, `reachable_but_currently_below_threshold`, `legitimately_hold` or `ready`, with the exact blocking gate, score denominator components, critic veto and higher-timeframe filter state.
+
+## PAPER agent diagnostics v1
+
+`backend/scripts/report_paper_agent_diagnostics.py` (module `paper_agent_diagnostics.py`) is read-only over existing evidence (`trade_learning_outcomes`, per-minute `agent_decisions`, `risk_evaluations`, `intelligence_outputs`, `quant_snapshots`, 1m `market_candles`). It runs no walk-forward and calls no AI provider. Sections:
+
+- `attribution` — every closed PAPER episode with entry context, risk/notional, execution friction, MFE/MAE and failure modes (no opportunity, whipsaw/giveback, friction-flipped winner, score-reversal loss, late/extended entry, regime mismatch, sizing cap, scale-in), aggregated per lineage and exit reason with explicit evidence-strength labels.
+- `normalization` — legacy vs v2 (plus a diagnostic configured-components variant that only removes the Python-Chief neutral reserve) on identical persisted inputs: distributions, crossings before/after the required gate and entry filters, false newly-reachable cases, chief-reserve and unavailable-component effects.
+- `momentum-ablation` — momentum-day timeframe variants (1m, 1m+5m, 1m+15m, current, ex-order-book, higher-timeframe tilt, in-sample IC weighted) replayed from persisted timeframe scores. The persisted per-timeframe Quant score contains the same live order-book imbalance on every timeframe (1/5 of each score, including the 4h/1d bias used by higher-timeframe filters); the ex-order-book variant removes it exactly as `(5*score - imbalance)/4`.
+- `exit-counterfactuals` — the same actual entries under A runtime (SL/TP/max hold/score exit), B SL/TP/max hold, C `profit-protection-trailing-v1`, D score exit isolated; policy A is checked against actual exits before B–D are interpreted.
+- `economic-gate` — `economic-entry-gate-v1` candidate (`economic_entry_gate.py`): BUY requires available upside (nearest valid resistance over 5/15/60m, rebased to decision price; explicit ATR fallback or fail-closed) ≥ round-trip PAPER friction (reusing `round_trip_friction_pct`) + safety margin; optional calibrated `expected_slippage_bps`. Applied to actual entries and to the momentum replay at several margins.
+
+All output is counterfactual diagnostics with zero PAPER, Risk Guard, promotion or LIVE authority. Any resulting genome/threshold change must go through Replay → purged walk-forward → regime analysis → regime safety gate → consistency → PAPER shadow → Champion.
+
 ## Controlled PAPER experiments
 
 Controlled PAPER experiments remain inside the existing Colony and never become a second execution engine.

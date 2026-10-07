@@ -14,6 +14,9 @@ from app.config import Settings
 from app.services.fred_macro import FredMacroClient
 from app.services.repository_factory import create_intelligence_repository
 from app.services.market_events import MarketEventFeedClient
+from app.services.market_intelligence_snapshot import (
+    snapshot_content_fingerprint,
+)
 from app.services.market_intelligence_snapshot_repository import (
     MarketIntelligenceSnapshotRepositoryError,
     PostgresMarketIntelligenceSnapshotRepository,
@@ -1305,17 +1308,38 @@ async def _get_macro_context(
         )
         or ""
     )
+    # The immutable snapshot fingerprint binds per-cycle timestamps, so it
+    # changes on every Market Intelligence poll. Matching on it alone would
+    # re-run Claude Macro on every Intelligence cycle and bypass the intended
+    # MACRO_ANALYSIS_CACHE_SECONDS window. Identical evidence content (same
+    # news events and same point-in-time FRED vintage) may reuse the cache.
+    current_snapshot_content_fingerprint = (
+        snapshot_content_fingerprint(market_intel_snapshot) or ""
+    )
+    cached_snapshot_content_fingerprint = str(
+        deterministic_context.get(
+            "market_intel_snapshot_content_fingerprint"
+        )
+        or ""
+    )
+    snapshot_cache_match = bool(current_snapshot_fingerprint) and (
+        cached_snapshot_fingerprint == current_snapshot_fingerprint
+        or (
+            bool(current_snapshot_content_fingerprint)
+            and cached_snapshot_content_fingerprint
+            == current_snapshot_content_fingerprint
+        )
+    )
     cache_matches_macro_agent = (
         cached is not None
         and str(cached.get("provider") or "") == macro_spec.provider
         and str(cached.get("model") or "") == macro_spec.model
         and isinstance(cached_output, dict)
+        and not bool(cached_output.get("agent_disabled"))
         and (
             (
                 settings.market_intel_snapshot_enabled
-                and bool(current_snapshot_fingerprint)
-                and cached_snapshot_fingerprint
-                == current_snapshot_fingerprint
+                and snapshot_cache_match
             )
             or (
                 not settings.market_intel_snapshot_enabled
@@ -1339,7 +1363,11 @@ async def _get_macro_context(
         print(
             "[intelligence] reused macro cache "
             f"provider={macro_spec.provider} model={macro_spec.model} "
-            f"age_window_seconds={settings.macro_analysis_cache_seconds}",
+            f"age_window_seconds={settings.macro_analysis_cache_seconds} "
+            "cached_snapshot_fingerprint="
+            f"{cached_snapshot_fingerprint or 'none'} "
+            "current_snapshot_fingerprint="
+            f"{current_snapshot_fingerprint or 'none'}",
             flush=True,
         )
         return cached["output"]
@@ -1407,6 +1435,9 @@ async def _get_macro_context(
                     )
                     if market_intel_snapshot is not None
                     else None
+                ),
+                "market_intel_snapshot_content_fingerprint": (
+                    current_snapshot_content_fingerprint or None
                 ),
             },
         },
