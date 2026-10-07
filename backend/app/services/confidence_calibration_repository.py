@@ -195,6 +195,33 @@ class PostgresConfidenceCalibrationRepository:
                 f"confidence calibration observation read failed: {exc}"
             ) from exc
 
+    async def get_latest_run(self) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          id,
+                          calibration_version,
+                          observation_count,
+                          minimum_scope_samples,
+                          trained_through_closed_at,
+                          summary,
+                          summary_fingerprint,
+                          created_at
+                        from public.confidence_calibration_runs
+                        order by created_at desc, id desc
+                        limit 1
+                        """
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row else None
+        except Exception as exc:
+            raise ConfidenceCalibrationRepositoryError(
+                f"confidence calibration run read failed: {exc}"
+            ) from exc
+
     async def save_run(
         self,
         summary: dict[str, Any],

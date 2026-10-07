@@ -1,17 +1,10 @@
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
-import { ResearchSection } from "./research-section";
-import { TradingChartSection } from "./trading-chart-section";
-import { ChallengerHistorySection } from "./challenger-history-section";
-import { LearningAnalysisSection } from "./learning-analysis-section";
-import { ResearchLearningSection } from "./research-learning-section";
-import { CapabilityCenterSection } from "./capability-center-section";
 import { type PaperMonitoring } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
 import type { RuntimeStatus } from "./runtime-status";
-import { BacktestSection } from "./backtest-section";
-import { OverviewContent, HeaderLeft, HeaderRight } from "./overview-content";
+import { HeaderLeft, HeaderRight } from "./overview-content";
 import { SageDashboardShell } from "./sage-dashboard-shell";
 import { SageDashboard } from "./sage-dashboard";
 import {
@@ -341,32 +334,9 @@ export default async function DashboardPage() {
                 modules={modules}
               />
             }
-            overviewSlot={
-              <OverviewContent
-                summary={summary}
-                agents={overview?.agents ?? []}
-                evolutionPolicy={overview?.evolution_policy}
-                monitoring={overview?.monitoring}
-                positions={overview?.positions ?? []}
-                recentTrades={overview?.recent_trades ?? []}
-                hasOverview={!!overview}
-              />
-            }
-            backtestSlot={
-              (overview?.recent_backtests?.length ?? 0) > 0 ? (
-                <BacktestSection runs={overview!.recent_backtests} />
-              ) : undefined
-            }
-            chartSlot={<TradingChartSection apiUrl={apiUrlResolved} />}
-            researchSlot={<ResearchSection apiUrl={apiUrlResolved} />}
-            learningSlot={
-              <div className="space-y-6">
-                <LearningAnalysisSection apiUrl={apiUrlResolved} />
-                <ResearchLearningSection apiUrl={apiUrlResolved} />
-                <CapabilityCenterSection apiUrl={apiUrlResolved} />
-              </div>
-            }
-            challengerSlot={<ChallengerHistorySection apiUrl={apiUrlResolved} />}
+            agents={overview?.agents ?? []}
+            liveTradingEnabled={runtime?.live_trading_enabled ?? null}
+            apiUrl={apiUrlResolved}
           />
         </SageDashboardShell>
       </div>

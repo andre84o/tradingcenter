@@ -284,6 +284,18 @@ body {
 .sage-dashboard .glass-card::after {
   display: none;
 }
+/* fixed-height tiles scroll internally — keep the scrollbar quiet */
+.sage-dashboard .sage-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cfdcd1 transparent;
+}
+.sage-dashboard .sage-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.sage-dashboard .sage-scroll::-webkit-scrollbar-thumb {
+  background: #cfdcd1;
+  border-radius: 9999px;
+}
 .sage-dashboard .eyebrow {
   color: #64748b;
 }

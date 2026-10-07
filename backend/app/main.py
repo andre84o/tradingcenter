@@ -64,6 +64,10 @@ from app.services.challenger_repository import (
 )
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
+from app.services.confidence_calibration_repository import (
+    ConfidenceCalibrationRepositoryError,
+    PostgresConfidenceCalibrationRepository,
+)
 from app.services.decision_provenance_repository import (
     DecisionProvenanceRepositoryError,
     PostgresDecisionProvenanceRepository,
@@ -499,6 +503,41 @@ async def agent_replay_live(
     )
 
 
+@protected_api.get("/market-regime/latest")
+async def market_regime_latest(symbol: str = "BTC/USD"):
+    settings = get_settings()
+    normalized_symbol = symbol.strip().upper()
+    if normalized_symbol not in settings.market_data_symbol_list:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported symbol",
+        )
+
+    repository = _require_agent_replay_repository()
+    try:
+        row = await repository.get_latest_market_regime(
+            symbol=normalized_symbol,
+        )
+    except AgentReplayRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Market regime unavailable",
+        ) from exc
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No market regime observed for symbol",
+        )
+    return {
+        "symbol": normalized_symbol,
+        "decision_id": str(row["decision_id"]),
+        "observed_at": row["created_at"],
+        "regime": row["regime"] or {},
+        "execution_authority": False,
+    }
+
+
 @protected_api.get("/agent-replay/timeline")
 async def agent_replay_timeline(
     symbol: str = "BTC/USD",
@@ -586,6 +625,39 @@ async def learning_ai_shadow():
     }
 
 
+@protected_api.get("/learning/confidence-calibration/latest")
+async def learning_confidence_calibration_latest():
+    repository = _require_confidence_calibration_repository()
+    try:
+        run = await repository.get_latest_run()
+    except ConfidenceCalibrationRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Confidence calibration unavailable",
+        ) from exc
+
+    if run is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No confidence calibration run yet",
+        )
+    summary = run.get("summary")
+    if not isinstance(summary, dict):
+        summary = {}
+    return {
+        "id": str(run["id"]),
+        "created_at": run["created_at"],
+        "calibration_version": run["calibration_version"],
+        "observation_count": run["observation_count"],
+        "minimum_scope_samples": run["minimum_scope_samples"],
+        "trained_through_closed_at": run["trained_through_closed_at"],
+        "summary_fingerprint": run["summary_fingerprint"],
+        "execution_authority": False,
+        "global": summary.get("global") or {},
+        "scopes": summary.get("scopes") or [],
+    }
+
+
 def _require_agent_replay_repository():
     settings = get_settings()
     if (
@@ -604,6 +676,27 @@ def _require_agent_replay_repository():
         raise HTTPException(
             status_code=503,
             detail="Agent replay database is unavailable",
+        ) from exc
+
+
+def _require_confidence_calibration_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Confidence calibration requires PostgreSQL",
+        )
+    try:
+        return PostgresConfidenceCalibrationRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
         ) from exc
 
 

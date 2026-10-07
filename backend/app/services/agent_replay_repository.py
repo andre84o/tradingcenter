@@ -334,6 +334,39 @@ class PostgresAgentReplayRepository:
                 f"Replay decision history read failed: {exc}"
             ) from exc
 
+    async def get_latest_market_regime(
+        self,
+        *,
+        symbol: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            d.id as decision_id,
+                            d.created_at,
+                            d.strategy_snapshot
+                              -> 'deterministic_market_regime' as regime
+                          from public.agent_decisions d
+                         where d.symbol = %s
+                           and jsonb_typeof(
+                             d.strategy_snapshot
+                               -> 'deterministic_market_regime'
+                           ) = 'object'
+                         order by d.created_at desc, d.id desc
+                         limit 1
+                        """,
+                        (symbol.upper(),),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row else None
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"market regime read failed: {exc}"
+            ) from exc
+
     async def get_recent_decisions(
         self,
         *,
