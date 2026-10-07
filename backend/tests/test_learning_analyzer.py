@@ -116,7 +116,7 @@ def test_learning_analyzer_keeps_feature_analysis_descriptive() -> None:
         symbol="BTC/USD",
     )
 
-    assert result["analyzer_version"] == "learning-analyzer-v1.2"
+    assert result["analyzer_version"] == "learning-analyzer-v1.3"
     assert result["sample_size"] == 4
     assert result["features_tested"] == len(FEATURE_REGISTRY)
     assert result["comparisons_performed"] > 0
@@ -193,3 +193,93 @@ def test_learning_analyzer_marks_one_sided_outcomes_insufficient() -> None:
 
     assert result["evidence_quality"] == "insufficient"
     assert result["comparisons_performed"] == 0
+
+
+def test_feature_effectiveness_reports_rank_ic_and_icir_without_authority() -> None:
+    rows = [
+        _row(
+            outcome="loss",
+            month="2026-01",
+            strategy_score="0.1",
+            room_15m="0.1",
+            regime="range",
+        ),
+        _row(
+            outcome="win",
+            month="2026-01",
+            strategy_score="0.5",
+            room_15m="0.5",
+            regime="range",
+        ),
+        _row(
+            outcome="win",
+            month="2026-01",
+            strategy_score="0.9",
+            room_15m="0.9",
+            regime="range",
+        ),
+        _row(
+            outcome="loss",
+            month="2026-02",
+            strategy_score="0.1",
+            room_15m="0.1",
+            regime="trend_up",
+        ),
+        _row(
+            outcome="win",
+            month="2026-02",
+            strategy_score="0.5",
+            room_15m="0.5",
+            regime="trend_up",
+        ),
+        _row(
+            outcome="win",
+            month="2026-02",
+            strategy_score="0.9",
+            room_15m="0.9",
+            regime="trend_up",
+        ),
+    ]
+    for row, value in zip(
+        rows,
+        ["-1.0", "0.5", "2.0", "-0.8", "1.8", "1.0"],
+    ):
+        row["net_return_pct"] = value
+        row["symbol"] = "BTC/USD"
+
+    result = analyze_learning_observations(
+        rows,
+        data_source="historical_validation",
+        lineage="trend-pullback-v1",
+        symbol="BTC/USD",
+    )
+
+    by_name = {
+        item["feature"]: item
+        for item in result["feature_findings"]
+    }
+    effectiveness = by_name[
+        "entry_strategy_score"
+    ]["effectiveness"]
+
+    assert effectiveness["version"] == "feature-effectiveness-v1"
+    assert effectiveness["status"] == "available"
+    assert effectiveness["target"] == "net_return_pct"
+    assert effectiveness["sample_count"] == 6
+    assert effectiveness["rank_ic"] is not None
+    assert effectiveness["partition_ic_count"] == 2
+    assert effectiveness["partition_ic_mean"] is not None
+    assert effectiveness["partition_ic_std"] is not None
+    assert effectiveness["icir"] is not None
+    assert effectiveness["descriptive_only"] is True
+    assert effectiveness["automatic_feature_selection"] is False
+    assert effectiveness["execution_authority"] is False
+    assert effectiveness["paper_mutation_allowed"] is False
+    assert effectiveness["live_authority"] is False
+    assert effectiveness["decay_status"] == "not_estimated_v1"
+
+    summary = result["feature_effectiveness"]
+    assert summary["version"] == "feature-effectiveness-v1"
+    assert summary["features_with_rank_ic"] > 0
+    assert summary["features_with_icir"] > 0
+    assert summary["execution_authority"] is False
