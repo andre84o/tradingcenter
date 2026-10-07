@@ -11,7 +11,10 @@ from app.config import Settings
 from app.services.component_reachability_audit import (
     build_component_reachability_audit,
 )
-from app.services.intelligence import _get_macro_context
+from app.services.intelligence import (
+    _get_macro_context,
+    _macro_analysis_input_fingerprint,
+)
 from app.services.market_intel_chain_verification import (
     FAIL,
     INTELLIGENCE_UNIT,
@@ -165,13 +168,20 @@ def _snapshot_settings() -> Settings:
     )
 
 
-def _run_macro(snapshot: dict, repository, provider) -> dict:
+def _run_macro(
+    snapshot: dict,
+    repository,
+    provider,
+    *,
+    news: dict | None = None,
+    quant_analysis: dict | None = None,
+) -> dict:
     return asyncio.run(
         _get_macro_context(
             settings=_snapshot_settings(),
             run_id=uuid4(),
-            news={"events": []},
-            quant_analysis={"symbols": {}},
+            news=news or {"events": []},
+            quant_analysis=quant_analysis or {"symbols": {}},
             providers=provider,
             repository=repository,
             market_intel_snapshot=snapshot,
@@ -198,6 +208,13 @@ def test_macro_persists_content_fingerprint_for_snapshot_grounding() -> None:
     assert context[
         "market_intel_snapshot_content_fingerprint"
     ] == snapshot_content_fingerprint(snapshot)
+    assert context["macro_analysis_input_fingerprint"] == (
+        _macro_analysis_input_fingerprint(
+            news={"events": []},
+            quant_analysis={"symbols": {}},
+            market_intel_snapshot=snapshot,
+        )
+    )
 
 
 def test_macro_cache_reused_for_content_identical_newer_snapshot() -> None:
@@ -218,6 +235,13 @@ def test_macro_cache_reused_for_content_identical_newer_snapshot() -> None:
             ],
             "market_intel_snapshot_content_fingerprint": (
                 snapshot_content_fingerprint(earlier)
+            ),
+            "macro_analysis_input_fingerprint": (
+                _macro_analysis_input_fingerprint(
+                    news={"events": []},
+                    quant_analysis={"symbols": {}},
+                    market_intel_snapshot=earlier,
+                )
             ),
         },
     }
@@ -261,6 +285,13 @@ def test_macro_cache_not_reused_when_evidence_changed() -> None:
                     "market_intel_snapshot_content_fingerprint": (
                         snapshot_content_fingerprint(earlier)
                     ),
+                    "macro_analysis_input_fingerprint": (
+                        _macro_analysis_input_fingerprint(
+                            news={"events": []},
+                            quant_analysis={"symbols": {}},
+                            market_intel_snapshot=earlier,
+                        )
+                    ),
                 },
             },
         }
@@ -268,6 +299,60 @@ def test_macro_cache_not_reused_when_evidence_changed() -> None:
     provider = _MacroProvider()
 
     _run_macro(changed, repository, provider)
+
+    assert provider.calls == 1
+    assert repository.reused == []
+
+
+def test_macro_cache_not_reused_when_quant_analysis_changes() -> None:
+    snapshot = _snapshot(
+        observed_at=datetime(2026, 10, 7, 10, tzinfo=timezone.utc)
+    )
+    cached_quant = {
+        "symbols": {
+            "BTC/USD": {"bias": "neutral", "strength": 0.2},
+        }
+    }
+    changed_quant = {
+        "symbols": {
+            "BTC/USD": {"bias": "bearish", "strength": 0.9},
+        }
+    }
+    cached_output = {
+        "macro_regime": "neutral",
+        "drivers": [],
+        "deterministic_macro_context": {
+            "market_intel_snapshot_id": str(snapshot["id"]),
+            "market_intel_snapshot_fingerprint": snapshot[
+                "snapshot_fingerprint"
+            ],
+            "market_intel_snapshot_content_fingerprint": (
+                snapshot_content_fingerprint(snapshot)
+            ),
+            "macro_analysis_input_fingerprint": (
+                _macro_analysis_input_fingerprint(
+                    news={"events": []},
+                    quant_analysis=cached_quant,
+                    market_intel_snapshot=snapshot,
+                )
+            ),
+        },
+    }
+    repository = _CacheRepository(
+        cached={
+            "provider": "anthropic",
+            "model": "claude-sonnet-5",
+            "output": cached_output,
+        }
+    )
+    provider = _MacroProvider()
+
+    _run_macro(
+        snapshot,
+        repository,
+        provider,
+        quant_analysis=changed_quant,
+    )
 
     assert provider.calls == 1
     assert repository.reused == []
