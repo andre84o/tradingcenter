@@ -338,6 +338,10 @@ def _regime_summaries(
             item
             for item in items
             if bool(item.get("cost_drag_attribution_available"))
+            and (
+                item.get("cost_drag_attribution_version")
+                == COST_DRAG_ATTRIBUTION_VERSION
+            )
         ]
         market_reference_returns = [
             value
@@ -544,6 +548,10 @@ def _cost_drag_attribution_summary(
         item
         for item in rows
         if bool(item.get("cost_drag_attribution_available"))
+        and (
+            item.get("cost_drag_attribution_version")
+            == COST_DRAG_ATTRIBUTION_VERSION
+        )
         and _decimal(item.get("market_reference_return_pct")) is not None
         and _decimal(item.get("slippage_drag_pct")) is not None
         and _decimal(item.get("fee_drag_pct")) is not None
