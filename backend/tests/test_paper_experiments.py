@@ -22,8 +22,16 @@ def _definition():
         hypothesis="Treatment changes sizing economics.",
         assignment_salt="frozen-salt-v1",
         variants=[
-            {"key": "treatment", "weight": 1},
-            {"key": "control", "weight": 1},
+            {
+                "key": "treatment",
+                "weight": 1,
+                "parameters": {"entry_cash_pct": "0.10"},
+            },
+            {
+                "key": "control",
+                "weight": 1,
+                "parameters": {"entry_cash_pct": "0.08"},
+            },
         ],
         metrics_contract={
             "primary": "economic_pnl_after_entry_ai_cost_usd",
@@ -44,8 +52,16 @@ def test_definition_is_canonical_and_has_zero_authority() -> None:
         hypothesis="Treatment changes sizing economics.",
         assignment_salt="frozen-salt-v1",
         variants=[
-            {"key": "control", "weight": "1.0"},
-            {"key": "treatment", "weight": "1.00"},
+            {
+                "key": "control",
+                "weight": "1.0",
+                "parameters": {"entry_cash_pct": "0.08"},
+            },
+            {
+                "key": "treatment",
+                "weight": "1.00",
+                "parameters": {"entry_cash_pct": "0.10"},
+            },
         ],
         metrics_contract={
             "primary": "economic_pnl_after_entry_ai_cost_usd",
@@ -100,4 +116,63 @@ def test_single_variant_is_rejected() -> None:
             hypothesis="Not a comparison",
             assignment_salt="salt",
             variants=[{"key": "control", "weight": 1}],
+        )
+
+
+def test_variant_parameter_change_changes_definition_fingerprint() -> None:
+    first = _definition()
+    changed = build_experiment_definition(
+        experiment_key="entry-cash-pct-v1",
+        name="Entry cash percentage v1",
+        hypothesis="Treatment changes sizing economics.",
+        assignment_salt="frozen-salt-v1",
+        variants=[
+            {
+                "key": "control",
+                "weight": 1,
+                "parameters": {"entry_cash_pct": "0.08"},
+            },
+            {
+                "key": "treatment",
+                "weight": 1,
+                "parameters": {"entry_cash_pct": "0.09"},
+            },
+        ],
+        metrics_contract={
+            "primary": "economic_pnl_after_entry_ai_cost_usd",
+            "secondary": [
+                "net_return_pct",
+                "mfe_pct",
+                "mae_pct",
+            ],
+        },
+    )
+
+    assert (
+        first["definition_fingerprint"]
+        != changed["definition_fingerprint"]
+    )
+    treatment = next(
+        item
+        for item in first["variants"]
+        if item["key"] == "treatment"
+    )
+    assert treatment["parameters"]["entry_cash_pct"] == "0.10"
+
+
+def test_variant_parameters_must_be_object() -> None:
+    with pytest.raises(PaperExperimentError):
+        build_experiment_definition(
+            experiment_key="invalid-parameters",
+            name="Invalid parameters",
+            hypothesis="Reject malformed variant metadata.",
+            assignment_salt="frozen-salt-v1",
+            variants=[
+                {
+                    "key": "control",
+                    "weight": 1,
+                    "parameters": [],
+                },
+                {"key": "treatment", "weight": 1},
+            ],
         )
