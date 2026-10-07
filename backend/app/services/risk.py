@@ -36,6 +36,9 @@ class RiskContext:
     colony_starting_net_equity_usd: Decimal = ZERO
     colony_current_net_equity_usd: Decimal = ZERO
     colony_total_exposure_usd: Decimal = ZERO
+    correlated_exposure_context: dict[str, Any] = field(
+        default_factory=dict
+    )
     colony_max_daily_loss_pct: Decimal = ZERO
     colony_max_total_exposure_pct: Decimal = ZERO
     risk_policy_version: str = LEGACY_RISK_POLICY_VERSION
@@ -185,6 +188,9 @@ def _recovery_audit(
         ),
         "post_cap_notional_usd": str(post_cap_notional_usd),
         "min_notional_usd": str(min_notional_usd),
+        "correlated_exposure_context": dict(
+            context.correlated_exposure_context
+        ),
     }
 
 
@@ -476,6 +482,9 @@ def evaluate_risk(
             "base_notional_bottleneck": bottleneck,
             "critic_cap": str(critic_cap),
             "effective_sizing_multiplier": str(critic_cap),
+            "correlated_exposure_context": dict(
+                context.correlated_exposure_context
+            ),
         }
 
     if approved_notional < min_notional:

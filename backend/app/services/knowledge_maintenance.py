@@ -6,6 +6,7 @@ from typing import Any
 from app.services.closed_learning_loop import (
     build_trigger_hypothesis_synthesis,
 )
+from app.services.hypothesis_history import prior_hypothesis_record
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.knowledge_update import (
     process_knowledge_item_update,
@@ -69,6 +70,27 @@ async def _process_items(
     trigger_reused_count = 0
     selected_hypothesis_count = 0
     relation_type_counts: dict[str, int] = {}
+    prior_hypotheses: list[dict[str, Any]] = []
+    database_url = str(
+        getattr(repository, "database_url", "") or ""
+    ).strip()
+    if database_url:
+        from app.services.closed_learning_evolution_repository import (
+            PostgresClosedLearningEvolutionRepository,
+        )
+
+        history_repository = PostgresClosedLearningEvolutionRepository(
+            database_url=database_url
+        )
+        prior_hypotheses = (
+            await history_repository.get_prior_hypotheses()
+        )
+
+    def synthesis_builder(**kwargs: Any) -> dict[str, Any]:
+        return build_trigger_hypothesis_synthesis(
+            **kwargs,
+            prior_hypotheses=prior_hypotheses,
+        )
 
     for item in items:
         update = await process_knowledge_item_update(
@@ -76,9 +98,7 @@ async def _process_items(
             anchor_item=item,
             candidate_limit=candidate_limit,
             persist=True,
-            hypothesis_synthesis_builder=(
-                build_trigger_hypothesis_synthesis
-            ),
+            hypothesis_synthesis_builder=synthesis_builder,
         )
         relations = dict(update.get("relations") or {})
         reevaluation = dict(update.get("reevaluation") or {})
@@ -132,6 +152,32 @@ async def _process_items(
                 is not None
             ):
                 selected_hypothesis_count += 1
+                gate = synthesis.get("hypothesis_history_gate") or {}
+                if (
+                    isinstance(gate, dict)
+                    and gate.get("allow_evolution") is True
+                ):
+                    prior_hypotheses.append(
+                        prior_hypothesis_record(
+                            selected_hypothesis=synthesis[
+                                "selected_hypothesis"
+                            ],
+                            trigger_fingerprint=str(
+                                evaluation.get(
+                                    "trigger_fingerprint"
+                                )
+                                or ""
+                            )
+                            or None,
+                            synthesis_fingerprint=str(
+                                synthesis.get(
+                                    "synthesis_fingerprint"
+                                )
+                                or ""
+                            )
+                            or None,
+                        )
+                    )
 
     return {
         "item_count": len(items),

@@ -72,6 +72,10 @@ class PostgresDecisionProvenanceRepository:
                           ir.completed_at as intelligence_completed_at,
                           ir.total_ai_cost_usd
                             as intelligence_total_ai_cost_usd,
+                          ir.quant_snapshot_ids
+                            as intelligence_quant_snapshot_ids,
+                          ir.quant_context
+                            as intelligence_quant_context,
                           mis.id as market_intelligence_snapshot_id,
                           mis.schema_version
                             as market_intelligence_snapshot_schema_version,
@@ -81,6 +85,8 @@ class PostgresDecisionProvenanceRepository:
                             as market_intelligence_snapshot_observed_at,
                           mis.available_at
                             as market_intelligence_snapshot_available_at,
+                          mis.source_manifest
+                            as market_intelligence_snapshot_source_manifest,
                           sv.version as strategy_version,
                           sv.strategy_type,
                           sv.source_candidate_id,

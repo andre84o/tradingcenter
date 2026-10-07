@@ -197,6 +197,19 @@ type ProvenanceChain = {
       model?: string;
       reused_cache?: boolean;
     }>;
+    grounding?: {
+      version?: string;
+      verification_scope?: string;
+      linked_output_count?: number;
+      output_count?: number;
+      explanation_sv?: string;
+      outputs?: Array<{
+        role?: string;
+        status?: string;
+        explanation_sv?: string;
+        semantic_fact_check?: boolean;
+      }>;
+    };
   };
   decision: {
     id?: string;
@@ -266,6 +279,7 @@ type ProvenanceChain = {
     experience_recall_linked?: boolean;
     experience_recall_decision_effect?: boolean;
     runtime_intelligence_linked: boolean;
+    ai_grounding_linked?: boolean;
     risk_evaluation_linked: boolean;
     execution_order_events_linked?: boolean;
     execution_order_aggregates_linked?: boolean;
@@ -559,6 +573,7 @@ function ProvenancePanel({
             const knowledge = chain.strategy_provenance.knowledge_items ?? [];
             const recall = chain.runtime_experience_recall;
             const outputs = chain.runtime_intelligence.outputs ?? [];
+            const grounding = chain.runtime_intelligence.grounding;
             const trade = chain.trades?.[0];
             const orderEvents = chain.execution_order_events ?? [];
             const orderAggregate = chain.execution_order_aggregates?.[0];
@@ -599,12 +614,14 @@ function ProvenancePanel({
                 value: outputs.length
                   ? outputs.map((item) => item.role).filter(Boolean).join(", ")
                   : "No linked outputs",
-                detail: outputs.length
-                  ? outputs
-                      .map((item) => item.provider)
-                      .filter(Boolean)
-                      .join(", ")
-                  : "No Intelligence Run",
+                detail:
+                  grounding?.explanation_sv ??
+                  (outputs.length
+                    ? outputs
+                        .map((item) => item.provider)
+                        .filter(Boolean)
+                        .join(", ")
+                    : "No Intelligence Run"),
                 proven: chain.integrity.runtime_intelligence_linked,
               },
               {

@@ -27,6 +27,9 @@ from app.services.experience_recall import (
     build_runtime_experience_recall,
     unavailable_runtime_experience_recall,
 )
+from app.services.correlated_exposure import (
+    build_correlated_exposure_context,
+)
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.learning_analysis_repository import (
     LearningAnalysisRepositoryError,
@@ -188,7 +191,7 @@ async def _colony_risk_snapshot(
     repository: Any,
     settings,
     exchange: str,
-) -> dict[str, Decimal]:
+) -> dict[str, Any]:
     max_daily_loss = _d(settings.colony_max_daily_loss_pct)
     max_exposure = _d(settings.colony_max_total_exposure_pct)
     if max_daily_loss <= 0 and max_exposure <= 0:
@@ -201,6 +204,14 @@ async def _colony_risk_snapshot(
             "exposure_pct": Decimal("0"),
             "max_daily_loss_pct": Decimal("0"),
             "max_total_exposure_pct": Decimal("0"),
+            "correlated_exposure": {
+                "version": "correlated-exposure-context-v1",
+                "status": "NOT_EVALUATED",
+                "authority": {
+                    "observational_only": True,
+                    "risk_guard_effect": False,
+                },
+            },
         }
 
     risk_date = datetime.now(timezone.utc).date()
@@ -219,6 +230,41 @@ async def _colony_risk_snapshot(
         exposure = await repository.get_colony_total_exposure_usd(
             exchange=exchange,
         )
+
+    correlated_exposure: dict[str, Any] = {
+        "version": "correlated-exposure-context-v1",
+        "status": "UNAVAILABLE",
+        "authority": {
+            "observational_only": True,
+            "risk_guard_effect": False,
+        },
+    }
+    if (
+        exposure > 0
+        and hasattr(repository, "get_colony_exposure_by_symbol_usd")
+        and hasattr(repository, "get_recent_market_closes")
+    ):
+        try:
+            exposures_by_symbol = (
+                await repository.get_colony_exposure_by_symbol_usd(
+                    exchange=exchange,
+                )
+            )
+            closes_by_symbol = await repository.get_recent_market_closes(
+                exchange=exchange,
+                symbols=list(exposures_by_symbol),
+                interval_minutes=60,
+                limit_per_symbol=72,
+            )
+            correlated_exposure = build_correlated_exposure_context(
+                exposures_by_symbol=exposures_by_symbol,
+                price_series_by_symbol=closes_by_symbol,
+            )
+        except Exception as exc:
+            correlated_exposure = {
+                **correlated_exposure,
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
 
     daily_loss = max(Decimal("0"), starting_net - current_net)
     daily_loss_pct = (
@@ -240,6 +286,7 @@ async def _colony_risk_snapshot(
         "exposure_pct": exposure_pct,
         "max_daily_loss_pct": max_daily_loss,
         "max_total_exposure_pct": max_exposure,
+        "correlated_exposure": correlated_exposure,
     }
 
 
@@ -252,7 +299,7 @@ async def _risk_context(
     event_risk: Decimal = Decimal("0"),
     critic_risk_level: str = "low",
     critic_block_entry: bool = False,
-    colony_risk: dict[str, Decimal] | None = None,
+    colony_risk: dict[str, Any] | None = None,
 ) -> tuple[RiskContext, dict[str, Any] | None]:
     account = await repository.get_account(agent["id"])
     position = await repository.get_position(
@@ -327,6 +374,9 @@ async def _risk_context(
             ),
             colony_total_exposure_usd=_d(
                 (colony_risk or {}).get("total_exposure_usd")
+            ),
+            correlated_exposure_context=dict(
+                (colony_risk or {}).get("correlated_exposure") or {}
             ),
             colony_max_daily_loss_pct=_d(
                 (colony_risk or {}).get("max_daily_loss_pct")
@@ -1185,6 +1235,9 @@ async def run_once() -> None:
                         ),
                         "colony_total_exposure_usd": str(
                             context.colony_total_exposure_usd
+                        ),
+                        "correlated_exposure_context": (
+                            context.correlated_exposure_context
                         ),
                         "colony_max_daily_loss_pct": str(
                             context.colony_max_daily_loss_pct

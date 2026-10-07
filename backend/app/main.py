@@ -62,6 +62,10 @@ from app.services.challenger_repository import (
     ChallengerRepositoryError,
     PostgresChallengerRepository,
 )
+from app.services.champion_health_repository import (
+    ChampionHealthRepositoryError,
+    PostgresChampionHealthRepository,
+)
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.decision_provenance_repository import (
@@ -631,6 +635,27 @@ def _require_learning_analysis_repository():
         ) from exc
 
 
+def _require_champion_health_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Champion Health requires PostgreSQL",
+        )
+    try:
+        return PostgresChampionHealthRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Champion Health database is unavailable",
+        ) from exc
+
+
 def _require_decision_provenance_repository():
     settings = get_settings()
     if (
@@ -830,6 +855,18 @@ async def learning_analysis_provenance(
             detail="Learning analysis not found",
         )
     return result
+
+
+@protected_api.get("/champion-health/current")
+async def champion_health_current():
+    repository = _require_champion_health_repository()
+    try:
+        return await repository.get_current_health()
+    except ChampionHealthRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Champion Health unavailable",
+        ) from exc
 
 
 @protected_api.get(

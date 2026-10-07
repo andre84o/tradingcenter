@@ -223,7 +223,7 @@ def test_provenance_records_exact_runtime_experience_recall() -> None:
 
     assert (
         result["provenance_version"]
-        == "decision-provenance-read-model-v4"
+        == "decision-provenance-read-model-v5"
     )
     recall = result["runtime_experience_recall"]
     assert recall["status"] == "ready"
