@@ -608,6 +608,36 @@ Controlled PAPER experiments are an observation layer around the existing colony
 
 The Colony records exposure after the normal deterministic `agent_decisions` write. Experiment state cannot modify the signal or approved notional in this v1 contract.
 
+## Runtime Experience Recall v1
+
+Runtime Experience Recall is a per-agent, per-symbol observational context layer inside Colony:
+
+~~~text
+existing trade_learning_outcomes
+        |
+        v
+same lineage + same symbol
+closed_at < decision_as_of
+        |
+        v
+deterministic recall ranking
+strategy version -> genome -> regime -> adverse outcome -> recency
+        |
+        v
+persist exact outcome IDs in decision strategy_snapshot
+        |
+        v
+Decision Provenance
+~~~
+
+The current regime is produced by the existing point-in-time Market Regime classifier and the genome identity uses the existing canonical fingerprint. Recall has no vector store, embedding service, new outcome table or second learning engine. v1 never changes the deterministic signal, confidence, Risk Guard result, sizing or execution. Repository-read failure is persisted as unavailable observational context rather than becoming a hidden trade veto.
+
+## Feature Effectiveness v1
+
+Feature Effectiveness is part of Learning Analyzer v1.3 and reuses the existing Feature Registry and `learning_analysis_findings.result_json`. For each existing continuous numeric feature it reports descriptive rank IC against realized net return, partition IC mean/std and ICIR when estimable, partition/regime/cross-symbol sign consistency, sample coverage and a median-split positive-return rate.
+
+The layer does not convert findings from `unscored` to actionable signals, does not perform automatic feature selection and does not create candidates, experiments, Strategy Versions or promotion decisions. Decay half-life remains `not_estimated_v1` until a fixed-forward-horizon factor dataset exists; inventing decay from trade-level holding-period outcomes would be false precision.
+
 ## Decision provenance read model
 
 Decision provenance is reconstructed read-only from persisted identities and foreign keys:
@@ -621,6 +651,8 @@ PAPER decision -> Risk evaluation -> fill -> learning outcome
 ~~~
 
 The read model explicitly distinguishes **strategy provenance** from **runtime consumption**. A Knowledge item may explain where a Strategy Version came from without proving that the Knowledge item was supplied to a runtime AI call. The API therefore reports runtime Knowledge consumption as unproven unless such a link is explicitly persisted.
+
+Decision Provenance v3 additionally reconstructs Runtime Experience Recall from the exact outcome IDs persisted in the decision snapshot. These edges mean “recalled before decision” and are explicitly non-causal in v1 because recall does not yet modify the signal. This is distinct from Knowledge-to-AI runtime consumption, which remains unproven.
 
 ## Risk and execution
 

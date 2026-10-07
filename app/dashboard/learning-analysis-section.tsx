@@ -68,6 +68,26 @@ type AnalysisDetail = AnalysisSummary & {
   };
 };
 
+type FeatureEffectiveness = {
+  version?: string;
+  status?: string;
+  target?: string;
+  sample_count?: number;
+  coverage_pct?: string | number | null;
+  rank_ic?: string | number | null;
+  partition_ic_mean?: string | number | null;
+  partition_ic_std?: string | number | null;
+  icir?: string | number | null;
+  partition_ic_count?: number;
+  partition_sign_consistency?: string | number | null;
+  regime_sign_consistency?: string | number | null;
+  cross_symbol_sign_consistency?: string | number | null;
+  median_split_positive_return_rate_pct?: string | number | null;
+  decay_status?: string;
+  descriptive_only?: boolean;
+  execution_authority?: boolean;
+};
+
 type Finding = {
   id: number;
   run_id: string;
@@ -81,7 +101,10 @@ type Finding = {
   direction?: string | null;
   direction_consistency?: string | number | null;
   partitions_observed: number;
-  result_json?: Record<string, unknown>;
+  result_json?: {
+    effectiveness?: FeatureEffectiveness;
+    [key: string]: unknown;
+  };
 };
 
 type EvidencePolicyStatus =
@@ -144,6 +167,24 @@ type ProvenanceChain = {
       target_knowledge_id?: string;
     }>;
   };
+  runtime_experience_recall?: {
+    version?: string;
+    status?: string;
+    reason?: string | null;
+    recalled_count?: number;
+    candidate_count?: number;
+    recalled_outcomes?: Array<{
+      outcome_id?: string;
+      outcome?: string;
+      net_return_pct?: string | number | null;
+      entry_primary_regime?: string;
+    }>;
+    authority?: {
+      decision_effect?: string;
+      paper_mutation_allowed?: boolean;
+      live_authority?: boolean;
+    };
+  };
   runtime_intelligence: {
     run?: {
       id?: string | null;
@@ -194,6 +235,9 @@ type ProvenanceChain = {
   integrity: {
     knowledge_runtime_consumption_proven: boolean;
     knowledge_strategy_provenance_proven: boolean;
+    experience_recall_recorded?: boolean;
+    experience_recall_linked?: boolean;
+    experience_recall_decision_effect?: boolean;
     runtime_intelligence_linked: boolean;
     risk_evaluation_linked: boolean;
     trade_linked: boolean;
@@ -233,6 +277,17 @@ function pct(value: string | number | null | undefined) {
 function consistency(value: string | number | null | undefined) {
   const parsed = numeric(value);
   return parsed === null ? "—" : `${(parsed * 100).toFixed(0)}%`;
+}
+
+function effectivenessMetric(
+  finding: Finding,
+  key: keyof FeatureEffectiveness,
+) {
+  return finding.result_json?.effectiveness?.[key] as
+    | string
+    | number
+    | null
+    | undefined;
 }
 
 function dateTime(value: string | null | undefined) {
@@ -422,13 +477,15 @@ function ProvenancePanel({
         </p>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
           Knowledge is shown as Strategy Version provenance only when the
-          persisted source link is exact. Direct Knowledge → runtime AI
-          consumption is not claimed because that interaction is not currently
-          recorded.
+          persisted source link is exact. Runtime Experience Recall is shown
+          only when exact prior outcome IDs were persisted on the decision.
+          Recall is observational in v1 and is not claimed to change the
+          decision. Direct Knowledge → runtime AI consumption remains
+          unrecorded.
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
           {
             label: "Strategy versions",
@@ -439,6 +496,12 @@ function ProvenancePanel({
             label: "Runtime proof",
             value: chains.filter(
               (chain) => chain.integrity.runtime_intelligence_linked,
+            ).length,
+          },
+          {
+            label: "Recall proof",
+            value: chains.filter(
+              (chain) => chain.integrity.experience_recall_recorded,
             ).length,
           },
         ].map((item) => (
@@ -465,6 +528,7 @@ function ProvenancePanel({
           {chains.map((chain, index) => {
             const strategy = chain.strategy_provenance.strategy_version;
             const knowledge = chain.strategy_provenance.knowledge_items ?? [];
+            const recall = chain.runtime_experience_recall;
             const outputs = chain.runtime_intelligence.outputs ?? [];
             const trade = chain.trades?.[0];
             const outcome = chain.outcomes?.[0];
@@ -485,6 +549,19 @@ function ProvenancePanel({
                 value: strategy?.version ?? "Legacy / evolution",
                 detail: strategy?.strategy_type ?? "No immutable version",
                 proven: Boolean(strategy?.id),
+              },
+              {
+                label: "Experience recall",
+                value:
+                  recall?.status === "ready"
+                    ? `${recall.recalled_count ?? 0} recalled outcomes`
+                    : recall?.status ?? "Not recorded",
+                detail:
+                  recall?.authority?.decision_effect ??
+                  recall?.reason ??
+                  "Observational only",
+                proven:
+                  chain.integrity.experience_recall_recorded === true,
               },
               {
                 label: "AI runtime",
@@ -850,7 +927,7 @@ function AnalysisPopup({
                     <table className="w-full text-left text-xs">
                       <thead className="bg-white/[0.025] text-slate-400">
                         <tr>
-                          {["Feature", "Status", "Effekt", "Riktning", "Konst.", "W-medel", "L-medel", "W/L"].map((h) => (
+                          {["Feature", "Status", "Effekt", "IC", "ICIR", "Riktning", "Konst.", "W-medel", "L-medel", "W/L"].map((h) => (
                             <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>
                           ))}
                         </tr>
@@ -868,6 +945,8 @@ function AnalysisPopup({
                               {f.status === "signal" ? "Signal" : f.status === "no_signal" ? "Ingen" : f.status}
                             </td>
                             <td className="px-3 py-2 tabular-nums text-slate-300">{fixed(f.effect_size, 3)}</td>
+                            <td className="px-3 py-2 tabular-nums text-cyan-200">{fixed(effectivenessMetric(f, "rank_ic"), 3)}</td>
+                            <td className="px-3 py-2 tabular-nums text-cyan-200">{fixed(effectivenessMetric(f, "icir"), 3)}</td>
                             <td className="px-3 py-2 text-[10px] text-slate-300">{directionSwedish(f.direction)}</td>
                             <td className="px-3 py-2 tabular-nums text-slate-300">{consistency(f.direction_consistency)}</td>
                             <td className="px-3 py-2 tabular-nums text-slate-300">{fixed(f.winner_mean, 4)}</td>
@@ -892,6 +971,8 @@ function AnalysisPopup({
                         </div>
                         <div className="flex items-center gap-3 pl-3 text-[10px] text-slate-500">
                           <span>eff. {fixed(f.effect_size, 3)}</span>
+                          <span>IC {fixed(effectivenessMetric(f, "rank_ic"), 3)}</span>
+                          <span>ICIR {fixed(effectivenessMetric(f, "icir"), 3)}</span>
                           <span>{consistency(f.direction_consistency)} kons.</span>
                           <span className="ml-auto">{f.winner_samples}W/{f.loser_samples}L</span>
                         </div>

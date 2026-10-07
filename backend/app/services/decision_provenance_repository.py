@@ -462,6 +462,10 @@ class PostgresDecisionProvenanceRepository:
                         "source_kind=learning_analysis/source_id=run_id"
                     ),
                     "knowledge_to_runtime_ai": "not_recorded",
+                    "experience_recall_to_decision": (
+                        "exact outcome IDs persisted in decision "
+                        "strategy_snapshot; observational only"
+                    ),
                     "runtime_ai_to_decision": "foreign-key linked",
                     "decision_to_trade": "foreign-key linked",
                     "decision_to_outcome": (

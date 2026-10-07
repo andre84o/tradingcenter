@@ -138,3 +138,73 @@ def test_legacy_decision_fails_closed_on_knowledge_link() -> None:
         for node in result["graph"]["nodes"]
     } == {"decision"}
     assert result["graph"]["edges"] == []
+
+
+def test_provenance_records_exact_runtime_experience_recall() -> None:
+    result = build_decision_provenance(
+        decision={
+            "id": "decision-recall",
+            "agent_id": "agent-1",
+            "strategy_version_id": None,
+            "intelligence_run_id": "intel-1",
+            "strategy_snapshot": {
+                "runtime_experience_recall": {
+                    "version": "runtime-experience-recall-v1",
+                    "status": "ready",
+                    "recalled_count": 1,
+                    "recalled_outcomes": [
+                        {
+                            "outcome_id": "outcome-old-1",
+                            "outcome": "loss",
+                            "net_return_pct": "-1.2",
+                            "entry_primary_regime": "trend_up",
+                        }
+                    ],
+                    "authority": {
+                        "decision_effect": (
+                            "none_observational_v1"
+                        ),
+                        "paper_mutation_allowed": False,
+                        "live_authority": False,
+                    },
+                }
+            },
+        },
+        intelligence_outputs=[],
+        risk_evaluation=None,
+        trades=[],
+        outcomes=[],
+        knowledge_items=[],
+        knowledge_relations=[],
+        experiment_exposures=[],
+    )
+
+    assert (
+        result["provenance_version"]
+        == "decision-provenance-read-model-v3"
+    )
+    recall = result["runtime_experience_recall"]
+    assert recall["status"] == "ready"
+    assert recall["recalled_count"] == 1
+    assert result["integrity"]["experience_recall_recorded"] is True
+    assert result["integrity"]["experience_recall_linked"] is True
+    assert (
+        result["integrity"]["experience_recall_decision_effect"]
+        is False
+    )
+
+    recalled_nodes = [
+        node
+        for node in result["graph"]["nodes"]
+        if node["kind"] == "recalled_trade_outcome"
+    ]
+    assert [node["ref_id"] for node in recalled_nodes] == [
+        "outcome-old-1"
+    ]
+    recall_edges = [
+        edge
+        for edge in result["graph"]["edges"]
+        if edge["relation"] == "recalled_before_decision"
+    ]
+    assert len(recall_edges) == 1
+    assert recall_edges[0]["causal_claim"] is False

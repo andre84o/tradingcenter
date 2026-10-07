@@ -3,9 +3,19 @@ from __future__ import annotations
 from typing import Any
 
 
-DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v2"
+DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v3"
 
 
+
+
+def _runtime_experience_recall(
+    decision: dict[str, Any],
+) -> dict[str, Any]:
+    snapshot = decision.get("strategy_snapshot") or {}
+    if not isinstance(snapshot, dict):
+        return {}
+    recall = snapshot.get("runtime_experience_recall") or {}
+    return recall if isinstance(recall, dict) else {}
 
 
 def _provenance_graph(
@@ -82,6 +92,50 @@ def _provenance_graph(
                         "shared_learning_analysis_provenance"
                     ),
                     "evidence": "exact_source_identity",
+                    "causal_claim": False,
+                }
+            )
+
+    experience_recall = _runtime_experience_recall(
+        decision
+    )
+    recalled_outcomes = (
+        experience_recall.get("recalled_outcomes") or []
+    )
+    if isinstance(recalled_outcomes, list):
+        for item in recalled_outcomes:
+            if not isinstance(item, dict):
+                continue
+            outcome_id = str(
+                item.get("outcome_id") or ""
+            ).strip()
+            if not outcome_id:
+                continue
+            recall_node = f"recalled_trade_outcome:{outcome_id}"
+            nodes.append(
+                {
+                    "id": recall_node,
+                    "kind": "recalled_trade_outcome",
+                    "ref_id": outcome_id,
+                    "label": str(
+                        item.get("outcome") or "recalled outcome"
+                    ),
+                    "net_return_pct": item.get(
+                        "net_return_pct"
+                    ),
+                    "entry_primary_regime": item.get(
+                        "entry_primary_regime"
+                    ),
+                }
+            )
+            edges.append(
+                {
+                    "source": recall_node,
+                    "target": decision_node,
+                    "relation": "recalled_before_decision",
+                    "evidence": (
+                        "exact_outcome_id_in_persisted_strategy_snapshot"
+                    ),
                     "causal_claim": False,
                 }
             )
@@ -413,6 +467,17 @@ def build_decision_provenance(
         experiment_exposures=experiment_exposures,
     )
 
+    experience_recall = _runtime_experience_recall(
+        decision
+    )
+    recalled_outcomes = (
+        experience_recall.get("recalled_outcomes") or []
+        if isinstance(experience_recall, dict)
+        else []
+    )
+    if not isinstance(recalled_outcomes, list):
+        recalled_outcomes = []
+
     return {
         "provenance_version": DECISION_PROVENANCE_VERSION,
         "graph": graph,
@@ -438,6 +503,21 @@ def build_decision_provenance(
             "knowledge_items": knowledge_items,
             "knowledge_relations": knowledge_relations,
         },
+        "runtime_experience_recall": (
+            experience_recall
+            if experience_recall
+            else {
+                "status": "not_recorded",
+                "recalled_count": 0,
+                "recalled_outcomes": [],
+                "authority": {
+                    "decision_effect": "none",
+                    "risk_guard_mutation_allowed": False,
+                    "paper_mutation_allowed": False,
+                    "live_authority": False,
+                },
+            }
+        ),
         "runtime_intelligence": {
             "run": {
                 "id": decision.get("intelligence_run_id"),
@@ -504,6 +584,13 @@ def build_decision_provenance(
         "paper_experiments": experiment_exposures,
         "integrity": {
             "knowledge_runtime_consumption_proven": False,
+            "experience_recall_recorded": bool(
+                experience_recall
+            ),
+            "experience_recall_linked": bool(
+                recalled_outcomes
+            ),
+            "experience_recall_decision_effect": False,
             "knowledge_strategy_provenance_proven": (
                 knowledge_semantics == "strategy_provenance"
             ),
