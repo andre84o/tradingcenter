@@ -197,6 +197,27 @@ def _decision_rows(
         regime = snapshot.get("deterministic_market_regime")
         if not isinstance(regime, dict):
             regime = {}
+        market_snapshot = row.get("market_snapshot")
+        if not isinstance(market_snapshot, dict):
+            market_snapshot = {}
+        action = str(row.get("action") or "").lower()
+        executed_side = str(
+            row.get("executed_side") or action
+        ).lower()
+        reference_side = (
+            "ask"
+            if executed_side == "buy"
+            else "bid"
+            if executed_side in {"sell", "close"}
+            else None
+        )
+        reference_price = (
+            market_snapshot.get("ask_price_usd")
+            if reference_side == "ask"
+            else market_snapshot.get("bid_price_usd")
+            if reference_side == "bid"
+            else None
+        )
         result.append(
             {
                 "id": str(row.get("id") or ""),
@@ -208,7 +229,7 @@ def _decision_rows(
                     if _time(row.get("created_at"))
                     else None
                 ),
-                "action": str(row.get("action") or "").lower(),
+                "action": action,
                 "confidence": _json_price(
                     row.get("confidence")
                 ),
@@ -225,13 +246,13 @@ def _decision_rows(
                     row.get("take_profit_price_usd")
                 ),
                 "market_price_usd": _json_price(
-                    (
-                        row.get("market_snapshot") or {}
-                    ).get("price_usd")
-                    if isinstance(
-                        row.get("market_snapshot"), dict
-                    )
-                    else None
+                    market_snapshot.get("price_usd")
+                ),
+                "market_bid_price_usd": _json_price(
+                    market_snapshot.get("bid_price_usd")
+                ),
+                "market_ask_price_usd": _json_price(
+                    market_snapshot.get("ask_price_usd")
                 ),
                 "regime": (
                     regime.get("primary_regime")
@@ -260,8 +281,21 @@ def _decision_rows(
                     else None
                 ),
                 "executed_side": row.get("executed_side"),
+                "execution_reference_side": reference_side,
+                "execution_reference_price_usd": _json_price(
+                    reference_price
+                ),
                 "execution_price_usd": _json_price(
                     row.get("execution_price_usd")
+                ),
+                "execution_gross_notional_usd": _json_price(
+                    row.get("execution_gross_notional_usd")
+                ),
+                "execution_fee_usd": _json_price(
+                    row.get("execution_fee_usd")
+                ),
+                "execution_slippage_cost_usd": _json_price(
+                    row.get("execution_slippage_cost_usd")
                 ),
                 "execution_at": (
                     _time(row.get("execution_at")).isoformat()
