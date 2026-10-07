@@ -414,16 +414,9 @@ class AIBudgetGuard:
     async def provider_snapshots(
         self,
     ) -> list[AIProviderBudgetSnapshot]:
-        if not self.provider_budget_enabled:
-            return [
-                self._provider_snapshot(
-                    provider=provider,
-                    hourly_spend=ZERO,
-                    daily_spend=ZERO,
-                )
-                for provider in PROVIDER_BUDGET_PROVIDERS
-            ]
-
+        # Monitoring needs spend telemetry even when provider-specific guards
+        # are disabled. Keep provider_snapshot() fail-fast for pre-call guard
+        # checks, but always read the batched spend view for dashboards.
         spends = await self._read_postgres_provider_spends()
         return [
             self._provider_snapshot(
