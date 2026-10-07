@@ -32,6 +32,7 @@ class RiskContext:
     market_price_usd: Decimal
     last_trade_at: datetime | None
     genome: dict[str, Any]
+    position_stop_loss_price_usd: Decimal = ZERO
     event_risk: Decimal = ZERO
     critic_risk_level: str = "low"
     critic_block_entry: bool = False
@@ -532,12 +533,23 @@ def evaluate_risk(
         approved_notional_usd=approved_notional,
         stop_loss_pct=stop_loss_pct,
         net_equity_usd=context.colony_current_net_equity_usd,
+        current_position_quantity=context.position_quantity,
+        current_position_mark_usd=context.market_price_usd,
+        current_position_stop_loss_usd=(
+            context.position_stop_loss_price_usd
+        ),
     )
     audit_snapshot["portfolio_heat"] = {
         "version": "portfolio-heat-evidence-v1",
         "current_stop_risk_usd": str(context.colony_stop_risk_usd),
         "current_portfolio_heat_pct": str(
             context.colony_portfolio_heat_pct
+        ),
+        "current_position_stop_risk_usd": str(
+            heat_projection["current_position_stop_risk_usd"]
+        ),
+        "projected_position_stop_risk_usd": str(
+            heat_projection["projected_position_stop_risk_usd"]
         ),
         "incremental_stop_risk_usd": str(
             heat_projection["incremental_stop_risk_usd"]
