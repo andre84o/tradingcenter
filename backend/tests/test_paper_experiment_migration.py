@@ -14,6 +14,7 @@ def test_paper_experiment_migration_is_append_only_and_non_authoritative() -> No
     ):
         assert f"create table public.{table}" in sql
 
+    assert "fixed_pre_start_v1" in sql
     assert "check (execution_authority = false)" in sql
     assert "check (paper_mutation_authority = false)" in sql
     assert "check (risk_guard_mutation_authority = false)" in sql
