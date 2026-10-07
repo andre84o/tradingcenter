@@ -16,6 +16,7 @@ def _approval() -> RiskApproval:
         reason="approved_entry_policy_reduced",
         confidence=Decimal("0.90"),
         drawdown_pct=Decimal("0.18"),
+        requested_notional_usd=Decimal("80"),
         approved_notional_usd=Decimal("20"),
         stop_loss_price_usd=Decimal("98"),
         take_profit_price_usd=Decimal("104"),
@@ -53,6 +54,8 @@ def test_supabase_risk_evaluation_merges_approval_audit_snapshot() -> None:
     )
 
     payload = captured["json_body"]
+    assert payload["requested_notional_usd"] == "80"
+    assert payload["approved_notional_usd"] == "20"
     assert payload["snapshot"]["caller_field"] == "kept"
     assert (
         payload["snapshot"]["risk_policy_version"]
@@ -86,6 +89,8 @@ def test_postgres_risk_evaluation_merges_approval_audit_snapshot() -> None:
         )
     )
 
+    assert captured["params"][9] == Decimal("80")
+    assert captured["params"][10] == Decimal("20")
     persisted_json = captured["params"][-1]
     assert persisted_json.obj["caller_field"] == "kept"
     assert (
