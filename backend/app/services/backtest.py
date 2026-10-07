@@ -13,6 +13,10 @@ from app.services.feature_history_contract import (
     history_requirement_manifest,
     history_requirement_manifest_fingerprint,
 )
+from app.services.historical_liquidity import (
+    DEFAULT_MAX_VOLUME_PARTICIPATION_PCT,
+    limit_fill_to_candle_liquidity,
+)
 from app.services.quant import (
     compute_quant_snapshot,
     compute_quant_snapshot_from_prepared_frame,
@@ -883,7 +887,6 @@ def prepare_multitimeframe_backtest(
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
         )
-
     window_start = _utc_time(evaluation_start)
     window_end = _utc_time(evaluation_end)
     if (
@@ -1179,6 +1182,9 @@ def run_multitimeframe_backtest(
     entry_gate: EntryGate | None = None,
     entry_risk_plan: EntryRiskPlan | None = None,
     research_exit_policy: dict[str, Any] | None = None,
+    max_volume_participation_pct: Decimal = (
+        DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
+    ),
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
@@ -1189,6 +1195,13 @@ def run_multitimeframe_backtest(
     if base_interval_minutes not in candle_sets:
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
+        )
+    if (
+        max_volume_participation_pct <= ZERO
+        or max_volume_participation_pct > ONE
+    ):
+        raise ValueError(
+            "max_volume_participation_pct must be > 0 and <= 1"
         )
 
     frozen_research_exit_policy: dict[str, Any] | None = None
@@ -1358,6 +1371,9 @@ def run_multitimeframe_backtest(
     total_fee = ZERO
     total_slippage = ZERO
     fills = 0
+    liquidity_constrained_fill_count = 0
+    liquidity_no_fill_count = 0
+    liquidity_unfilled_quantity = ZERO
     closed_trades = 0
     wins = 0
     losses = 0
@@ -1811,13 +1827,47 @@ def run_multitimeframe_backtest(
         if not approval.approved or approval.approved_action is None:
             continue
 
+        execution_action = approval.approved_action
+        execution_notional_usd = approval.approved_notional_usd
+        if forced_reason is None:
+            liquidity_fill = limit_fill_to_candle_liquidity(
+                action=approval.approved_action,
+                market_price_usd=execution_price,
+                requested_notional_usd=(
+                    approval.approved_notional_usd
+                ),
+                position_quantity=quantity,
+                candle_volume_base=current.get(
+                    "volume_base",
+                    "0",
+                ),
+                max_volume_participation_pct=(
+                    max_volume_participation_pct
+                ),
+            )
+            if not liquidity_fill.fill_available:
+                liquidity_no_fill_count += 1
+                liquidity_unfilled_quantity += (
+                    liquidity_fill.remaining_quantity
+                )
+                continue
+            execution_action = liquidity_fill.execution_action
+            execution_notional_usd = (
+                liquidity_fill.filled_notional_usd
+            )
+            if liquidity_fill.partial_fill:
+                liquidity_constrained_fill_count += 1
+                liquidity_unfilled_quantity += (
+                    liquidity_fill.remaining_quantity
+                )
+
         fill = execute_paper_order(
             PaperOrderRequest(
                 agent_id=agent_id,
                 symbol=symbol,
-                action=approval.approved_action,
+                action=execution_action,
                 market_price_usd=execution_price,
-                notional_usd=approval.approved_notional_usd,
+                notional_usd=execution_notional_usd,
                 cash_balance_usd=cash,
                 position_quantity=quantity,
                 average_entry_price_usd=average_entry,
@@ -2233,6 +2283,23 @@ def run_multitimeframe_backtest(
         ),
         "trade_count": closed_trades,
         "fill_count": fills,
+        "liquidity_model": {
+            "version": "base-candle-volume-participation-v1",
+            "max_volume_participation_pct": str(
+                max_volume_participation_pct
+            ),
+            "constrained_fill_count": (
+                liquidity_constrained_fill_count
+            ),
+            "no_fill_count": liquidity_no_fill_count,
+            "unfilled_quantity": str(
+                liquidity_unfilled_quantity.quantize(
+                    Decimal("0.00000001")
+                )
+            ),
+            "protective_exit_liquidity_capped": False,
+            "execution_authority": False,
+        },
         "wins": wins,
         "losses": losses,
         "exit_reason_counts": exit_reason_counts,
@@ -2285,6 +2352,9 @@ def run_backtest(
     assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
     history_candles: int = 120,
     min_candles: int = 40,
+    max_volume_participation_pct: Decimal = (
+        DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
+    ),
 ) -> dict[str, Any]:
     compatibility_genome = {
         **genome,
@@ -2302,6 +2372,9 @@ def run_backtest(
         evaluation_interval_minutes=interval_minutes,
         history_candles=history_candles,
         min_candles=min_candles,
+        max_volume_participation_pct=(
+            max_volume_participation_pct
+        ),
     )
     result["signal_source"] = "historical_quant_only"
     return result
