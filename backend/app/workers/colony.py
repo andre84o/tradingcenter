@@ -40,6 +40,10 @@ from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
     PostgresPaperExperimentRepository,
 )
+from app.services.paper_experiments import (
+    PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION,
+    build_runtime_sizing_overlay,
+)
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_feature_history import (
     build_paper_feature_history,
@@ -394,6 +398,7 @@ async def _risk_context(
     critic_risk_level: str = "low",
     critic_block_entry: bool = False,
     colony_risk: dict[str, Any] | None = None,
+    genome_override: dict[str, Any] | None = None,
 ) -> tuple[RiskContext, dict[str, Any] | None]:
     account = await repository.get_account(agent["id"])
     position = await repository.get_position(
@@ -453,7 +458,11 @@ async def _risk_context(
             position_quantity=quantity,
             market_price_usd=price,
             last_trade_at=last_trade,
-            genome=agent.get("genome") or {},
+            genome=(
+                dict(genome_override)
+                if genome_override is not None
+                else agent.get("genome") or {}
+            ),
             event_risk=event_risk,
             critic_risk_level=critic_risk_level,
             critic_block_entry=critic_block_entry,
@@ -1049,19 +1058,93 @@ async def run_once() -> None:
             if refreshed_agents:
                 agent = refreshed_agents[0]
 
+            base_genome = agent.get("genome") or {}
+            execution_role = str(
+                agent.get("execution_role") or "evolution"
+            )
+            experiment_runtime = {
+                "policy_version": (
+                    PAPER_EXPERIMENT_RUNTIME_POLICY_VERSION
+                ),
+                "status": "none",
+                "scope": "risk_sizing_only",
+                "effective_genome": dict(base_genome),
+                "applied_assignments": [],
+                "blocked_assignments": [],
+            }
+            if paper_experiments is not None:
+                try:
+                    runtime_assignments = (
+                        await paper_experiments
+                        .get_active_runtime_assignments(
+                            agent_id=agent["id"],
+                        )
+                    )
+                    experiment_runtime = (
+                        build_runtime_sizing_overlay(
+                            base_genome=base_genome,
+                            assignments=runtime_assignments,
+                            execution_role=execution_role,
+                        )
+                    )
+                except PaperExperimentRepositoryError as exc:
+                    experiment_runtime = {
+                        **experiment_runtime,
+                        "status": "unavailable",
+                        "blocked_assignments": [
+                            {
+                                "reason": "repository_error",
+                                "error": (
+                                    f"{type(exc).__name__}: {exc}"
+                                )[:300],
+                            }
+                        ],
+                    }
+
+            risk_genome = dict(
+                experiment_runtime.get("effective_genome")
+                or base_genome
+            )
+            experiment_runtime_audit = {
+                key: value
+                for key, value in experiment_runtime.items()
+                if key != "effective_genome"
+            }
+            experiment_runtime_audit[
+                "base_genome_fingerprint"
+            ] = canonical_fingerprint(base_genome)
+            experiment_runtime_audit[
+                "effective_risk_genome_fingerprint"
+            ] = canonical_fingerprint(risk_genome)
+            applied_experiment_assignment_ids = [
+                item["assignment_id"]
+                for item in experiment_runtime.get(
+                    "applied_assignments",
+                    [],
+                )
+                if item.get("assignment_id")
+            ]
+
+            if experiment_runtime_audit["blocked_assignments"]:
+                print(
+                    "[colony] paper experiment runtime blocked "
+                    f"agent={agent['lineage']} "
+                    f"status={experiment_runtime_audit['status']} "
+                    f"blocked="
+                    f"{len(experiment_runtime_audit['blocked_assignments'])}",
+                    flush=True,
+                )
+
             for symbol in settings.market_data_symbol_list:
                 price, market_reference = await _latest_market_reference(
                     repository=colony,
                     exchange=exchange,
                     symbol=symbol,
                 )
-                execution_role = str(
-                    agent.get("execution_role") or "evolution"
-                )
                 activation_status = str(
                     agent.get("paper_activation_status") or ""
                 ).upper()
-                genome = agent.get("genome") or {}
+                genome = base_genome
                 genome_fingerprint = canonical_fingerprint(genome)
                 paper_execution_authorized = (
                     execution_role == "champion"
@@ -1260,6 +1343,7 @@ async def run_once() -> None:
                         or ai_budget_paused
                     ),
                     colony_risk=colony_risk,
+                    genome_override=risk_genome,
                 )
                 approval = evaluate_risk(
                     action=signal.action,
@@ -1277,6 +1361,9 @@ async def run_once() -> None:
                     strategy_snapshot={
                         **signal.snapshot,
                         "runtime_decision_context": runtime_decision_context,
+                        "paper_experiment_runtime": (
+                            experiment_runtime_audit
+                        ),
                         "agent_genome": agent.get("genome") or {},
                         "strategy_identity": {
                             "strategy_version_id": (
@@ -1316,7 +1403,13 @@ async def run_once() -> None:
                                         is not None
                                         else None
                                     ),
+                                    "paper_experiment_runtime": (
+                                        experiment_runtime_audit
+                                    ),
                                 },
+                                assignment_ids=(
+                                    applied_experiment_assignment_ids
+                                ),
                             )
                         )
                         if exposure_count:
@@ -1384,6 +1477,9 @@ async def run_once() -> None:
                             context.entry_market_reference_max_age_seconds
                         ),
                         "ai_budget_paused": ai_budget_paused,
+                        "paper_experiment_runtime": (
+                            experiment_runtime_audit
+                        ),
                         "colony_starting_net_equity_usd": str(
                             context.colony_starting_net_equity_usd
                         ),
