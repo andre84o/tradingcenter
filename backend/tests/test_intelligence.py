@@ -16,6 +16,7 @@ from app.config import Settings
 from app.services.intelligence import (
     IntelligenceError,
     _call_and_store,
+    _event_risk_level,
     _get_news_context,
     compact_quant_analysis_context,
     compact_quant_context,
@@ -549,6 +550,16 @@ def test_macro_and_critic_are_separate_claude_roles() -> None:
     assert critic.provider == "anthropic"
     assert macro.model == "claude-sonnet-5"
     assert critic.model == "claude-sonnet-5"
+
+
+def test_event_risk_levels_match_local_feed_scale() -> None:
+    assert _event_risk_level(0.0) == "none"
+    assert _event_risk_level(0.1999) == "low"
+    assert _event_risk_level(0.20) == "medium"
+    assert _event_risk_level(0.2999) == "medium"
+    assert _event_risk_level(0.30) == "high"
+    assert _event_risk_level(0.3999) == "high"
+    assert _event_risk_level(0.40) == "critical"
 
 
 def test_neutral_news_context_has_zero_event_risk() -> None:
