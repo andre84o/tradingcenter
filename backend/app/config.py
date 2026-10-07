@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     alpha_vantage_api_key: str = ""
     alpha_vantage_news_enabled: bool = False
     gdelt_news_enabled: bool = False
+    trading_economics_api_key: str = ""
+    trading_economics_calendar_enabled: bool = False
     sec_user_agent: str = ""
 
     execution_mode: ExecutionMode = ExecutionMode.PAPER
@@ -676,6 +678,14 @@ class Settings(BaseSettings):
         if not 1 <= self.market_event_max_age_hours <= 168:
             raise ValueError(
                 "MARKET_EVENT_MAX_AGE_HOURS must be between 1 and 168"
+            )
+        if (
+            self.trading_economics_calendar_enabled
+            and not self.trading_economics_api_key.strip()
+        ):
+            raise ValueError(
+                "TRADING_ECONOMICS_CALENDAR_ENABLED requires "
+                "TRADING_ECONOMICS_API_KEY"
             )
         if self.market_intel_snapshot_poll_seconds < 60:
             raise ValueError(
