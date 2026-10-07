@@ -209,7 +209,7 @@ async def run_learning_cycle() -> dict[str, int]:
     paper_venue_shadow_outcomes = 0
     paper_venue_shadow_errors = 0
 
-    if settings.paper_venue_shadow_enabled:
+    if getattr(settings, "paper_venue_shadow_enabled", False):
         adapter = OKXAdapter(
             maker_fee_bps=settings.okx_shadow_maker_fee_bps,
             taker_fee_bps=settings.okx_shadow_taker_fee_bps,
