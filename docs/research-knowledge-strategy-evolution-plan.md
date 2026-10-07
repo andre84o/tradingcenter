@@ -1079,7 +1079,7 @@ De här tre kontrakten ligger **bredvid** F/G-kedjan. De får förbättra experi
 
 ### PAPER Experiment Framework v1
 
-**Implementationsstatus: 🟡 repo-implementerad på draft PR #217; CI och VPS-verifiering återstår.**
+**Implementationsstatus: 🟡 repo- och CI-verifierad på draft PR #217; VPS-verifiering återstår. Full backend-CI passerade 1265 tests, 2 warnings, och PostgreSQL 17 applicerade hela migrationskedjan 001–069 från tom databas.**
 
 Implementerat i feature-branchen:
 
@@ -1098,7 +1098,7 @@ V1 **applicerar inte treatment-parametern**. Ett framtida test som faktiskt änd
 
 ### Decision Provenance v1
 
-**Implementationsstatus: 🟡 repo-implementerad på draft PR #217; CI och VPS-verifiering återstår.**
+**Implementationsstatus: 🟡 repo- och CI-verifierad på draft PR #217; VPS-verifiering återstår. Full backend-CI passerade 1265 tests, 2 warnings.**
 
 Read-modelen länkar endast sådant databasen faktiskt kan bevisa:
 
@@ -1120,7 +1120,7 @@ Semantisk säkerhetsregel: Knowledge som ligger bakom en Strategy Version betyde
 
 ### Market Intelligence Snapshot Contract v1
 
-**Implementationsstatus: 🟡 repo-implementerad på draft PR #217; CI och VPS-verifiering återstår. Runtime-läget är default-off.**
+**Implementationsstatus: 🟡 repo- och CI-verifierad på draft PR #217; VPS-verifiering återstår. Runtime-läget är fortsatt default-off. Full backend-CI passerade 1265 tests, 2 warnings.**
 
 Implementerat:
 
