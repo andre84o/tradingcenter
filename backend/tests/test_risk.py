@@ -310,3 +310,72 @@ def test_colony_guards_never_block_exit() -> None:
     )
     assert result.approved is True
     assert result.approved_action == TradeAction.CLOSE
+
+
+def test_stale_market_reference_blocks_new_buy() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            market_reference_age_seconds=Decimal("12.5"),
+            entry_market_reference_max_age_seconds=Decimal("10"),
+            market_reference_source="kraken_ws_v2",
+        ),
+    )
+
+    assert result.approved is False
+    assert result.reason == "market_data_stale"
+    assert result.audit_snapshot["entry_market_freshness_gate"] == {
+        "version": "entry-market-freshness-gate-v1",
+        "source": "kraken_ws_v2",
+        "age_seconds": "12.5",
+        "max_age_seconds": "10",
+        "exit_authority_affected": False,
+    }
+
+
+def test_unknown_market_reference_age_blocks_new_buy() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            market_reference_age_seconds=None,
+            entry_market_reference_max_age_seconds=Decimal("10"),
+            market_reference_source="kraken",
+        ),
+    )
+
+    assert result.approved is False
+    assert result.reason == "market_data_freshness_unknown"
+
+
+def test_fresh_market_reference_keeps_buy_eligible() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.90"),
+        context=_context(
+            market_reference_age_seconds=Decimal("1.2"),
+            entry_market_reference_max_age_seconds=Decimal("10"),
+            market_reference_source="kraken_ws_v2",
+        ),
+    )
+
+    assert result.approved is True
+    assert result.approved_action == TradeAction.BUY
+
+
+def test_stale_market_reference_never_blocks_exit() -> None:
+    result = evaluate_risk(
+        action=TradeAction.SELL,
+        confidence=Decimal("0.10"),
+        context=_context(
+            position_quantity=Decimal("0.25"),
+            market_reference_age_seconds=Decimal("999"),
+            entry_market_reference_max_age_seconds=Decimal("10"),
+            market_reference_source="kraken",
+        ),
+    )
+
+    assert result.approved is True
+    assert result.approved_action == TradeAction.CLOSE
+    assert result.reason == "approved_exit"
