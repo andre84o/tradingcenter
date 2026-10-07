@@ -15,6 +15,7 @@ CONFIDENCE_PREDICTION_SEMANTICS = (
     "first_buy_decision_confidence_per_closed_position_episode"
 )
 MINIMUM_SCOPE_SAMPLES = 30
+MINIMUM_CLASS_SAMPLES = 5
 RELIABILITY_BIN_COUNT = 10
 
 ZERO = Decimal("0")
@@ -105,6 +106,7 @@ def _scope_metrics(
     rows: list[dict[str, Any]],
     *,
     minimum_samples: int,
+    minimum_class_samples: int,
     bin_count: int,
 ) -> dict[str, Any]:
     sample_size = len(rows)
@@ -112,6 +114,8 @@ def _scope_metrics(
         return {
             "sample_size": 0,
             "success_count": 0,
+            "failure_count": 0,
+            "class_support_sufficient": False,
             "evidence_status": "INSUFFICIENT",
             "mean_confidence": None,
             "observed_success_rate": None,
@@ -139,7 +143,13 @@ def _scope_metrics(
     mean_confidence = sum(confidences, ZERO) / Decimal(
         sample_size
     )
-    success_rate = sum(successes, ZERO) / Decimal(sample_size)
+    success_count = int(sum(successes, ZERO))
+    failure_count = sample_size - success_count
+    success_rate = Decimal(success_count) / Decimal(sample_size)
+    class_support_sufficient = (
+        success_count >= minimum_class_samples
+        and failure_count >= minimum_class_samples
+    )
 
     bucket_rows: dict[int, list[tuple[Decimal, Decimal]]] = (
         defaultdict(list)
@@ -188,11 +198,20 @@ def _scope_metrics(
 
     return {
         "sample_size": sample_size,
-        "success_count": int(sum(successes, ZERO)),
+        "success_count": success_count,
+        "failure_count": failure_count,
+        "class_support_sufficient": class_support_sufficient,
         "evidence_status": (
             "OBSERVATIONAL"
-            if sample_size >= minimum_samples
-            else "INSUFFICIENT"
+            if (
+                sample_size >= minimum_samples
+                and class_support_sufficient
+            )
+            else (
+                "INSUFFICIENT_CLASS_SUPPORT"
+                if sample_size >= minimum_samples
+                else "INSUFFICIENT"
+            )
         ),
         "mean_confidence": _metric(mean_confidence),
         "observed_success_rate": _metric(success_rate),
@@ -206,10 +225,13 @@ def summarize_confidence_calibration(
     observations: list[dict[str, Any]],
     *,
     minimum_samples: int = MINIMUM_SCOPE_SAMPLES,
+    minimum_class_samples: int = MINIMUM_CLASS_SAMPLES,
     bin_count: int = RELIABILITY_BIN_COUNT,
 ) -> dict[str, Any]:
     if minimum_samples <= 0:
         raise ValueError("minimum_samples must be positive")
+    if minimum_class_samples <= 0:
+        raise ValueError("minimum_class_samples must be positive")
     if bin_count <= 1:
         raise ValueError("bin_count must be greater than 1")
 
@@ -278,6 +300,7 @@ def summarize_confidence_calibration(
                 **_scope_metrics(
                     scope_rows,
                     minimum_samples=minimum_samples,
+                    minimum_class_samples=minimum_class_samples,
                     bin_count=bin_count,
                 ),
             }
@@ -294,12 +317,14 @@ def summarize_confidence_calibration(
         "label_semantics": CONFIDENCE_LABEL_SEMANTICS,
         "execution_authority": False,
         "minimum_scope_samples": minimum_samples,
+        "minimum_class_samples": minimum_class_samples,
         "reliability_bin_count": bin_count,
         "observation_count": len(rows),
         "trained_through_closed_at": trained_through,
         "global": _scope_metrics(
             rows,
             minimum_samples=minimum_samples,
+            minimum_class_samples=minimum_class_samples,
             bin_count=bin_count,
         ),
         "scopes": scope_summaries,
