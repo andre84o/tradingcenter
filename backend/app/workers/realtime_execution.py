@@ -83,7 +83,7 @@ class RealtimePaperExecutionWorker:
             self._last_position_refresh[symbol] = monotonic_now
         return self._positions.get(symbol, [])
 
-    async def handle_ticker(self, ticker: KrakenTicker) -> int:
+    async def handle_ticker(self, ticker: RealtimeTicker) -> int:
         monotonic_now = time.monotonic()
         market_observation_id = await self._persist_if_due(
             ticker,
