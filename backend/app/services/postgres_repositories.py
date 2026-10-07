@@ -17,6 +17,9 @@ from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.historical_data import HistoricalDataRepositoryError, _utc
 from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.execution_order_state import (
+    validate_execution_order_status_transition,
+)
 from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
@@ -2543,7 +2546,7 @@ class PostgresColonyRepository(_PostgresBase):
                             'paper', true,
                             %s, null,
                             %s, %s,
-                            'filled', %s, %s
+                            'submitted', %s, %s
                         )
                         """,
                         (
@@ -2557,6 +2560,25 @@ class PostgresColonyRepository(_PostgresBase):
                             fill.quantity,
                             fill.gross_notional_usd,
                             now,
+                            now,
+                        ),
+                    )
+
+                    await cur.execute(
+                        """
+                        insert into public.execution_order_events (
+                            order_id, status, source,
+                            source_event_id, details, occurred_at
+                        )
+                        values (
+                            %s, 'submitted', 'paper_execution',
+                            %s, %s, %s
+                        )
+                        """,
+                        (
+                            execution_order_id,
+                            f"{client_order_id}:submitted",
+                            _json({"simulated": True}),
                             now,
                         ),
                     )
@@ -2600,6 +2622,46 @@ class PostgresColonyRepository(_PostgresBase):
                             market_observation_id,
                             now,
                             now,
+                        ),
+                    )
+
+                    validate_execution_order_status_transition(
+                        "submitted",
+                        "filled",
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.execution_order_events (
+                            order_id, status, source,
+                            source_event_id, details, occurred_at
+                        )
+                        values (
+                            %s, 'filled', 'paper_execution',
+                            %s, %s, %s
+                        )
+                        """,
+                        (
+                            execution_order_id,
+                            f"{client_order_id}:filled",
+                            _json({
+                                "simulated": True,
+                                "execution_fill_id": str(
+                                    execution_fill_id
+                                ),
+                            }),
+                            now,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.execution_orders
+                           set status = 'filled',
+                               updated_at = %s
+                         where id = %s
+                        """,
+                        (
+                            now,
+                            execution_order_id,
                         ),
                     )
 
