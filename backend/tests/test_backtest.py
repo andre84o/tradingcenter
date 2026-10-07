@@ -1358,6 +1358,11 @@ def test_backtest_caps_entry_fill_by_base_candle_volume() -> None:
     liquidity = result["liquidity_model"]
     assert liquidity["version"] == "base-candle-volume-participation-v1"
     assert liquidity["constrained_fill_count"] >= 1
-    assert Decimal(liquidity["unfilled_quantity"]) > Decimal("0")
+    assert liquidity["pending_order_count"] >= 1
+    assert liquidity["carried_fill_count"] >= 1
+    assert (
+        Decimal(liquidity["cancelled_remainder_quantity"])
+        > Decimal("0")
+    )
     assert liquidity["protective_exit_liquidity_capped"] is False
     assert liquidity["execution_authority"] is False
