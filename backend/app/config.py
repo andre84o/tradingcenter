@@ -559,6 +559,12 @@ class Settings(BaseSettings):
         if self.day_max_hold_minutes <= 0 or self.swing_max_hold_minutes <= 0:
             raise ValueError("Maximum holding time must be greater than zero")
 
+        self.market_data_provider = (
+            self.market_data_provider.strip().lower()
+        )
+        if not self.market_data_provider:
+            raise ValueError("MARKET_DATA_PROVIDER cannot be empty")
+
         if self.market_data_poll_seconds < 10:
             raise ValueError("MARKET_DATA_POLL_SECONDS must be at least 10")
 
@@ -571,10 +577,15 @@ class Settings(BaseSettings):
         if self.realtime_execution_enabled:
             if backend != "postgres":
                 raise ValueError("REALTIME_EXECUTION_ENABLED requires DATABASE_BACKEND=postgres")
-            if self.market_data_provider.lower() != "kraken":
-                raise ValueError("Realtime execution currently requires Kraken market data")
-            if not self.kraken_websocket_url.startswith(("ws://", "wss://")):
-                raise ValueError("KRAKEN_WEBSOCKET_URL must be a WebSocket URL")
+            if (
+                self.market_data_provider == "kraken"
+                and not self.kraken_websocket_url.startswith(
+                    ("ws://", "wss://")
+                )
+            ):
+                raise ValueError(
+                    "KRAKEN_WEBSOCKET_URL must be a WebSocket URL"
+                )
 
         if self.market_data_candle_interval_minutes not in {
             1,
@@ -587,7 +598,7 @@ class Settings(BaseSettings):
             10080,
             21600,
         }:
-            raise ValueError("Unsupported Kraken candle interval")
+            raise ValueError("Unsupported market-data candle interval")
 
         if self.market_data_candle_write_limit <= 0:
             raise ValueError("MARKET_DATA_CANDLE_WRITE_LIMIT must be positive")

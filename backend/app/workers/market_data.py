@@ -2,9 +2,10 @@ import asyncio
 import time
 
 from app.config import get_settings
-from app.services.market_data.kraken import (
-    KrakenMarketDataClient,
-    MarketDataError,
+from app.services.market_data.adapter import (
+    MarketDataAdapter,
+    MarketDataAdapterError,
+    create_market_data_adapter,
 )
 from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.repository_factory import create_market_data_repository
@@ -13,7 +14,7 @@ from app.services.repository_factory import create_market_data_repository
 async def ingest_symbol(
     *,
     symbol: str,
-    client: KrakenMarketDataClient,
+    client: MarketDataAdapter,
     repository,
     candle_intervals: list[int],
     candle_write_limit: int,
@@ -62,12 +63,7 @@ async def ingest_symbol(
 async def run_once() -> None:
     settings = get_settings()
 
-    if settings.market_data_provider.lower() != "kraken":
-        raise RuntimeError(
-            f"Unsupported market data provider: {settings.market_data_provider}"
-        )
-
-    client = KrakenMarketDataClient(settings.kraken_api_url)
+    client = create_market_data_adapter(settings)
     repository = create_market_data_repository(settings)
 
     results = await asyncio.gather(
@@ -119,7 +115,7 @@ async def run_forever() -> None:
 
         try:
             await run_once()
-        except (MarketDataError, MarketDataRepositoryError, RuntimeError) as exc:
+        except (MarketDataAdapterError, MarketDataRepositoryError, RuntimeError) as exc:
             print(
                 f"[market-data] cycle failed "
                 f"error={type(exc).__name__}: {exc}",
