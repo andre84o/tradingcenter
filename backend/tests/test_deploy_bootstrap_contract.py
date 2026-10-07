@@ -1,4 +1,5 @@
 from collections import Counter
+import subprocess
 from pathlib import Path
 
 
@@ -120,3 +121,17 @@ def test_ci_uses_same_canonical_migration_runner_as_vps() -> None:
     assert "apply-postgres-migrations.sh" in workflow
     assert "for migration in postgres/migrations/*.sql" not in workflow
     assert '"deploy/**"' in workflow
+
+
+
+def test_deploy_shell_scripts_parse_with_bash() -> None:
+    for relative in (
+        "deploy/apply-postgres-migrations.sh",
+        "deploy/bootstrap-vps.sh",
+    ):
+        subprocess.run(
+            ["bash", "-n", str(ROOT / relative)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
