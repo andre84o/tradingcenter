@@ -485,7 +485,6 @@ The frozen Profit Protection Historical Adapter comparison is complete. The `+1.
 
 - stronger login/rate-limit protection;
 - database/RLS review;
-- exchange reconciliation and startup recovery;
 - emergency stop;
 - duplicate-order protection and idempotent execution;
 - LIVE exchange order/fill/balance reconciliation and startup recovery; canonical internal order/fill IDs plus unique venue-ID slots are implemented, but no private exchange adapter uses them yet;
