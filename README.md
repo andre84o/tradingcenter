@@ -33,6 +33,18 @@ Stateful/history-based `research_rule_spec_v1` PAPER execution is implemented fo
 
 Execution provenance hardening is implemented and VPS-verified. Risk Guard now persists the pre-policy requested notional separately from the approved notional, each runtime position has a canonical `position_episode_id` shared across its fills and learning outcome, and Kraken WebSocket v2 quotes are stored as append-only `realtime_market_observations`. New PAPER decisions are FK-bound to the exact observation used; executed trades carry both the exact `market_observation_id` and their canonical `position_episode_id`.
 
+Current execution/provenance hardening rollout status:
+
+1. requested vs approved notional: implemented and VPS-verified;
+2. canonical `position_episode_id`: implemented and VPS-verified;
+3. append-only realtime market observations: implemented and VPS-verified;
+4. stable seed/agent identity: implemented;
+5. normalized ID/FK provenance across decision, execution and learning records: implemented;
+6. execution-path provenance hardening: implemented;
+7. Confidence Calibration v1: implemented, deployed and VPS-verified; the latest 53-observation run has 0 successes / 53 failures and therefore correctly reports `INSUFFICIENT_CLASS_SUPPORT` rather than granting calibration authority;
+8. Execution Order/Fill Identity v1: implemented, deployed, migrated and backfilled. The VPS has 106 canonical execution orders, 106 execution fills and 106 linked compatibility trades with zero missing order/fill links. The remaining runtime check is observational only: wait for the next natural PAPER BUY/SELL after deployment and verify its fresh `decision -> execution_order -> execution_fill -> position_episode` chain. No synthetic trade is required.
+
+
 Automatic Champion rollback v1 is implemented behind a default-off flag and may only restore the previous Champion registry version plus a PENDING rollback activation after the exact ACTIVE Champion agent has `execution_halted=true`. The persisted halt reason is audit provenance, not a second trigger filter. Automatic ACTIVE authority remains locked; regime-controlled Champion routing and LIVE exchange execution remain locked.
 
 ## What is built
@@ -196,7 +208,9 @@ Unknown concepts are not silently guessed. They flow into a feature-resolution/r
 
 Confidence calibration is an observational learning layer over closed PAPER position episodes. It uses exactly one prediction per episode: the first BUY decision confidence. The success label is cost-aware and requires `economic_pnl_after_entry_ai_cost_usd > 0`.
 
-The learning worker persists versioned calibration observations and fingerprinted summaries with Brier score, reliability bins and expected calibration error. Evidence is segmented by agent, lineage, Strategy Version, symbol, market regime and combined agent + Strategy Version + regime scope. Scopes below the minimum sample floor remain `INSUFFICIENT`.
+The learning worker persists versioned calibration observations and fingerprinted summaries with Brier score, reliability bins and expected calibration error. Evidence is segmented by agent, lineage, Strategy Version, symbol, market regime and combined agent + Strategy Version + regime scope. A scope requires both the minimum total sample floor and minimum support in both outcome classes before it may become `OBSERVATIONAL`; otherwise it remains `INSUFFICIENT` or `INSUFFICIENT_CLASS_SUPPORT`.
+
+The first VPS calibration run contains 53 closed PAPER episodes, 0 successes and 53 failures. Mean first-BUY confidence is 0.35277415, observed success rate is 0, Brier score is 0.13058539 and expected calibration error is 0.35277415. Because there is no positive class support, the latest persisted run correctly reports `INSUFFICIENT_CLASS_SUPPORT` with `execution_authority=false`.
 
 Calibration evidence has **no PAPER or LIVE authority** and does not mutate `min_confidence` or Risk Guard sizing. Any future use of calibrated probabilities in execution requires a separately versioned policy and forward evidence.
 
@@ -212,6 +226,8 @@ decision_id
 ```
 
 `execution_orders` carries the internal/client order identity plus optional unique `exchange_order_id`. `execution_fills` carries the fill identity plus optional unique `exchange_trade_id`. PAPER currently produces one immediate simulated fill per order, while the schema supports multiple fills per decision/order for a future private exchange adapter. The legacy one-trade-per-decision unique index is removed; PAPER idempotency remains enforced through the unique client order ID.
+
+VPS migration/backfill is complete: 106 historical PAPER trades were backfilled into 106 canonical execution orders and 106 execution fills, all compatibility trades are linked, and integrity checks report zero broken order/fill/position-episode links and zero duplicate venue IDs. Focused execution/provenance tests are green. After the deployment restart, the next Intelligence run produced ten valid HOLD decisions and therefore correctly produced no new orders or fills. Final fresh-runtime evidence is intentionally deferred until the next natural PAPER BUY/SELL rather than fabricating an execution solely for verification.
 
 ### Learning, evidence and promotion
 
