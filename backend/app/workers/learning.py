@@ -213,7 +213,11 @@ async def run_learning_cycle() -> dict[str, int]:
                 calibration_version=(
                     CONFIDENCE_CALIBRATION_VERSION
                 ),
-                limit=settings.learning_decision_batch_size,
+                limit=getattr(
+                    settings,
+                    "learning_decision_batch_size",
+                    100,
+                ),
             )
         )
         for source in pending_calibration:
