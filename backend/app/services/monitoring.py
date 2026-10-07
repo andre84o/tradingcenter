@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.clock import utc_now
 from app.ai.budget import AIBudgetBlockedError, AIBudgetGuard
 from app.config import Settings
 from app.services.colony_repository import ColonyRepositoryError
@@ -121,7 +122,7 @@ async def build_paper_monitoring_snapshot(
 ) -> dict[str, Any]:
     """Build dashboard-only PAPER observability without changing trade authority."""
 
-    now = datetime.now(timezone.utc)
+    now = utc_now()
     colony = create_colony_repository(settings)
     intelligence = create_intelligence_repository(settings)
 
