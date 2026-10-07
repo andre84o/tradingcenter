@@ -156,6 +156,7 @@ class Settings(BaseSettings):
     research_walk_forward_test_days: int = 90
     research_walk_forward_purge_minutes: int = 1440
     research_walk_forward_embargo_days: int = 7
+    research_max_volume_participation_pct: Decimal = Decimal("0.10")
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
@@ -904,6 +905,14 @@ class Settings(BaseSettings):
 
         if self.agent_birth_capital_usd <= 0:
             raise ValueError("AGENT_BIRTH_CAPITAL_USD must be positive")
+
+        if (
+            self.research_max_volume_participation_pct <= Decimal("0")
+            or self.research_max_volume_participation_pct > Decimal("1")
+        ):
+            raise ValueError(
+                "RESEARCH_MAX_VOLUME_PARTICIPATION_PCT must be > 0 and <= 1"
+            )
 
         if not Decimal("0") <= self.paper_fee_bps <= Decimal("1000"):
             raise ValueError("PAPER_FEE_BPS must be between 0 and 1000")

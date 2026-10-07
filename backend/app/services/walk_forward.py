@@ -17,6 +17,9 @@ from app.services.backtest import (
 from app.services.historical_structure_cache import (
     apply_historical_structure_cache,
 )
+from app.services.historical_liquidity import (
+    DEFAULT_MAX_VOLUME_PARTICIPATION_PCT,
+)
 from app.services.selection_bias import (
     build_walk_forward_selection_bias_evidence,
 )
@@ -524,6 +527,9 @@ def evaluate_walk_forward_window(
     skip_price_action_intervals: set[int] | None = None,
     research_exit_policy: dict[str, Any] | None = None,
     entry_gate: EntryGate | None = None,
+    max_volume_participation_pct: Decimal = (
+        DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
+    ),
 ) -> dict[str, Any]:
     strategy_timeframes = required_timeframes_for_genome(
         genome
@@ -590,6 +596,9 @@ def evaluate_walk_forward_window(
         progress_callback=progress_callback,
         research_exit_policy=research_exit_policy,
         entry_gate=entry_gate,
+        max_volume_participation_pct=(
+            max_volume_participation_pct
+        ),
     )
 
     base_candles = candle_sets.get(base_interval_minutes)

@@ -122,7 +122,7 @@ def test_policy_builds_expected_support_strength_sweep() -> None:
 
     execution = config["execution_protocol"]
     assert execution["execution_version"] == (
-        "walk-forward-execution-v1"
+        "walk-forward-execution-v2"
     )
     assert execution["market_data_provider"] == "kraken"
     assert execution["base_interval_minutes"] == 1
@@ -132,6 +132,7 @@ def test_policy_builds_expected_support_strength_sweep() -> None:
     assert execution["initial_capital_usd"] == "100"
     assert execution["fee_bps"] == "40"
     assert execution["slippage_bps"] == "5"
+    assert execution["max_volume_participation_pct"] == "0.10"
     assert execution["market_structure_version"]
 
     fingerprints = {

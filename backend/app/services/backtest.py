@@ -6,12 +6,16 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from app.domain.models import BacktestMode, PaperOrderRequest, TradeAction
-from app.services.paper import execute_paper_order
+from app.services.paper import execute_paper_order, paper_fill_price
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.feature_history import build_feature_history
 from app.services.feature_history_contract import (
     history_requirement_manifest,
     history_requirement_manifest_fingerprint,
+)
+from app.services.historical_liquidity import (
+    DEFAULT_MAX_VOLUME_PARTICIPATION_PCT,
+    limit_fill_to_candle_liquidity,
 )
 from app.services.quant import (
     compute_quant_snapshot,
@@ -91,6 +95,25 @@ def _money(value: Decimal) -> str:
 
 def _metric(value: Decimal) -> str:
     return str(value.quantize(Decimal("0.00000001")))
+
+
+def _pending_liquidity_quantity(
+    order: dict[str, Any],
+    *,
+    fill_price_usd: Decimal,
+) -> Decimal:
+    if fill_price_usd <= ZERO:
+        return ZERO
+    action = order.get("action")
+    if action == TradeAction.BUY:
+        return max(
+            ZERO,
+            _d(order.get("remaining_notional_usd")),
+        ) / fill_price_usd
+    return max(
+        ZERO,
+        _d(order.get("remaining_quantity")),
+    )
 
 
 def _candle_close_time(
@@ -480,9 +503,38 @@ def _build_trade_audit_record(
     entry_slippage = _d(
         entry.get("entry_slippage_cost_usd")
     )
+    prior_exit_quantity = _d(
+        entry.get("partial_exit_quantity")
+    )
+    prior_exit_market_value = _d(
+        entry.get("partial_exit_market_value_usd")
+    )
+    prior_exit_fill_value = _d(
+        entry.get("partial_exit_fill_value_usd")
+    )
+    prior_exit_fee = _d(
+        entry.get("partial_exit_fee_usd")
+    )
+    prior_exit_slippage = _d(
+        entry.get("partial_exit_slippage_cost_usd")
+    )
+    total_exit_quantity = (
+        prior_exit_quantity + fill.quantity
+    )
+    effective_exit_market_price = exit_market_price
+    effective_exit_fill_price = fill.fill_price_usd
+    if total_exit_quantity > ZERO:
+        effective_exit_market_price = (
+            prior_exit_market_value
+            + exit_market_price * fill.quantity
+        ) / total_exit_quantity
+        effective_exit_fill_price = (
+            prior_exit_fill_value
+            + fill.fill_price_usd * fill.quantity
+        ) / total_exit_quantity
 
     gross_pnl = (
-        exit_market_price - entry_market_price
+        effective_exit_market_price - entry_market_price
     ) * quantity
     net_pnl = (
         fill.cash_balance_after_usd - entry_cash_before
@@ -540,10 +592,10 @@ def _build_trade_audit_record(
         ),
         "exit_time": exit_time.isoformat(),
         "exit_market_price_usd": _money(
-            exit_market_price
+            effective_exit_market_price
         ),
         "exit_fill_price_usd": _money(
-            fill.fill_price_usd
+            effective_exit_fill_price
         ),
         "exit_score": str(exit_score),
         "exit_quant_score": str(exit_quant_score),
@@ -557,10 +609,14 @@ def _build_trade_audit_record(
         "quantity": _money(quantity),
         "gross_pnl_usd": _money(gross_pnl),
         "exchange_fee_usd": _money(
-            entry_fee + fill.exchange_fee_usd
+            entry_fee
+            + prior_exit_fee
+            + fill.exchange_fee_usd
         ),
         "slippage_cost_usd": _money(
-            entry_slippage + fill.slippage_cost_usd
+            entry_slippage
+            + prior_exit_slippage
+            + fill.slippage_cost_usd
         ),
         "net_pnl_usd": _money(net_pnl),
     }
@@ -883,7 +939,6 @@ def prepare_multitimeframe_backtest(
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
         )
-
     window_start = _utc_time(evaluation_start)
     window_end = _utc_time(evaluation_end)
     if (
@@ -1179,6 +1234,9 @@ def run_multitimeframe_backtest(
     entry_gate: EntryGate | None = None,
     entry_risk_plan: EntryRiskPlan | None = None,
     research_exit_policy: dict[str, Any] | None = None,
+    max_volume_participation_pct: Decimal = (
+        DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
+    ),
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
@@ -1189,6 +1247,13 @@ def run_multitimeframe_backtest(
     if base_interval_minutes not in candle_sets:
         raise ValueError(
             "Base timeframe must exist in the supplied candle sets"
+        )
+    if (
+        max_volume_participation_pct <= ZERO
+        or max_volume_participation_pct > ONE
+    ):
+        raise ValueError(
+            "max_volume_participation_pct must be > 0 and <= 1"
         )
 
     frozen_research_exit_policy: dict[str, Any] | None = None
@@ -1351,6 +1416,7 @@ def run_multitimeframe_backtest(
     last_trade_at: datetime | None = None
     last_protective_check_at: datetime | None = None
     research_trailing_high_water: Decimal | None = None
+    pending_liquidity_order: dict[str, Any] | None = None
 
     peak_net = initial_capital_usd
     max_drawdown = ZERO
@@ -1358,6 +1424,11 @@ def run_multitimeframe_backtest(
     total_fee = ZERO
     total_slippage = ZERO
     fills = 0
+    liquidity_constrained_fill_count = 0
+    liquidity_no_fill_count = 0
+    liquidity_pending_order_count = 0
+    liquidity_carried_fill_count = 0
+    liquidity_cancelled_remainder_quantity = ZERO
     closed_trades = 0
     wins = 0
     losses = 0
@@ -1712,9 +1783,45 @@ def run_multitimeframe_backtest(
                 (peak_net - net_equity) / peak_net,
             )
 
+        pending_continuation = False
+        if (
+            forced_reason is not None
+            and pending_liquidity_order is not None
+        ):
+            pending_action = pending_liquidity_order["action"]
+            pending_market_price = (
+                forced_market_price
+                if forced_market_price is not None
+                else price
+            )
+            pending_fill_price = paper_fill_price(
+                pending_market_price,
+                pending_action,
+                slippage_bps,
+            )
+            liquidity_cancelled_remainder_quantity += (
+                _pending_liquidity_quantity(
+                    pending_liquidity_order,
+                    fill_price_usd=pending_fill_price,
+                )
+            )
+            pending_liquidity_order = None
+
         if forced_reason is not None:
             requested_action = TradeAction.CLOSE
             confidence = ONE
+        elif pending_liquidity_order is not None:
+            requested_action = pending_liquidity_order["action"]
+            confidence = ONE
+            pending_continuation = True
+            stored_risk_plan = pending_liquidity_order.get(
+                "candidate_risk_plan"
+            )
+            candidate_risk_plan = (
+                dict(stored_risk_plan)
+                if isinstance(stored_risk_plan, dict)
+                else None
+            )
         elif quantity <= ZERO and entry_candidate:
             entry_allowed = (
                 entry_gate is None
@@ -1789,35 +1896,219 @@ def run_multitimeframe_backtest(
                 ),
             }
 
-        context = RiskContext(
-            agent_status="active",
-            net_equity_usd=net_equity,
-            peak_net_equity_usd=peak_net,
-            cash_balance_usd=cash,
-            position_quantity=quantity,
-            market_price_usd=execution_price,
-            last_trade_at=last_trade_at,
-            genome=risk_genome,
-        )
-        approval = evaluate_risk(
-            action=requested_action,
-            confidence=confidence,
-            context=context,
-            fee_bps=fee_bps,
-            forced_exit_reason=forced_reason,
-            now=execution_time,
-        )
+        approval = None
+        if pending_continuation:
+            approved_action = requested_action
+            pending_fill_price = paper_fill_price(
+                execution_price,
+                approved_action,
+                slippage_bps,
+            )
+            if approved_action == TradeAction.BUY:
+                approved_notional_usd = max(
+                    ZERO,
+                    _d(
+                        pending_liquidity_order.get(
+                            "remaining_notional_usd"
+                        )
+                    ),
+                )
+            else:
+                approved_notional_usd = (
+                    _pending_liquidity_quantity(
+                        pending_liquidity_order,
+                        fill_price_usd=pending_fill_price,
+                    )
+                    * pending_fill_price
+                )
+            approved_stop_loss_price_usd = (
+                pending_liquidity_order.get(
+                    "stop_loss_price_usd"
+                )
+            )
+            approved_take_profit_price_usd = (
+                pending_liquidity_order.get(
+                    "take_profit_price_usd"
+                )
+            )
+        else:
+            context = RiskContext(
+                agent_status="active",
+                net_equity_usd=net_equity,
+                peak_net_equity_usd=peak_net,
+                cash_balance_usd=cash,
+                position_quantity=quantity,
+                market_price_usd=execution_price,
+                last_trade_at=last_trade_at,
+                genome=risk_genome,
+            )
+            approval = evaluate_risk(
+                action=requested_action,
+                confidence=confidence,
+                context=context,
+                fee_bps=fee_bps,
+                forced_exit_reason=forced_reason,
+                now=execution_time,
+            )
 
-        if not approval.approved or approval.approved_action is None:
-            continue
+            if (
+                not approval.approved
+                or approval.approved_action is None
+            ):
+                continue
+
+            approved_action = approval.approved_action
+            approved_notional_usd = approval.approved_notional_usd
+            approved_stop_loss_price_usd = (
+                approval.stop_loss_price_usd
+            )
+            approved_take_profit_price_usd = (
+                approval.take_profit_price_usd
+            )
+
+        entry_audit_context: dict[str, Any] | None = None
+        if approved_action == TradeAction.BUY:
+            if pending_continuation:
+                raw_entry_context = pending_liquidity_order.get(
+                    "entry_context"
+                )
+                entry_audit_context = (
+                    dict(raw_entry_context)
+                    if isinstance(raw_entry_context, dict)
+                    else {}
+                )
+            else:
+                entry_audit_context = {
+                    "entry_score": score,
+                    "entry_quant_score": quant_score,
+                    "entry_timeframe_scores": dict(
+                        latest_timeframe_scores
+                    ),
+                    "entry_market_regime": (
+                        classify_point_in_time_regime(
+                            prepared_snapshots
+                        )
+                    ),
+                    "entry_strategy_snapshot": (
+                        registered_signal.snapshot
+                        if registered_signal is not None
+                        else None
+                    ),
+                }
+
+        exit_audit_context: dict[str, Any] | None = None
+        if (
+            approved_action in {
+                TradeAction.SELL,
+                TradeAction.CLOSE,
+            }
+            and forced_reason is None
+        ):
+            if pending_continuation:
+                raw_exit_context = pending_liquidity_order.get(
+                    "exit_context"
+                )
+                exit_audit_context = (
+                    dict(raw_exit_context)
+                    if isinstance(raw_exit_context, dict)
+                    else {}
+                )
+            else:
+                exit_audit_context = {
+                    "exit_score": score,
+                    "exit_quant_score": quant_score,
+                    "exit_timeframe_scores": dict(
+                        latest_timeframe_scores
+                    ),
+                    "exit_strategy_snapshot": (
+                        _strategy_audit_snapshot(
+                            strategy_type=definition.strategy_type,
+                            signal=registered_signal,
+                            as_of=execution_time,
+                            current_price=execution_price,
+                            quant_score=quant_score,
+                            timeframe_scores=(
+                                latest_timeframe_scores
+                            ),
+                            snapshots=prepared_snapshots,
+                            source="strategy_evaluation",
+                        )
+                    ),
+                }
+
+        execution_action = approved_action
+        execution_notional_usd = approved_notional_usd
+        liquidity_fill = None
+        if forced_reason is None:
+            expected_fill_price = paper_fill_price(
+                execution_price,
+                approved_action,
+                slippage_bps,
+            )
+            liquidity_fill = limit_fill_to_candle_liquidity(
+                action=approved_action,
+                quantity_price_usd=expected_fill_price,
+                requested_notional_usd=(
+                    approved_notional_usd
+                ),
+                position_quantity=quantity,
+                candle_volume_base=current.get(
+                    "volume_base",
+                    "0",
+                ),
+                max_volume_participation_pct=(
+                    max_volume_participation_pct
+                ),
+            )
+            if not liquidity_fill.fill_available:
+                liquidity_no_fill_count += 1
+                if not pending_continuation:
+                    pending_liquidity_order = {
+                        "action": approved_action,
+                        "remaining_notional_usd": (
+                            approved_notional_usd
+                            if approved_action == TradeAction.BUY
+                            else None
+                        ),
+                        "remaining_quantity": (
+                            liquidity_fill.requested_quantity
+                            if approved_action != TradeAction.BUY
+                            else None
+                        ),
+                        "stop_loss_price_usd": (
+                            approved_stop_loss_price_usd
+                        ),
+                        "take_profit_price_usd": (
+                            approved_take_profit_price_usd
+                        ),
+                        "candidate_risk_plan": (
+                            dict(candidate_risk_plan)
+                            if isinstance(
+                                candidate_risk_plan,
+                                dict,
+                            )
+                            else None
+                        ),
+                        "entry_context": entry_audit_context,
+                        "exit_context": exit_audit_context,
+                    }
+                    liquidity_pending_order_count += 1
+                continue
+
+            execution_action = liquidity_fill.execution_action
+            execution_notional_usd = (
+                liquidity_fill.filled_notional_usd
+            )
+            if liquidity_fill.partial_fill:
+                liquidity_constrained_fill_count += 1
 
         fill = execute_paper_order(
             PaperOrderRequest(
                 agent_id=agent_id,
                 symbol=symbol,
-                action=approval.approved_action,
+                action=execution_action,
                 market_price_usd=execution_price,
-                notional_usd=approval.approved_notional_usd,
+                notional_usd=execution_notional_usd,
                 cash_balance_usd=cash,
                 position_quantity=quantity,
                 average_entry_price_usd=average_entry,
@@ -1840,6 +2131,55 @@ def run_multitimeframe_backtest(
         fills += 1
         last_trade_at = execution_time
 
+        if liquidity_fill is not None:
+            if pending_continuation:
+                liquidity_carried_fill_count += 1
+
+            if liquidity_fill.partial_fill:
+                if pending_continuation:
+                    next_pending = dict(
+                        pending_liquidity_order
+                    )
+                else:
+                    next_pending = {
+                        "action": approved_action,
+                        "stop_loss_price_usd": (
+                            approved_stop_loss_price_usd
+                        ),
+                        "take_profit_price_usd": (
+                            approved_take_profit_price_usd
+                        ),
+                        "candidate_risk_plan": (
+                            dict(candidate_risk_plan)
+                            if isinstance(
+                                candidate_risk_plan,
+                                dict,
+                            )
+                            else None
+                        ),
+                        "entry_context": entry_audit_context,
+                        "exit_context": exit_audit_context,
+                    }
+                    liquidity_pending_order_count += 1
+
+                if approved_action == TradeAction.BUY:
+                    next_pending[
+                        "remaining_notional_usd"
+                    ] = max(
+                        ZERO,
+                        approved_notional_usd
+                        - execution_notional_usd,
+                    )
+                    next_pending["remaining_quantity"] = None
+                else:
+                    next_pending["remaining_notional_usd"] = None
+                    next_pending["remaining_quantity"] = (
+                        liquidity_fill.remaining_quantity
+                    )
+                pending_liquidity_order = next_pending
+            elif pending_continuation:
+                pending_liquidity_order = None
+
         if fill.action == TradeAction.BUY:
             opened_at = opened_at or execution_time
             last_protective_check_at = execution_time
@@ -1852,7 +2192,11 @@ def run_multitimeframe_backtest(
                     ]
                 )
                 if candidate_risk_plan is not None
-                else approval.stop_loss_price_usd
+                else (
+                    _d(approved_stop_loss_price_usd)
+                    if approved_stop_loss_price_usd is not None
+                    else None
+                )
             )
             take_profit = (
                 _d(
@@ -1861,7 +2205,11 @@ def run_multitimeframe_backtest(
                     ]
                 )
                 if candidate_risk_plan is not None
-                else approval.take_profit_price_usd
+                else (
+                    _d(approved_take_profit_price_usd)
+                    if approved_take_profit_price_usd is not None
+                    else None
+                )
             )
             if not was_open:
                 risk_plan_audit = None
@@ -1875,16 +2223,26 @@ def run_multitimeframe_backtest(
                         for key, value
                         in candidate_risk_plan.items()
                     }
+                audit_context = entry_audit_context or {}
                 open_trade = {
                     "entry_time": execution_time,
                     "entry_market_price_usd": execution_price,
                     "entry_fill_price_usd": (
                         fill.fill_price_usd
                     ),
-                    "entry_score": score,
-                    "entry_quant_score": quant_score,
+                    "entry_score": audit_context.get(
+                        "entry_score",
+                        score,
+                    ),
+                    "entry_quant_score": audit_context.get(
+                        "entry_quant_score",
+                        quant_score,
+                    ),
                     "entry_timeframe_scores": dict(
-                        latest_timeframe_scores
+                        audit_context.get(
+                            "entry_timeframe_scores",
+                            latest_timeframe_scores,
+                        )
                     ),
                     "quantity": fill.quantity,
                     "entry_fee_usd": (
@@ -1900,16 +2258,114 @@ def run_multitimeframe_backtest(
                     "take_profit_price_usd": take_profit,
                     "entry_risk_plan": risk_plan_audit,
                     "entry_market_regime": (
-                        classify_point_in_time_regime(
-                            prepared_snapshots
+                        audit_context.get(
+                            "entry_market_regime"
                         )
                     ),
                     "entry_strategy_snapshot": (
-                        registered_signal.snapshot
-                        if registered_signal is not None
-                        else None
+                        audit_context.get(
+                            "entry_strategy_snapshot"
+                        )
                     ),
                 }
+            elif open_trade is not None:
+                previous_quantity = _d(
+                    open_trade.get("quantity")
+                )
+                combined_quantity = (
+                    previous_quantity + fill.quantity
+                )
+                if combined_quantity > ZERO:
+                    previous_market_price = _d(
+                        open_trade.get(
+                            "entry_market_price_usd"
+                        )
+                    )
+                    previous_fill_price = _d(
+                        open_trade.get(
+                            "entry_fill_price_usd"
+                        )
+                    )
+                    open_trade[
+                        "entry_market_price_usd"
+                    ] = (
+                        (
+                            previous_market_price
+                            * previous_quantity
+                        )
+                        + (
+                            execution_price
+                            * fill.quantity
+                        )
+                    ) / combined_quantity
+                    open_trade[
+                        "entry_fill_price_usd"
+                    ] = (
+                        (
+                            previous_fill_price
+                            * previous_quantity
+                        )
+                        + (
+                            fill.fill_price_usd
+                            * fill.quantity
+                        )
+                    ) / combined_quantity
+                open_trade["quantity"] = combined_quantity
+                open_trade["entry_fee_usd"] = (
+                    _d(open_trade.get("entry_fee_usd"))
+                    + fill.exchange_fee_usd
+                )
+                open_trade["entry_slippage_cost_usd"] = (
+                    _d(
+                        open_trade.get(
+                            "entry_slippage_cost_usd"
+                        )
+                    )
+                    + fill.slippage_cost_usd
+                )
+        elif (
+            was_open
+            and fill.action in {
+                TradeAction.SELL,
+                TradeAction.CLOSE,
+            }
+            and quantity > ZERO
+            and open_trade is not None
+        ):
+            open_trade["partial_exit_quantity"] = (
+                _d(open_trade.get("partial_exit_quantity"))
+                + fill.quantity
+            )
+            open_trade["partial_exit_market_value_usd"] = (
+                _d(
+                    open_trade.get(
+                        "partial_exit_market_value_usd"
+                    )
+                )
+                + execution_price * fill.quantity
+            )
+            open_trade["partial_exit_fill_value_usd"] = (
+                _d(
+                    open_trade.get(
+                        "partial_exit_fill_value_usd"
+                    )
+                )
+                + fill.fill_price_usd * fill.quantity
+            )
+            open_trade["partial_exit_fee_usd"] = (
+                _d(open_trade.get("partial_exit_fee_usd"))
+                + fill.exchange_fee_usd
+            )
+            open_trade[
+                "partial_exit_slippage_cost_usd"
+            ] = (
+                _d(
+                    open_trade.get(
+                        "partial_exit_slippage_cost_usd"
+                    )
+                )
+                + fill.slippage_cost_usd
+            )
         elif was_open and quantity <= ZERO:
             reason = forced_reason or "signal_exit"
             exit_score = score
@@ -1941,6 +2397,33 @@ def run_multitimeframe_backtest(
                 exit_timeframe_scores = replayed_exit_state[
                     "timeframe_scores"
                 ]
+            elif exit_audit_context is not None:
+                exit_score = _d(
+                    exit_audit_context.get(
+                        "exit_score",
+                        score,
+                    )
+                )
+                exit_quant_score = _d(
+                    exit_audit_context.get(
+                        "exit_quant_score",
+                        quant_score,
+                    )
+                )
+                exit_timeframe_scores = dict(
+                    exit_audit_context.get(
+                        "exit_timeframe_scores",
+                        latest_timeframe_scores,
+                    )
+                )
+                raw_exit_snapshot = exit_audit_context.get(
+                    "exit_strategy_snapshot"
+                )
+                exit_strategy_snapshot = (
+                    dict(raw_exit_snapshot)
+                    if isinstance(raw_exit_snapshot, dict)
+                    else None
+                )
             else:
                 exit_strategy_snapshot = (
                     _strategy_audit_snapshot(
@@ -1994,6 +2477,30 @@ def run_multitimeframe_backtest(
             "No overlapping period has enough closed candles "
             "for every weighted timeframe"
         )
+
+    if pending_liquidity_order is not None:
+        if (
+            last_evaluated_candle is None
+            or last_evaluated_at is None
+        ):
+            raise ValueError(
+                "Pending liquidity order has no evaluated candle"
+            )
+        pending_market_price = _d(
+            last_evaluated_candle["close"]
+        )
+        pending_fill_price = paper_fill_price(
+            pending_market_price,
+            pending_liquidity_order["action"],
+            slippage_bps,
+        )
+        liquidity_cancelled_remainder_quantity += (
+            _pending_liquidity_quantity(
+                pending_liquidity_order,
+                fill_price_usd=pending_fill_price,
+            )
+        )
+        pending_liquidity_order = None
 
     if quantity > ZERO:
         if (
@@ -2233,6 +2740,25 @@ def run_multitimeframe_backtest(
         ),
         "trade_count": closed_trades,
         "fill_count": fills,
+        "liquidity_model": {
+            "version": "base-candle-volume-participation-v1",
+            "max_volume_participation_pct": str(
+                max_volume_participation_pct
+            ),
+            "constrained_fill_count": (
+                liquidity_constrained_fill_count
+            ),
+            "no_fill_count": liquidity_no_fill_count,
+            "pending_order_count": liquidity_pending_order_count,
+            "carried_fill_count": liquidity_carried_fill_count,
+            "cancelled_remainder_quantity": str(
+                liquidity_cancelled_remainder_quantity.quantize(
+                    Decimal("0.00000001")
+                )
+            ),
+            "protective_exit_liquidity_capped": False,
+            "execution_authority": False,
+        },
         "wins": wins,
         "losses": losses,
         "exit_reason_counts": exit_reason_counts,
@@ -2285,6 +2811,9 @@ def run_backtest(
     assumed_ai_cost_per_15m_usd: Decimal = Decimal("0"),
     history_candles: int = 120,
     min_candles: int = 40,
+    max_volume_participation_pct: Decimal = (
+        DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
+    ),
 ) -> dict[str, Any]:
     compatibility_genome = {
         **genome,
@@ -2302,6 +2831,9 @@ def run_backtest(
         evaluation_interval_minutes=interval_minutes,
         history_candles=history_candles,
         min_candles=min_candles,
+        max_volume_participation_pct=(
+            max_volume_participation_pct
+        ),
     )
     result["signal_source"] = "historical_quant_only"
     return result
