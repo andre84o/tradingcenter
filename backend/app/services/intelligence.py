@@ -14,6 +14,10 @@ from app.config import Settings
 from app.services.fred_macro import FredMacroClient
 from app.services.repository_factory import create_intelligence_repository
 from app.services.market_events import MarketEventFeedClient
+from app.services.market_intelligence_snapshot_repository import (
+    MarketIntelligenceSnapshotRepositoryError,
+    PostgresMarketIntelligenceSnapshotRepository,
+)
 from app.services.market_regime import classify_point_in_time_regime
 
 
@@ -648,7 +652,116 @@ async def _get_news_context(
     providers: AIProviderClient,
     repository: Any,
     event_feeds: MarketEventFeedClient | None = None,
+    market_intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if settings.market_intel_snapshot_enabled:
+        if market_intel_snapshot is None:
+            news = {
+                **neutral_news_context(),
+                "summary": (
+                    "Market intelligence snapshot unavailable; "
+                    "news/event context is neutral."
+                ),
+                "market_intel_snapshot": {
+                    "available": False,
+                    "required": True,
+                },
+            }
+            local_result = ProviderResult(
+                role="news",
+                provider="python",
+                model="market-intel-snapshot-missing-v1",
+                text=json.dumps(news, separators=(",", ":")),
+                input_tokens=0,
+                output_tokens=0,
+                cached_tokens=0,
+                search_queries=0,
+                source_urls=[],
+                estimated_cost_usd=Decimal("0"),
+                finish_reason="snapshot_missing",
+            )
+            await repository.save_output(
+                run_id=run_id,
+                result=local_result,
+                parsed_output=news,
+            )
+            print(
+                "[intelligence] market-intel snapshot missing; "
+                "news context neutral",
+                flush=True,
+            )
+            return news
+
+        raw_news = dict(
+            market_intel_snapshot.get("news_context") or {}
+        )
+        news = normalize_news_output(
+            raw_news,
+            symbols=symbols,
+        )
+        news["market_intel_snapshot"] = {
+            "available": True,
+            "required": True,
+            "id": str(market_intel_snapshot.get("id") or ""),
+            "schema_version": market_intel_snapshot.get(
+                "schema_version"
+            ),
+            "snapshot_fingerprint": market_intel_snapshot.get(
+                "snapshot_fingerprint"
+            ),
+            "observed_at": market_intel_snapshot.get(
+                "observed_at"
+            ),
+            "available_at": market_intel_snapshot.get(
+                "available_at"
+            ),
+            "freshness_seconds": market_intel_snapshot.get(
+                "freshness_seconds"
+            ),
+        }
+        source_urls = []
+        for item in (
+            market_intel_snapshot.get("source_manifest") or []
+        ):
+            if not isinstance(item, dict):
+                continue
+            candidate = str(
+                item.get("source_url")
+                or item.get("source_id")
+                or ""
+            ).strip()
+            if candidate.startswith(("http://", "https://")):
+                source_urls.append(candidate)
+        local_result = ProviderResult(
+            role="news",
+            provider="market_intel_snapshot",
+            model=str(
+                market_intel_snapshot.get("schema_version")
+                or "market-intel-snapshot-v1"
+            ),
+            text=json.dumps(raw_news, separators=(",", ":")),
+            input_tokens=0,
+            output_tokens=0,
+            cached_tokens=0,
+            search_queries=0,
+            source_urls=list(dict.fromkeys(source_urls)),
+            estimated_cost_usd=Decimal("0"),
+            finish_reason="snapshot",
+        )
+        await repository.save_output(
+            run_id=run_id,
+            result=local_result,
+            parsed_output=news,
+        )
+        print(
+            "[intelligence] market-intel snapshot reused "
+            f"id={market_intel_snapshot.get('id')} "
+            f"freshness_seconds="
+            f"{market_intel_snapshot.get('freshness_seconds')}",
+            flush=True,
+        )
+        return news
+
     local_feeds_enabled = settings.market_event_feeds_enabled
     ai_research_enabled = settings.news_research_enabled
 
@@ -1031,6 +1144,7 @@ async def _get_macro_context(
     repository: Any,
     as_of_date: str | None = None,
     fred_client: Any | None = None,
+    market_intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not settings.claude_macro_enabled:
         reason = "Claude Macro disabled by CLAUDE_MACRO_ENABLED=false."
@@ -1056,12 +1170,28 @@ async def _get_macro_context(
         if cached is not None and isinstance(cached.get("output"), dict)
         else None
     )
-    cached_fred = (
-        (cached_output or {})
-        .get("deterministic_macro_context", {})
-        .get("fred")
-        if isinstance((cached_output or {}).get("deterministic_macro_context"), dict)
-        else None
+    deterministic_context = (
+        (cached_output or {}).get("deterministic_macro_context", {})
+        if isinstance(
+            (cached_output or {}).get("deterministic_macro_context"),
+            dict,
+        )
+        else {}
+    )
+    cached_fred = deterministic_context.get("fred")
+    current_snapshot_fingerprint = (
+        str(
+            market_intel_snapshot.get("snapshot_fingerprint")
+            or ""
+        )
+        if market_intel_snapshot is not None
+        else ""
+    )
+    cached_snapshot_fingerprint = str(
+        deterministic_context.get(
+            "market_intel_snapshot_fingerprint"
+        )
+        or ""
     )
     cache_matches_macro_agent = (
         cached is not None
@@ -1069,11 +1199,22 @@ async def _get_macro_context(
         and str(cached.get("model") or "") == macro_spec.model
         and isinstance(cached_output, dict)
         and (
-            not settings.fred_macro_enabled
+            (
+                settings.market_intel_snapshot_enabled
+                and bool(current_snapshot_fingerprint)
+                and cached_snapshot_fingerprint
+                == current_snapshot_fingerprint
+            )
             or (
-                isinstance(cached_fred, dict)
-                and cached_fred.get("requested_as_of_date")
-                == macro_as_of_date
+                not settings.market_intel_snapshot_enabled
+                and (
+                    not settings.fred_macro_enabled
+                    or (
+                        isinstance(cached_fred, dict)
+                        and cached_fred.get("requested_as_of_date")
+                        == macro_as_of_date
+                    )
+                )
             )
         )
     )
@@ -1101,11 +1242,32 @@ async def _get_macro_context(
             flush=True,
         )
 
-    fred_context = await _get_fred_macro_context(
-        settings=settings,
-        as_of_date=macro_as_of_date,
-        fred_client=fred_client,
-    )
+    if settings.market_intel_snapshot_enabled:
+        if market_intel_snapshot is None:
+            fred_context = {
+                "schema_version": "fred-macro-pit-v1",
+                "provider": "fred",
+                "enabled": settings.fred_macro_enabled,
+                "point_in_time": True,
+                "requested_as_of_date": macro_as_of_date,
+                "available": False,
+                "partial": False,
+                "series_count": 0,
+                "series": {},
+                "errors": {},
+                "snapshot_missing": True,
+            }
+        else:
+            fred_context = dict(
+                market_intel_snapshot.get("macro_context")
+                or {}
+            )
+    else:
+        fred_context = await _get_fred_macro_context(
+            settings=settings,
+            as_of_date=macro_as_of_date,
+            fred_client=fred_client,
+        )
 
     _, macro = await _call_and_store(
         role="macro",
@@ -1122,6 +1284,18 @@ async def _get_macro_context(
             **payload,
             "deterministic_macro_context": {
                 "fred": fred_context,
+                "market_intel_snapshot_id": (
+                    str(market_intel_snapshot.get("id") or "")
+                    if market_intel_snapshot is not None
+                    else None
+                ),
+                "market_intel_snapshot_fingerprint": (
+                    market_intel_snapshot.get(
+                        "snapshot_fingerprint"
+                    )
+                    if market_intel_snapshot is not None
+                    else None
+                ),
             },
         },
         prompt=(
@@ -1148,9 +1322,34 @@ async def run_intelligence_cycle(
     settings: Settings,
     repository: Any | None = None,
     providers: AIProviderClient | None = None,
+    market_intelligence_repository: Any | None = None,
 ) -> dict[str, Any]:
     repo = repository or create_intelligence_repository(settings)
     ai = providers or AIProviderClient(settings)
+
+    market_intel_snapshot: dict[str, Any] | None = None
+    if settings.market_intel_snapshot_enabled:
+        snapshot_repository = (
+            market_intelligence_repository
+            or PostgresMarketIntelligenceSnapshotRepository(
+                database_url=settings.database_url
+            )
+        )
+        try:
+            market_intel_snapshot = (
+                await snapshot_repository.get_latest_fresh(
+                    max_age_seconds=(
+                        settings.market_intel_snapshot_max_age_seconds
+                    )
+                )
+            )
+        except MarketIntelligenceSnapshotRepositoryError as exc:
+            print(
+                "[intelligence] market-intel snapshot read failed "
+                f"error={type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            market_intel_snapshot = None
 
     exchange = settings.market_data_provider.lower()
     symbols = settings.market_data_symbol_list
@@ -1208,6 +1407,7 @@ async def run_intelligence_cycle(
             run_id=run_id,
             providers=ai,
             repository=repo,
+            market_intel_snapshot=market_intel_snapshot,
         )
 
         if settings.deepseek_quant_enabled:
@@ -1280,6 +1480,7 @@ async def run_intelligence_cycle(
             providers=ai,
             repository=repo,
             as_of_date=now[:10],
+            market_intel_snapshot=market_intel_snapshot,
         )
 
         gate_inputs_enabled = (
