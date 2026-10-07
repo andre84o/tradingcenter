@@ -293,6 +293,36 @@ async def _colony_risk_snapshot(
 ) -> dict[str, Any]:
     max_daily_loss = _d(settings.colony_max_daily_loss_pct)
     max_exposure = _d(settings.colony_max_total_exposure_pct)
+    if max_daily_loss <= 0 and max_exposure <= 0:
+        return {
+            "starting_net_equity_usd": Decimal("0"),
+            "current_net_equity_usd": Decimal("0"),
+            "total_exposure_usd": Decimal("0"),
+            "stop_risk_usd": Decimal("0"),
+            "portfolio_heat_pct": Decimal("0"),
+            "portfolio_heat": {
+                "version": "portfolio-heat-evidence-v1",
+                "status": "NOT_EVALUATED",
+                "authority": {
+                    "observational_only": True,
+                    "risk_guard_effect": False,
+                },
+            },
+            "daily_loss_usd": Decimal("0"),
+            "daily_loss_pct": Decimal("0"),
+            "exposure_pct": Decimal("0"),
+            "max_daily_loss_pct": Decimal("0"),
+            "max_total_exposure_pct": Decimal("0"),
+            "correlated_exposure": {
+                "version": "correlated-exposure-context-v1",
+                "status": "NOT_EVALUATED",
+                "authority": {
+                    "observational_only": True,
+                    "risk_guard_effect": False,
+                },
+            },
+        }
+
     risk_date = utc_now().date()
     current_net = await repository.get_colony_risk_net_equity(
         risk_date=risk_date,
