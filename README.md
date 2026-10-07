@@ -49,6 +49,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes, closed PAPER episodes, deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
+| OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
 | Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
@@ -272,6 +273,16 @@ Legacy `finalized_feature_history_candles` data is retained for historical repro
 - **LIVE** — reserved for real exchange execution; not implemented.
 
 PAPER is the operational execution mode. Research, Shadow and promotion components have no direct exchange authority.
+
+## OKX public venue observer
+
+The alternative-venue cost shadow is complemented by a separate public OKX EEA market-quality observer. It subscribes to `bbo-tbt` and `books5`, defaults to `BTC-USDT,ETH-USDT`, and persists at most one observation per instrument every 10 seconds.
+
+The first instrument choice is evidence-driven from a VPS-side 5-minute sample (300 observations per instrument): BTC-USDT and ETH-USDT had materially tighter spreads than EUR pairs, while using one common USDT quote avoids mixing quote currencies across BTC and ETH. This is an observer decision, not an execution-venue promotion.
+
+Persisted observations retain best bid/ask, spread bps, top-level size, five-level quote depth and the raw captured depth levels so later reports can calculate deterministic market-impact/slippage for actual PAPER notional sizes.
+
+`OKX_VENUE_OBSERVER_ENABLED` defaults to false. The observer has no exchange credentials, no order endpoint, no Risk Guard or Champion authority, and does not replace Kraken WebSocket realtime PAPER protection.
 
 ## Alternative venue PAPER shadow
 
