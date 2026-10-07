@@ -26,7 +26,19 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
             }
         ],
         risk_evaluation={"approved": True},
-        trades=[{"id": "trade-1"}],
+        trades=[
+            {
+                "id": "trade-1",
+                "execution_order_id": "order-1",
+                "execution_fill_id": "fill-1",
+                "position_episode_id": "episode-1",
+                "execution_order_status": "filled",
+                "client_order_id": "paper-decision:decision-1",
+                "exchange_order_id": None,
+                "exchange_trade_id": None,
+                "fill_market_observation_id": 42,
+            }
+        ],
         outcomes=[{"id": "outcome-1"}],
         knowledge_items=[{"id": "knowledge-1"}],
         knowledge_relations=[],
@@ -50,6 +62,9 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
         result["integrity"]["market_intelligence_snapshot_linked"]
         is True
     )
+    assert result["integrity"]["execution_order_linked"] is True
+    assert result["integrity"]["execution_fill_linked"] is True
+    assert result["integrity"]["position_episode_linked"] is True
     assert result["integrity"]["trade_linked"] is True
     assert result["integrity"]["outcome_linked"] is True
 
@@ -61,7 +76,10 @@ def test_provenance_does_not_claim_runtime_knowledge_consumption() -> None:
     assert "shared_learning_analysis_provenance" in relations
     assert "intelligence_run_linked_to_decision" in relations
     assert "market_snapshot_used_by_intelligence_run" in relations
-    assert "generated_trade" in relations
+    assert "created_execution_order" in relations
+    assert "order_produced_fill" in relations
+    assert "applied_to_position_episode" in relations
+    assert "fill_recorded_as_trade" in relations
     assert "decision_attributed_to_trade_outcome" in relations
 
     knowledge_nodes = {
