@@ -126,6 +126,49 @@ def _position_values(
     )
 
 
+async def _latest_market_reference(
+    *,
+    repository: Any,
+    exchange: str,
+    symbol: str,
+) -> tuple[Decimal, dict[str, Any]]:
+    if hasattr(repository, "get_latest_market_reference"):
+        reference = await repository.get_latest_market_reference(
+            exchange=exchange,
+            symbol=symbol,
+        )
+        price = _d(reference["last_price"])
+        observed_at = reference.get("observed_at")
+        snapshot: dict[str, Any] = {
+            "price_usd": str(price),
+            "source": str(reference.get("source") or exchange),
+        }
+        if reference.get("bid_price") is not None:
+            snapshot["bid_price_usd"] = str(reference["bid_price"])
+        if reference.get("ask_price") is not None:
+            snapshot["ask_price_usd"] = str(reference["ask_price"])
+        if observed_at is not None:
+            snapshot["observed_at"] = (
+                observed_at.isoformat()
+                if hasattr(observed_at, "isoformat")
+                else str(observed_at)
+            )
+        if reference.get("market_observation_id") is not None:
+            snapshot["market_observation_id"] = int(
+                reference["market_observation_id"]
+            )
+        return price, snapshot
+
+    price = await repository.get_latest_market_price(
+        exchange=exchange,
+        symbol=symbol,
+    )
+    return price, {
+        "price_usd": str(price),
+        "source": exchange,
+    }
+
+
 async def _colony_risk_snapshot(
     *,
     repository: Any,
