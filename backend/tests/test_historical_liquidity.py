@@ -9,7 +9,7 @@ from app.services.historical_liquidity import (
 def test_buy_is_capped_by_candle_volume_participation() -> None:
     result = limit_fill_to_candle_liquidity(
         action=TradeAction.BUY,
-        market_price_usd=Decimal("100"),
+        quantity_price_usd=Decimal("100"),
         requested_notional_usd=Decimal("1000"),
         position_quantity=Decimal("0"),
         candle_volume_base=Decimal("20"),
@@ -28,7 +28,7 @@ def test_buy_is_capped_by_candle_volume_participation() -> None:
 def test_partial_close_becomes_sell_for_existing_paper_engine() -> None:
     result = limit_fill_to_candle_liquidity(
         action=TradeAction.CLOSE,
-        market_price_usd=Decimal("100"),
+        quantity_price_usd=Decimal("100"),
         requested_notional_usd=Decimal("0"),
         position_quantity=Decimal("5"),
         candle_volume_base=Decimal("10"),
@@ -44,7 +44,7 @@ def test_partial_close_becomes_sell_for_existing_paper_engine() -> None:
 def test_full_close_keeps_close_action() -> None:
     result = limit_fill_to_candle_liquidity(
         action=TradeAction.CLOSE,
-        market_price_usd=Decimal("100"),
+        quantity_price_usd=Decimal("100"),
         requested_notional_usd=Decimal("0"),
         position_quantity=Decimal("1"),
         candle_volume_base=Decimal("20"),
