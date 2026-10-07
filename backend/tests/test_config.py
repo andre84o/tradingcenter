@@ -157,6 +157,16 @@ def test_learning_requires_local_postgres_backend() -> None:
         Settings(learning_enabled=True)
 
 
+def test_auto_paper_analysis_requires_learning_engine() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="LEARNING_AUTO_PAPER_ANALYSIS_ENABLED",
+    ):
+        Settings(
+            learning_auto_paper_analysis_enabled=True,
+        )
+
+
 def test_learning_rejects_duplicate_horizons() -> None:
     with pytest.raises(
         ValidationError,
