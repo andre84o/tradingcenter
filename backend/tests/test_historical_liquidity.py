@@ -1,4 +1,5 @@
 from decimal import Decimal
+from uuid import UUID
 
 from app.domain.models import PaperOrderRequest, TradeAction
 from app.services.historical_liquidity import (
@@ -78,7 +79,7 @@ def test_liquidity_cap_matches_paper_fill_quantity_with_slippage() -> None:
 
     fill = execute_paper_order(
         PaperOrderRequest(
-            agent_id="test-agent",
+            agent_id=UUID("00000000-0000-4000-8000-000000000001"),
             symbol="BTC/USD",
             action=liquidity.execution_action,
             market_price_usd=market_price,
