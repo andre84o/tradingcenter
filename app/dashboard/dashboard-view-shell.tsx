@@ -1,19 +1,26 @@
 "use client";
 
-import { type ReactNode, useState, useEffect } from "react";
+import { type ReactNode, useState, useEffect, createContext, useContext } from "react";
 import { useRouter } from "next/navigation";
 import { PanelsProvider, usePanels, type PanelId } from "./panels-context";
 import { LanguageProvider, useLang } from "@/app/i18n/context";
 import { useT } from "@/app/i18n/useT";
 import { logout } from "@/app/actions";
 
-type DashboardView = "overview" | "research" | "agents" | "chart";
+type DashboardNavContextType = { navigate: (view: string) => void; activeView: string };
+const DashboardNavContext = createContext<DashboardNavContextType>({ navigate: () => {}, activeView: "overview" });
+export function useDashboardNav() { return useContext(DashboardNavContext); }
+
+type DashboardView = "overview" | "research" | "agents" | "chart" | "accuracy" | "quant" | "decisions";
 
 type DashboardViewShellProps = {
   children: ReactNode;
   research: ReactNode;
   agents: ReactNode;
   chart: ReactNode;
+  accuracy?: ReactNode;
+  quant?: ReactNode;
+  decisions?: ReactNode;
   sidebar?: ReactNode;
   panels?: ReactNode;
   headerLeft: ReactNode;
@@ -27,6 +34,9 @@ function ShellInner({
   research,
   agents,
   chart,
+  accuracy,
+  quant,
+  decisions,
   sidebar,
   panels,
   headerLeft,
@@ -98,6 +108,7 @@ function ShellInner({
   }
 
   return (
+    <DashboardNavContext.Provider value={{ navigate, activeView }}>
     <div className="flex min-h-screen flex-col">
       <header className={`tauri-header mb-0 overflow-hidden${isTauri ? "" : " glass-panel"}`}>
         {/* Top row: brand + nav + right */}
@@ -449,11 +460,21 @@ function ShellInner({
           {activeView === "chart" && (
             <div data-dashboard-view="chart">{chart}</div>
           )}
+          {activeView === "accuracy" && (
+            <div data-dashboard-view="accuracy">{accuracy}</div>
+          )}
+          {activeView === "quant" && (
+            <div data-dashboard-view="quant">{quant}</div>
+          )}
+          {activeView === "decisions" && (
+            <div data-dashboard-view="decisions">{decisions}</div>
+          )}
         </div>
         {sidebar}
       </div>
       {panels}
     </div>
+    </DashboardNavContext.Provider>
   );
 }
 

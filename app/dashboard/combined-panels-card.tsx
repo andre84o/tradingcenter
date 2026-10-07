@@ -131,7 +131,9 @@ function useSort(initialCol: string | null = null, initialDir: SortDir = "desc")
 }
 
 /* ── tab content ── */
-function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
+export type { ShadowRow, QuantRow, DecisionRow };
+
+export function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
   const t = useT();
   const { sortCol, sortDir, handleSort } = useSort();
 
@@ -231,7 +233,7 @@ function AccuracyContent({ rows }: { rows: ShadowRow[] }) {
   );
 }
 
-function QuantContent({ rows }: { rows: QuantRow[] }) {
+export function QuantContent({ rows }: { rows: QuantRow[] }) {
   const t = useT();
   const { sortCol, sortDir, handleSort } = useSort();
 
@@ -324,7 +326,7 @@ function QuantContent({ rows }: { rows: QuantRow[] }) {
   );
 }
 
-function DecisionsContent({ decisions }: { decisions: DecisionRow[] }) {
+export function DecisionsContent({ decisions }: { decisions: DecisionRow[] }) {
   const t = useT();
   const { sortCol, sortDir, handleSort } = useSort();
 

@@ -9,7 +9,7 @@ import { TradingChartSection } from "./trading-chart-section";
 import { PaperMonitoringSection, type PaperMonitoring } from "./paper-monitoring-section";
 import { SystemSidebar } from "./system-sidebar";
 import type { RuntimeStatus } from "./runtime-status";
-import { CombinedPanelsCard } from "./combined-panels-card";
+import { CombinedPanelsCard, AccuracyContent, QuantContent, DecisionsContent } from "./combined-panels-card";
 import { BacktestSection } from "./backtest-section";
 import { OverviewContent, HeaderLeft, HeaderRight } from "./overview-content";
 
@@ -184,7 +184,7 @@ type ResearchStatus = {
   experiment: RunningResearchExperiment | null;
 };
 
-const VALID_VIEWS = ["overview", "research", "agents", "chart"] as const;
+const VALID_VIEWS = ["overview", "research", "agents", "chart", "accuracy", "quant", "decisions"] as const;
 type DashboardView = (typeof VALID_VIEWS)[number];
 
 export default async function DashboardPage({
@@ -286,11 +286,14 @@ export default async function DashboardPage({
       <div className="dashboard-outer relative z-10 w-full">
         <DashboardViewShell
           initialView={initialView}
-          research={<ResearchSection apiUrl={apiUrl ?? ""} />}
-          agents={<AgentsSection />}
-          chart={<TradingChartSection apiUrl={apiUrl ?? ""} />}
+          research={<ResearchSection key="research" apiUrl={apiUrl ?? ""} />}
+          agents={<AgentsSection key="agents" />}
+          chart={<TradingChartSection key="chart" apiUrl={apiUrl ?? ""} />}
+          accuracy={<AccuracyContent key="accuracy" rows={shadowRows} />}
+          quant={<QuantContent key="quant" rows={overview?.latest_quant ?? []} />}
+          decisions={<DecisionsContent key="decisions" decisions={overview?.recent_decisions ?? []} />}
           sidebar={
-            <SystemSidebar
+            <SystemSidebar key="sidebar"
               monitoring={overview?.monitoring}
               runtime={runtime}
               researchStatus={researchStatus}

@@ -40,9 +40,9 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
   ])?;
 
   // Build "Analys" menu
-  let accuracy  = MenuItem::with_id(app, "panel:accuracy",  "Accuracy",  true, None::<&str>)?;
-  let quant     = MenuItem::with_id(app, "panel:quant",     "Quant",     true, None::<&str>)?;
-  let decisions = MenuItem::with_id(app, "panel:decisions", "Decisions", true, None::<&str>)?;
+  let accuracy  = MenuItem::with_id(app, "view:accuracy",  "Accuracy",  true, None::<&str>)?;
+  let quant     = MenuItem::with_id(app, "view:quant",     "Quant",     true, None::<&str>)?;
+  let decisions = MenuItem::with_id(app, "view:decisions", "Decisions", true, None::<&str>)?;
 
   let analys = Submenu::with_items(app, "Analys", true, &[
     &accuracy,
@@ -97,9 +97,9 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
       "research:analysis"     => { let _ = win.emit("menu-navigate", "research:analysis"); }
       "research:learning"     => { let _ = win.emit("menu-navigate", "research:learning"); }
       "research:capabilities" => { let _ = win.emit("menu-navigate", "research:capabilities"); }
-      "panel:accuracy"        => { let _ = win.emit("menu-panel", "accuracy"); }
-      "panel:quant"           => { let _ = win.emit("menu-panel", "quant"); }
-      "panel:decisions"       => { let _ = win.emit("menu-panel", "decisions"); }
+      "view:accuracy"         => { let _ = win.emit("menu-view", "accuracy"); }
+      "view:quant"            => { let _ = win.emit("menu-view", "quant"); }
+      "view:decisions"        => { let _ = win.emit("menu-view", "decisions"); }
       "view:overview"     => { let _ = win.emit("menu-view", "overview"); }
       "monitoring:agents" => { let _ = win.emit("menu-view", "agents"); }
       "monitoring:chart"  => { let _ = win.emit("menu-view", "chart"); }
