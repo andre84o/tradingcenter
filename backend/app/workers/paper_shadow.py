@@ -12,6 +12,10 @@ from app.services.automatic_champion_rollback import (
 from app.services.champion_health_repository import (
     PostgresChampionHealthRepository,
 )
+from app.services.champion_health_halt import (
+    ChampionHealthHaltError,
+    PostgresChampionHealthHaltRepository,
+)
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_activation import (
     PaperActivationError,
@@ -44,6 +48,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
             "observations": 0,
             "runs_completed": 0,
             "promotion_decisions": 0,
+            "champion_health_halts_registered": 0,
             "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
             "champion_health_status": "NOT_EVALUATED",
@@ -67,6 +72,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
             "observations": 0,
             "runs_completed": 0,
             "promotion_decisions": 0,
+            "champion_health_halts_registered": 0,
             "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
             "champion_health_status": "NOT_EVALUATED",
@@ -228,6 +234,42 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                 break
             promotion_decisions += 1
 
+    champion_health_status = "NOT_EVALUATED"
+    try:
+        health_repository = PostgresChampionHealthRepository(
+            database_url=settings.database_url
+        )
+        health = await health_repository.get_current_health()
+        champion_health_status = str(
+            health.get("status") or "UNKNOWN"
+        )
+    except Exception as exc:
+        champion_health_status = (
+            f"UNAVAILABLE:{type(exc).__name__}"
+        )
+
+    champion_health_halts_registered = 0
+    health_halt_result: dict[str, Any] | None = None
+    if settings.paper_champion_health_halt_enabled:
+        health_halt_repository = (
+            PostgresChampionHealthHaltRepository(
+                database_url=settings.database_url
+            )
+        )
+        health_halt_result = (
+            await health_halt_repository.evaluate_current(
+                apply=True
+            )
+        )
+        champion_health_halts_registered = int(
+            health_halt_result.get("applied") is True
+        )
+        exact_health = health_halt_result.get("health")
+        if isinstance(exact_health, dict):
+            champion_health_status = str(
+                exact_health.get("status") or champion_health_status
+            )
+
     automatic_rollbacks_registered = 0
     if settings.paper_automatic_rollback_enabled:
         rollback_repository = (
@@ -236,7 +278,15 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
             )
         )
         rollback_result = await rollback_repository.evaluate_current(
-            apply=True
+            apply=True,
+            trigger_evidence=(
+                health_halt_result
+                if (
+                    isinstance(health_halt_result, dict)
+                    and health_halt_result.get("applied") is True
+                )
+                else None
+            ),
         )
         automatic_rollbacks_registered = int(
             rollback_result.get("applied") is True
@@ -253,20 +303,6 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
         pending_activations_created = int(
             activation is not None
             and activation.get("created") is True
-        )
-
-    champion_health_status = "NOT_EVALUATED"
-    try:
-        health_repository = PostgresChampionHealthRepository(
-            database_url=settings.database_url
-        )
-        health = await health_repository.get_current_health()
-        champion_health_status = str(
-            health.get("status") or "UNKNOWN"
-        )
-    except Exception as exc:
-        champion_health_status = (
-            f"UNAVAILABLE:{type(exc).__name__}"
         )
 
     champion = await repository.ensure_incumbent_champion()
@@ -287,6 +323,9 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
         "observations": observations,
         "runs_completed": completed,
         "promotion_decisions": promotion_decisions,
+        "champion_health_halts_registered": (
+            champion_health_halts_registered
+        ),
         "automatic_rollbacks_registered": (
             automatic_rollbacks_registered
         ),
@@ -308,6 +347,8 @@ async def run_forever() -> None:
         f"{settings.paper_champion_activation_enabled} "
         f"automatic_rollback="
         f"{settings.paper_automatic_rollback_enabled} "
+        f"champion_health_halt="
+        f"{settings.paper_champion_health_halt_enabled} "
         f"champion_execution="
         f"{settings.paper_champion_execution_enabled} "
         "execution_authority=false",
@@ -325,6 +366,8 @@ async def run_forever() -> None:
                     f"completed={result['runs_completed']} "
                     f"promotion_decisions="
                     f"{result['promotion_decisions']} "
+                    f"champion_health_halts_registered="
+                    f"{result['champion_health_halts_registered']} "
                     f"automatic_rollbacks_registered="
                     f"{result['automatic_rollbacks_registered']} "
                     f"pending_activations_created="
@@ -339,6 +382,7 @@ async def run_forever() -> None:
             PromotionGateError,
             PaperActivationError,
             AutomaticChampionRollbackError,
+            ChampionHealthHaltError,
         ) as exc:
             print(
                 f"[paper-shadow] processing_error={exc}",
@@ -372,6 +416,8 @@ def main() -> None:
             f"observations={result['observations']} "
             f"completed={result['runs_completed']} "
             f"promotion_decisions={result['promotion_decisions']} "
+            f"champion_health_halts_registered="
+            f"{result['champion_health_halts_registered']} "
             f"automatic_rollbacks_registered="
             f"{result['automatic_rollbacks_registered']} "
             f"pending_activations_created="

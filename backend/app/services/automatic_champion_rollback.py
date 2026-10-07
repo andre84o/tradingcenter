@@ -243,6 +243,7 @@ class PostgresAutomaticChampionRollbackRepository:
         self,
         *,
         apply: bool = False,
+        trigger_evidence: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             async with self._connection() as conn:
@@ -296,6 +297,34 @@ class PostgresAutomaticChampionRollbackRepository:
                             "target_seed_champion_history_id"
                         ),
                     }
+                    if isinstance(trigger_evidence, dict):
+                        trigger_fingerprint = str(
+                            trigger_evidence.get(
+                                "evidence_fingerprint"
+                            )
+                            or ""
+                        ).strip()
+                        halt_reason = str(
+                            snapshot["execution_halt_reason"]
+                        ).strip().upper()
+                        if (
+                            trigger_fingerprint
+                            and not halt_reason.endswith(
+                                trigger_fingerprint.upper()
+                            )
+                        ):
+                            raise AutomaticChampionRollbackError(
+                                "Champion Health halt evidence fingerprint "
+                                "does not match execution_halt_reason"
+                            )
+                        reason_details[
+                            "trigger_evidence"
+                        ] = trigger_evidence
+                        reason_details[
+                            "trigger_evidence_fingerprint"
+                        ] = (
+                            trigger_fingerprint or None
+                        )
                     provenance = {
                         **reason_details,
                         "automatic_rollback": True,
