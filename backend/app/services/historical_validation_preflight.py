@@ -247,10 +247,10 @@ def evaluate_historical_validation_preflight(
         code="trade_audit_available",
         ok=seen > 0,
         message=(
-            f"{seen} trade_audit records were found."
+            f"{seen} persisted trade records were found."
             if seen > 0
             else (
-                "No trade_audit records were found in persisted "
+                "No persisted trade records were found in research "
                 "windows."
             )
         ),
@@ -263,7 +263,7 @@ def evaluate_historical_validation_preflight(
             if mapped > 0
             else (
                 "No learning observations can be mapped from "
-                "trade_audit."
+                "persisted trade records."
             )
         ),
     )
@@ -303,7 +303,7 @@ def evaluate_historical_validation_preflight(
                 code="trade_records_skipped",
                 severity="warning",
                 message=(
-                    f"{skipped} trade_audit records could not be "
+                    f"{skipped} persisted trade records could not be "
                     "normalized and will be excluded from analysis."
                 ),
                 affects="sample_coverage",
