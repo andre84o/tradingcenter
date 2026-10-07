@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/opt/tradingcenter/app}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="${APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 ENV_FILE="${ENV_FILE:-/etc/tradingcenter/.env}"
 MIGRATIONS_DIR="$APP_DIR/backend/postgres/migrations"
 MANIFEST="$MIGRATIONS_DIR/manifest.txt"
