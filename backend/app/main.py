@@ -884,13 +884,20 @@ async def research_experiments(
     lineage: str | None = None,
     symbol: str | None = None,
     experiment_type: ResearchExperimentType | None = None,
+    exclude_experiment_type: ResearchExperimentType | None = None,
     status: ResearchExperimentStatus | None = None,
     limit: int = 50,
+    offset: int = 0,
 ):
     if not 1 <= limit <= 200:
         raise HTTPException(
             status_code=400,
             detail="limit must be between 1 and 200",
+        )
+    if offset < 0:
+        raise HTTPException(
+            status_code=400,
+            detail="offset must be zero or greater",
         )
 
     repository = _require_research_results_repository()
@@ -911,12 +918,18 @@ async def research_experiments(
                 if experiment_type is not None
                 else None
             ),
+            exclude_experiment_type=(
+                exclude_experiment_type.value
+                if exclude_experiment_type is not None
+                else None
+            ),
             status=(
                 status.value
                 if status is not None
                 else None
             ),
             limit=limit,
+            offset=offset,
         )
     except ResearchResultsRepositoryError as exc:
         raise HTTPException(
