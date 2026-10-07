@@ -9,6 +9,12 @@ from uuid import UUID
 
 PAPER_EXPERIMENT_POLICY_VERSION = "paper-experiment-assignment-v1"
 PAPER_EXPERIMENT_ENROLLMENT_POLICY = "fixed_pre_start_v1"
+PAPER_EXPERIMENT_TREATMENT_POLICY_VERSION = (
+    "paper-experiment-entry-cash-v1"
+)
+PAPER_EXPERIMENT_TREATMENT_PARAMETER = "entry_cash_pct"
+PAPER_EXPERIMENT_ENTRY_CASH_MIN = Decimal("0.05")
+PAPER_EXPERIMENT_ENTRY_CASH_MAX = Decimal("0.10")
 TERMINAL_EVENTS = {"completed", "stopped", "failed"}
 EVENT_TO_STATUS = {
     "created": "DRAFT",
@@ -202,3 +208,92 @@ def choose_variant(
         }
     )
     return selected, assignment_fingerprint
+
+
+
+def treatment_event_authorized(
+    details: dict[str, Any] | None,
+) -> bool:
+    payload = details or {}
+    return (
+        payload.get("operator_explicit") is True
+        and payload.get("treatment_execution_authority") is True
+        and str(
+            payload.get("treatment_policy_version") or ""
+        )
+        == PAPER_EXPERIMENT_TREATMENT_POLICY_VERSION
+    )
+
+
+def apply_runtime_treatment_parameters(
+    *,
+    base_genome: dict[str, Any],
+    parameters: dict[str, Any],
+    experiment_id: UUID | str,
+    assignment_id: UUID | str,
+    variant_key: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Apply the v1 bounded PAPER treatment without mutating persistence."""
+
+    unexpected = sorted(
+        key
+        for key in parameters
+        if key != PAPER_EXPERIMENT_TREATMENT_PARAMETER
+    )
+    if unexpected:
+        raise PaperExperimentError(
+            "unsupported PAPER treatment parameters: "
+            + ",".join(unexpected)
+        )
+
+    if PAPER_EXPERIMENT_TREATMENT_PARAMETER not in parameters:
+        raise PaperExperimentError(
+            "PAPER treatment v1 requires entry_cash_pct"
+        )
+
+    try:
+        entry_cash_pct = Decimal(
+            str(parameters[PAPER_EXPERIMENT_TREATMENT_PARAMETER])
+        )
+    except InvalidOperation as exc:
+        raise PaperExperimentError(
+            "invalid PAPER treatment entry_cash_pct"
+        ) from exc
+
+    if (
+        not entry_cash_pct.is_finite()
+        or entry_cash_pct < PAPER_EXPERIMENT_ENTRY_CASH_MIN
+        or entry_cash_pct > PAPER_EXPERIMENT_ENTRY_CASH_MAX
+    ):
+        raise PaperExperimentError(
+            "PAPER treatment entry_cash_pct must be between "
+            "0.05 and 0.10"
+        )
+
+    effective_genome = dict(base_genome)
+    previous = effective_genome.get(
+        PAPER_EXPERIMENT_TREATMENT_PARAMETER
+    )
+    effective_genome[PAPER_EXPERIMENT_TREATMENT_PARAMETER] = float(
+        entry_cash_pct
+    )
+    audit = {
+        "policy_version": PAPER_EXPERIMENT_TREATMENT_POLICY_VERSION,
+        "experiment_id": str(experiment_id),
+        "assignment_id": str(assignment_id),
+        "variant_key": str(variant_key),
+        "parameter": PAPER_EXPERIMENT_TREATMENT_PARAMETER,
+        "base_value": (
+            str(previous) if previous is not None else None
+        ),
+        "effective_value": format(
+            entry_cash_pct.normalize(),
+            "f",
+        ),
+        "persisted_genome_mutated": False,
+        "signal_effect": False,
+        "risk_sizing_effect": True,
+        "execution_authority": False,
+        "live_execution_authority": False,
+    }
+    return effective_genome, audit
