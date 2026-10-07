@@ -609,16 +609,22 @@ When snapshot mode is enabled, Shared Intelligence reads the latest fresh persis
 
 ## Controlled PAPER experiments
 
-Controlled PAPER experiments are an observation layer around the existing colony rather than a second execution engine.
+Controlled PAPER experiments remain inside the existing Colony and never become a second execution engine.
 
 - experiment definitions are immutable and fingerprinted;
 - Control/Treatment assignment is deterministic per stable agent UUID + frozen assignment salt;
 - assignment and decision exposure are append-only;
 - database foreign keys bind exposure to the exact experiment, agent and variant;
+- runtime sizing v1 supports only bounded `entry_cash_pct` in the inclusive `0.05..0.10` range;
+- every started experiment must define the same explicit runtime parameter keys for every variant, and at least two variants must have genuinely different normalized values;
+- the selected variant is applied only to an ephemeral Risk Guard genome view; the stored agent genome, deterministic signal, Strategy Version and Champion identity are unchanged;
+- Champion agents are excluded from enrollment, and an evolution agent that later becomes Champion stops receiving experiment effects;
+- overlapping active experiments that try to control the same runtime parameter fail closed for that parameter instead of silently stacking;
+- only assignments whose runtime effect was actually applied receive decision-exposure rows;
 - outcomes are derived from existing `trade_learning_outcomes`, including net/economic PnL, MFE/MAE, fees, slippage and AI cost;
-- experiment state grants no strategy, Risk Guard, promotion, Champion or LIVE authority.
+- experiment state grants no direct execution, Risk Guard bypass, promotion, Champion or LIVE authority.
 
-The Colony records exposure after the normal deterministic `agent_decisions` write. Experiment state cannot modify the signal or approved notional in this v1 contract.
+The Colony still writes the normal deterministic `agent_decisions` row and passes the resulting intent through the unchanged Risk Guard and execution path. Runtime sizing provenance, base/effective genome fingerprints and the applied assignment IDs are persisted in the decision/risk audit snapshots so Control and Treatment are causally distinguishable without mutating strategy identity.
 
 ## Runtime Experience Recall v1
 
