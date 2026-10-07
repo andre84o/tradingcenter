@@ -449,13 +449,18 @@ async def _process_protective_exits(
                 exchange=exchange,
                 symbol=symbol,
             )
+            execution_price = _execution_reference_price(
+                action=TradeAction.CLOSE,
+                fallback_price=price,
+                market_reference=market_reference,
+            )
             if await execute_paper_protective_exit(
                 repository=repository,
                 agent=agent,
                 position=position,
                 exchange=exchange,
                 trigger_price=price,
-                execution_price=price,
+                execution_price=execution_price,
                 settings=settings,
                 now=now,
                 source="colony_fallback",
