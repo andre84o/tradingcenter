@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
 
 from app.domain.models import (
     ExecutionMode,
     PaperOrderRequest,
+    TradeAction,
 )
 from app.services.paper import execute_paper_order
 
@@ -18,10 +20,42 @@ class ExecutionVenueError(ExecutionModeError):
     pass
 
 
+class ExecutionVenueCapabilityError(ExecutionVenueError):
+    pass
+
+
+@dataclass(frozen=True)
+class ExecutionVenueCapabilities:
+    supported_order_types: frozenset[str]
+    supported_actions: frozenset[TradeAction]
+    supports_cancel: bool
+    supports_update: bool
+    supports_partial_fills: bool
+
+    def validate(
+        self,
+        *,
+        action: TradeAction,
+        order_type: str,
+    ) -> None:
+        normalized_order_type = str(order_type).strip().lower()
+        if normalized_order_type not in self.supported_order_types:
+            raise ExecutionVenueCapabilityError(
+                "Execution venue does not support order type: "
+                f"{normalized_order_type or '<empty>'}"
+            )
+        if action not in self.supported_actions:
+            raise ExecutionVenueCapabilityError(
+                "Execution venue does not support action: "
+                f"{action.value}"
+            )
+
+
 class ExecutionVenue(Protocol):
     provider: str
     execution_mode: ExecutionMode
     simulated: bool
+    capabilities: ExecutionVenueCapabilities
 
     async def execute_approved(
         self,
@@ -48,6 +82,19 @@ class PaperExecutionVenue:
     provider = "paper"
     execution_mode = ExecutionMode.PAPER
     simulated = True
+    capabilities = ExecutionVenueCapabilities(
+        supported_order_types=frozenset({"market"}),
+        supported_actions=frozenset(
+            {
+                TradeAction.BUY,
+                TradeAction.SELL,
+                TradeAction.CLOSE,
+            }
+        ),
+        supports_cancel=False,
+        supports_update=False,
+        supports_partial_fills=False,
+    )
 
     async def execute_approved(
         self,
@@ -62,6 +109,11 @@ class PaperExecutionVenue:
     ) -> bool:
         if not approval.approved or not approval.approved_action:
             return False
+
+        self.capabilities.validate(
+            action=approval.approved_action,
+            order_type="market",
+        )
 
         account = await repository.get_account(agent["id"])
         position = await repository.get_position(
@@ -138,6 +190,8 @@ def require_paper_mode(mode: ExecutionMode) -> None:
 __all__ = [
     "ExecutionModeError",
     "ExecutionVenue",
+    "ExecutionVenueCapabilities",
+    "ExecutionVenueCapabilityError",
     "ExecutionVenueError",
     "PaperExecutionVenue",
     "create_execution_venue",
