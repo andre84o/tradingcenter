@@ -164,3 +164,84 @@ async def _exercise_entry_read_queries() -> None:
         end=datetime.now(timezone.utc),
     )
     assert history == []
+
+
+
+def test_paper_analysis_dataset_identity_is_idempotent() -> None:
+    asyncio.run(_exercise_paper_analysis_dataset_identity())
+
+
+async def _exercise_paper_analysis_dataset_identity() -> None:
+    assert DATABASE_URL is not None
+    repository = PostgresLearningAnalysisRepository(
+        database_url=DATABASE_URL
+    )
+    token = uuid4().hex
+    fingerprint = token + token
+    lineage = f"ci-auto-{token}"
+    result = {
+        "analyzer_version": "learning-analyzer-v1.3",
+        "analysis_policy_version": "descriptive-v1",
+        "feature_registry_version": "decision-features-v1",
+        "strategy_version": "ci-v1",
+        "data_source": "paper",
+        "lineage": lineage,
+        "symbol": "BTC/USD",
+        "observation_start": "2026-10-01T00:00:00+00:00",
+        "observation_end": "2026-10-02T00:00:00+00:00",
+        "sample_size": 2,
+        "winner_count": 1,
+        "loser_count": 1,
+        "flat_count": 0,
+        "windows_observed": 1,
+        "features_tested": 0,
+        "comparisons_performed": 0,
+        "multiple_comparisons_method": "none_v1",
+        "evidence_quality": "weak",
+        "feature_findings": [],
+    }
+
+    first_id, first_created = (
+        await repository.save_analysis_run_with_status(
+            result=result,
+            config_snapshot={"trigger": "ci"},
+            dataset_fingerprint=fingerprint,
+        )
+    )
+    second_id, second_created = (
+        await repository.save_analysis_run_with_status(
+            result=result,
+            config_snapshot={"trigger": "ci"},
+            dataset_fingerprint=fingerprint,
+        )
+    )
+
+    assert first_created is True
+    assert second_created is False
+    assert second_id == first_id
+    assert (
+        await repository.get_paper_analysis_run_by_dataset(
+            lineage=lineage,
+            symbol="BTC/USD",
+            analyzer_version=result["analyzer_version"],
+            analysis_policy_version=result[
+                "analysis_policy_version"
+            ],
+            feature_registry_version=result[
+                "feature_registry_version"
+            ],
+            dataset_fingerprint=fingerprint,
+        )
+        == first_id
+    )
+
+    cleanup = await AsyncConnection.connect(DATABASE_URL)
+    try:
+        async with cleanup.cursor() as cur:
+            await cur.execute(
+                "delete from public.learning_analysis_runs where id = %s",
+                (first_id,),
+            )
+        await cleanup.commit()
+    finally:
+        await cleanup.close()
