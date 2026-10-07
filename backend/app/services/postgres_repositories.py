@@ -1260,7 +1260,12 @@ class PostgresColonyRepository(_PostgresBase):
                                 execution_role,
                                 strategy_version_id
                               from public.agents
-                             where lineage = %s and generation = 0
+                             where lineage = %s
+                               and generation = 0
+                               and status <> 'dead'
+                             order by
+                               (status = 'active') desc,
+                               born_at desc
                              limit 1
                             """,
                             (lineage,),
