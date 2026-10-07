@@ -97,7 +97,10 @@ from app.services.lifecycle_v2 import (
     DEATH_CAPITAL_FLOOR_PCT,
     REPRODUCTION_MULTIPLIER,
 )
-from app.services.market_data.kraken import KrakenMarketDataClient, MarketDataError
+from app.services.market_data.adapter import (
+    MarketDataAdapterError,
+    create_market_data_adapter,
+)
 from app.services.market_intelligence_snapshot_repository import (
     MarketIntelligenceSnapshotRepositoryError,
     PostgresMarketIntelligenceSnapshotRepository,
@@ -1573,7 +1576,7 @@ async def backtest_run(payload: BacktestRequest):
         )
 
     repository = create_backtest_repository(settings)
-    kraken = KrakenMarketDataClient(settings.kraken_api_url)
+    market_data = create_market_data_adapter(settings)
 
     async def load_candles(interval: int):
         if payload.history_days > 0:
@@ -1610,7 +1613,7 @@ async def backtest_run(payload: BacktestRequest):
         if len(stored) >= payload.candle_limit:
             return interval, stored
 
-        fresh = await kraken.fetch_candles(
+        fresh = await market_data.fetch_candles(
             symbol,
             interval_minutes=interval,
             limit=payload.candle_limit,
@@ -1682,7 +1685,7 @@ async def backtest_run(payload: BacktestRequest):
             lineage=lineage,
             result=result,
         )
-    except (BacktestRepositoryError, MarketDataError, ValueError) as exc:
+    except (BacktestRepositoryError, MarketDataAdapterError, ValueError) as exc:
         raise HTTPException(
             status_code=400,
             detail=str(exc),
