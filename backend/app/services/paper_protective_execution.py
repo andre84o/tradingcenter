@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from app.domain.models import PaperOrderRequest, TradeAction
+from app.domain.models import TradeAction
+from app.services.execution import create_execution_venue
 from app.services.knowledge_bank import canonical_fingerprint
-from app.services.paper import execute_paper_order
 from app.services.risk import RiskContext, evaluate_risk
 
 
@@ -123,7 +123,6 @@ async def execute_paper_protective_exit(
     if not approval.approved or not approval.approved_action:
         return False
 
-    account = await repository.get_account(agent["id"])
     current_position = await repository.get_position(
         agent_id=agent["id"],
         symbol=symbol,
@@ -132,28 +131,6 @@ async def execute_paper_protective_exit(
         current_position is None
         or _d(current_position.get("quantity")) <= 0
     ):
-        return False
-
-    quantity = _d(current_position["quantity"])
-    average_entry = _d(
-        current_position["average_entry_price_usd"]
-    )
-    fill = execute_paper_order(
-        PaperOrderRequest(
-            agent_id=agent["id"],
-            symbol=symbol,
-            action=approval.approved_action,
-            market_price_usd=execution_price,
-            notional_usd=approval.approved_notional_usd,
-            cash_balance_usd=_d(account["cash_balance_usd"]),
-            position_quantity=quantity,
-            average_entry_price_usd=average_entry,
-            fee_bps=_d(settings.paper_fee_bps),
-            slippage_bps=_d(settings.paper_slippage_bps),
-            trading_style=str(agent["trading_style"]),
-        )
-    )
-    if not fill.filled:
         return False
 
     decision_id = await repository.save_decision(
@@ -203,12 +180,19 @@ async def execute_paper_protective_exit(
         },
     )
 
-    await repository.apply_fill(
-        decision_id=decision_id,
+    venue = create_execution_venue(settings)
+    executed = await venue.execute_approved(
+        repository=repository,
         agent=agent,
-        fill=fill,
+        symbol=symbol,
+        market_price_usd=execution_price,
+        decision_id=decision_id,
         approval=approval,
+        settings=settings,
     )
+    if not executed:
+        return False
+
     await repository.refresh_agent_equity(
         agent=agent,
         exchange=exchange,
