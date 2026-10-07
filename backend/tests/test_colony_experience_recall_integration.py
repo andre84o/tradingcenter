@@ -101,6 +101,9 @@ class FakeIntelligenceRepository:
 
 
 class FakePaperExperimentRepository:
+    async def get_active_runtime_assignments(self, **kwargs):
+        return []
+
     async def record_decision_exposures(self, **kwargs):
         return 0
 
