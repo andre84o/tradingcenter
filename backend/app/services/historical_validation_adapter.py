@@ -100,14 +100,14 @@ def _entry_market_regime(
 def _trade_records(result: dict[str, Any]) -> list[Any]:
     strategy = _dict(result.get("strategy"))
     trade_audit = strategy.get("trade_audit")
-    if isinstance(trade_audit, list):
+    if isinstance(trade_audit, list) and trade_audit:
         return trade_audit
 
     direct_trades = result.get("trades")
     if isinstance(direct_trades, list):
         return direct_trades
 
-    return []
+    return trade_audit if isinstance(trade_audit, list) else []
 
 
 def _validation_window_regime(
