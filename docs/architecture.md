@@ -656,6 +656,12 @@ Feature Effectiveness is part of Learning Analyzer v1.3 and reuses the existing 
 
 The layer does not convert findings from `unscored` to actionable signals, does not perform automatic feature selection and does not create candidates, experiments, Strategy Versions or promotion decisions. Decay half-life remains `not_estimated_v1` until a fixed-forward-horizon factor dataset exists; inventing decay from trade-level holding-period outcomes would be false precision.
 
+### Automatic PAPER Learning Analysis v1
+
+`tradingcenter-learning.service` may run the existing Learning Analyzer over closed PAPER outcomes when `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true`. Targets are isolated by lineage + symbol. The full deterministic observation set is fingerprinted, and `learning_analysis_runs.dataset_fingerprint` is unique for the analyzer/policy/feature-registry + lineage + symbol identity. An unchanged dataset is therefore a no-op across normal polling, process restarts and overlapping invocations.
+
+This runtime path persists descriptive Learning Analyzer runs and their ordinary feature findings only. It deliberately bypasses `create_post_trade_candidate_from_analysis` and has no candidate creation, historical-validation, Strategy Version, Challenger, Risk Guard, PAPER mutation, promotion or LIVE authority. The manual `scripts/run_learning_analyzer.py --source paper` entrypoint retains its explicit post-trade candidate behavior for operator-driven research.
+
 ## Champion Health v1
 
 Champion Health is a thin observational evaluator over the exact current Champion and its post-promotion `trade_learning_outcomes`. It reports `HEALTHY`, `WATCH`, `DEGRADED` or `INSUFFICIENT_EVIDENCE` from recent net return, excess return, economic PnL after entry AI cost, positive-return rate, prior-vs-recent deterioration and consecutive losses. It is evaluated by the existing PAPER Shadow worker and exposed read-only at `GET /v1/champion-health/current`. The base Champion Health evaluator remains observational and has no execution authority.
