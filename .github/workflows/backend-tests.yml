@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "deploy/**"
       - ".github/workflows/backend-tests.yml"
   push:
     branches:
       - main
     paths:
       - "backend/**"
+      - "deploy/**"
       - ".github/workflows/backend-tests.yml"
 
 permissions:
@@ -54,18 +56,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client
 
-      - name: Apply local PostgreSQL schema
+      - name: Apply canonical PostgreSQL migrations
         env:
           PGPASSWORD: tradingcenter
+          DATABASE_URL: >-
+            postgresql://tradingcenter@127.0.0.1:5432/tradingcenter
         run: |
-          for migration in postgres/migrations/*.sql; do
-            psql \
-              -h 127.0.0.1 \
-              -U tradingcenter \
-              -d tradingcenter \
-              -v ON_ERROR_STOP=1 \
-              -f "$migration"
-          done
+          bash ../deploy/apply-postgres-migrations.sh \
+            --apply \
+            --database-url "$DATABASE_URL"
 
       - name: Run tests
         env:
