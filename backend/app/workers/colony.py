@@ -902,8 +902,8 @@ async def run_once() -> None:
                 )
                 if experience_recall_repository is not None:
                     try:
-                        recall_rows = (
-                            await experience_recall_repository
+                        recall_rows = await (
+                            experience_recall_repository
                             .get_runtime_recall_outcomes(
                                 lineage=str(agent["lineage"]),
                                 symbol=symbol,
