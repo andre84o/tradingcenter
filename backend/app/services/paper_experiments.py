@@ -75,7 +75,7 @@ def normalize_variants(
             raise PaperExperimentError(
                 f"variant weight must be positive for {key}"
             )
-        parameters = raw.get("parameters") or {}
+        parameters = raw.get("parameters", {})
         if not isinstance(parameters, dict):
             raise PaperExperimentError(
                 f"variant parameters must be an object for {key}"
