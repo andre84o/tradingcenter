@@ -113,6 +113,7 @@ def _decisions() -> list[dict]:
             "take_profit_price_usd": "104",
             "executed_trade_id": "55555555-5555-4555-8555-555555555555",
             "executed_side": "buy",
+            "execution_quantity": "0.5",
             "execution_price_usd": "100.25",
             "execution_gross_notional_usd": "50",
             "execution_fee_usd": "0.20",
@@ -223,6 +224,7 @@ def test_decision_payload_exposes_actual_execution_link() -> None:
     assert decision["market_ask_price_usd"] == "100.10000000"
     assert decision["execution_reference_side"] == "ask"
     assert decision["execution_reference_price_usd"] == "100.10000000"
+    assert decision["execution_quantity"] == "0.50000000"
     assert decision["execution_price_usd"] == "100.25000000"
     assert decision["execution_gross_notional_usd"] == "50.00000000"
     assert decision["execution_fee_usd"] == "0.20000000"
@@ -257,3 +259,15 @@ def test_decision_timeline_uses_standard_decision_payload() -> None:
     assert result["decisions"][0]["executed_trade_id"] == (
         "55555555-5555-4555-8555-555555555555"
     )
+
+
+def test_legacy_fill_is_not_mislabeled_as_bid_ask_execution() -> None:
+    decision = _decisions()[0]
+    decision["execution_price_usd"] = "100.05"
+    decision["execution_slippage_cost_usd"] = "0.025"
+
+    result = build_decision_timeline(decisions=[decision])
+    row = result["decisions"][0]
+
+    assert row["execution_reference_price_usd"] == "100.00000000"
+    assert row["execution_reference_side"] == "market"
