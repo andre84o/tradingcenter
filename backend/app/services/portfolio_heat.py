@@ -80,14 +80,44 @@ def project_portfolio_heat(
     approved_notional_usd: Decimal,
     stop_loss_pct: Decimal,
     net_equity_usd: Decimal,
+    current_position_quantity: Decimal = ZERO,
+    current_position_mark_usd: Decimal = ZERO,
+    current_position_stop_loss_usd: Decimal = ZERO,
 ) -> dict[str, Decimal]:
-    incremental_stop_risk = (
-        max(ZERO, approved_notional_usd)
+    mark = max(ZERO, current_position_mark_usd)
+    quantity = max(ZERO, current_position_quantity)
+    old_stop = max(ZERO, current_position_stop_loss_usd)
+    current_position_stop_risk = (
+        max(ZERO, mark - old_stop) * quantity
+        if mark > ZERO and old_stop > ZERO
+        else ZERO
+    )
+
+    incremental_quantity = (
+        max(ZERO, approved_notional_usd) / mark
+        if mark > ZERO
+        else ZERO
+    )
+    projected_stop_price = mark * (
+        Decimal("1") - max(ZERO, stop_loss_pct)
+    )
+    projected_position_stop_risk = (
+        max(ZERO, mark - projected_stop_price)
+        * (quantity + incremental_quantity)
+        if mark > ZERO
+        else max(ZERO, approved_notional_usd)
         * max(ZERO, stop_loss_pct)
     )
+    incremental_stop_risk = (
+        projected_position_stop_risk - current_position_stop_risk
+    )
     projected_stop_risk = (
-        max(ZERO, current_stop_risk_usd)
-        + incremental_stop_risk
+        max(
+            ZERO,
+            max(ZERO, current_stop_risk_usd)
+            - current_position_stop_risk,
+        )
+        + projected_position_stop_risk
     )
     projected_heat_pct = (
         ZERO
@@ -95,6 +125,8 @@ def project_portfolio_heat(
         else projected_stop_risk / net_equity_usd * ONE_HUNDRED
     )
     return {
+        "current_position_stop_risk_usd": current_position_stop_risk,
+        "projected_position_stop_risk_usd": projected_position_stop_risk,
         "incremental_stop_risk_usd": incremental_stop_risk,
         "projected_stop_risk_usd": projected_stop_risk,
         "projected_portfolio_heat_pct": projected_heat_pct,
