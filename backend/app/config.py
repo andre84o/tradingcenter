@@ -169,6 +169,7 @@ class Settings(BaseSettings):
     paper_promotion_gate_enabled: bool = False
     paper_champion_activation_enabled: bool = False
     paper_automatic_rollback_enabled: bool = False
+    paper_champion_health_halt_enabled: bool = False
     paper_champion_execution_enabled: bool = False
     paper_experiment_runtime_enabled: bool = False
 
@@ -461,6 +462,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PAPER_AUTOMATIC_ROLLBACK_ENABLED requires "
                 "PAPER_CHAMPION_ACTIVATION_ENABLED=true"
+            )
+        if (
+            self.paper_champion_health_halt_enabled
+            and not self.paper_automatic_rollback_enabled
+        ):
+            raise ValueError(
+                "PAPER_CHAMPION_HEALTH_HALT_ENABLED requires "
+                "PAPER_AUTOMATIC_ROLLBACK_ENABLED=true"
             )
         if (
             self.paper_champion_execution_enabled
