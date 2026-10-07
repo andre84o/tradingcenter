@@ -87,7 +87,7 @@ create index paper_experiment_assignments_agent_idx
 create or replace function public.validate_paper_experiment_assignment_variant()
 returns trigger
 language plpgsql
-as $
+as $$
 declare
   variant_exists boolean;
 begin
@@ -109,7 +109,7 @@ begin
 
   return new;
 end;
-$;
+$$;
 
 create trigger paper_experiment_assignment_variant_guard
 before insert on public.paper_experiment_assignments
