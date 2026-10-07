@@ -2,7 +2,11 @@ import asyncio
 import time
 
 from app.config import get_settings
-from app.services.market_data.kraken import KrakenMarketDataClient
+from app.services.market_data.adapter import (
+    MarketDataAdapter,
+    MarketDataAdapterError,
+    create_market_data_adapter,
+)
 from app.services.quant import QuantComputationError, compute_quant_snapshot
 from app.services.quant_repository import QuantRepositoryError
 from app.services.repository_factory import (
@@ -18,7 +22,7 @@ async def analyze_symbol(
     interval_minutes: int,
     history_candles: int,
     min_candles: int,
-    kraken: KrakenMarketDataClient,
+    market_data: MarketDataAdapter,
     market_repository,
     quant_repository,
 ) -> None:
@@ -30,7 +34,7 @@ async def analyze_symbol(
     )
 
     if len(candles) < history_candles:
-        bootstrap = await kraken.fetch_candles(
+        bootstrap = await market_data.fetch_candles(
             symbol,
             interval_minutes=interval_minutes,
             limit=history_candles,
@@ -80,12 +84,7 @@ async def run_once() -> None:
     settings = get_settings()
     exchange = settings.market_data_provider.lower()
 
-    if exchange != "kraken":
-        raise RuntimeError(
-            f"Unsupported quant market-data provider: {exchange}"
-        )
-
-    kraken = KrakenMarketDataClient(settings.kraken_api_url)
+    market_data = create_market_data_adapter(settings)
     market_repository = create_market_data_repository(settings)
     quant_repository = create_quant_repository(settings)
 
@@ -102,7 +101,7 @@ async def run_once() -> None:
                 interval_minutes=interval,
                 history_candles=settings.quant_history_candles,
                 min_candles=settings.quant_min_candles,
-                kraken=kraken,
+                market_data=market_data,
                 market_repository=market_repository,
                 quant_repository=quant_repository,
             )
@@ -147,7 +146,7 @@ async def run_forever() -> None:
 
         try:
             await run_once()
-        except (QuantComputationError, QuantRepositoryError, RuntimeError) as exc:
+        except (MarketDataAdapterError, QuantComputationError, QuantRepositoryError, RuntimeError) as exc:
             print(
                 f"[quant] cycle failed "
                 f"error={type(exc).__name__}: {exc}",
