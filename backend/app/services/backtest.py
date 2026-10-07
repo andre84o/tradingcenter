@@ -503,9 +503,38 @@ def _build_trade_audit_record(
     entry_slippage = _d(
         entry.get("entry_slippage_cost_usd")
     )
+    prior_exit_quantity = _d(
+        entry.get("partial_exit_quantity")
+    )
+    prior_exit_market_value = _d(
+        entry.get("partial_exit_market_value_usd")
+    )
+    prior_exit_fill_value = _d(
+        entry.get("partial_exit_fill_value_usd")
+    )
+    prior_exit_fee = _d(
+        entry.get("partial_exit_fee_usd")
+    )
+    prior_exit_slippage = _d(
+        entry.get("partial_exit_slippage_cost_usd")
+    )
+    total_exit_quantity = (
+        prior_exit_quantity + fill.quantity
+    )
+    effective_exit_market_price = exit_market_price
+    effective_exit_fill_price = fill.fill_price_usd
+    if total_exit_quantity > ZERO:
+        effective_exit_market_price = (
+            prior_exit_market_value
+            + exit_market_price * fill.quantity
+        ) / total_exit_quantity
+        effective_exit_fill_price = (
+            prior_exit_fill_value
+            + fill.fill_price_usd * fill.quantity
+        ) / total_exit_quantity
 
     gross_pnl = (
-        exit_market_price - entry_market_price
+        effective_exit_market_price - entry_market_price
     ) * quantity
     net_pnl = (
         fill.cash_balance_after_usd - entry_cash_before
@@ -563,10 +592,10 @@ def _build_trade_audit_record(
         ),
         "exit_time": exit_time.isoformat(),
         "exit_market_price_usd": _money(
-            exit_market_price
+            effective_exit_market_price
         ),
         "exit_fill_price_usd": _money(
-            fill.fill_price_usd
+            effective_exit_fill_price
         ),
         "exit_score": str(exit_score),
         "exit_quant_score": str(exit_quant_score),
@@ -580,10 +609,14 @@ def _build_trade_audit_record(
         "quantity": _money(quantity),
         "gross_pnl_usd": _money(gross_pnl),
         "exchange_fee_usd": _money(
-            entry_fee + fill.exchange_fee_usd
+            entry_fee
+            + prior_exit_fee
+            + fill.exchange_fee_usd
         ),
         "slippage_cost_usd": _money(
-            entry_slippage + fill.slippage_cost_usd
+            entry_slippage
+            + prior_exit_slippage
+            + fill.slippage_cost_usd
         ),
         "net_pnl_usd": _money(net_pnl),
     }
