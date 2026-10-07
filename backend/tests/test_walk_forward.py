@@ -415,7 +415,7 @@ def test_walk_forward_summary_compounds_and_groups_regimes() -> None:
     assert searched["selection_bias_evidence"]["trial_count"] == 12
     assert searched["selection_bias_evidence"][
         "multiple_comparisons_method"
-    ] == "deflated_sharpe_v1"
+    ] == "deflated_sharpe_trial_count_proxy_v1"
     assert float(
         searched["selection_bias_evidence"]["deflated_sharpe_ratio"]
     ) <= float(selection_bias["deflated_sharpe_ratio"])
