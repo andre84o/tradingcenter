@@ -581,18 +581,23 @@ function WalkForwardList({ apiUrl }: { apiUrl: string }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   async function fetchPage(offset: number, silent = false) {
-    if (loadingRef.current || !apiUrl) return;
+    if (loadingRef.current) return;
+    if (!apiUrl) {
+      setListError("Trading API URL is not configured");
+      setListLoading(false);
+      return;
+    }
     loadingRef.current = true;
     if (!silent) setListLoading(true);
     try {
       const token = await requireAccessToken(supabase);
       const res = await fetch(
-        `${apiUrl}/v1/research/experiments?limit=${FETCH_LIMIT}&offset=${offset}`,
+        `${apiUrl}/v1/research/experiments?experiment_type=walk_forward&limit=${FETCH_LIMIT}&offset=${offset}`,
         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
       );
       if (!res.ok) throw new Error("Could not load experiments");
       const payload = (await res.json()) as { experiments: ResearchExperiment[] };
-      const batch = (payload.experiments ?? []).filter((e) => e.experiment_type === "walk_forward");
+      const batch = payload.experiments ?? [];
       const nextItems = offset === 0 ? batch : [...(wfListCache?.items ?? []), ...batch];
       const nextOffset = offset + (payload.experiments?.length ?? 0);
       const nextHasMore = (payload.experiments?.length ?? 0) >= FETCH_LIMIT;
@@ -860,9 +865,13 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
     if (!silent) setLoading(true);
     try {
       const token = await requireAccessToken(supabase);
-      const response = await fetch(`${apiUrl}/v1/research/experiments?limit=20`, {
-        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
-      });
+      const response = await fetch(
+        `${apiUrl}/v1/research/experiments?exclude_experiment_type=walk_forward&limit=20`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        },
+      );
       if (!response.ok) throw new Error("Could not load research experiments");
       const payload = (await response.json()) as { experiments: ResearchExperiment[] };
       experimentsListCache = { experiments: payload.experiments ?? [] };

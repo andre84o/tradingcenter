@@ -165,9 +165,51 @@ def test_research_experiment_list_filters_and_schema(monkeypatch) -> None:
         "lineage": "trend-pullback-v1",
         "symbol": "BTC/USD",
         "experiment_type": "walk_forward",
+        "exclude_experiment_type": None,
         "status": "completed",
         "limit": 50,
+        "offset": 0,
     }
+
+
+def test_research_experiment_list_supports_offset_and_exclusion(monkeypatch) -> None:
+    client, repository = _client(monkeypatch)
+    try:
+        response = client.get(
+            "/v1/research/experiments",
+            params={
+                "exclude_experiment_type": "walk_forward",
+                "limit": 20,
+                "offset": 40,
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert repository.filters == {
+        "lineage": None,
+        "symbol": None,
+        "experiment_type": None,
+        "exclude_experiment_type": "walk_forward",
+        "status": None,
+        "limit": 20,
+        "offset": 40,
+    }
+
+
+def test_research_experiment_list_rejects_negative_offset(monkeypatch) -> None:
+    client, _ = _client(monkeypatch)
+    try:
+        response = client.get(
+            "/v1/research/experiments",
+            params={"offset": -1},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "offset must be zero or greater"
 
 
 def test_research_experiment_detail_and_windows_schema(monkeypatch) -> None:
