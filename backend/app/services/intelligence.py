@@ -66,7 +66,7 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return payload
 
 
-NEWS_SCHEMA_VERSION = "news-taxonomy-v3"
+NEWS_SCHEMA_VERSION = "news-taxonomy-v4"
 
 NEWS_CATEGORY_WEIGHTS = {
     "macro": 1.00,
@@ -116,11 +116,11 @@ def neutral_news_context() -> dict[str, Any]:
 def _event_risk_level(score: float) -> str:
     if score <= 0:
         return "none"
-    if score < 0.25:
+    if score < 0.20:
         return "low"
-    if score < 0.50:
+    if score < 0.30:
         return "medium"
-    if score < 0.75:
+    if score < 0.40:
         return "high"
     return "critical"
 

@@ -17,6 +17,7 @@ DRAWDOWN_CAP_25 = Decimal("0.25")
 PROBATION_CAP = Decimal("0.25")
 REACTIVATION_STAGE_ONE_CAP = Decimal("0.50")
 REACTIVATION_STAGE_TWO_CAP = Decimal("0.75")
+DEFAULT_MAX_EVENT_RISK = Decimal("0.40")
 
 
 @dataclass(frozen=True)
@@ -361,7 +362,7 @@ def evaluate_risk(
     max_event_risk = _decimal(
         context.genome,
         "max_event_risk",
-        "0.75",
+        str(DEFAULT_MAX_EVENT_RISK),
     )
     event_risk = max(ZERO, min(ONE, context.event_risk))
     if event_risk >= max_event_risk:
