@@ -97,6 +97,19 @@ def _entry_market_regime(
     return normalized
 
 
+def _trade_records(result: dict[str, Any]) -> list[Any]:
+    strategy = _dict(result.get("strategy"))
+    trade_audit = strategy.get("trade_audit")
+    if isinstance(trade_audit, list) and trade_audit:
+        return trade_audit
+
+    direct_trades = result.get("trades")
+    if isinstance(direct_trades, list):
+        return direct_trades
+
+    return trade_audit if isinstance(trade_audit, list) else []
+
+
 def _validation_window_regime(
     window: dict[str, Any],
 ) -> dict[str, Any]:
@@ -156,9 +169,8 @@ def normalize_historical_validation_observations(
 
     for window in windows:
         result = _dict(window.get("result"))
-        strategy = _dict(result.get("strategy"))
-        audit = strategy.get("trade_audit")
-        if not isinstance(audit, list):
+        audit = _trade_records(result)
+        if not audit:
             continue
 
         window_index = window.get("window_index")
@@ -173,8 +185,14 @@ def normalize_historical_validation_observations(
 
             trade = dict(raw_trade)
             outcome = _outcome(trade)
-            opened_at = trade.get("entry_time")
-            closed_at = trade.get("exit_time")
+            opened_at = (
+                trade.get("entry_time")
+                or trade.get("opened_at")
+            )
+            closed_at = (
+                trade.get("exit_time")
+                or trade.get("closed_at")
+            )
             if (
                 outcome is None
                 or opened_at is None
@@ -187,6 +205,8 @@ def normalize_historical_validation_observations(
             strategy_snapshot = _dict(
                 trade.get("entry_strategy_snapshot")
             )
+            if not strategy_snapshot:
+                strategy_snapshot = _dict(trade.get("setup"))
             entry_timeframe_scores = _dict(
                 trade.get("entry_timeframe_scores")
             )
@@ -212,6 +232,16 @@ def normalize_historical_validation_observations(
             if entry_confidence is None:
                 entry_confidence = strategy_snapshot.get(
                     "confidence"
+                )
+
+            entry_strategy_score = trade.get("entry_score")
+            if entry_strategy_score is None:
+                entry_strategy_score = strategy_snapshot.get(
+                    "quality_score"
+                )
+            if entry_strategy_score is None:
+                entry_strategy_score = strategy_snapshot.get(
+                    "setup_score"
                 )
 
             observations.append(
@@ -241,9 +271,7 @@ def normalize_historical_validation_observations(
                     "net_return_pct": _net_return_pct(trade),
                     "mfe_pct": path_metrics.get("mfe_pct"),
                     "mae_pct": path_metrics.get("mae_pct"),
-                    "entry_strategy_score": trade.get(
-                        "entry_score"
-                    ),
+                    "entry_strategy_score": entry_strategy_score,
                     "entry_confidence": entry_confidence,
                     "entry_market_regime": (
                         _entry_market_regime(trade)

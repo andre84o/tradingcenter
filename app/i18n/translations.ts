@@ -267,7 +267,7 @@ export const translations = {
         "Läs-only kvalitetsgrind innan Historical Validation Adapter får skapa en Inlärningsanalys.",
       metrics: {
         windows: "Windows",
-        tradeAudit: "Trade audit",
+        tradeAudit: "Trades",
         mapped: "Mapped",
         skipped: "Skipped",
         wins: "Wins",
@@ -1008,7 +1008,7 @@ export const translations = {
         "Read-only quality gate before the Historical Validation Adapter may create a Learning Analysis.",
       metrics: {
         windows: "Windows",
-        tradeAudit: "Trade audit",
+        tradeAudit: "Trades",
         mapped: "Mapped",
         skipped: "Skipped",
         wins: "Wins",

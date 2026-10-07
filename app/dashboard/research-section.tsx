@@ -22,7 +22,12 @@ type ResearchArea =
   | "learning"
   | "capabilities";
 
-type DetailTab = "resultat" | "perioder" | "jämförelse";
+type DetailTab =
+  | "resultat"
+  | "perioder"
+  | "jämförelse"
+  | "trades"
+  | "diagnostics";
 
 type SummaryMetric = {
   windows?: number;
@@ -61,6 +66,15 @@ type ResearchSummary = {
   win_rate_pct?: string | null;
   mean_holding_minutes?: string | number | null;
   mean_allocation_pct?: string | number | null;
+  policy_version?: string | null;
+  direction_entries?: Record<string, number>;
+  exit_reason_counts?: Record<string, number>;
+  setup_rejection_counts?: Record<string, number>;
+  setup_rejection_detail_counts?: Record<string, number>;
+  total_entry_fees_usd?: string | number | null;
+  total_exit_fees_usd?: string | number | null;
+  total_slippage_cost_usd?: string | number | null;
+  synthetic_short?: boolean;
 };
 
 type ResearchExperiment = {
@@ -121,6 +135,8 @@ type ResearchWindow = {
   trend_regime?: string | null;
   volatility_regime?: string | null;
   realized_bar_volatility_pct?: string | null;
+  regime_metadata?: Record<string, unknown>;
+  result?: Record<string, unknown>;
 };
 
 type RegimeRow = {
@@ -175,6 +191,82 @@ function hasBenchmarkSummary(summary: ResearchSummary) {
     summary.sma_trend ||
     summary.paired_deltas
   );
+}
+
+function isDirectionalSwingExperiment(
+  detail: ResearchExperimentDetail | null,
+) {
+  return Boolean(
+    detail &&
+      detail.experiment_type === "strategy_experiment" &&
+      (
+        detail.strategy_type === "directional_swing" ||
+        detail.summary?.research_kind === "directional_swing"
+      ),
+  );
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function metricInput(value: unknown): string | number | null {
+  return typeof value === "string" || typeof value === "number"
+    ? value
+    : null;
+}
+
+function money(value: string | number | null | undefined) {
+  const parsed = numberValue(value);
+  return parsed === null
+    ? "—"
+    : new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(parsed);
+}
+
+function minutes(value: string | number | null | undefined) {
+  const parsed = numberValue(value);
+  return parsed === null ? "—" : `${parsed.toFixed(0)} min`;
+}
+
+function humanizeKey(value: string) {
+  return value
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatTradeTime(value: unknown) {
+  if (typeof value !== "string" || !value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function directionalTrades(windows: ResearchWindow[]) {
+  return windows.flatMap((window) => {
+    const result = objectValue(window.result);
+    const trades = result.trades;
+    return Array.isArray(trades)
+      ? trades.filter(
+          (trade): trade is Record<string, unknown> =>
+            Boolean(trade) &&
+            typeof trade === "object" &&
+            !Array.isArray(trade),
+        )
+      : [];
+  });
 }
 
 function pct(value: string | number | null | undefined) {
@@ -276,13 +368,13 @@ function statusDot(status: ResearchExperiment["status"]) {
   return "bg-rose-500 shadow-[0_0_5px_2px_rgba(244,63,94,0.4)]";
 }
 
-function returnColor(value: string | null | undefined) {
+function returnColor(value: string | number | null | undefined) {
   const n = numberValue(value);
   if (n === null) return "text-slate-300";
   return n >= 0 ? "text-emerald-300" : "text-rose-300";
 }
 
-function returnBarWidth(value: string | null | undefined) {
+function returnBarWidth(value: string | number | null | undefined) {
   const n = Math.abs(numberValue(value) ?? 0);
   return `${Math.min(n * 4, 100)}%`;
 }
@@ -344,6 +436,216 @@ function Metric({ label, value, hint, tooltip, valueColor }: {
   );
 }
 
+function CountBreakdownCard({
+  title,
+  values,
+}: {
+  title: string;
+  values: Record<string, number> | undefined;
+}) {
+  const rows = Object.entries(values ?? {}).sort((a, b) => b[1] - a[1]);
+  return (
+    <div className="glass-card glass-card-static p-4">
+      <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+        {title}
+      </p>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-xs text-slate-500">No recorded values.</p>
+      ) : (
+        <div className="mt-3 space-y-2">
+          {rows.map(([key, value]) => (
+            <div key={key} className="flex items-center justify-between gap-3 text-xs">
+              <span className="min-w-0 truncate text-slate-300">
+                {humanizeKey(key)}
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums text-white">
+                {value}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DirectionalResultPanel({
+  detail,
+  apiUrl,
+}: {
+  detail: ResearchExperimentDetail;
+  apiUrl: string;
+}) {
+  const summary = detail.summary ?? {};
+  const strategy = experimentSummaryMetric(detail);
+  const entryFees = numberValue(summary.total_entry_fees_usd) ?? 0;
+  const exitFees = numberValue(summary.total_exit_fees_usd) ?? 0;
+  const totalFees =
+    summary.total_entry_fees_usd == null &&
+    summary.total_exit_fees_usd == null
+      ? null
+      : entryFees + exitFees;
+
+  return (
+    <>
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        Single-window directional research. Trade-level evidence and strategy
+        diagnostics are separated into dedicated tabs instead of showing empty
+        walk-forward benchmark fields.
+      </p>
+      <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
+        <Metric
+          label="Total return"
+          value={pct(strategy.compound_return_pct)}
+          valueColor={returnColor(strategy.compound_return_pct)}
+        />
+        <Metric label="Win rate" value={pct(strategy.win_rate_pct)} />
+        <Metric
+          label="Max drawdown"
+          value={pct(strategy.worst_max_drawdown_pct)}
+          valueColor={
+            numberValue(strategy.worst_max_drawdown_pct) === null
+              ? "text-slate-300"
+              : "text-rose-300"
+          }
+        />
+        <Metric label="Trades" value={strategy.trade_count ?? 0} />
+      </div>
+      <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
+        <Metric
+          label="Mean holding"
+          value={minutes(summary.mean_holding_minutes)}
+        />
+        <Metric
+          label="Mean allocation"
+          value={pct(summary.mean_allocation_pct)}
+        />
+        <Metric label="Fees" value={money(totalFees)} />
+        <Metric
+          label="Slippage"
+          value={money(summary.total_slippage_cost_usd)}
+        />
+      </div>
+      <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
+    </>
+  );
+}
+
+function DirectionalTradesPanel({
+  windows,
+}: {
+  windows: ResearchWindow[];
+}) {
+  const trades = directionalTrades(windows);
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-white/[0.07]">
+      <div className="border-b border-white/[0.07] px-4 py-3">
+        <h3 className="text-sm font-semibold text-white">Trades</h3>
+        <p className="mt-0.5 text-[11px] text-slate-500">
+          Persisted trade outcomes from this strategy experiment.
+        </p>
+      </div>
+      {trades.length === 0 ? (
+        <p className="px-4 py-6 text-xs text-slate-500">
+          No persisted trades are available for this experiment.
+        </p>
+      ) : (
+        <div className="max-h-[360px] overflow-auto [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <table className="w-full min-w-[720px] text-left text-xs">
+            <thead className="sticky top-0 bg-[rgba(4,12,28,0.97)] text-slate-500">
+              <tr>
+                <th className="px-3 py-2.5 font-medium">#</th>
+                <th className="px-3 py-2.5 font-medium">Direction</th>
+                <th className="px-3 py-2.5 font-medium">Opened</th>
+                <th className="px-3 py-2.5 font-medium">Closed</th>
+                <th className="px-3 py-2.5 font-medium">Return</th>
+                <th className="px-3 py-2.5 font-medium">PnL</th>
+                <th className="px-3 py-2.5 font-medium">Exit reason</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05]">
+              {trades.map((trade, index) => {
+                const returnPct = metricInput(trade.net_return_pct);
+                const direction = String(trade.direction ?? "—");
+                return (
+                  <tr key={`${String(trade.opened_at ?? index)}-${index}`} className="hover:bg-white/[0.025]">
+                    <td className="px-3 py-2.5 text-slate-600">{index + 1}</td>
+                    <td className="px-3 py-2.5 font-semibold uppercase text-slate-200">
+                      {direction}
+                    </td>
+                    <td className="px-3 py-2.5 tabular-nums text-slate-400">
+                      {formatTradeTime(trade.opened_at)}
+                    </td>
+                    <td className="px-3 py-2.5 tabular-nums text-slate-400">
+                      {formatTradeTime(trade.closed_at)}
+                    </td>
+                    <td className={`px-3 py-2.5 font-semibold tabular-nums ${returnColor(returnPct)}`}>
+                      {pct(returnPct)}
+                    </td>
+                    <td className="px-3 py-2.5 tabular-nums text-slate-300">
+                      {money(metricInput(trade.net_pnl_usd))}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-400">
+                      {trade.exit_reason
+                        ? humanizeKey(String(trade.exit_reason))
+                        : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DirectionalDiagnosticsPanel({
+  detail,
+}: {
+  detail: ResearchExperimentDetail;
+}) {
+  const summary = detail.summary ?? {};
+  const rejectionValues =
+    summary.setup_rejection_detail_counts &&
+    Object.keys(summary.setup_rejection_detail_counts).length > 0
+      ? summary.setup_rejection_detail_counts
+      : summary.setup_rejection_counts;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+        {summary.policy_version ? (
+          <span className="rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 py-1">
+            {summary.policy_version}
+          </span>
+        ) : null}
+        {summary.synthetic_short ? (
+          <span className="rounded-full border border-amber-300/15 bg-amber-300/[0.05] px-2.5 py-1 text-amber-100">
+            Synthetic short research
+          </span>
+        ) : null}
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        <CountBreakdownCard
+          title="Entry directions"
+          values={summary.direction_entries}
+        />
+        <CountBreakdownCard
+          title="Exit reasons"
+          values={summary.exit_reason_counts}
+        />
+        <CountBreakdownCard
+          title="Setup rejections"
+          values={rejectionValues}
+        />
+      </div>
+    </div>
+  );
+}
+
 function EmptyState({ title, body }: { title: string; body: string }) {
   return (
     <div className="glass-panel flex min-h-64 items-center justify-center p-8 text-center">
@@ -376,10 +678,12 @@ function ExperimentPopup({
 }) {
   const t = useT();
   const summary = detail?.summary ?? {};
-  const strategy = summary.strategy ?? {};
+  const strategy = detail ? experimentSummaryMetric(detail) : {};
   const buyHold = summary.buy_and_hold ?? {};
   const sma = summary.sma_trend ?? {};
   const deltas = summary.paired_deltas ?? {};
+  const directional = isDirectionalSwingExperiment(detail);
+  const hasBenchmarkComparison = hasBenchmarkSummary(summary);
 
   // Close on Escape
   useEffect(() => {
@@ -388,11 +692,19 @@ function ExperimentPopup({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const tabs: Array<{ id: DetailTab; label: string }> = [
-    { id: "resultat",   label: t.research.detail.tabs.resultat },
-    { id: "perioder",   label: t.research.detail.tabs.perioder },
-    { id: "jämförelse", label: t.research.detail.tabs.jamforelse },
-  ];
+  const tabs: Array<{ id: DetailTab; label: string }> = directional
+    ? [
+        { id: "resultat", label: "Results" },
+        { id: "trades", label: "Trades" },
+        { id: "diagnostics", label: "Diagnostics" },
+      ]
+    : [
+        { id: "resultat", label: t.research.detail.tabs.resultat },
+        { id: "perioder", label: t.research.detail.tabs.perioder },
+        ...(hasBenchmarkComparison
+          ? [{ id: "jämförelse" as DetailTab, label: t.research.detail.tabs.jamforelse }]
+          : []),
+      ];
 
   const stripeColor = detail?.status === "completed"
     ? "linear-gradient(90deg,transparent,rgba(52,211,153,0.8),rgba(34,211,238,0.6),transparent)"
@@ -415,7 +727,7 @@ function ExperimentPopup({
         {/* Colored top stripe */}
         <div className="h-[3px] w-full" style={{ background: stripeColor }} />
 
-        <div className="flex h-[80vh] flex-col">
+        <div className="flex max-h-[80vh] min-h-0 flex-col">
           {/* Header */}
           <div className="shrink-0 flex items-start justify-between gap-4 px-6 pt-5 pb-4">
             <div className="min-w-0">
@@ -439,7 +751,7 @@ function ExperimentPopup({
               type="button"
               onClick={onClose}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
-              aria-label="Stäng"
+              aria-label="Close"
             >
               <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                 <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -468,7 +780,7 @@ function ExperimentPopup({
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-4 p-6 pt-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.08)_transparent]">
           {loading || !detail ? (
             <div className="flex items-center justify-center py-16">
               <p className="text-xs text-slate-500">{t.research.status.loadingExperiment}</p>
@@ -476,24 +788,36 @@ function ExperimentPopup({
           ) : (
             <>
               {detailTab === "resultat" && (
-                <>
-                  <p className="text-[11px] text-slate-500">
-                    {t.research.detail.summaryPre}
-                    <span className="font-semibold text-slate-300">
-                      {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
-                    </span>
-                    {t.research.detail.summarySuffix}
-                    <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
-                    {t.research.detail.summaryEnd}
-                  </p>
-                  <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
-                    <Metric label={t.research.detail.metrics.totalReturn}        value={pct(strategy.compound_return_pct)}      valueColor={returnColor(strategy.compound_return_pct)}      tooltip={t.research.detail.tooltips.totalReturn} />
-                    <Metric label={t.research.detail.metrics.winRate}            value={pct(strategy.win_rate_pct)}             tooltip={t.research.detail.tooltips.winRate} />
-                    <Metric label={t.research.detail.metrics.maxLoss}            value={pct(strategy.worst_max_drawdown_pct)}   valueColor={returnColor(strategy.worst_max_drawdown_pct)}   tooltip={t.research.detail.tooltips.maxLoss} />
-                    <Metric label={t.research.detail.metrics.profitablePeriods}  value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} />
-                  </div>
-                  <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
-                </>
+                directional ? (
+                  <DirectionalResultPanel detail={detail} apiUrl={apiUrl} />
+                ) : (
+                  <>
+                    <p className="text-[11px] text-slate-500">
+                      {t.research.detail.summaryPre}
+                      <span className="font-semibold text-slate-300">
+                        {strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}
+                      </span>
+                      {t.research.detail.summarySuffix}
+                      <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
+                      {t.research.detail.summaryEnd}
+                    </p>
+                    <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
+                      <Metric label={t.research.detail.metrics.totalReturn}        value={pct(strategy.compound_return_pct)}      valueColor={returnColor(strategy.compound_return_pct)}      tooltip={t.research.detail.tooltips.totalReturn} />
+                      <Metric label={t.research.detail.metrics.winRate}            value={pct(strategy.win_rate_pct)}             tooltip={t.research.detail.tooltips.winRate} />
+                      <Metric label={t.research.detail.metrics.maxLoss}            value={pct(strategy.worst_max_drawdown_pct)}   valueColor={returnColor(strategy.worst_max_drawdown_pct)}   tooltip={t.research.detail.tooltips.maxLoss} />
+                      <Metric label={t.research.detail.metrics.profitablePeriods}  value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} />
+                    </div>
+                    <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
+                  </>
+                )
+              )}
+
+              {detailTab === "trades" && directional && (
+                <DirectionalTradesPanel windows={windows} />
+              )}
+
+              {detailTab === "diagnostics" && directional && (
+                <DirectionalDiagnosticsPanel detail={detail} />
               )}
 
               {detailTab === "perioder" && (
@@ -995,6 +1319,17 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const sma = summary.sma_trend ?? {};
   const deltas = summary.paired_deltas ?? {};
   const hasBenchmarkComparison = hasBenchmarkSummary(summary);
+  const directional = isDirectionalSwingExperiment(detail);
+  const visibleDetailTabs: Array<{ id: DetailTab; label: string }> =
+    directional
+      ? [
+          { id: "resultat", label: "Results" },
+          { id: "trades", label: "Trades" },
+          { id: "diagnostics", label: "Diagnostics" },
+        ]
+      : detailTabs.filter(
+          (tab) => tab.id !== "jämförelse" || hasBenchmarkComparison,
+        );
 
   return (
     <section className="space-y-5">
@@ -1085,7 +1420,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         </div>
                         <div className="mt-2 flex items-center justify-between text-[10px] text-slate-300">
                           <span>{t.research.list.won}{pct(winRate)}</span>
-                          <span>{experiment.window_count}{t.research.list.testPeriods}</span>
+                          <span>
+                            {experiment.experiment_type === "strategy_experiment"
+                              ? `${metrics.trade_count ?? 0} trades`
+                              : `${experiment.window_count}${t.research.list.testPeriods}`}
+                          </span>
                         </div>
                         <p className="mt-1 text-[10px] text-slate-300">{dateRange(experiment.evaluation_start, experiment.evaluation_end)}</p>
                         <p suppressHydrationWarning className="mt-0.5 text-[10px] text-slate-300">
@@ -1113,14 +1452,12 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                           <p className="mt-1 text-sm text-slate-300">{detail.symbol} · {dateRange(detail.evaluation_start, detail.evaluation_end)}</p>
                         </div>
                         <div className="text-right text-xs text-slate-300">
-                          <p>{detail.strategy_type}</p>
+                          <p>{humanizeKey(detail.strategy_type)}</p>
                           <p className="mt-1">{t.research.detail.mode}: {detail.mode.toUpperCase()}</p>
                         </div>
                       </div>
                       <div className="mt-5 flex flex-wrap gap-2">
-                        {detailTabs
-                          .filter((tab) => tab.id !== "jämförelse" || hasBenchmarkComparison)
-                          .map((tab) => (
+                        {visibleDetailTabs.map((tab) => (
                           <button
                             key={tab.id}
                             type="button"
@@ -1134,22 +1471,34 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                     </div>
 
                     {detailTab === "resultat" && (
-                      <>
-                        <p className="px-1 text-[11px] text-slate-500">
-                          {t.research.detail.summaryPre}
-                          <span className="font-semibold text-slate-300">{strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}</span>
-                          {t.research.detail.summarySuffix}
-                          <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
-                          {t.research.detail.summaryEnd}
-                        </p>
-                        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                          <Metric label={t.research.detail.metrics.totalReturn}       value={pct(strategy.compound_return_pct)}     valueColor={returnColor(strategy.compound_return_pct)}     tooltip={t.research.detail.tooltips.totalReturn} />
-                          <Metric label={t.research.detail.metrics.winRate}           value={pct(strategy.win_rate_pct)}            tooltip={t.research.detail.tooltips.winRate} />
-                          <Metric label={t.research.detail.metrics.maxLoss}           value={pct(strategy.worst_max_drawdown_pct)}  valueColor={returnColor(strategy.worst_max_drawdown_pct)}  tooltip={t.research.detail.tooltips.maxLoss} />
-                          <Metric label={t.research.detail.metrics.profitablePeriods} value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} tooltip={t.research.detail.tooltips.profitablePeriods} />
-                        </div>
-                        <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
-                      </>
+                      directional ? (
+                        <DirectionalResultPanel detail={detail} apiUrl={apiUrl} />
+                      ) : (
+                        <>
+                          <p className="px-1 text-[11px] text-slate-500">
+                            {t.research.detail.summaryPre}
+                            <span className="font-semibold text-slate-300">{strategy.positive_windows ?? 0}{t.research.detail.summaryOf}{summary.window_count ?? detail.window_count}</span>
+                            {t.research.detail.summarySuffix}
+                            <span className={returnColor(strategy.mean_return_pct)}>{pct(strategy.mean_return_pct)}</span>
+                            {t.research.detail.summaryEnd}
+                          </p>
+                          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                            <Metric label={t.research.detail.metrics.totalReturn}       value={pct(strategy.compound_return_pct)}     valueColor={returnColor(strategy.compound_return_pct)}     tooltip={t.research.detail.tooltips.totalReturn} />
+                            <Metric label={t.research.detail.metrics.winRate}           value={pct(strategy.win_rate_pct)}            tooltip={t.research.detail.tooltips.winRate} />
+                            <Metric label={t.research.detail.metrics.maxLoss}           value={pct(strategy.worst_max_drawdown_pct)}  valueColor={returnColor(strategy.worst_max_drawdown_pct)}  tooltip={t.research.detail.tooltips.maxLoss} />
+                            <Metric label={t.research.detail.metrics.profitablePeriods} value={`${strategy.positive_windows ?? 0} / ${summary.window_count ?? detail.window_count}`} hint={t.research.detail.metrics.profitablePeriodsHint} tooltip={t.research.detail.tooltips.profitablePeriods} />
+                          </div>
+                          <AdapterPreflightCard apiUrl={apiUrl} experimentId={detail.id} />
+                        </>
+                      )
+                    )}
+
+                    {detailTab === "trades" && directional && (
+                      <DirectionalTradesPanel windows={windows} />
+                    )}
+
+                    {detailTab === "diagnostics" && directional && (
+                      <DirectionalDiagnosticsPanel detail={detail} />
                     )}
 
                     {detailTab === "perioder" && (
