@@ -248,6 +248,63 @@ class PostgresLearningAnalysisRepository:
                 f"Paper learning analysis read failed: {exc}"
             ) from exc
 
+    async def get_runtime_recall_outcomes(
+        self,
+        *,
+        lineage: str,
+        symbol: str,
+        before: datetime,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 500:
+            raise ValueError(
+                "runtime recall limit must be between 1 and 500"
+            )
+        query = """
+            select
+                t.id,
+                t.agent_id,
+                a.lineage,
+                t.symbol,
+                t.closed_at,
+                t.net_return_pct,
+                t.economic_pnl_after_entry_ai_cost_usd,
+                t.mfe_pct,
+                t.mae_pct,
+                t.outcome,
+                t.entry_market_regime,
+                t.entry_strategy_version_id,
+                t.entry_genome_fingerprint
+              from public.trade_learning_outcomes t
+              join public.agents a
+                on a.id = t.agent_id
+             where a.lineage = %s
+               and t.symbol = %s
+               and t.closed_at < %s
+             order by t.closed_at desc, t.id desc
+             limit %s
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        query,
+                        (
+                            lineage,
+                            symbol,
+                            before,
+                            limit,
+                        ),
+                    )
+                    return [
+                        dict(row)
+                        for row in await cur.fetchall()
+                    ]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Runtime experience recall read failed: {exc}"
+            ) from exc
+
     async def get_signal_history(
         self,
         *,
