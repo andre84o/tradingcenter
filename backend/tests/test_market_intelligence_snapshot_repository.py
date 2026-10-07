@@ -88,6 +88,52 @@ async def _exercise_market_intelligence_snapshot_repository() -> None:
     conn = await AsyncConnection.connect(DATABASE_URL)
     try:
         async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                insert into public.intelligence_runs (
+                  exchange,
+                  symbols,
+                  status
+                )
+                values (
+                  'kraken',
+                  array['BTC/USD','ETH/USD'],
+                  'running'
+                )
+                returning id
+                """
+            )
+            run_row = await cur.fetchone()
+            assert run_row is not None
+            intelligence_run_id = run_row[0]
+        await conn.commit()
+
+        link = await repository.link_intelligence_run(
+            intelligence_run_id=intelligence_run_id,
+            snapshot_id=persisted["id"],
+        )
+        assert link["snapshot_id"] == persisted["id"]
+        repeated_link = await repository.link_intelligence_run(
+            intelligence_run_id=intelligence_run_id,
+            snapshot_id=persisted["id"],
+        )
+        assert repeated_link["snapshot_id"] == persisted["id"]
+
+        async with conn.cursor() as cur:
+            with pytest.raises(Exception):
+                await cur.execute(
+                    """
+                    update public.intelligence_market_intelligence_snapshots
+                    set snapshot_id = %s
+                    where intelligence_run_id = %s
+                    """,
+                    (
+                        persisted["id"],
+                        intelligence_run_id,
+                    ),
+                )
+            await conn.rollback()
+
             with pytest.raises(Exception):
                 await cur.execute(
                     """
