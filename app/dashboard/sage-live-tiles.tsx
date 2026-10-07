@@ -273,7 +273,7 @@ export function TradeBlotterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: numb
   const trades = s.data ?? [];
   return (
     <Tile id="sg-blotter" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
-      <div className="mb-3 flex items-center justify-between">
+      <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
         <TileTitle>Trade blotter — realized</TileTitle>
         <Chip>{trades.length} recent round trips</Chip>
       </div>
@@ -1716,11 +1716,14 @@ export function LearningTiles({
 
       {/* RESEARCH INGESTION */}
       <Tile id="sg-ingestion" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.ingestion}>
-        <div className="mb-3 flex items-center justify-between">
-          <TileTitle>Research ingestion</TileTitle>
-          <Chip tone="neutral">{(jobs.data ?? []).length} jobs</Chip>
+        {/* fixed header: title + add-source stay visible while the jobs scroll */}
+        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pt-5" style={{ background: SURFACE }}>
+          <div className="mb-3 flex items-center justify-between">
+            <TileTitle>Research ingestion</TileTitle>
+            <Chip tone="neutral">{(jobs.data ?? []).length} jobs</Chip>
+          </div>
+          <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />
         </div>
-        <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />
         <div className="space-y-2">
           {(jobs.data ?? []).length === 0 ? (
             <Status s={jobs} empty="No ingestion jobs." />
@@ -1732,14 +1735,15 @@ export function LearningTiles({
 
       {/* CAPABILITY CENTER */}
       <Tile id="sg-capability" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.capability}>
-        <div className="mb-3 flex items-center justify-between">
-          <TileTitle>Capability center</TileTitle>
-          {capSum && <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{capSum.done} klara</Chip>}
-        </div>
-        {!capSum ? (
-          <Status s={caps} />
-        ) : (
-          <>
+        {/* fixed header: title + status filters stay visible while the notices scroll */}
+        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
+          <div className="mb-3 flex items-center justify-between">
+            <TileTitle>Capability center</TileTitle>
+            {capSum && <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{capSum.done} klara</Chip>}
+          </div>
+          {!capSum ? (
+            <Status s={caps} />
+          ) : (
             <div className="grid grid-cols-5 gap-1.5">
               {(
                 [
@@ -1778,6 +1782,10 @@ export function LearningTiles({
                 );
               })}
             </div>
+          )}
+        </div>
+        {capSum && (
+          <>
             <div className="mt-3">
               <Expandable
                 open={noticesOpen}
