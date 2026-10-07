@@ -183,7 +183,10 @@ async def execute_paper_protective_exit(
             **(market_reference or {}),
             "price_usd": str(execution_price),
             "trigger_price_usd": str(trigger_price),
-            "source": exchange,
+            "source": str(
+                (market_reference or {}).get("source") or exchange
+            ),
+            "exchange": exchange,
             "execution_path": source,
         },
     )
