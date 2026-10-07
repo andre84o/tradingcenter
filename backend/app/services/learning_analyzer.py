@@ -6,14 +6,16 @@ from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from math import sqrt
-from statistics import mean, stdev
+from statistics import mean, median, stdev
 from typing import Any, Iterable
 
-ANALYZER_VERSION = "learning-analyzer-v1.2"
+ANALYZER_VERSION = "learning-analyzer-v1.3"
 ANALYSIS_POLICY_VERSION = "descriptive-v1"
 FEATURE_REGISTRY_VERSION = "decision-features-v1"
 MULTIPLE_COMPARISONS_METHOD = "none_v1"
 COST_DRAG_ATTRIBUTION_VERSION = "cost-drag-attribution-v1"
+FEATURE_EFFECTIVENESS_VERSION = "feature-effectiveness-v1"
+FEATURE_EFFECTIVENESS_TARGET = "net_return_pct"
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,274 @@ def _direction_consistency(
     if comparable == 0:
         return None, 0
     return Decimal(matching) / Decimal(comparable), comparable
+
+
+def _rank_values(values: list[Decimal]) -> list[float]:
+    indexed = sorted(
+        enumerate(values),
+        key=lambda item: item[1],
+    )
+    ranks = [0.0] * len(values)
+    cursor = 0
+    while cursor < len(indexed):
+        end = cursor + 1
+        while (
+            end < len(indexed)
+            and indexed[end][1] == indexed[cursor][1]
+        ):
+            end += 1
+        average_rank = (
+            (cursor + 1) + end
+        ) / 2.0
+        for index in range(cursor, end):
+            ranks[indexed[index][0]] = average_rank
+        cursor = end
+    return ranks
+
+
+def _pearson(
+    left: list[float],
+    right: list[float],
+) -> Decimal | None:
+    if len(left) != len(right) or len(left) < 3:
+        return None
+    left_mean = mean(left)
+    right_mean = mean(right)
+    numerator = sum(
+        (x - left_mean) * (y - right_mean)
+        for x, y in zip(left, right)
+    )
+    left_ss = sum(
+        (x - left_mean) ** 2
+        for x in left
+    )
+    right_ss = sum(
+        (y - right_mean) ** 2
+        for y in right
+    )
+    if left_ss <= 0 or right_ss <= 0:
+        return None
+    correlation = numerator / sqrt(left_ss * right_ss)
+    return Decimal(str(max(-1.0, min(1.0, correlation))))
+
+
+def _spearman(
+    feature_values: list[Decimal],
+    target_values: list[Decimal],
+) -> Decimal | None:
+    if (
+        len(feature_values) != len(target_values)
+        or len(feature_values) < 3
+    ):
+        return None
+    return _pearson(
+        _rank_values(feature_values),
+        _rank_values(target_values),
+    )
+
+
+def _sign_consistency(
+    values: list[Decimal],
+    reference: Decimal | None,
+) -> Decimal | None:
+    if reference is None or reference == 0 or not values:
+        return None
+    comparable = [
+        value
+        for value in values
+        if value != 0
+    ]
+    if not comparable:
+        return None
+    matching = sum(
+        1
+        for value in comparable
+        if (value > 0) == (reference > 0)
+    )
+    return Decimal(matching) / Decimal(len(comparable))
+
+
+def _feature_effectiveness(
+    observations: list[dict[str, Any]],
+    spec: FeatureSpec,
+) -> dict[str, Any]:
+    pairs: list[tuple[dict[str, Any], Decimal, Decimal]] = []
+    for item in observations:
+        feature_value = _decimal(
+            _path_value(item, spec.path)
+        )
+        target_value = _decimal(
+            item.get(FEATURE_EFFECTIVENESS_TARGET)
+        )
+        if feature_value is None or target_value is None:
+            continue
+        pairs.append(
+            (item, feature_value, target_value)
+        )
+
+    feature_values = [
+        feature
+        for _, feature, _ in pairs
+    ]
+    target_values = [
+        target
+        for _, _, target in pairs
+    ]
+    global_ic = _spearman(
+        feature_values,
+        target_values,
+    )
+
+    partition_groups: dict[
+        str,
+        list[tuple[Decimal, Decimal]],
+    ] = {}
+    regime_groups: dict[
+        str,
+        list[tuple[Decimal, Decimal]],
+    ] = {}
+    symbol_groups: dict[
+        str,
+        list[tuple[Decimal, Decimal]],
+    ] = {}
+
+    for item, feature, target in pairs:
+        partition = _partition_key(item)
+        if partition is not None:
+            partition_groups.setdefault(
+                partition,
+                [],
+            ).append((feature, target))
+        regime_groups.setdefault(
+            _primary_regime(item),
+            [],
+        ).append((feature, target))
+        item_symbol = str(
+            item.get("symbol")
+            or item.get("entry_symbol")
+            or "unknown"
+        )
+        symbol_groups.setdefault(
+            item_symbol,
+            [],
+        ).append((feature, target))
+
+    def group_ics(
+        groups: dict[
+            str,
+            list[tuple[Decimal, Decimal]],
+        ],
+    ) -> dict[str, Decimal]:
+        result: dict[str, Decimal] = {}
+        for key, rows in groups.items():
+            ic = _spearman(
+                [row[0] for row in rows],
+                [row[1] for row in rows],
+            )
+            if ic is not None:
+                result[key] = ic
+        return result
+
+    partition_ics = group_ics(partition_groups)
+    regime_ics = group_ics(regime_groups)
+    symbol_ics = group_ics(symbol_groups)
+    partition_values = list(partition_ics.values())
+    ic_mean = _mean_decimal(partition_values)
+    ic_std = _sample_stdev(partition_values)
+    icir = (
+        ic_mean / ic_std
+        if (
+            ic_mean is not None
+            and ic_std is not None
+            and ic_std > 0
+        )
+        else None
+    )
+
+    median_positive_rate = None
+    median_sample_count = 0
+    if global_ic is not None and pairs:
+        feature_median = Decimal(
+            str(median([float(value) for value in feature_values]))
+        )
+        favorable = [
+            target
+            for _, feature, target in pairs
+            if (
+                feature >= feature_median
+                if global_ic >= 0
+                else feature <= feature_median
+            )
+        ]
+        median_sample_count = len(favorable)
+        if favorable:
+            positives = sum(
+                1
+                for target in favorable
+                if target > 0
+            )
+            median_positive_rate = (
+                Decimal(positives)
+                / Decimal(len(favorable))
+                * Decimal("100")
+            )
+
+    return {
+        "version": FEATURE_EFFECTIVENESS_VERSION,
+        "status": (
+            "available"
+            if global_ic is not None
+            else "insufficient_data"
+        ),
+        "target": FEATURE_EFFECTIVENESS_TARGET,
+        "sample_count": len(pairs),
+        "coverage_pct": (
+            _metric(
+                Decimal(len(pairs))
+                / Decimal(len(observations))
+                * Decimal("100")
+            )
+            if observations
+            else None
+        ),
+        "rank_ic": _metric(global_ic),
+        "partition_ic_mean": _metric(ic_mean),
+        "partition_ic_std": _metric(ic_std),
+        "icir": _metric(icir),
+        "partition_ic_count": len(partition_ics),
+        "partition_sign_consistency": _metric(
+            _sign_consistency(
+                partition_values,
+                global_ic,
+            )
+        ),
+        "regime_ic_count": len(regime_ics),
+        "regime_sign_consistency": _metric(
+            _sign_consistency(
+                list(regime_ics.values()),
+                global_ic,
+            )
+        ),
+        "symbol_ic_count": len(symbol_ics),
+        "cross_symbol_sign_consistency": _metric(
+            _sign_consistency(
+                list(symbol_ics.values()),
+                global_ic,
+            )
+        ),
+        "median_split_positive_return_rate_pct": _metric(
+            median_positive_rate
+        ),
+        "median_split_sample_count": median_sample_count,
+        "decay_half_life": None,
+        "decay_status": "not_estimated_v1",
+        "descriptive_only": True,
+        "automatic_feature_selection": False,
+        "execution_authority": False,
+        "risk_guard_mutation_allowed": False,
+        "paper_mutation_allowed": False,
+        "live_authority": False,
+    }
 
 
 def _metric(value: Decimal | None) -> str | None:
@@ -658,6 +928,10 @@ def analyze_learning_observations(
             spec,
             direction,
         )
+        effectiveness = _feature_effectiveness(
+            rows,
+            spec,
+        )
         finding = {
             "feature": spec.name,
             "status": "unscored" if comparable else "no_data",
@@ -678,8 +952,35 @@ def analyze_learning_observations(
             "direction": direction,
             "direction_consistency": _metric(consistency),
             "partitions_observed": partitions,
+            "effectiveness": effectiveness,
         }
         findings.append(finding)
+
+    effectiveness_rows = [
+        finding["effectiveness"]
+        for finding in findings
+        if isinstance(finding.get("effectiveness"), dict)
+    ]
+    feature_effectiveness_summary = {
+        "version": FEATURE_EFFECTIVENESS_VERSION,
+        "target": FEATURE_EFFECTIVENESS_TARGET,
+        "features_with_rank_ic": sum(
+            1
+            for item in effectiveness_rows
+            if item.get("rank_ic") is not None
+        ),
+        "features_with_icir": sum(
+            1
+            for item in effectiveness_rows
+            if item.get("icir") is not None
+        ),
+        "descriptive_only": True,
+        "automatic_feature_selection": False,
+        "execution_authority": False,
+        "risk_guard_mutation_allowed": False,
+        "paper_mutation_allowed": False,
+        "live_authority": False,
+    }
 
     regimes = _regime_summaries(rows)
     failure_modes = [
@@ -718,6 +1019,8 @@ def analyze_learning_observations(
     )
     warnings = [
         "Feature comparisons are descriptive only in analysis-policy descriptive-v1.",
+        "Feature Effectiveness v1 reports rank IC/ICIR and stability metrics but does not select, mutate or promote features.",
+        "Decay half-life is intentionally not estimated in v1 because the current Learning Analyzer input is trade-level rather than fixed forward-horizon factor data.",
         "No multiple-comparisons correction is applied in v1.",
         "medium/strong evidence is intentionally reserved for later cross-run validation policy.",
     ]
@@ -755,6 +1058,7 @@ def analyze_learning_observations(
         "multiple_comparisons_warning": comparisons_performed > 1,
         "evidence_quality": evidence_quality,
         "feature_findings": findings,
+        "feature_effectiveness": feature_effectiveness_summary,
         "return_attribution": _return_attribution_summary(rows),
         "cost_drag_attribution": _cost_drag_attribution_summary(rows),
         "regime_summaries": regimes,
