@@ -7,7 +7,7 @@ import { LanguageProvider, useLang } from "@/app/i18n/context";
 import { useT } from "@/app/i18n/useT";
 import { logout } from "@/app/actions";
 
-type DashboardNavContextType = { navigate: (view: string) => void; activeView: string };
+type DashboardNavContextType = { navigate: (view: DashboardView) => void; activeView: string };
 const DashboardNavContext = createContext<DashboardNavContextType>({ navigate: () => {}, activeView: "overview" });
 export function useDashboardNav() { return useContext(DashboardNavContext); }
 
@@ -429,10 +429,47 @@ function ShellInner({
                     </button>
                   );
                 })}
+
+                <div className="mx-1 my-2 border-t border-white/[0.06]" />
+
+                {(
+                  [
+                    {
+                      id: "accuracy" as const,
+                      label: t.sidebar.tipAccuracy,
+                      icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M2.5 13.5l4-4.5 3 3 4-5.5 2 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+                    },
+                    {
+                      id: "quant" as const,
+                      label: t.sidebar.tipQuant,
+                      icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><rect x="2" y="10" width="3.5" height="6" rx="1" stroke="currentColor" strokeWidth="1.4"/><rect x="7.25" y="6" width="3.5" height="10" rx="1" stroke="currentColor" strokeWidth="1.4"/><rect x="12.5" y="2" width="3.5" height="14" rx="1" stroke="currentColor" strokeWidth="1.4"/></svg>,
+                    },
+                    {
+                      id: "decisions" as const,
+                      label: t.sidebar.tipDecisions,
+                      icon: <svg viewBox="0 0 18 18" fill="none" className="h-[17px] w-[17px] shrink-0" aria-hidden="true"><path d="M3 5h12M3 9h8M3 13h6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><path d="M13.5 11.5l2.5 2.5-2.5 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+                    },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className={
+                      "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-all " +
+                      (activeView === item.id
+                        ? "bg-white/[0.07] text-white"
+                        : "text-slate-300 hover:bg-white/[0.05] hover:text-white")
+                    }
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
               </nav>
             </div>
           ) : (
-            <div className="flex w-full flex-col items-center gap-4 pt-4">
+            <div className="flex w-full flex-col items-center gap-2.5 pt-4">
               <button
                 type="button"
                 onClick={() => setResearchNavOpen(true)}
@@ -441,6 +478,44 @@ function ShellInner({
               >
                 <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                   <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+
+              <div className="mx-2 w-5 border-t border-white/[0.07]" />
+
+              <button
+                type="button"
+                title={t.sidebar.tipAccuracy}
+                onClick={() => navigate("accuracy")}
+                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "accuracy" ? "text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.7)]" : "text-slate-600 hover:text-slate-300"}`}
+              >
+                <svg viewBox="0 0 18 18" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                  <path d="M2.5 13.5l4-4.5 3 3 4-5.5 2 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                title={t.sidebar.tipQuant}
+                onClick={() => navigate("quant")}
+                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "quant" ? "text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.7)]" : "text-slate-600 hover:text-slate-300"}`}
+              >
+                <svg viewBox="0 0 18 18" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                  <rect x="2" y="10" width="3.5" height="6" rx="1" stroke="currentColor" strokeWidth="1.4"/>
+                  <rect x="7.25" y="6" width="3.5" height="10" rx="1" stroke="currentColor" strokeWidth="1.4"/>
+                  <rect x="12.5" y="2" width="3.5" height="14" rx="1" stroke="currentColor" strokeWidth="1.4"/>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                title={t.sidebar.tipDecisions}
+                onClick={() => navigate("decisions")}
+                className={`flex h-6 w-6 items-center justify-center transition-all ${activeView === "decisions" ? "text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.7)]" : "text-slate-600 hover:text-slate-300"}`}
+              >
+                <svg viewBox="0 0 18 18" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                  <path d="M3 5h12M3 9h8M3 13h6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+                  <path d="M13.5 11.5l2.5 2.5-2.5 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
                 </svg>
               </button>
             </div>
