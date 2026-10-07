@@ -51,7 +51,9 @@ def test_strategy_experiment_history_supports_flat_summary_shape() -> None:
     assert "summary.win_rate_pct ?? null" in source
     assert "experimentSummaryMetric(exp)" in source
     assert "const strategy = detail ? experimentSummaryMetric(detail) : {};" in source
-    assert "const visibleDetailTabs" in source
+    assert "const tabs:" in source
+    assert "directional" in source
+    assert "hasBenchmarkComparison" in source
     assert "isDirectionalSwingExperiment(detail)" in source
     assert '<DirectionalTradesPanel windows={windows} />' in source
     assert '<DirectionalDiagnosticsPanel detail={detail} />' in source
