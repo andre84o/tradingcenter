@@ -8,6 +8,7 @@ from uuid import UUID
 
 
 PAPER_EXPERIMENT_POLICY_VERSION = "paper-experiment-assignment-v1"
+PAPER_EXPERIMENT_ENROLLMENT_POLICY = "fixed_pre_start_v1"
 TERMINAL_EVENTS = {"completed", "stopped", "failed"}
 EVENT_TO_STATUS = {
     "created": "DRAFT",
@@ -119,6 +120,7 @@ def build_experiment_definition(
         "assignment_salt": salt,
         "variants": normalized_variants,
         "metrics_contract": normalized_metrics,
+        "enrollment_policy": PAPER_EXPERIMENT_ENROLLMENT_POLICY,
         "authority": authority_contract(),
     }
     return {
