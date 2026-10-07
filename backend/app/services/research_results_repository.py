@@ -937,8 +937,10 @@ class PostgresResearchResultsRepository:
         lineage: str | None = None,
         symbol: str | None = None,
         experiment_type: str | None = None,
+        exclude_experiment_type: str | None = None,
         status: str | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         clauses = ["true"]
         params: list[Any] = []
@@ -951,7 +953,10 @@ class PostgresResearchResultsRepository:
             if value is not None:
                 clauses.append(f"{column} = %s")
                 params.append(value)
-        params.append(limit)
+        if exclude_experiment_type is not None:
+            clauses.append("e.experiment_type <> %s")
+            params.append(exclude_experiment_type)
+        params.extend((limit, offset))
 
         query = f"""
             select
@@ -966,6 +971,7 @@ class PostgresResearchResultsRepository:
             where {" and ".join(clauses)}
             order by e.created_at desc
             limit %s
+            offset %s
         """
         try:
             async with self._connection() as conn:
