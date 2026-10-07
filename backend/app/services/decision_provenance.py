@@ -6,6 +6,241 @@ from typing import Any
 DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v1"
 
 
+
+
+def _provenance_graph(
+    *,
+    decision: dict[str, Any],
+    intelligence_outputs: list[dict[str, Any]],
+    risk_evaluation: dict[str, Any] | None,
+    trades: list[dict[str, Any]],
+    outcomes: list[dict[str, Any]],
+    knowledge_items: list[dict[str, Any]],
+    experiment_exposures: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+
+    decision_id = str(decision.get("id") or "")
+    decision_node = f"decision:{decision_id}"
+    nodes.append(
+        {
+            "id": decision_node,
+            "kind": "decision",
+            "ref_id": decision_id,
+            "label": str(decision.get("action") or "decision"),
+        }
+    )
+
+    strategy_version_id = decision.get("strategy_version_id")
+    strategy_node: str | None = None
+    if strategy_version_id:
+        strategy_node = f"strategy_version:{strategy_version_id}"
+        nodes.append(
+            {
+                "id": strategy_node,
+                "kind": "strategy_version",
+                "ref_id": str(strategy_version_id),
+                "label": str(
+                    decision.get("strategy_version")
+                    or strategy_version_id
+                ),
+            }
+        )
+        edges.append(
+            {
+                "source": strategy_node,
+                "target": decision_node,
+                "relation": "strategy_version_used_by_decision",
+                "evidence": "exact_foreign_key",
+            }
+        )
+
+    for item in knowledge_items:
+        item_id = str(item.get("id") or "")
+        if not item_id:
+            continue
+        node_id = f"knowledge:{item_id}"
+        nodes.append(
+            {
+                "id": node_id,
+                "kind": "knowledge",
+                "ref_id": item_id,
+                "label": str(
+                    item.get("subject_key")
+                    or item.get("knowledge_type")
+                    or item_id
+                ),
+            }
+        )
+        if strategy_node is not None:
+            edges.append(
+                {
+                    "source": node_id,
+                    "target": strategy_node,
+                    "relation": (
+                        "shared_learning_analysis_provenance"
+                    ),
+                    "evidence": "exact_source_identity",
+                    "causal_claim": False,
+                }
+            )
+
+    intelligence_run_id = decision.get("intelligence_run_id")
+    intelligence_node: str | None = None
+    if intelligence_run_id:
+        intelligence_node = (
+            f"intelligence_run:{intelligence_run_id}"
+        )
+        nodes.append(
+            {
+                "id": intelligence_node,
+                "kind": "intelligence_run",
+                "ref_id": str(intelligence_run_id),
+                "label": "runtime intelligence",
+            }
+        )
+        edges.append(
+            {
+                "source": intelligence_node,
+                "target": decision_node,
+                "relation": "intelligence_run_linked_to_decision",
+                "evidence": "exact_foreign_key",
+                "causal_claim": False,
+            }
+        )
+
+    for index, output in enumerate(intelligence_outputs):
+        role = str(output.get("role") or f"output-{index}")
+        output_node = (
+            f"intelligence_output:{intelligence_run_id}:{role}"
+        )
+        nodes.append(
+            {
+                "id": output_node,
+                "kind": "intelligence_output",
+                "ref_id": role,
+                "label": role,
+                "provider": output.get("provider"),
+                "model": output.get("model"),
+            }
+        )
+        if intelligence_node is not None:
+            edges.append(
+                {
+                    "source": output_node,
+                    "target": intelligence_node,
+                    "relation": "output_of_intelligence_run",
+                    "evidence": "exact_foreign_key",
+                    "causal_claim": False,
+                }
+            )
+
+    if risk_evaluation is not None:
+        risk_node = f"risk_evaluation:decision:{decision_id}"
+        nodes.append(
+            {
+                "id": risk_node,
+                "kind": "risk_evaluation",
+                "ref_id": decision_id,
+                "label": str(
+                    risk_evaluation.get("reason")
+                    or "risk evaluation"
+                ),
+            }
+        )
+        edges.append(
+            {
+                "source": decision_node,
+                "target": risk_node,
+                "relation": "evaluated_by_risk_guard",
+                "evidence": "exact_foreign_key",
+            }
+        )
+
+    for trade in trades:
+        trade_id = str(trade.get("id") or "")
+        if not trade_id:
+            continue
+        trade_node = f"trade:{trade_id}"
+        nodes.append(
+            {
+                "id": trade_node,
+                "kind": "trade",
+                "ref_id": trade_id,
+                "label": str(trade.get("side") or "trade"),
+            }
+        )
+        edges.append(
+            {
+                "source": decision_node,
+                "target": trade_node,
+                "relation": "generated_trade",
+                "evidence": "exact_foreign_key",
+            }
+        )
+
+    for outcome in outcomes:
+        outcome_id = str(outcome.get("id") or "")
+        if not outcome_id:
+            continue
+        outcome_node = f"trade_outcome:{outcome_id}"
+        nodes.append(
+            {
+                "id": outcome_node,
+                "kind": "trade_outcome",
+                "ref_id": outcome_id,
+                "label": str(outcome.get("outcome") or "outcome"),
+            }
+        )
+        edges.append(
+            {
+                "source": decision_node,
+                "target": outcome_node,
+                "relation": "decision_attributed_to_trade_outcome",
+                "evidence": "exact_array_membership",
+            }
+        )
+
+    for exposure in experiment_exposures:
+        experiment_id = str(
+            exposure.get("experiment_id") or ""
+        )
+        if not experiment_id:
+            continue
+        experiment_node = f"paper_experiment:{experiment_id}"
+        nodes.append(
+            {
+                "id": experiment_node,
+                "kind": "paper_experiment",
+                "ref_id": experiment_id,
+                "label": str(
+                    exposure.get("experiment_key")
+                    or experiment_id
+                ),
+                "variant_key": exposure.get("variant_key"),
+            }
+        )
+        edges.append(
+            {
+                "source": experiment_node,
+                "target": decision_node,
+                "relation": "observed_decision_exposure",
+                "evidence": "exact_foreign_key",
+                "causal_claim": False,
+            }
+        )
+
+    unique_nodes = {
+        str(node["id"]): node
+        for node in nodes
+    }
+    return {
+        "nodes": list(unique_nodes.values()),
+        "edges": edges,
+    }
+
+
 def build_decision_provenance(
     *,
     decision: dict[str, Any],
@@ -27,8 +262,19 @@ def build_decision_provenance(
         else "not_recorded_for_runtime_decision"
     )
 
+    graph = _provenance_graph(
+        decision=decision,
+        intelligence_outputs=intelligence_outputs,
+        risk_evaluation=risk_evaluation,
+        trades=trades,
+        outcomes=outcomes,
+        knowledge_items=knowledge_items,
+        experiment_exposures=experiment_exposures,
+    )
+
     return {
         "provenance_version": DECISION_PROVENANCE_VERSION,
+        "graph": graph,
         "strategy_provenance": {
             "strategy_version": {
                 "id": strategy_version_id,
