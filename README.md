@@ -79,7 +79,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
 | Controlled PAPER Experiments | Immutable experiment definitions, fixed pre-start cohort enrollment, deterministic stable Control/Treatment assignment and append-only decision exposure tracking; metrics reuse existing PAPER trade outcomes and grant no execution/Risk Guard/promotion/LIVE authority |
 | Decision Provenance | Read-only chain across Strategy Version/Knowledge provenance, runtime AI outputs, exact realtime market observation, deterministic decision, Risk Guard, canonical execution order/fill IDs, position episode, PAPER trade rows and learning outcomes; runtime Knowledge consumption is never claimed unless explicitly persisted |
-| Market Intelligence Snapshots | Default-off background ingestion of immutable news/event + point-in-time FRED context; optional consensus economic-calendar releases add actual/forecast/previous and deterministic surprise magnitude without inventing market direction; each consuming Intelligence run is FK-bound to the exact persisted snapshot used |
+| Market Intelligence Snapshots | Operator-gated background ingestion of immutable news/event + point-in-time FRED context; current VPS PAPER rollout is enabled and end-to-end verified. Each consuming Intelligence run is FK-bound to the exact persisted snapshot used; optional consensus economic-calendar releases add actual/forecast/previous and deterministic surprise magnitude without inventing market direction |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
 | Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision |
@@ -170,18 +170,23 @@ No research step may bypass the activation boundary, Risk Guard or PAPER executi
 - `backend/app/ai/` — provider catalog, provider clients and budget controls.
 - `backend/app/services/intelligence.py` — shared Intelligence pipeline.
 - `backend/app/workers/intelligence.py` — Intelligence worker.
-- `backend/app/workers/market_intelligence.py` — default-off Market Intelligence snapshot worker.
+- `backend/app/workers/market_intelligence.py` — operator-gated Market Intelligence snapshot worker; repository default remains off, while the current VPS PAPER rollout is explicitly enabled.
 - `backend/app/services/market_intelligence_snapshot.py` — immutable source/timestamp/fingerprint snapshot contract.
 - `backend/app/services/economic_surprise.py` — deterministic actual-vs-consensus surprise normalization; no directional market inference.
 - `backend/app/services/ai_contamination_probe.py` — diagnostic contamination probing.
 
 Current VPS rollout status for Market Intelligence Snapshots:
 
-- `MARKET_INTEL_SNAPSHOT_ENABLED=false`;
-- `tradingcenter-market-intel.service` is installed but intentionally `disabled` and `inactive`;
-- no Market Intelligence snapshots are produced while the feature flag is off;
-- `GET /v1/market-intelligence/latest` may therefore return `404 Not Found` while snapshot mode is disabled; this is expected and does not affect Quant, Risk Guard, PAPER execution or the existing Intelligence pipeline;
-- activation is an explicit operator decision because enabling snapshot mode changes the Intelligence ingestion contract to consume the persisted snapshot instead of hidden request-time fallback paths.
+- `MARKET_INTEL_SNAPSHOT_ENABLED=true`;
+- `tradingcenter-market-intel.service` is `enabled` and `active`;
+- the worker persists immutable `market-intel-snapshot-v1` rows and Intelligence consumes the latest fresh snapshot instead of performing a hidden request-time Market Event/FRED fallback;
+- the 2026-10-07 PAPER E2E verification completed successfully: Intelligence run `56725ffc-79c1-42cf-b6e1-4fed909ec6ca` finished with `news_provider=market_intel_snapshot`, `snapshot_available=true`, exact snapshot FK linkage and `event_risk=0.2375` propagated into all five seed lineages for BTC/USD and ETH/USD;
+- the Postgres timestamp serialization defect discovered during first activation was fixed in PR #248; PR #250 added the missing regression-test import, and the focused VPS regression test passed before reactivation;
+- `MARKET_EVENT_FEEDS_ENABLED=true` remains active. Fed, SEC, BLS and BEA are the current local/public inputs;
+- `GDELT_NEWS_ENABLED=false` because the VPS receives persistent HTTP 429 responses even after respecting the documented request interval;
+- `ALPHA_VANTAGE_NEWS_ENABLED=false` because the configured `NEWS_SENTIMENT` endpoint is premium for the current key;
+- Trading Economics calendar and Gemini News remain disabled by operator decision;
+- the snapshot layer has no execution, PAPER mutation, Risk Guard mutation, promotion or LIVE authority.
 
 AI output is advisory input. Deterministic Python remains the execution authority.
 
