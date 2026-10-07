@@ -2,6 +2,7 @@ import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 
@@ -486,3 +487,127 @@ async def _exercise_repositories() -> None:
         dashboard_agent["lifecycle_history"],
         list,
     )
+
+
+
+def test_dead_generation_zero_seed_is_replaced_without_reactivation() -> None:
+    asyncio.run(_exercise_dead_seed_recovery())
+
+
+async def _exercise_dead_seed_recovery() -> None:
+    assert DATABASE_URL is not None
+    colony = PostgresColonyRepository(
+        database_url=DATABASE_URL
+    )
+    lineage = f"dead-seed-recovery-{uuid4().hex[:12]}"
+    seed = {
+        "lineage": lineage,
+        "trading_style": "day",
+        "component_weights": {},
+        "timeframe_weights": {},
+        "entry_cash_pct": 0.07,
+    }
+
+    first_agents = await colony.ensure_seed_agents(
+        seed_genomes=[seed],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    original = next(
+        row for row in first_agents
+        if row["lineage"] == lineage
+    )
+    original_id = original["id"]
+
+    await colony.mark_agent_dead(
+        agent_id=original_id
+    )
+    dead = await colony.get_agent(original_id)
+    assert dead["status"] == "dead"
+    assert dead["died_at"] is not None
+    original_died_at = dead["died_at"]
+
+    recovered_agents = await colony.ensure_seed_agents(
+        seed_genomes=[seed],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    recovered = next(
+        row for row in recovered_agents
+        if row["lineage"] == lineage
+    )
+
+    assert recovered["id"] != original_id
+    assert recovered["status"] == "active"
+    assert int(recovered["generation"]) == 0
+    assert recovered["parent_id"] is None
+    assert recovered["execution_role"] == "evolution"
+    assert recovered["strategy_version_id"] is None
+    assert Decimal(
+        str(recovered["birth_capital_usd"])
+    ) == Decimal("1000")
+    assert Decimal(
+        str(recovered["genome"]["entry_cash_pct"])
+    ) == Decimal("0.07")
+
+    account = await colony.get_account(
+        recovered["id"]
+    )
+    assert Decimal(
+        str(account["cash_balance_usd"])
+    ) == Decimal("1000")
+
+    dead_after = await colony.get_agent(original_id)
+    assert dead_after["status"] == "dead"
+    assert dead_after["died_at"] == original_died_at
+
+    rows = await colony._fetchall(
+        """
+        select
+          id,
+          status,
+          generation,
+          parent_id,
+          execution_role,
+          strategy_version_id
+        from public.agents
+        where lineage = %s
+          and generation = 0
+        order by born_at asc, id asc
+        """,
+        (lineage,),
+    )
+    assert len(rows) == 2
+    assert sum(
+        row["status"] == "dead"
+        for row in rows
+    ) == 1
+    assert sum(
+        row["status"] == "active"
+        for row in rows
+    ) == 1
+
+    repeated_agents = await colony.ensure_seed_agents(
+        seed_genomes=[seed],
+        birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080,
+        swing_max_hold_minutes=4320,
+    )
+    repeated = next(
+        row for row in repeated_agents
+        if row["lineage"] == lineage
+    )
+    assert repeated["id"] == recovered["id"]
+
+    rows_after_repeat = await colony._fetchall(
+        """
+        select id
+        from public.agents
+        where lineage = %s
+          and generation = 0
+        """,
+        (lineage,),
+    )
+    assert len(rows_after_repeat) == 2
