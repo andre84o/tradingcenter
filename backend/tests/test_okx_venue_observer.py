@@ -115,7 +115,7 @@ class FakeRepository:
         self.rows.append(row)
 
 
-def test_worker_throttles_persistence(monkeypatch) -> None:
+def test_worker_throttles_persistence() -> None:
     bbo, book = _row(
         bid="100",
         ask="100.1",
@@ -127,18 +127,13 @@ def test_worker_throttles_persistence(monkeypatch) -> None:
         book_row=book,
     )
     repository = FakeRepository()
+    times = iter([100.0, 105.0, 111.0])
     worker = okx_venue_observer.OKXVenueObserverWorker(
         settings=SimpleNamespace(
             okx_venue_observer_persist_seconds=10.0,
         ),
         repository=repository,
-    )
-
-    times = iter([100.0, 105.0, 111.0])
-    monkeypatch.setattr(
-        okx_venue_observer.time,
-        "monotonic",
-        lambda: next(times),
+        clock=lambda: next(times),
     )
 
     assert asyncio.run(
