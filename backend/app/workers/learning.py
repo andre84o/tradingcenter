@@ -15,6 +15,9 @@ from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
 )
+from app.services.learning_analysis_repository import (
+    PostgresLearningAnalysisRepository,
+)
 from app.services.confidence_calibration import (
     CONFIDENCE_CALIBRATION_VERSION,
     build_confidence_calibration_observation,
@@ -42,6 +45,9 @@ from app.services.okx_adapter import (
     OKXAdapter,
     simulate_closed_long_episode,
 )
+from app.services.paper_learning_analysis import (
+    run_auto_paper_learning_analyses,
+)
 
 
 async def run_learning_cycle() -> dict[str, int]:
@@ -61,6 +67,10 @@ async def run_learning_cycle() -> dict[str, int]:
             "paper_knowledge_reused": 0,
             "paper_knowledge_errors": 0,
             "paper_knowledge_closed_loop_errors": 0,
+            "paper_learning_analysis_runs": 0,
+            "paper_learning_analysis_reused": 0,
+            "paper_learning_analysis_skipped": 0,
+            "paper_learning_analysis_errors": 0,
         }
 
     repository = PostgresLearningRepository(
@@ -198,6 +208,34 @@ async def run_learning_cycle() -> dict[str, int]:
             outcome
         )
         trade_outcomes += 1
+
+    paper_learning_analysis_runs = 0
+    paper_learning_analysis_reused = 0
+    paper_learning_analysis_skipped = 0
+    paper_learning_analysis_errors = 0
+    if getattr(
+        settings,
+        "learning_auto_paper_analysis_enabled",
+        False,
+    ):
+        try:
+            analysis_repository = PostgresLearningAnalysisRepository(
+                database_url=settings.database_url
+            )
+            analysis_result = await run_auto_paper_learning_analyses(
+                repository=analysis_repository
+            )
+            paper_learning_analysis_runs = analysis_result["created"]
+            paper_learning_analysis_reused = analysis_result["reused"]
+            paper_learning_analysis_skipped = analysis_result["skipped"]
+            paper_learning_analysis_errors = analysis_result["errors"]
+        except Exception as exc:
+            paper_learning_analysis_errors += 1
+            print(
+                "[learning] auto_paper_analysis_cycle_error="
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
 
     confidence_calibration_observations = 0
     confidence_calibration_runs = 0
@@ -457,6 +495,18 @@ async def run_learning_cycle() -> dict[str, int]:
             paper_venue_shadow_outcomes
         ),
         "paper_venue_shadow_errors": paper_venue_shadow_errors,
+        "paper_learning_analysis_runs": (
+            paper_learning_analysis_runs
+        ),
+        "paper_learning_analysis_reused": (
+            paper_learning_analysis_reused
+        ),
+        "paper_learning_analysis_skipped": (
+            paper_learning_analysis_skipped
+        ),
+        "paper_learning_analysis_errors": (
+            paper_learning_analysis_errors
+        ),
         "paper_knowledge_projections": paper_knowledge_projections,
         "paper_knowledge_reused": paper_knowledge_reused,
         "paper_knowledge_errors": paper_knowledge_errors,
@@ -471,6 +521,8 @@ async def run_forever() -> None:
     print(
         "[learning] started "
         f"enabled={settings.learning_enabled} "
+        "auto_paper_analysis="
+        f"{settings.learning_auto_paper_analysis_enabled} "
         f"horizons={settings.learning_horizon_list} "
         f"poll_seconds={settings.learning_poll_seconds}",
         flush=True,
@@ -498,6 +550,14 @@ async def run_forever() -> None:
                     f"{result['paper_venue_shadow_outcomes']} "
                     "paper_venue_shadow_errors="
                     f"{result['paper_venue_shadow_errors']} "
+                    "paper_learning_analysis_runs="
+                    f"{result['paper_learning_analysis_runs']} "
+                    "paper_learning_analysis_reused="
+                    f"{result['paper_learning_analysis_reused']} "
+                    "paper_learning_analysis_skipped="
+                    f"{result['paper_learning_analysis_skipped']} "
+                    "paper_learning_analysis_errors="
+                    f"{result['paper_learning_analysis_errors']} "
                     "paper_knowledge_projections="
                     f"{result['paper_knowledge_projections']} "
                     "paper_knowledge_reused="
@@ -553,6 +613,14 @@ def main() -> None:
             f"{result['paper_venue_shadow_outcomes']} "
             "paper_venue_shadow_errors="
             f"{result['paper_venue_shadow_errors']} "
+            "paper_learning_analysis_runs="
+            f"{result['paper_learning_analysis_runs']} "
+            "paper_learning_analysis_reused="
+            f"{result['paper_learning_analysis_reused']} "
+            "paper_learning_analysis_skipped="
+            f"{result['paper_learning_analysis_skipped']} "
+            "paper_learning_analysis_errors="
+            f"{result['paper_learning_analysis_errors']} "
             "paper_knowledge_projections="
             f"{result['paper_knowledge_projections']} "
             "paper_knowledge_reused="
