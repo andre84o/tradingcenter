@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -12,6 +12,7 @@ from app.workers import colony as colony_worker
 class FakeColonyRepository:
     def __init__(self, agent: dict) -> None:
         self.agent = agent
+        self.market_observed_at = datetime.now(timezone.utc)
         self.claimed_contexts: set[str] = set()
         self.costed_runs: set[str] = set()
         self.allocated_ai_costs: list[Decimal] = []
@@ -56,7 +57,7 @@ class FakeColonyRepository:
             "bid_price": Decimal("99.5"),
             "ask_price": Decimal("100.5"),
             "source": "kraken_ws_v2",
-            "observed_at": datetime.now(timezone.utc),
+            "observed_at": self.market_observed_at,
             "market_observation_id": 77,
         }
 
@@ -141,6 +142,7 @@ def _settings() -> SimpleNamespace:
         colony_max_total_exposure_pct=Decimal("0"),
         paper_fee_bps=Decimal("0"),
         critic_high_risk_size_multiplier=Decimal("0.50"),
+        entry_market_reference_max_age_seconds=10,
     )
 
 
@@ -246,3 +248,74 @@ def test_colony_reuses_ai_context_but_reacts_to_fresh_quant(
         contexts[0]["decision_context_fingerprint"]
         != contexts[1]["decision_context_fingerprint"]
     )
+
+
+def test_colony_persists_stale_entry_rejection(monkeypatch) -> None:
+    repository = FakeColonyRepository(_agent())
+    repository.market_observed_at = (
+        datetime.now(timezone.utc) - timedelta(seconds=30)
+    )
+    intelligence = FakeIntelligenceRepository()
+
+    async def fake_process_protective_exits(**kwargs):
+        return 0
+
+    async def fake_process_lifecycle(**kwargs):
+        return "active"
+
+    def fake_evaluate_agent_signal(**kwargs):
+        return AgentSignal(
+            action=TradeAction.BUY,
+            confidence=Decimal("0.90"),
+            score=Decimal("0.90"),
+            rationale="test buy",
+            snapshot={"test_signal": True},
+        )
+
+    monkeypatch.setattr(colony_worker, "get_settings", _settings)
+    monkeypatch.setattr(
+        colony_worker,
+        "create_colony_repository",
+        lambda _settings: repository,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "create_intelligence_repository",
+        lambda _settings: intelligence,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "_process_protective_exits",
+        fake_process_protective_exits,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "_process_lifecycle",
+        fake_process_lifecycle,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "evaluate_agent_signal",
+        fake_evaluate_agent_signal,
+    )
+
+    asyncio.run(colony_worker.run_once())
+
+    assert len(repository.saved_decisions) == 1
+    assert len(repository.saved_risk_evaluations) == 1
+    evaluation = repository.saved_risk_evaluations[0]
+    assert evaluation["approval"].approved is False
+    assert evaluation["approval"].reason == "market_data_stale"
+    assert (
+        Decimal(
+            evaluation["snapshot"]["market_reference_age_seconds"]
+        )
+        > Decimal("10")
+    )
+    assert (
+        evaluation["snapshot"][
+            "entry_market_reference_max_age_seconds"
+        ]
+        == "10"
+    )
+    assert repository.failed_contexts == []

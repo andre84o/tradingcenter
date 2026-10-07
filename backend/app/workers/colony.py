@@ -247,6 +247,37 @@ async def _latest_market_reference(
     }
 
 
+def _market_reference_age_seconds(
+    market_reference: dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+) -> Decimal | None:
+    reference = market_reference or {}
+    observed_at = reference.get("observed_at")
+    if observed_at is None:
+        return None
+
+    if isinstance(observed_at, datetime):
+        observed = observed_at
+    else:
+        try:
+            observed = datetime.fromisoformat(
+                str(observed_at).replace("Z", "+00:00")
+            )
+        except ValueError:
+            return None
+
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+
+    current_time = now or datetime.now(timezone.utc)
+    age_seconds = max(
+        0.0,
+        (current_time - observed.astimezone(timezone.utc)).total_seconds(),
+    )
+    return Decimal(str(age_seconds))
+
+
 async def _colony_risk_snapshot(
     *,
     repository: Any,
@@ -357,6 +388,8 @@ async def _risk_context(
     agent: dict[str, Any],
     symbol: str,
     price: Decimal,
+    market_reference: dict[str, Any] | None = None,
+    entry_market_reference_max_age_seconds: int = 0,
     event_risk: Decimal = Decimal("0"),
     critic_risk_level: str = "low",
     critic_block_entry: bool = False,
@@ -453,6 +486,15 @@ async def _risk_context(
             ),
             execution_halted=bool(
                 agent.get("execution_halted")
+            ),
+            market_reference_age_seconds=(
+                _market_reference_age_seconds(market_reference)
+            ),
+            entry_market_reference_max_age_seconds=Decimal(
+                str(entry_market_reference_max_age_seconds)
+            ),
+            market_reference_source=str(
+                (market_reference or {}).get("source") or ""
             ),
         ),
         position,
@@ -1200,6 +1242,10 @@ async def run_once() -> None:
                     agent=agent,
                     symbol=symbol,
                     price=price,
+                    market_reference=market_reference,
+                    entry_market_reference_max_age_seconds=(
+                        settings.entry_market_reference_max_age_seconds
+                    ),
                     event_risk=_d(
                         signal.snapshot.get("event_risk"),
                     ),
@@ -1325,6 +1371,17 @@ async def run_once() -> None:
                         ),
                         "critic_high_risk_size_multiplier": str(
                             context.critic_high_risk_size_multiplier
+                        ),
+                        "market_reference_source": (
+                            context.market_reference_source
+                        ),
+                        "market_reference_age_seconds": (
+                            str(context.market_reference_age_seconds)
+                            if context.market_reference_age_seconds is not None
+                            else None
+                        ),
+                        "entry_market_reference_max_age_seconds": str(
+                            context.entry_market_reference_max_age_seconds
                         ),
                         "ai_budget_paused": ai_budget_paused,
                         "colony_starting_net_equity_usd": str(

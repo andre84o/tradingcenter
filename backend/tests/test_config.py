@@ -311,3 +311,23 @@ def test_research_walk_forward_workers_are_hard_capped_at_three() -> None:
         match="RESEARCH_WALK_FORWARD_WORKERS",
     ):
         Settings(research_walk_forward_workers=4)
+
+
+def test_entry_market_reference_freshness_defaults_to_ten_seconds() -> None:
+    settings = Settings()
+
+    assert settings.entry_market_reference_max_age_seconds == 10
+
+
+def test_entry_market_reference_freshness_window_is_bounded() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS",
+    ):
+        Settings(entry_market_reference_max_age_seconds=1)
+
+    with pytest.raises(
+        ValidationError,
+        match="ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS",
+    ):
+        Settings(entry_market_reference_max_age_seconds=301)
