@@ -189,7 +189,7 @@ Current VPS rollout status for Market Intelligence Snapshots:
 - Trading Economics calendar and Gemini News remain disabled by operator decision;
 - the snapshot layer has no execution, PAPER mutation, Risk Guard mutation, promotion or LIVE authority.
 
-Snapshot-chain hardening: the Claude Macro cache also matches a timestamp-free snapshot content fingerprint (`market-intel-content-v1`) so Macro is not re-called on every Intelligence cycle; a snapshot-missing News fallback is reported as `temporarily_unavailable`; the worker logs effective-setting provenance and exits `78` (unit `RestartPreventExitStatus=78`) when its effective environment has the worker disabled. Verify the whole chain read-only on the VPS with `backend/scripts/verify_market_intel_macro_chain.py [--wait-for-new-run-minutes 20]`.
+Snapshot-chain hardening: Claude Macro persists the timestamp-free snapshot content fingerprint (`market-intel-content-v1`) for grounding, but cache reuse is keyed by `macro-cache-input-v2`, which also hashes the actual Quant interpretation and the stable News evidence consumed by the Macro prompt. A content-identical snapshot therefore cannot reuse a stale Macro answer after Quant changes. A snapshot-missing News fallback is reported as `temporarily_unavailable`; the worker logs effective-setting provenance and exits `78` (unit `RestartPreventExitStatus=78`) when its effective environment has the worker disabled. Verify the whole chain read-only on the VPS with `backend/scripts/verify_market_intel_macro_chain.py [--wait-for-new-run-minutes 20]`.
 
 AI output is advisory input. Deterministic Python remains the execution authority.
 
