@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 
-DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v3"
+DECISION_PROVENANCE_VERSION = "decision-provenance-read-model-v4"
 
 
 
@@ -27,6 +27,8 @@ def _provenance_graph(
     outcomes: list[dict[str, Any]],
     knowledge_items: list[dict[str, Any]],
     experiment_exposures: list[dict[str, Any]],
+    execution_order_events: list[dict[str, Any]],
+    execution_order_aggregates: list[dict[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
@@ -375,6 +377,77 @@ def _provenance_graph(
             }
         )
 
+    for aggregate in execution_order_aggregates:
+        order_id = str(aggregate.get("order_id") or "").strip()
+        if not order_id:
+            continue
+        aggregate_node = f"execution_order_aggregate:{order_id}"
+        nodes.append(
+            {
+                "id": aggregate_node,
+                "kind": "execution_order_aggregate",
+                "ref_id": order_id,
+                "label": str(
+                    aggregate.get("status") or "order aggregate"
+                ),
+                "requested_quantity": aggregate.get(
+                    "requested_quantity"
+                ),
+                "filled_quantity": aggregate.get("filled_quantity"),
+                "remaining_quantity": aggregate.get(
+                    "remaining_quantity"
+                ),
+                "average_fill_price_usd": aggregate.get(
+                    "average_fill_price_usd"
+                ),
+                "fill_count": aggregate.get("fill_count"),
+            }
+        )
+        edges.append(
+            {
+                "source": f"execution_order:{order_id}",
+                "target": aggregate_node,
+                "relation": "order_aggregate_derived_from_fills",
+                "evidence": "derived_view_execution_order_aggregates",
+                "causal_claim": False,
+            }
+        )
+
+    for event in execution_order_events:
+        order_id = str(event.get("order_id") or "").strip()
+        if not order_id:
+            continue
+        event_identity = str(
+            event.get("id")
+            or event.get("event_sequence")
+            or ""
+        ).strip()
+        if not event_identity:
+            continue
+        event_node = f"execution_order_event:{event_identity}"
+        nodes.append(
+            {
+                "id": event_node,
+                "kind": "execution_order_event",
+                "ref_id": event_identity,
+                "label": str(event.get("status") or "order event"),
+                "order_id": order_id,
+                "event_sequence": event.get("event_sequence"),
+                "source": event.get("source"),
+                "source_event_id": event.get("source_event_id"),
+                "occurred_at": event.get("occurred_at"),
+            }
+        )
+        edges.append(
+            {
+                "source": f"execution_order:{order_id}",
+                "target": event_node,
+                "relation": "order_lifecycle_event",
+                "evidence": "append_only_execution_order_events",
+                "causal_claim": False,
+            }
+        )
+
     for outcome in outcomes:
         outcome_id = str(outcome.get("id") or "")
         if not outcome_id:
@@ -446,6 +519,8 @@ def build_decision_provenance(
     knowledge_items: list[dict[str, Any]],
     knowledge_relations: list[dict[str, Any]],
     experiment_exposures: list[dict[str, Any]],
+    execution_order_events: list[dict[str, Any]] | None = None,
+    execution_order_aggregates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     strategy_version_id = decision.get("strategy_version_id")
     source_analysis_id = decision.get(
@@ -456,6 +531,8 @@ def build_decision_provenance(
         if source_analysis_id and knowledge_items
         else "not_recorded_for_runtime_decision"
     )
+    order_events = execution_order_events or []
+    order_aggregates = execution_order_aggregates or []
 
     graph = _provenance_graph(
         decision=decision,
@@ -465,6 +542,8 @@ def build_decision_provenance(
         outcomes=outcomes,
         knowledge_items=knowledge_items,
         experiment_exposures=experiment_exposures,
+        execution_order_events=order_events,
+        execution_order_aggregates=order_aggregates,
     )
 
     experience_recall = _runtime_experience_recall(
@@ -580,6 +659,8 @@ def build_decision_provenance(
         },
         "risk": risk_evaluation,
         "trades": trades,
+        "execution_order_events": order_events,
+        "execution_order_aggregates": order_aggregates,
         "outcomes": outcomes,
         "paper_experiments": experiment_exposures,
         "integrity": {
@@ -609,6 +690,8 @@ def build_decision_provenance(
                 bool(row.get("execution_fill_id"))
                 for row in trades
             ),
+            "execution_order_events_linked": bool(order_events),
+            "execution_order_aggregates_linked": bool(order_aggregates),
             "position_episode_linked": any(
                 bool(row.get("position_episode_id"))
                 for row in trades
