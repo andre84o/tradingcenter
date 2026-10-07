@@ -51,7 +51,12 @@ def test_market_intel_migration_is_append_only() -> None:
         "create table public.market_intelligence_snapshots"
         in sql
     )
+    assert (
+        "create table public.intelligence_market_intelligence_snapshots"
+        in sql
+    )
     assert "market_intelligence_snapshots_immutable" in sql
+    assert "intelligence_market_intel_snapshot_links_immutable" in sql
     assert "check (execution_authority = false)" in sql
     assert "check (paper_mutation_authority = false)" in sql
     assert "check (risk_guard_mutation_authority = false)" in sql
