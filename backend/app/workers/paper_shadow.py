@@ -9,6 +9,9 @@ from app.services.automatic_champion_rollback import (
     AutomaticChampionRollbackError,
     PostgresAutomaticChampionRollbackRepository,
 )
+from app.services.champion_health_repository import (
+    PostgresChampionHealthRepository,
+)
 from app.services.market_regime import classify_point_in_time_regime
 from app.services.paper_activation import (
     PaperActivationError,
@@ -26,7 +29,7 @@ from app.services.promotion_gate import (
 from app.services.repository_factory import create_intelligence_repository
 
 
-async def run_paper_shadow_cycle() -> dict[str, int]:
+async def run_paper_shadow_cycle() -> dict[str, Any]:
     settings = get_settings()
     if not settings.paper_shadow_enabled:
         return {
@@ -37,6 +40,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "promotion_decisions": 0,
             "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
+            "champion_health_status": "NOT_EVALUATED",
         }
     if settings.database_backend != "postgres":
         raise PaperShadowError(
@@ -56,6 +60,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             "promotion_decisions": 0,
             "automatic_rollbacks_registered": 0,
             "pending_activations_created": 0,
+            "champion_health_status": "NOT_EVALUATED",
         }
 
     intelligence_repository = create_intelligence_repository(settings)
@@ -204,6 +209,20 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             and activation.get("created") is True
         )
 
+    champion_health_status = "NOT_EVALUATED"
+    try:
+        health_repository = PostgresChampionHealthRepository(
+            database_url=settings.database_url
+        )
+        health = await health_repository.get_current_health()
+        champion_health_status = str(
+            health.get("status") or "UNKNOWN"
+        )
+    except Exception as exc:
+        champion_health_status = (
+            f"UNAVAILABLE:{type(exc).__name__}"
+        )
+
     champion = await repository.ensure_incumbent_champion()
     started = None
     if champion is not None:
@@ -226,6 +245,7 @@ async def run_paper_shadow_cycle() -> dict[str, int]:
             automatic_rollbacks_registered
         ),
         "pending_activations_created": pending_activations_created,
+        "champion_health_status": champion_health_status,
     }
 
 
@@ -263,6 +283,8 @@ async def run_forever() -> None:
                     f"{result['automatic_rollbacks_registered']} "
                     f"pending_activations_created="
                     f"{result['pending_activations_created']} "
+                    f"champion_health="
+                    f"{result['champion_health_status']} "
                     "execution_authority=false",
                     flush=True,
                 )
