@@ -71,6 +71,58 @@ class PostgresKnowledgeForwardRepository:
                           tlo.return_attribution_version,
                           tlo.exchange_fee_usd,
                           tlo.slippage_cost_usd,
+                          cost.market_reference_return_pct,
+                          case
+                            when cost.market_reference_return_pct is not null
+                             and tlo.raw_return_pct is not null
+                            then (
+                              cost.market_reference_return_pct
+                              - tlo.raw_return_pct
+                            )
+                            else null
+                          end as slippage_drag_pct,
+                          case
+                            when tlo.raw_return_pct is not null
+                            then tlo.raw_return_pct - tlo.net_return_pct
+                            else null
+                          end as fee_drag_pct,
+                          case
+                            when tlo.entry_cash_out_usd > 0
+                            then tlo.net_return_pct - (
+                              tlo.economic_pnl_after_entry_ai_cost_usd
+                              / tlo.entry_cash_out_usd * 100
+                            )
+                            else null
+                          end as ai_drag_pct,
+                          case
+                            when tlo.entry_cash_out_usd > 0
+                            then (
+                              tlo.economic_pnl_after_entry_ai_cost_usd
+                              / tlo.entry_cash_out_usd * 100
+                            )
+                            else null
+                          end as economic_return_pct,
+                          case
+                            when cost.market_reference_return_pct is not null
+                             and tlo.entry_cash_out_usd > 0
+                            then cost.market_reference_return_pct - (
+                              tlo.economic_pnl_after_entry_ai_cost_usd
+                              / tlo.entry_cash_out_usd * 100
+                            )
+                            else null
+                          end as total_friction_pct,
+                          (
+                            cost.market_reference_return_pct is not null
+                            and tlo.raw_return_pct is not null
+                            and tlo.entry_cash_out_usd > 0
+                          ) as cost_drag_attribution_available,
+                          case
+                            when cost.market_reference_return_pct is not null
+                             and tlo.raw_return_pct is not null
+                             and tlo.entry_cash_out_usd > 0
+                            then 'cost-drag-attribution-v1'
+                            else null
+                          end as cost_drag_attribution_version,
                           tlo.mfe_pct,
                           tlo.mae_pct,
                           tlo.outcome,
@@ -93,6 +145,64 @@ class PostgresKnowledgeForwardRepository:
                           on a.id = tlo.agent_id
                         left join public.strategy_versions sv
                           on sv.id = tlo.entry_strategy_version_id
+                        left join lateral (
+                          select
+                            case
+                              when entry_stats.quantity > 0
+                               and exit_stats.quantity > 0
+                               and (
+                                 entry_stats.fill_notional_usd
+                                 - entry_stats.slippage_cost_usd
+                               ) > 0
+                              then (
+                                (
+                                  (
+                                    (
+                                      exit_stats.fill_notional_usd
+                                      + exit_stats.slippage_cost_usd
+                                    ) / exit_stats.quantity
+                                  )
+                                  /
+                                  (
+                                    (
+                                      entry_stats.fill_notional_usd
+                                      - entry_stats.slippage_cost_usd
+                                    ) / entry_stats.quantity
+                                  )
+                                  - 1
+                                ) * 100
+                              )
+                              else null
+                            end as market_reference_return_pct
+                          from (
+                            select
+                              coalesce(
+                                sum(tr.quantity * tr.average_price),
+                                0
+                              ) as fill_notional_usd,
+                              coalesce(
+                                sum(tr.slippage_cost_usd),
+                                0
+                              ) as slippage_cost_usd,
+                              coalesce(sum(tr.quantity), 0) as quantity
+                            from public.trades tr
+                            where tr.id = any(tlo.entry_trade_ids)
+                          ) entry_stats
+                          cross join (
+                            select
+                              coalesce(
+                                sum(tr.quantity * tr.average_price),
+                                0
+                              ) as fill_notional_usd,
+                              coalesce(
+                                sum(tr.slippage_cost_usd),
+                                0
+                              ) as slippage_cost_usd,
+                              coalesce(sum(tr.quantity), 0) as quantity
+                            from public.trades tr
+                            where tr.id = any(tlo.exit_trade_ids)
+                          ) exit_stats
+                        ) cost on true
                         where coalesce(
                                 nullif(
                                   tlo.entry_genome->>'lineage',
@@ -119,8 +229,11 @@ class PostgresKnowledgeForwardRepository:
     async def get_pending_paper_trade_projection_keys(
         self,
         *,
+        projector_version: str,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
+        if not str(projector_version or "").strip():
+            raise ValueError("projector_version is required")
         if limit < 1:
             raise ValueError("limit must be at least 1")
 
@@ -155,7 +268,9 @@ class PostgresKnowledgeForwardRepository:
                         left join lateral (
                           select completed_at
                           from public.knowledge_projection_runs
-                          where source_kind = 'paper_trade_snapshot'
+                          where projector_name = 'paper-trade-forward'
+                            and projector_version = %s
+                            and source_kind = 'paper_trade_snapshot'
                             and source_id = (
                               'paper-trades:'
                               || source_groups.lineage
@@ -175,7 +290,7 @@ class PostgresKnowledgeForwardRepository:
                           source_groups.symbol asc
                         limit %s
                         """,
-                        (limit,),
+                        (projector_version, limit),
                     )
                     return [
                         dict(row)

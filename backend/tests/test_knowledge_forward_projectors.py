@@ -57,6 +57,18 @@ def _paper_row(
         ),
         "return_attribution_available": True,
         "return_attribution_version": "trade-outcome-attribution-v1",
+        "cost_drag_attribution_available": True,
+        "cost_drag_attribution_version": "cost-drag-attribution-v1",
+        "market_reference_return_pct": (
+            "1.60" if outcome == "win" else "-0.15"
+        ),
+        "slippage_drag_pct": "0.10",
+        "fee_drag_pct": "0.25",
+        "ai_drag_pct": "0.05",
+        "economic_return_pct": (
+            "1.20" if outcome == "win" else "-0.55"
+        ),
+        "total_friction_pct": "0.40",
         "exchange_fee_usd": "0.10",
         "slippage_cost_usd": "0.05",
         "mfe_pct": "2.0",
@@ -164,6 +176,27 @@ def test_paper_trade_snapshot_builds_aggregate_and_regime_items():
     ] == "0.32500000"
     assert overall["metrics"]["mean_excess_return_pct"] == "0.05000000"
     assert overall["metrics"]["positive_excess_rate_pct"] == "50.00000000"
+    assert overall["metrics"][
+        "cost_drag_attribution_version"
+    ] == "cost-drag-attribution-v1"
+    assert overall["metrics"]["cost_drag_attribution_count"] == 2
+    assert overall["metrics"][
+        "cost_drag_attribution_coverage_pct"
+    ] == "100.00000000"
+    assert overall["metrics"][
+        "mean_market_reference_return_pct"
+    ] == "0.72500000"
+    assert overall["metrics"][
+        "mean_slippage_drag_pct"
+    ] == "0.10000000"
+    assert overall["metrics"]["mean_fee_drag_pct"] == "0.25000000"
+    assert overall["metrics"]["mean_ai_drag_pct"] == "0.05000000"
+    assert overall["metrics"][
+        "mean_economic_return_pct"
+    ] == "0.32500000"
+    assert overall["metrics"][
+        "mean_total_friction_pct"
+    ] == "0.40000000"
     assert overall["metrics"][
         "total_economic_pnl_after_entry_ai_cost_usd"
     ] == "8.00000000"
