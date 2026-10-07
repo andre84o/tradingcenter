@@ -191,19 +191,20 @@ def _finalized_row_matches_source(
         return False
 
 
-async def build_paper_feature_history(
+async def build_point_in_time_feature_history(
     *,
     repository: Any,
-    agent: dict[str, Any],
+    genome: dict[str, Any],
     symbol: str,
     exchange: str,
     intelligence_run: dict[str, Any],
+    audit_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build deterministic history anchored to the Quant snapshot time."""
+
     started_ns = time.perf_counter_ns()
-    genome = agent.get("genome") or {}
-    requirements = history_requirements_for_genome(
-        genome
-    )
+    context = dict(audit_context or {})
+    requirements = history_requirements_for_genome(genome)
     if not requirements:
         return {
             "ok": True,
@@ -213,41 +214,26 @@ async def build_paper_feature_history(
             "audit": None,
         }
 
-    authority_reason = _authority_failure_reason(
-        agent
-    )
-    if authority_reason is not None:
-        return _failure(
-            authority_reason,
+    def fail(reason: str) -> dict[str, Any]:
+        result = _failure(
+            reason,
             required=True,
-            strategy_version_id=agent.get(
+            strategy_version_id=context.get(
                 "strategy_version_id"
             ),
-            activation_id=agent.get(
-                "paper_activation_id"
-            ),
+            activation_id=context.get("activation_id"),
         )
+        if isinstance(result.get("audit"), dict):
+            result["audit"].update(context)
+        return result
 
     try:
-        manifest = history_requirement_manifest(
-            genome
-        )
+        manifest = history_requirement_manifest(genome)
         requirement_fingerprint = (
-            history_requirement_fingerprint(
-                genome
-            )
+            history_requirement_fingerprint(genome)
         )
     except Exception:
-        return _failure(
-            "invalid_history_requirement",
-            required=True,
-            strategy_version_id=agent.get(
-                "strategy_version_id"
-            ),
-            activation_id=agent.get(
-                "paper_activation_id"
-            ),
-        )
+        return fail("invalid_history_requirement")
 
     cutoff_open_times: dict[int, Any] = {}
     finalized_sets: dict[
@@ -268,19 +254,10 @@ async def build_paper_feature_history(
             symbol=symbol,
             interval=interval,
         )
-        cutoff = snapshot.get(
-            "source_candle_open_time"
-        )
+        cutoff = snapshot.get("source_candle_open_time")
         if cutoff is None:
-            return _failure(
-                "missing_quant_source_candle_open_time",
-                required=True,
-                strategy_version_id=agent.get(
-                    "strategy_version_id"
-                ),
-                activation_id=agent.get(
-                    "paper_activation_id"
-                ),
+            return fail(
+                "missing_quant_source_candle_open_time"
             )
         cutoff_open_times[interval] = cutoff
 
@@ -295,28 +272,12 @@ async def build_paper_feature_history(
                 )
             )
         except Exception:
-            return _failure(
-                "feature_history_source_not_reproducible",
-                required=True,
-                strategy_version_id=agent.get(
-                    "strategy_version_id"
-                ),
-                activation_id=agent.get(
-                    "paper_activation_id"
-                ),
+            return fail(
+                "feature_history_source_not_reproducible"
             )
 
         if len(source_rows) < required_bars:
-            return _failure(
-                "insufficient_feature_history",
-                required=True,
-                strategy_version_id=agent.get(
-                    "strategy_version_id"
-                ),
-                activation_id=agent.get(
-                    "paper_activation_id"
-                ),
-            )
+            return fail("insufficient_feature_history")
 
         records = [
             {
@@ -334,27 +295,13 @@ async def build_paper_feature_history(
                 )
             )
         except Exception:
-            return _failure(
-                "feature_history_source_not_reproducible",
-                required=True,
-                strategy_version_id=agent.get(
-                    "strategy_version_id"
-                ),
-                activation_id=agent.get(
-                    "paper_activation_id"
-                ),
+            return fail(
+                "feature_history_source_not_reproducible"
             )
 
         if len(finalized_rows) != len(source_rows):
-            return _failure(
-                "feature_history_source_not_reproducible",
-                required=True,
-                strategy_version_id=agent.get(
-                    "strategy_version_id"
-                ),
-                activation_id=agent.get(
-                    "paper_activation_id"
-                ),
+            return fail(
+                "feature_history_source_not_reproducible"
             )
 
         normalized_rows: list[
@@ -373,28 +320,14 @@ async def build_paper_feature_history(
                 symbol=symbol,
                 interval=interval,
             ):
-                return _failure(
-                    "feature_history_fingerprint_mismatch",
-                    required=True,
-                    strategy_version_id=agent.get(
-                        "strategy_version_id"
-                    ),
-                    activation_id=agent.get(
-                        "paper_activation_id"
-                    ),
+                return fail(
+                    "feature_history_fingerprint_mismatch"
                 )
 
             version_id = finalized.get("id")
             if version_id is None:
-                return _failure(
-                    "feature_history_source_not_reproducible",
-                    required=True,
-                    strategy_version_id=agent.get(
-                        "strategy_version_id"
-                    ),
-                    activation_id=agent.get(
-                        "paper_activation_id"
-                    ),
+                return fail(
+                    "feature_history_source_not_reproducible"
                 )
             fingerprint = str(
                 finalized["content_fingerprint"]
@@ -403,9 +336,7 @@ async def build_paper_feature_history(
             fingerprints.append(fingerprint)
             normalized_rows.append(
                 {
-                    "open_time": finalized[
-                        "open_time"
-                    ],
+                    "open_time": finalized["open_time"],
                     "open": finalized["open"],
                     "high": finalized["high"],
                     "low": finalized["low"],
@@ -415,22 +346,15 @@ async def build_paper_feature_history(
                         0,
                     ),
                     "trade_count": int(
-                        finalized.get(
-                            "trade_count"
-                        )
-                        or 0
+                        finalized.get("trade_count") or 0
                     ),
                     "_provenance": {
                         "finalized_candle_version_id": (
                             int(version_id)
                         ),
-                        "candle_fingerprint": (
-                            fingerprint
-                        ),
+                        "candle_fingerprint": fingerprint,
                         "source_kind": str(
-                            finalized[
-                                "source_table"
-                            ]
+                            finalized["source_table"]
                         ),
                         "source_version": str(
                             finalized[
@@ -441,13 +365,9 @@ async def build_paper_feature_history(
                 }
             )
 
-        finalized_sets[interval] = (
-            normalized_rows
-        )
+        finalized_sets[interval] = normalized_rows
         finalized_ids[interval] = ids
-        finalized_fingerprints[
-            interval
-        ] = fingerprints
+        finalized_fingerprints[interval] = fingerprints
 
     built = build_feature_history(
         requirement_manifest=manifest,
@@ -458,8 +378,83 @@ async def build_paper_feature_history(
         cutoff_open_times=cutoff_open_times,
     )
     if not built["ok"]:
+        return fail(str(built["reason"]))
+
+    audit_timeframes: dict[str, Any] = {}
+    for interval_text, metadata in (
+        built["timeframes"].items()
+    ):
+        interval = int(interval_text)
+        audit_timeframes[str(interval)] = {
+            **metadata,
+            "quant_snapshot_anchor": _utc_text(
+                cutoff_open_times[interval]
+            ),
+            "finalized_candle_version_ids": (
+                finalized_ids[interval]
+            ),
+            "finalized_candle_fingerprints": (
+                finalized_fingerprints[interval]
+            ),
+        }
+
+    duration_ms = Decimal(
+        time.perf_counter_ns() - started_ns
+    ) / Decimal("1000000")
+    audit = {
+        "status": "ready",
+        **context,
+        "runtime_contract_version": (
+            PAPER_FEATURE_HISTORY_RUNTIME_CONTRACT_VERSION
+        ),
+        "feature_engine_version": FEATURE_ENGINE_VERSION,
+        "feature_history_schema_version": (
+            FEATURE_HISTORY_SCHEMA_VERSION
+        ),
+        "history_requirement_fingerprint": (
+            requirement_fingerprint
+        ),
+        "feature_history_fingerprint": (
+            built["feature_history_fingerprint"]
+        ),
+        "feature_history_source": FINALIZED_CANDLE_SOURCE,
+        "feature_history_build_duration_ms": str(
+            duration_ms.quantize(Decimal("0.000001"))
+        ),
+        "timeframes": audit_timeframes,
+    }
+    return {
+        "ok": True,
+        "required": True,
+        "reason": None,
+        "feature_history": built["feature_history"],
+        "audit": audit,
+    }
+
+
+async def build_paper_feature_history(
+    *,
+    repository: Any,
+    agent: dict[str, Any],
+    symbol: str,
+    exchange: str,
+    intelligence_run: dict[str, Any],
+) -> dict[str, Any]:
+    genome = agent.get("genome") or {}
+    requirements = history_requirements_for_genome(genome)
+    if not requirements:
+        return {
+            "ok": True,
+            "required": False,
+            "reason": None,
+            "feature_history": {},
+            "audit": None,
+        }
+
+    authority_reason = _authority_failure_reason(agent)
+    if authority_reason is not None:
         return _failure(
-            str(built["reason"]),
+            authority_reason,
             required=True,
             strategy_version_id=agent.get(
                 "strategy_version_id"
@@ -469,78 +464,19 @@ async def build_paper_feature_history(
             ),
         )
 
-    audit_timeframes: dict[str, Any] = {}
-    for interval_text, metadata in (
-        built["timeframes"].items()
-    ):
-        interval = int(interval_text)
-        audit_timeframes[
-            str(interval)
-        ] = {
-            **metadata,
-            "quant_snapshot_anchor": (
-                _utc_text(
-                    cutoff_open_times[
-                        interval
-                    ]
-                )
+    return await build_point_in_time_feature_history(
+        repository=repository,
+        genome=genome,
+        symbol=symbol,
+        exchange=exchange,
+        intelligence_run=intelligence_run,
+        audit_context={
+            "strategy_version_id": str(
+                agent["strategy_version_id"]
             ),
-            "finalized_candle_version_ids": (
-                finalized_ids[interval]
+            "activation_id": int(
+                agent["paper_activation_id"]
             ),
-            "finalized_candle_fingerprints": (
-                finalized_fingerprints[
-                    interval
-                ]
-            ),
-        }
-
-    duration_ms = Decimal(
-        time.perf_counter_ns() - started_ns
-    ) / Decimal("1000000")
-    audit = {
-        "status": "ready",
-        "strategy_version_id": str(
-            agent["strategy_version_id"]
-        ),
-        "activation_id": int(
-            agent["paper_activation_id"]
-        ),
-        "runtime_contract_version": (
-            PAPER_FEATURE_HISTORY_RUNTIME_CONTRACT_VERSION
-        ),
-        "feature_engine_version": (
-            FEATURE_ENGINE_VERSION
-        ),
-        "feature_history_schema_version": (
-            FEATURE_HISTORY_SCHEMA_VERSION
-        ),
-        "history_requirement_fingerprint": (
-            requirement_fingerprint
-        ),
-        "feature_history_fingerprint": (
-            built[
-                "feature_history_fingerprint"
-            ]
-        ),
-        "feature_history_source": (
-            FINALIZED_CANDLE_SOURCE
-        ),
-        "feature_history_build_duration_ms": (
-            str(
-                duration_ms.quantize(
-                    Decimal("0.000001")
-                )
-            )
-        ),
-        "timeframes": audit_timeframes,
-    }
-    return {
-        "ok": True,
-        "required": True,
-        "reason": None,
-        "feature_history": (
-            built["feature_history"]
-        ),
-        "audit": audit,
-    }
+            "runtime_context": "champion_paper",
+        },
+    )
