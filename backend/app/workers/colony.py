@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.services.clock import utc_now
 from app.config import get_settings
 from app.domain.models import ExecutionMode, TradeAction
 from app.services.agent_strategy import (
@@ -275,7 +276,7 @@ def _market_reference_age_seconds(
     if observed.tzinfo is None:
         observed = observed.replace(tzinfo=timezone.utc)
 
-    current_time = now or datetime.now(timezone.utc)
+    current_time = now or utc_now()
     age_seconds = max(
         0.0,
         (current_time - observed.astimezone(timezone.utc)).total_seconds(),
@@ -311,7 +312,7 @@ async def _colony_risk_snapshot(
             },
         }
 
-    risk_date = datetime.now(timezone.utc).date()
+    risk_date = utc_now().date()
     current_net = await repository.get_colony_risk_net_equity(
         risk_date=risk_date,
     )
@@ -583,7 +584,7 @@ async def _process_protective_exits(
             return 0
 
     closed = 0
-    now = datetime.now(timezone.utc)
+    now = utc_now()
     for agent in agents:
         for position in await repository.get_open_positions(agent["id"]):
             symbol = str(position["symbol"])
@@ -820,7 +821,7 @@ async def _process_lifecycle_v1(
                 exchange=exchange,
             )
 
-        transitioned_at = datetime.now(timezone.utc)
+        transitioned_at = utc_now()
         await repository.apply_lifecycle_transition(
             agent_id=refreshed["id"],
             evaluation=evaluation,
@@ -1168,7 +1169,7 @@ async def run_once() -> None:
                     in {"ACTIVE", "DRAINING", "SUSPENDED"}
                 )
 
-                decision_as_of = datetime.now(timezone.utc)
+                decision_as_of = utc_now()
                 quant_context = (
                     intelligence_run.get("quant_context") or {}
                 )
