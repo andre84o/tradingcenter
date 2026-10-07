@@ -1064,7 +1064,11 @@ async def run_once() -> None:
                 agent.get("execution_role") or "evolution"
             )
             experiment_runtime_enabled = bool(
-                settings.paper_experiment_runtime_enabled
+                getattr(
+                    settings,
+                    "paper_experiment_runtime_enabled",
+                    False,
+                )
             )
             experiment_runtime = {
                 "policy_version": (
