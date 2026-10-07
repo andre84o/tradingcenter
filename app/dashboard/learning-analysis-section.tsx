@@ -219,6 +219,33 @@ type ProvenanceChain = {
     symbol?: string;
     realized_pnl_usd?: string | number | null;
   }>;
+  execution_order_events?: Array<{
+    id?: string;
+    event_sequence?: number;
+    order_id?: string;
+    status?: string;
+    source?: string;
+    source_event_id?: string | null;
+    details?: Record<string, unknown>;
+    occurred_at?: string;
+    created_at?: string;
+  }>;
+  execution_order_aggregates?: Array<{
+    order_id?: string;
+    exchange?: string;
+    symbol?: string;
+    side?: string;
+    execution_mode?: string;
+    simulated?: boolean;
+    status?: string;
+    requested_quantity?: string | number | null;
+    filled_quantity?: string | number | null;
+    remaining_quantity?: string | number | null;
+    average_fill_price_usd?: string | number | null;
+    fill_count?: number;
+    first_fill_at?: string | null;
+    latest_fill_at?: string | null;
+  }>;
   outcomes: Array<{
     id?: string;
     outcome?: string;
@@ -240,6 +267,8 @@ type ProvenanceChain = {
     experience_recall_decision_effect?: boolean;
     runtime_intelligence_linked: boolean;
     risk_evaluation_linked: boolean;
+    execution_order_events_linked?: boolean;
+    execution_order_aggregates_linked?: boolean;
     trade_linked: boolean;
     outcome_linked: boolean;
     experiment_exposure_linked: boolean;
@@ -531,6 +560,8 @@ function ProvenancePanel({
             const recall = chain.runtime_experience_recall;
             const outputs = chain.runtime_intelligence.outputs ?? [];
             const trade = chain.trades?.[0];
+            const orderEvents = chain.execution_order_events ?? [];
+            const orderAggregate = chain.execution_order_aggregates?.[0];
             const outcome = chain.outcomes?.[0];
             const experiment = chain.paper_experiments?.[0];
 
@@ -604,6 +635,23 @@ function ProvenancePanel({
                 proven: chain.integrity.risk_evaluation_linked,
               },
               {
+                label: "Execution",
+                value: orderAggregate
+                  ? `${String(orderAggregate.status ?? "unknown").toUpperCase()} · ${orderAggregate.fill_count ?? 0} fill${orderAggregate.fill_count === 1 ? "" : "s"}`
+                  : trade
+                    ? "Trade linked"
+                    : "No order record",
+                detail: orderEvents.length
+                  ? orderEvents
+                      .map((event) => event.status)
+                      .filter(Boolean)
+                      .join(" → ")
+                  : "No lifecycle events linked",
+                proven:
+                  chain.integrity.execution_order_events_linked === true ||
+                  chain.integrity.execution_order_aggregates_linked === true,
+              },
+              {
                 label: "Outcome",
                 value:
                   outcome?.outcome?.toUpperCase() ??
@@ -670,6 +718,102 @@ function ProvenancePanel({
                     </div>
                   ))}
                 </div>
+
+                {(orderAggregate || orderEvents.length > 0) && (
+                  <div className="mt-3 grid gap-2 lg:grid-cols-2">
+                    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        Execution aggregate
+                      </p>
+                      {orderAggregate ? (
+                        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
+                          <span className="text-slate-500">Order</span>
+                          <span className="break-all text-right text-slate-300">
+                            {shortId(orderAggregate.order_id)}
+                          </span>
+                          <span className="text-slate-500">Status</span>
+                          <span className="text-right text-slate-300">
+                            {String(orderAggregate.status ?? "—").toUpperCase()}
+                          </span>
+                          <span className="text-slate-500">Requested</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {String(orderAggregate.requested_quantity ?? "—")}
+                          </span>
+                          <span className="text-slate-500">Filled</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {String(orderAggregate.filled_quantity ?? "—")}
+                          </span>
+                          <span className="text-slate-500">Remaining</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {String(orderAggregate.remaining_quantity ?? "—")}
+                          </span>
+                          <span className="text-slate-500">Average fill</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {fixed(orderAggregate.average_fill_price_usd)}
+                          </span>
+                          <span className="text-slate-500">Fill count</span>
+                          <span className="text-right tabular-nums text-slate-300">
+                            {orderAggregate.fill_count ?? 0}
+                          </span>
+                          <span className="text-slate-500">First fill</span>
+                          <span className="text-right text-slate-300">
+                            {dateTime(orderAggregate.first_fill_at)}
+                          </span>
+                          <span className="text-slate-500">Latest fill</span>
+                          <span className="text-right text-slate-300">
+                            {dateTime(orderAggregate.latest_fill_at)}
+                          </span>
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-[10px] text-slate-500">
+                          No derived aggregate is linked.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        Order lifecycle
+                      </p>
+                      {orderEvents.length ? (
+                        <div className="mt-2 space-y-2">
+                          {orderEvents.map((event, eventIndex) => (
+                            <div
+                              key={event.id ?? `${event.order_id ?? "order"}-${event.event_sequence ?? eventIndex}`}
+                              className="rounded-lg border border-white/[0.05] bg-black/15 p-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-medium text-slate-200">
+                                  #{event.event_sequence ?? eventIndex + 1}{" "}
+                                  {String(event.status ?? "unknown").toUpperCase()}
+                                </span>
+                                <span className="text-[9px] text-slate-500">
+                                  {event.source ?? "—"}
+                                </span>
+                              </div>
+                              <p className="mt-1 break-all text-[9px] text-slate-500">
+                                {event.source_event_id ?? "No source event ID"}
+                              </p>
+                              <p className="mt-1 text-[9px] text-slate-600">
+                                {dateTime(event.occurred_at)}
+                              </p>
+                              {event.details &&
+                                Object.keys(event.details).length > 0 && (
+                                  <p className="mt-1 break-all font-mono text-[9px] text-slate-600">
+                                    {JSON.stringify(event.details)}
+                                  </p>
+                                )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-[10px] text-slate-500">
+                          No append-only order events are linked.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {!chain.integrity.knowledge_runtime_consumption_proven && (
                   <p className="mt-3 text-[10px] text-slate-600">

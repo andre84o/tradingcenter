@@ -7,6 +7,9 @@ from uuid import uuid4
 import pytest
 
 from app.domain.models import PaperOrderRequest, TradeAction
+from app.services.decision_provenance_repository import (
+    PostgresDecisionProvenanceRepository,
+)
 from app.services.paper import execute_paper_order
 from app.services.postgres_repositories import (
     PostgresColonyRepository,
@@ -487,3 +490,27 @@ async def _exercise_execution_provenance() -> None:
         second_observation_id,
         third_observation_id,
     ]
+
+    provenance_repository = PostgresDecisionProvenanceRepository(
+        database_url=DATABASE_URL
+    )
+    provenance = await provenance_repository.get_decision_provenance(
+        decision_id=first_decision_id
+    )
+    assert provenance is not None
+    assert [
+        row["status"]
+        for row in provenance["execution_order_events"]
+    ] == ["submitted", "filled"]
+    assert len(provenance["execution_order_aggregates"]) == 1
+    aggregate = provenance["execution_order_aggregates"][0]
+    assert Decimal(str(aggregate["filled_quantity"])) == Decimal(
+        str(aggregate["requested_quantity"])
+    )
+    assert Decimal(str(aggregate["remaining_quantity"])) == Decimal("0")
+    assert int(aggregate["fill_count"]) == 1
+    assert provenance["integrity"]["execution_order_events_linked"] is True
+    assert (
+        provenance["integrity"]["execution_order_aggregates_linked"]
+        is True
+    )
