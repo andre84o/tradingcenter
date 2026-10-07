@@ -50,6 +50,16 @@ type ResearchSummary = {
     cache_hits?: number;
     cache_misses?: number;
   };
+  research_kind?: string;
+  return_pct?: string | null;
+  max_drawdown_pct?: string | null;
+  trade_count?: number;
+  wins?: number;
+  losses?: number;
+  flats?: number;
+  win_rate_pct?: string | null;
+  mean_holding_minutes?: string | number | null;
+  mean_allocation_pct?: string | number | null;
 };
 
 type ResearchExperiment = {
@@ -132,6 +142,38 @@ function numberValue(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function experimentSummaryMetric(
+  experiment: Pick<ResearchExperiment, "summary" | "window_count">,
+): SummaryMetric {
+  const summary = experiment.summary ?? {};
+  if (summary.strategy) return summary.strategy;
+
+  const returnPct = summary.return_pct ?? null;
+  const returnValue = numberValue(returnPct);
+  const wins = summary.wins ?? 0;
+  const losses = summary.losses ?? 0;
+
+  return {
+    windows: summary.window_count ?? experiment.window_count,
+    compound_return_pct: returnPct,
+    mean_return_pct: returnPct,
+    positive_windows: returnValue !== null && returnValue > 0 ? 1 : 0,
+    worst_max_drawdown_pct: summary.max_drawdown_pct ?? null,
+    trade_count: summary.trade_count ?? wins + losses,
+    wins,
+    losses,
+    win_rate_pct: summary.win_rate_pct ?? null,
+  };
+}
+
+function hasBenchmarkSummary(summary: ResearchSummary) {
+  return Boolean(
+    summary.buy_and_hold ||
+    summary.sma_trend ||
+    summary.paired_deltas
+  );
 }
 
 function pct(value: string | number | null | undefined) {
@@ -947,10 +989,11 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   }
 
   const summary = detail?.summary ?? {};
-  const strategy = summary.strategy ?? {};
+  const strategy = detail ? experimentSummaryMetric(detail) : {};
   const buyHold = summary.buy_and_hold ?? {};
   const sma = summary.sma_trend ?? {};
   const deltas = summary.paired_deltas ?? {};
+  const hasBenchmarkComparison = hasBenchmarkSummary(summary);
 
   return (
     <section className="space-y-5">
@@ -1006,8 +1049,9 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                 </div>
                 <div className="space-y-2">
                   {visibleExperiments.map((experiment) => {
-                    const ret     = experiment.summary?.strategy?.compound_return_pct;
-                    const winRate = experiment.summary?.strategy?.win_rate_pct;
+                    const metrics = experimentSummaryMetric(experiment);
+                    const ret = metrics.compound_return_pct;
+                    const winRate = metrics.win_rate_pct;
                     return (
                       <button
                         key={experiment.id}
@@ -1067,7 +1111,9 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
                         </div>
                       </div>
                       <div className="mt-5 flex flex-wrap gap-2">
-                        {detailTabs.map((tab) => (
+                        {detailTabs
+                          .filter((tab) => tab.id !== "jämförelse" || hasBenchmarkComparison)
+                          .map((tab) => (
                           <button
                             key={tab.id}
                             type="button"
