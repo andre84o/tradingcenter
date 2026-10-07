@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.clock import utc_now
 from app.domain.models import TradeAction
 
 ZERO = Decimal("0")
@@ -207,7 +208,7 @@ def evaluate_risk(
     forced_exit_reason: str | None = None,
     now: datetime | None = None,
 ) -> RiskApproval:
-    current_time = now or datetime.now(timezone.utc)
+    current_time = now or utc_now()
     peak = max(context.peak_net_equity_usd, ZERO)
     drawdown = (
         ZERO
