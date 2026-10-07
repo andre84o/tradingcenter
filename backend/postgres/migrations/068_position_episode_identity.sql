@@ -46,9 +46,6 @@ update public.trade_learning_outcomes
 set position_episode_id = id
 where position_episode_id is null;
 
-alter table public.trade_learning_outcomes
-  alter column position_episode_id set not null;
-
 create unique index if not exists
   trade_learning_outcomes_position_episode_unique
   on public.trade_learning_outcomes(position_episode_id);
