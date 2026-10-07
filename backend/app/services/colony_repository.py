@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -599,6 +599,13 @@ class SupabaseColonyRepository:
             "strategy_snapshot": strategy_snapshot,
             "market_snapshot": market_snapshot,
         }
+        market_observation_id = market_snapshot.get(
+            "market_observation_id"
+        )
+        if market_observation_id is not None:
+            body["market_observation_id"] = int(
+                market_observation_id
+            )
         if intelligence_run_id is not None:
             body["intelligence_run_id"] = str(
                 intelligence_run_id
@@ -709,6 +716,27 @@ class SupabaseColonyRepository:
             agent_id=agent_id,
             symbol=fill.symbol,
         )
+        position_episode_id = (
+            str(existing["position_episode_id"])
+            if existing is not None
+            else str(uuid4())
+        )
+        if (
+            existing is None
+            and fill.position_quantity_after > 0
+        ):
+            await self._request(
+                "POST",
+                "position_episodes",
+                json_body={
+                    "id": position_episode_id,
+                    "agent_id": agent_id,
+                    "symbol": fill.symbol,
+                    "opened_at": now.isoformat(),
+                },
+                prefer="return=minimal",
+            )
+
         if fill.position_quantity_after > 0:
             opened_at = (
                 existing["opened_at"]
@@ -783,6 +811,7 @@ class SupabaseColonyRepository:
                         else None
                     ),
                     "updated_at": now.isoformat(),
+                    "position_episode_id": position_episode_id,
                 },
                 prefer=(
                     "resolution=merge-duplicates,"
@@ -790,6 +819,18 @@ class SupabaseColonyRepository:
                 ),
             )
         elif existing:
+            await self._request(
+                "PATCH",
+                "position_episodes",
+                params={
+                    "id": f"eq.{position_episode_id}",
+                    "closed_at": "is.null",
+                },
+                json_body={
+                    "closed_at": now.isoformat(),
+                },
+                prefer="return=minimal",
+            )
             await self._request(
                 "DELETE",
                 "paper_positions",
@@ -804,6 +845,20 @@ class SupabaseColonyRepository:
             "buy"
             if fill.action == TradeAction.BUY
             else "sell"
+        )
+        decision_rows = await self._request(
+            "GET",
+            "agent_decisions",
+            params={
+                "select": "market_observation_id",
+                "id": f"eq.{decision_id}",
+                "limit": "1",
+            },
+        )
+        market_observation_id = (
+            decision_rows[0].get("market_observation_id")
+            if decision_rows
+            else None
         )
         await self._request(
             "POST",
@@ -836,6 +891,8 @@ class SupabaseColonyRepository:
                     if side == "sell"
                     else None
                 ),
+                "position_episode_id": position_episode_id,
+                "market_observation_id": market_observation_id,
             },
             prefer="return=minimal",
         )
