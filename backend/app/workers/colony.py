@@ -3,6 +3,7 @@ import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from app.config import get_settings
 from app.domain.models import ExecutionMode, TradeAction
@@ -1117,7 +1118,7 @@ async def run_once() -> None:
                 "effective_risk_genome_fingerprint"
             ] = canonical_fingerprint(risk_genome)
             applied_experiment_assignment_ids = [
-                item["assignment_id"]
+                UUID(str(item["assignment_id"]))
                 for item in experiment_runtime.get(
                     "applied_assignments",
                     [],
