@@ -11,7 +11,10 @@ from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
     PostgresPaperExperimentRepository,
 )
-from app.services.paper_experiments import choose_variant
+from app.services.paper_experiments import (
+    build_runtime_sizing_overlay,
+    choose_variant,
+)
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -207,6 +210,38 @@ async def _exercise_paper_experiment_repository() -> None:
         assert running["status"] == "RUNNING"
         assert running["enrollment_policy"] == "fixed_pre_start_v1"
 
+        control_runtime = (
+            await repository.get_active_runtime_assignments(
+                agent_id=control_agent_id,
+            )
+        )
+        treatment_runtime = (
+            await repository.get_active_runtime_assignments(
+                agent_id=treatment_agent_id,
+            )
+        )
+        assert len(control_runtime) == 1
+        assert len(treatment_runtime) == 1
+        assert control_runtime[0]["variant_key"] == "control"
+        assert treatment_runtime[0]["variant_key"] == "treatment"
+
+        control_overlay = build_runtime_sizing_overlay(
+            base_genome={"entry_cash_pct": "0.07"},
+            assignments=control_runtime,
+        )
+        treatment_overlay = build_runtime_sizing_overlay(
+            base_genome={"entry_cash_pct": "0.07"},
+            assignments=treatment_runtime,
+        )
+        assert (
+            control_overlay["effective_genome"]["entry_cash_pct"]
+            == "0.08"
+        )
+        assert (
+            treatment_overlay["effective_genome"]["entry_cash_pct"]
+            == "0.1"
+        )
+
         with pytest.raises(
             PaperExperimentRepositoryError,
             match="assignments are frozen",
@@ -226,6 +261,7 @@ async def _exercise_paper_experiment_repository() -> None:
             agent_id=agent_id,
             decision_id=decision_id,
             context_snapshot={"test": True},
+            assignment_ids=[assignment["id"]],
         )
         assert inserted == 1
         assert (
@@ -233,6 +269,7 @@ async def _exercise_paper_experiment_repository() -> None:
                 agent_id=agent_id,
                 decision_id=decision_id,
                 context_snapshot={"test": True},
+                assignment_ids=[assignment["id"]],
             )
             == 0
         )

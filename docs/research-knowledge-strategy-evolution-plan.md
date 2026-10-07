@@ -1094,7 +1094,7 @@ Implementerat i feature-branchen:
 - protected read-only API + dashboard-panel;
 - explicit `execution_authority=false`, `paper_mutation_authority=false`, `risk_guard_mutation_authority=false`, `promotion_authority=false`, `live_execution_authority=false`.
 
-V1 **applicerar inte treatment-parametern**. Ett framtida test som faktiskt ändrar exempelvis `entry_cash_pct` kräver separat versionerad PAPER-policy och explicit operatorbeslut. Assignment är evidensinfrastruktur, inte mutationsrätt.
+V1 assignment/exposure-kontraktet muterar fortfarande inte PAPER direkt. Den separata versionerade runtime-policyn `paper-experiment-runtime-sizing-v1` kan däremot, efter explicit operatorbeslut via `PAPER_EXPERIMENT_RUNTIME_ENABLED=true`, applicera endast bounded `entry_cash_pct` (5–10 %) på en ephemeral Risk Guard-genome-view för evolution-agenter. Stored genome, signal, Strategy Version, Champion identity och Risk Guard-regler ändras inte. Overlapping/unsupported runtime-parametrar fail-closed och exposures skrivs endast för assignments vars treatment faktiskt applicerades.
 
 ### Decision Provenance v1
 
