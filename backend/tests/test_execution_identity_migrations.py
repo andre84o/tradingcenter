@@ -38,3 +38,23 @@ def test_execution_order_fill_identity_migration_contract() -> None:
     assert "execution_order_id" in sql
     assert "execution_fill_id" in sql
     assert "position_episode_id" in sql
+
+
+def test_execution_order_lifecycle_migration_contract() -> None:
+    sql = (
+        ROOT
+        / "postgres"
+        / "migrations"
+        / "072_execution_order_lifecycle.sql"
+    ).read_text()
+
+    assert "create table public.execution_order_events" in sql
+    assert "event_sequence bigint generated always as identity" in sql
+    assert "execution_order_events_source_event_unique" in sql
+    assert "execution_order_events_append_only" in sql
+    assert "migration_072_backfill" in sql
+    assert "create or replace view public.execution_order_aggregates" in sql
+    assert "filled_quantity" in sql
+    assert "remaining_quantity" in sql
+    assert "average_fill_price_usd" in sql
+    assert "fill_count" in sql

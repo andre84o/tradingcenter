@@ -7,6 +7,7 @@ import pytest
 
 from app.domain.models import ExecutionMode, TradeAction
 from app.services.execution import (
+    ExecutionVenueCapabilityError,
     ExecutionVenueError,
     PaperExecutionVenue,
     create_execution_venue,
@@ -65,6 +66,17 @@ def test_factory_returns_only_registered_paper_venue() -> None:
     assert venue.provider == "paper"
     assert venue.execution_mode == ExecutionMode.PAPER
     assert venue.simulated is True
+    assert venue.capabilities.supported_order_types == frozenset({"market"})
+    assert venue.capabilities.supported_actions == frozenset(
+        {
+            TradeAction.BUY,
+            TradeAction.SELL,
+            TradeAction.CLOSE,
+        }
+    )
+    assert venue.capabilities.supports_cancel is False
+    assert venue.capabilities.supports_update is False
+    assert venue.capabilities.supports_partial_fills is False
 
 
 def test_factory_fails_closed_for_unimplemented_paper_provider() -> None:
@@ -153,6 +165,39 @@ def test_paper_venue_does_not_execute_rejected_approval() -> None:
     )
 
     assert executed is False
+    assert repository.account_reads == 0
+    assert repository.position_reads == 0
+    assert repository.applied == []
+
+
+def test_paper_venue_capability_gate_rejects_unsupported_action() -> None:
+    repository = FakeRepository()
+    venue = create_execution_venue(_settings())
+    approval = SimpleNamespace(
+        approved=True,
+        approved_action=TradeAction.HOLD,
+        approved_notional_usd=Decimal("0"),
+    )
+
+    with pytest.raises(
+        ExecutionVenueCapabilityError,
+        match="hold",
+    ):
+        asyncio.run(
+            venue.execute_approved(
+                repository=repository,
+                agent={
+                    "id": uuid4(),
+                    "trading_style": "day",
+                },
+                symbol="BTC/USD",
+                market_price_usd=Decimal("100"),
+                decision_id=uuid4(),
+                approval=approval,
+                settings=_settings(),
+            )
+        )
+
     assert repository.account_reads == 0
     assert repository.position_reads == 0
     assert repository.applied == []
