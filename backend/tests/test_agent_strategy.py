@@ -524,6 +524,9 @@ def test_legacy_normalization_preserves_neutral_chief_reserve() -> None:
 
 def test_active_normalization_excludes_unavailable_components() -> None:
     genome = dict(_genome("conservative-day"))
+    genome["score_normalization_policy"] = (
+        SCORE_NORMALIZATION_ACTIVE_V2
+    )
     run = _bullish_run()
     run["final_decisions"]["decision_engine"] = (
         "python_agent_strategy_v2"
@@ -589,11 +592,11 @@ def test_missing_normalization_policy_defaults_to_legacy_v1() -> None:
     assert signal.action == TradeAction.HOLD
 
 
-def test_seed_genomes_explicitly_opt_into_active_normalization_v2() -> None:
-    assert {
-        genome["score_normalization_policy"]
+def test_seed_genomes_remain_legacy_until_validation() -> None:
+    assert all(
+        "score_normalization_policy" not in genome
         for genome in SEED_AGENT_GENOMES
-    } == {SCORE_NORMALIZATION_ACTIVE_V2}
+    )
 
 
 def test_python_chief_carries_event_risk_to_risk_guard_metadata() -> None:
