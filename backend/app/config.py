@@ -341,6 +341,21 @@ class Settings(BaseSettings):
                 "PAPER_VENUE_SHADOW_ENABLED requires "
                 "DATABASE_BACKEND=postgres"
             )
+        default_okx_profile = (
+            "okx-eea-spot-regular-2026-09-25-v1"
+        )
+        if (
+            self.okx_shadow_profile_version == default_okx_profile
+            and (
+                self.okx_shadow_maker_fee_bps != Decimal("10")
+                or self.okx_shadow_taker_fee_bps != Decimal("20")
+                or self.okx_shadow_slippage_bps != Decimal("5")
+            )
+        ):
+            raise ValueError(
+                "Changing the frozen default OKX shadow economics "
+                "requires a new OKX_SHADOW_PROFILE_VERSION"
+            )
 
         if min(
             self.paper_shadow_poll_seconds,
