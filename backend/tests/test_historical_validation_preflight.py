@@ -285,7 +285,7 @@ def test_adapter_preflight_endpoint(monkeypatch) -> None:
             "research_experiment_id": str(EXPERIMENT_ID),
             "research_experiment_status": "completed",
             "existing_run_id": None,
-            "analyzer_version": "learning-analyzer-v1.1",
+            "analyzer_version": "learning-analyzer-v1.2",
             "analysis_policy_version": "descriptive-v1",
             "feature_registry_version": "decision-features-v1",
             "metrics": {

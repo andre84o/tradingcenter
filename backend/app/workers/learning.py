@@ -21,6 +21,9 @@ from app.services.knowledge_forward_repository import (
 from app.services.knowledge_paper_trade_projection import (
     project_paper_trade_snapshot_knowledge,
 )
+from app.services.knowledge_paper_trades import (
+    PROJECTOR_VERSION as PAPER_TRADE_PROJECTOR_VERSION,
+)
 from app.services.knowledge_repository import (
     PostgresKnowledgeRepository,
 )
@@ -214,6 +217,7 @@ async def run_learning_cycle() -> dict[str, int]:
         pending_snapshots = await (
             forward_knowledge_repository
             .get_pending_paper_trade_projection_keys(
+                projector_version=PAPER_TRADE_PROJECTOR_VERSION,
                 limit=100,
             )
         )

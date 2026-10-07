@@ -10,7 +10,8 @@ from app.services.knowledge_bank import (
 
 
 PROJECTOR_NAME = "paper-trade-forward"
-PROJECTOR_VERSION = "v3"
+PROJECTOR_VERSION = "v4"
+COST_DRAG_ATTRIBUTION_VERSION = "cost-drag-attribution-v1"
 SOURCE_KIND = "paper_trade_snapshot"
 
 
@@ -105,6 +106,14 @@ def _stable_row(row: dict[str, Any]) -> dict[str, Any]:
             "excess_return_pct",
             "return_attribution_available",
             "return_attribution_version",
+            "cost_drag_attribution_available",
+            "cost_drag_attribution_version",
+            "market_reference_return_pct",
+            "slippage_drag_pct",
+            "fee_drag_pct",
+            "ai_drag_pct",
+            "economic_return_pct",
+            "total_friction_pct",
             "exchange_fee_usd",
             "slippage_cost_usd",
             "mfe_pct",
@@ -208,6 +217,65 @@ def _performance_metrics(
         for row in attributed_rows
         if (
             value := _decimal(row.get("excess_return_pct"))
+        )
+        is not None
+    ]
+    cost_attributed_rows = [
+        row
+        for row in rows
+        if bool(row.get("cost_drag_attribution_available"))
+        and (
+            row.get("cost_drag_attribution_version")
+            == COST_DRAG_ATTRIBUTION_VERSION
+        )
+    ]
+    market_reference_returns = [
+        value
+        for row in cost_attributed_rows
+        if (
+            value := _decimal(
+                row.get("market_reference_return_pct")
+            )
+        )
+        is not None
+    ]
+    slippage_drags = [
+        value
+        for row in cost_attributed_rows
+        if (
+            value := _decimal(row.get("slippage_drag_pct"))
+        )
+        is not None
+    ]
+    fee_drags = [
+        value
+        for row in cost_attributed_rows
+        if (
+            value := _decimal(row.get("fee_drag_pct"))
+        )
+        is not None
+    ]
+    ai_drags = [
+        value
+        for row in cost_attributed_rows
+        if (
+            value := _decimal(row.get("ai_drag_pct"))
+        )
+        is not None
+    ]
+    economic_returns = [
+        value
+        for row in cost_attributed_rows
+        if (
+            value := _decimal(row.get("economic_return_pct"))
+        )
+        is not None
+    ]
+    total_frictions = [
+        value
+        for row in cost_attributed_rows
+        if (
+            value := _decimal(row.get("total_friction_pct"))
         )
         is not None
     ]
@@ -325,6 +393,29 @@ def _performance_metrics(
             )
             if excess_returns
             else None
+        ),
+        "cost_drag_attribution_version": COST_DRAG_ATTRIBUTION_VERSION,
+        "cost_drag_attribution_count": len(cost_attributed_rows),
+        "cost_drag_attribution_coverage_pct": (
+            _metric(
+                Decimal(len(cost_attributed_rows))
+                / Decimal(len(rows))
+                * Decimal("100")
+            )
+            if rows
+            else None
+        ),
+        "mean_market_reference_return_pct": _metric(
+            _mean(market_reference_returns)
+        ),
+        "mean_slippage_drag_pct": _metric(_mean(slippage_drags)),
+        "mean_fee_drag_pct": _metric(_mean(fee_drags)),
+        "mean_ai_drag_pct": _metric(_mean(ai_drags)),
+        "mean_economic_return_pct": _metric(
+            _mean(economic_returns)
+        ),
+        "mean_total_friction_pct": _metric(
+            _mean(total_frictions)
         ),
         "mean_mfe_pct": _metric(_mean(mfes)),
         "mean_mae_pct": _metric(_mean(maes)),

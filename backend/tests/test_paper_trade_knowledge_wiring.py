@@ -29,8 +29,10 @@ class _ForwardRepository:
     async def get_pending_paper_trade_projection_keys(
         self,
         *,
+        projector_version: str,
         limit: int,
     ):
+        assert projector_version == "v4"
         assert limit == 100
         return list(self.pending)
 
