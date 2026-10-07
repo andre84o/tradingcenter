@@ -268,7 +268,7 @@ async def _validated_candidate_becomes_one_challenger() -> None:
     assert detail["config_snapshot"]["research_only"] is True
     assert (
         detail["provenance"]["proposal_policy_version"]
-        == "validated-candidate-challenger-v2"
+        == "validated-candidate-challenger-v3"
     )
     assert detail["provenance"]["paper_promotion_allowed"] is False
     assert detail["provenance"]["evidence_policy"]["status"] == (
