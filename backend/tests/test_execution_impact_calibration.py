@@ -115,3 +115,19 @@ def test_summary_is_descriptive_only() -> None:
     assert summary["impact_bps_p50"] == Decimal("1")
     assert summary["impact_bps_p90"] == Decimal("10")
     assert summary["execution_authority"] is False
+
+
+def test_zero_size_top_level_is_not_used_as_best_price() -> None:
+    estimate = estimate_depth_impact(
+        side="buy",
+        quantity="1",
+        bids=[["99", "1"]],
+        asks=[
+            ["100", "0"],
+            ["101", "1"],
+        ],
+        source="source",
+    )
+
+    assert estimate.best_price == Decimal("101")
+    assert estimate.impact_bps == Decimal("0")

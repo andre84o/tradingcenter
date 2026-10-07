@@ -113,7 +113,15 @@ def estimate_depth_impact(
             "No executable depth levels available"
         )
 
-    levels = [_level(row) for row in raw_levels]
+    levels = [
+        level
+        for row in raw_levels
+        if (level := _level(row))[1] > ZERO
+    ]
+    if not levels:
+        raise ExecutionImpactCalibrationError(
+            "Captured depth has no positive executable size"
+        )
     levels.sort(
         key=lambda row: row[0],
         reverse=normalized_side == "sell",
