@@ -576,7 +576,7 @@ def build_component_reachability_audit(
                 SCORE_NORMALIZATION_ACTIVE_V2,
             ],
             "default_when_missing": SCORE_NORMALIZATION_LEGACY_V1,
-            "seed_policy": SCORE_NORMALIZATION_ACTIVE_V2,
+            "seed_policy": SCORE_NORMALIZATION_LEGACY_V1,
             "active_contributors_v2": (
                 "denominator includes only contribution-available "
                 "component weights"
@@ -584,7 +584,8 @@ def build_component_reachability_audit(
             "legacy_retained_v1": (
                 "denominator retains all configured component weights"
             ),
-            "score_behavior_changed": True,
+            "score_behavior_changed": False,
+            "versioned_alternative_available": True,
             "change_is_explicitly_versioned": True,
             "reachability_scope": (
                 "pre_critic_pre_higher_timeframe_score_gate"
