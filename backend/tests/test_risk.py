@@ -396,3 +396,28 @@ def test_stale_market_reference_never_blocks_exit() -> None:
     assert result.approved is True
     assert result.approved_action == TradeAction.CLOSE
     assert result.reason == "approved_exit"
+
+
+def test_projected_portfolio_heat_is_audit_only() -> None:
+    result = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.70"),
+        context=_context(
+            colony_current_net_equity_usd=Decimal("100"),
+            colony_stop_risk_usd=Decimal("3"),
+            colony_portfolio_heat_pct=Decimal("3"),
+        ),
+        fee_bps=Decimal("0"),
+    )
+
+    assert result.approved is True
+    heat = result.audit_snapshot["portfolio_heat"]
+    assert heat["current_stop_risk_usd"] == "3"
+    assert heat["current_portfolio_heat_pct"] == "3"
+    assert heat["incremental_stop_risk_usd"] == "0.400"
+    assert heat["projected_stop_risk_usd"] == "3.400"
+    assert heat["projected_portfolio_heat_pct"] == "3.400"
+    assert heat["authority"] == {
+        "observational_only": True,
+        "risk_guard_effect": False,
+    }

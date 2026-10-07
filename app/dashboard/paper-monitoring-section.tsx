@@ -72,6 +72,23 @@ export type PaperMonitoring = {
     daily_loss_limit_usd?: string;
     daily_loss_utilization_pct?: string;
     total_exposure_usd?: string;
+    portfolio_heat_status?: string;
+    stop_risk_usd?: string;
+    portfolio_heat_pct?: string;
+    portfolio_heat?: {
+      version?: string;
+      status?: string;
+      stop_risk_usd?: string;
+      portfolio_heat_pct?: string;
+      position_count?: number;
+      positions_with_stop?: number;
+      missing_stop_count?: number;
+      missing_price_count?: number;
+      authority?: {
+        observational_only?: boolean;
+        risk_guard_effect?: boolean;
+      };
+    };
     exposure_pct?: string;
     exposure_limit_pct?: string;
     exposure_limit_usd?: string;

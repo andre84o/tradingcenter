@@ -4,6 +4,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.services.clock import utc_now
 from app.services.market_structure import (
     compute_market_structure,
     extract_confirmed_pivots,
@@ -413,7 +414,7 @@ def _compute_quant_snapshot_from_frame(
         "symbol": symbol,
         "interval_minutes": interval_minutes,
         "calculated_at": (
-            datetime.now(timezone.utc).isoformat()
+            utc_now().isoformat()
         ),
         "source_candle_open_time": (
             source_time.isoformat()
@@ -493,7 +494,7 @@ def compute_quant_snapshot(
 
     frame = prepare_quant_frame(candles)
 
-    now = as_of or datetime.now(timezone.utc)
+    now = as_of or utc_now()
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
 
