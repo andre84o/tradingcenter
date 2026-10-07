@@ -106,8 +106,11 @@ done
 
 echo "[bootstrap] systemd_manifest_ok count=${#expected_units[@]}"
 
-if command -v systemd-analyze >/dev/null 2>&1; then
-  systemd-analyze verify     "${expected_units[@]/#/$APP_DIR/deploy/systemd/}"     >/dev/null
+if command -v systemd-analyze >/dev/null 2>&1 \
+  && [[ -x "$BACKEND_DIR/.venv/bin/python" ]]; then
+  systemd-analyze verify \
+    "${expected_units[@]/#/$APP_DIR/deploy/systemd/}" \
+    >/dev/null
   echo "[bootstrap] systemd_analyze=ok"
 else
   echo "[bootstrap] systemd_analyze=skipped"
@@ -141,7 +144,7 @@ if [[ "$MODE" == "verify" ]]; then
   exit 0
 fi
 
-for command in "$PYTHON_BIN" psql sudo systemctl; do
+for command in "$PYTHON_BIN" psql sudo systemctl curl; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "Missing install prerequisite: $command" >&2
     exit 1
