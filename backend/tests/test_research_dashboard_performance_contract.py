@@ -5,18 +5,23 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def test_research_tabs_lazy_load_and_preserve_mounted_state() -> None:
+def test_research_tabs_lazy_load_and_cache_navigation_state() -> None:
     source = (
         _repo_root()
         / "app/dashboard/research-section.tsx"
     ).read_text(encoding="utf-8")
 
     assert (
-        "experimentsLoadedRef" in source
+        "expHistCache" in source
+        or "experimentsLoadedRef" in source
         or "experimentsListCache" in source
     )
-    assert 'if (area !== "experiments") return;' in source
-    assert "experimentCacheRef" in source
+    assert '{area === "experiments" && (' in source
+    assert "fetchPage(0, !!expHistCache)" in source
+    assert (
+        "detailCacheRef" in source
+        or "experimentCacheRef" in source
+    )
     assert "Date.now() - cached.loadedAt < 60_000" in source
     assert "visitedAreas.has" in source
     assert "router.replace" not in source
@@ -44,7 +49,7 @@ def test_strategy_experiment_history_supports_flat_summary_shape() -> None:
     assert "summary.return_pct ?? null" in source
     assert "summary.max_drawdown_pct ?? null" in source
     assert "summary.win_rate_pct ?? null" in source
-    assert "const metrics = experimentSummaryMetric(experiment);" in source
+    assert "experimentSummaryMetric(exp)" in source
     assert "const strategy = detail ? experimentSummaryMetric(detail) : {};" in source
     assert "const visibleDetailTabs" in source
     assert "isDirectionalSwingExperiment(detail)" in source
