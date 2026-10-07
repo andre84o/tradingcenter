@@ -1323,7 +1323,7 @@ export function ResearchSection({ apiUrl }: { apiUrl: string }) {
   const visibleDetailTabs: Array<{ id: DetailTab; label: string }> =
     directional
       ? [
-          { id: "resultat", label: t.research.detail.tabs.resultat },
+          { id: "resultat", label: "Results" },
           { id: "trades", label: "Trades" },
           { id: "diagnostics", label: "Diagnostics" },
         ]
