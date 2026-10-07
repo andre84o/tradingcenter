@@ -504,6 +504,27 @@ npm run tauri:dev
 npm run tauri:build
 ```
 
+## VPS bootstrap and migrations
+
+Fresh PostgreSQL/VPS deployments use the repository-owned bootstrap path rather than per-feature setup scripts:
+
+```bash
+cd /opt/tradingcenter/app
+bash deploy/bootstrap-vps.sh --install --apply-migrations
+```
+
+The bootstrap requires the repository at `/opt/tradingcenter/app`, an existing `/etc/tradingcenter/.env` with secrets/config, Python 3.12, PostgreSQL client tools, and `ffmpeg` when Research Learning is enabled. It installs the backend, every versioned systemd unit, starts the core runtime, conditionally starts optional workers from the existing env flags, and verifies the API health endpoint.
+
+PostgreSQL migration identity is the **full filename**, not only the numeric prefix. Historical duplicate prefixes `040`, `045`, `068` and `069` are intentionally frozen and are all represented independently in `backend/postgres/migrations/manifest.txt`. Do not rename historical migrations to make the numbers unique. The canonical runner persists filename + SHA-256 in `tradingcenter_schema_migrations` and fails closed on checksum drift or an interrupted migration.
+
+Existing legacy VPS databases created before the migration ledger must **not** be silently baselined. Use the read-only deployment check instead:
+
+```bash
+bash deploy/bootstrap-vps.sh --verify-only
+```
+
+The CI PostgreSQL job uses the same canonical migration runner on a fresh PostgreSQL 17 database, so every backend/deploy PR continuously proves the fresh-schema path. The older `deploy/setup-*.sh` scripts remain incremental maintenance helpers, not the canonical fresh-server bootstrap.
+
 ## Detailed documentation
 
 Use the root README for system orientation and current boundaries. Detailed contracts belong in dedicated documents:
