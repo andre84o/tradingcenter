@@ -64,6 +64,10 @@ from app.services.challenger_repository import (
 )
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
+from app.services.decision_provenance_repository import (
+    DecisionProvenanceRepositoryError,
+    PostgresDecisionProvenanceRepository,
+)
 from app.services.capability_dashboard import (
     build_capability_dashboard_notices,
     build_capability_dashboard_summary,
@@ -583,6 +587,27 @@ def _require_learning_analysis_repository():
         ) from exc
 
 
+def _require_decision_provenance_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Decision provenance requires PostgreSQL",
+        )
+    try:
+        return PostgresDecisionProvenanceRepository(
+            database_url=settings.database_url
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Decision provenance database is unavailable",
+        ) from exc
+
+
 def _require_evidence_policy_repository():
     settings = get_settings()
     if (
@@ -730,6 +755,61 @@ async def learning_analysis_findings(run_id: UUID):
         "run_id": run_id,
         "findings": findings,
     }
+
+
+@protected_api.get(
+    "/learning/analyses/{run_id}/provenance"
+)
+async def learning_analysis_provenance(
+    run_id: UUID,
+    limit: int = 25,
+):
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 100",
+        )
+    repository = _require_decision_provenance_repository()
+    try:
+        result = await repository.get_analysis_provenance(
+            run_id=run_id,
+            limit=limit,
+        )
+    except DecisionProvenanceRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Learning provenance unavailable",
+        ) from exc
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Learning analysis not found",
+        )
+    return result
+
+
+@protected_api.get(
+    "/decision-provenance/{decision_id}"
+)
+async def decision_provenance(
+    decision_id: UUID,
+):
+    repository = _require_decision_provenance_repository()
+    try:
+        result = await repository.get_decision_provenance(
+            decision_id=decision_id
+        )
+    except DecisionProvenanceRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Decision provenance unavailable",
+        ) from exc
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Decision not found",
+        )
+    return result
 
 
 @protected_api.get(
