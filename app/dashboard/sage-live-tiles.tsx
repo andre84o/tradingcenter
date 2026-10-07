@@ -885,6 +885,8 @@ export function ResearchTiles({
               })
             )}
           </div>
+        </div>
+
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between">
             <Label>Indicator stability</Label>
@@ -939,7 +941,6 @@ export function ResearchTiles({
               })}
             </div>
           )}
-        </div>
         </div>
       </Tile>
 
