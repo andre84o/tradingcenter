@@ -347,7 +347,7 @@ supabase/migrations/         Supabase schema history
 docs/                        Architecture and policy documents
 ```
 
-The repository currently contains **201 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
+The repository currently contains **208 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
 
 ## Authentication and data backend
 
@@ -396,7 +396,8 @@ The authenticated dashboard exposes:
 - AI provider/budget telemetry;
 - learning analyses;
 - Research Learning jobs/candidates;
-- backtests and walk-forward experiments;
+- backtests, walk-forward and PAPER experiments;
+- market intelligence snapshots;
 - Challenger/Champion history;
 - live/replay trading chart.
 
