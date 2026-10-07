@@ -481,8 +481,8 @@ function DirectionalResultPanel({
   const entryFees = numberValue(summary.total_entry_fees_usd) ?? 0;
   const exitFees = numberValue(summary.total_exit_fees_usd) ?? 0;
   const totalFees =
-    summary.total_entry_fees_usd === null &&
-    summary.total_exit_fees_usd === null
+    summary.total_entry_fees_usd == null &&
+    summary.total_exit_fees_usd == null
       ? null
       : entryFees + exitFees;
 
@@ -503,7 +503,11 @@ function DirectionalResultPanel({
         <Metric
           label="Max drawdown"
           value={pct(strategy.worst_max_drawdown_pct)}
-          valueColor={returnColor(strategy.worst_max_drawdown_pct)}
+          valueColor={
+            numberValue(strategy.worst_max_drawdown_pct) === null
+              ? "text-slate-300"
+              : "text-rose-300"
+          }
         />
         <Metric label="Trades" value={strategy.trade_count ?? 0} />
       </div>
@@ -747,7 +751,7 @@ function ExperimentPopup({
               type="button"
               onClick={onClose}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] text-slate-400 transition hover:border-white/30 hover:text-white"
-              aria-label="Stäng"
+              aria-label="Close"
             >
               <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                 <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
