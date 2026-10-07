@@ -763,6 +763,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LEARNING_ENABLED requires DATABASE_BACKEND=postgres"
             )
+        if (
+            self.learning_auto_paper_analysis_enabled
+            and not self.learning_enabled
+        ):
+            raise ValueError(
+                "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED requires "
+                "LEARNING_ENABLED=true"
+            )
 
         if (
             self.research_learning_enabled
