@@ -16,6 +16,8 @@ ONE = Decimal("1")
 
 HIGHER_TIMEFRAME_ENTRY_FILTER_V1 = "higher-timeframe-entry-filter-v1"
 NEWS_SCORE_VERSION = "news-score-v2"
+SCORE_NORMALIZATION_LEGACY_V1 = "legacy-retained-v1"
+SCORE_NORMALIZATION_ACTIVE_V2 = "active-contributors-v2"
 
 
 SEED_AGENT_GENOMES: list[dict[str, Any]] = [
@@ -544,14 +546,69 @@ def evaluate_agent_signal(
         critic_warning = ""
         event_risk = ZERO
 
-    # Keep the legacy chief weight in the denominator when Python chief mode is
-    # enabled. It acts as a neutral reserve so existing strategy thresholds are
-    # not silently amplified merely because OpenAI lost trading authority.
-    denominator = (
-        abs(w_quant)
-        + abs(w_news)
-        + abs(w_macro)
-        + abs(w_chief)
+    normalization_policy = str(
+        genome.get("score_normalization_policy")
+        or SCORE_NORMALIZATION_LEGACY_V1
+    ).strip()
+    if normalization_policy not in {
+        SCORE_NORMALIZATION_LEGACY_V1,
+        SCORE_NORMALIZATION_ACTIVE_V2,
+    }:
+        normalization_policy = SCORE_NORMALIZATION_LEGACY_V1
+
+    contribution_available = {
+        "quant": bool(
+            isinstance(symbol_snapshots, dict)
+            and symbol_snapshots
+        )
+        or bool(outputs.get("quant")),
+        "news": bool(outputs.get("news"))
+        and not bool(
+            outputs.get("news", {}).get("provider_budget_reason")
+        ),
+        "macro": bool(outputs.get("macro"))
+        and not bool(outputs.get("macro", {}).get("agent_disabled")),
+        "chief": not python_chief_enabled
+        and bool(final_decisions.get("decisions")),
+    }
+
+    if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2:
+        denominator_components = {
+            "quant": (
+                abs(w_quant)
+                if contribution_available["quant"]
+                else ZERO
+            ),
+            "news": (
+                abs(w_news)
+                if contribution_available["news"]
+                else ZERO
+            ),
+            "macro": (
+                abs(w_macro)
+                if contribution_available["macro"]
+                else ZERO
+            ),
+            "chief": (
+                abs(w_chief)
+                if contribution_available["chief"]
+                else ZERO
+            ),
+        }
+    else:
+        # Legacy v1 deliberately retains unavailable component weights,
+        # including the Python-Chief neutral reserve. Existing immutable
+        # Strategy Versions therefore keep their historical score scale.
+        denominator_components = {
+            "quant": abs(w_quant),
+            "news": abs(w_news),
+            "macro": abs(w_macro),
+            "chief": abs(w_chief),
+        }
+
+    denominator = sum(
+        denominator_components.values(),
+        ZERO,
     )
     if denominator <= ZERO:
         denominator = ONE
@@ -635,6 +692,13 @@ def evaluate_agent_signal(
         "llm_synthesis_used_for_decision": not python_chief_enabled,
         "components": components,
         "weights": score_weights,
+        "score_normalization_policy": normalization_policy,
+        "score_denominator": float(denominator),
+        "score_denominator_components": {
+            key: float(value)
+            for key, value in denominator_components.items()
+        },
+        "score_contribution_available": contribution_available,
         "event_risk": float(event_risk),
         "news_score_version": NEWS_SCORE_VERSION,
         "critic_risk_level": critic_risk_level,
