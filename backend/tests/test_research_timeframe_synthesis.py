@@ -236,8 +236,9 @@ def test_walk_forward_protocol_carries_synthesis_version() -> None:
     )
 
     assert protocol["execution_version"] == (
-        "walk-forward-execution-v1"
+        "walk-forward-execution-v2"
     )
     assert protocol["timeframe_synthesis_version"] == (
         TIMEFRAME_SYNTHESIS_VERSION
     )
+    assert protocol["max_volume_participation_pct"] == "0.10"

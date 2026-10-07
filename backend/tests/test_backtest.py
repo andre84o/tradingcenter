@@ -1339,3 +1339,30 @@ def test_history_feature_context_contains_only_closed_candles(
             )
             assert opened + timedelta(minutes=15) <= now
 
+
+
+
+def test_backtest_caps_entry_fill_by_base_candle_volume() -> None:
+    result = run_backtest(
+        candles=_candles(),
+        genome=_genome(),
+        symbol="BTC/USD",
+        interval_minutes=15,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        assumed_ai_cost_per_15m_usd=Decimal("0"),
+        max_volume_participation_pct=Decimal("0.000001"),
+    )
+
+    liquidity = result["liquidity_model"]
+    assert liquidity["version"] == "base-candle-volume-participation-v1"
+    assert liquidity["constrained_fill_count"] >= 1
+    assert liquidity["pending_order_count"] >= 1
+    assert liquidity["carried_fill_count"] >= 1
+    assert (
+        Decimal(liquidity["cancelled_remainder_quantity"])
+        > Decimal("0")
+    )
+    assert liquidity["protective_exit_liquidity_capped"] is False
+    assert liquidity["execution_authority"] is False

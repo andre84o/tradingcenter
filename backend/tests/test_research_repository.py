@@ -500,7 +500,7 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
             window_index=3,
             payload={
                 "checkpoint_version": (
-                    "research-validation-checkpoint-v1"
+                    "research-validation-checkpoint-v2"
                 ),
                 "window": {"index": 3},
                 "result": {"return_pct": "1.0"},
@@ -514,7 +514,7 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
             window_index=3,
             payload={
                 "checkpoint_version": (
-                    "research-validation-checkpoint-v1"
+                    "research-validation-checkpoint-v2"
                 ),
                 "window": {"index": 3},
                 "result": {
@@ -547,7 +547,7 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
             window_index=0,
             payload={
                 "checkpoint_version": (
-                    "research-validation-checkpoint-v1"
+                    "research-validation-checkpoint-v2"
                 ),
                 "result": {},
                 "backtest_id": "test",

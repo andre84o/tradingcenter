@@ -3,7 +3,9 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from app.services.lifecycle import DEFAULT_MUTATION_RATE
+from app.services.strategy_parameter_registry import (
+    parameter_sweep_policy as registry_parameter_sweep_policy,
+)
 
 
 FEATURE_PARAMETER_MAP: dict[str, str] = {
@@ -36,30 +38,13 @@ FEATURE_PARAMETER_MAP: dict[str, str] = {
 
 
 PARAMETER_SWEEP_POLICY: dict[str, dict[str, Any]] = {
-    "entry_threshold": {
-        "step_fraction": DEFAULT_MUTATION_RATE,
-        "hard_min": Decimal("0.05"),
-        "hard_max": Decimal("0.95"),
-        "opposite_direction_steps": 1,
-        "observed_direction_steps": 3,
-        "basis": "lifecycle-default-mutation-v1",
-    },
-    "min_confidence": {
-        "step_fraction": DEFAULT_MUTATION_RATE,
-        "hard_min": Decimal("0.05"),
-        "hard_max": Decimal("0.95"),
-        "opposite_direction_steps": 1,
-        "observed_direction_steps": 3,
-        "basis": "lifecycle-default-mutation-v1",
-    },
-    "trend_pullback.min_support_strength": {
-        "step_size": Decimal("5"),
-        "hard_min": Decimal("0"),
-        "hard_max": Decimal("100"),
-        "opposite_direction_steps": 1,
-        "observed_direction_steps": 3,
-        "basis": "trend-pullback-policy-v1",
-    },
+    parameter: policy
+    for parameter in (
+        "entry_threshold",
+        "min_confidence",
+        "trend_pullback.min_support_strength",
+    )
+    if (policy := registry_parameter_sweep_policy(parameter)) is not None
 }
 
 
@@ -100,5 +85,5 @@ def mapped_parameter_for_feature(
 def parameter_sweep_policy(
     parameter: str,
 ) -> dict[str, Any] | None:
-    policy = PARAMETER_SWEEP_POLICY.get(parameter)
+    policy = registry_parameter_sweep_policy(parameter)
     return dict(policy) if policy is not None else None

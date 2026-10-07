@@ -18,7 +18,7 @@ from app.services.strategy_registry import (
     required_timeframes_for_genome,
 )
 
-CHECKPOINT_VERSION = "research-validation-checkpoint-v1"
+CHECKPOINT_VERSION = "research-validation-checkpoint-v2"
 
 _NON_EXECUTION_RULE_SPEC_KEYS = {
     "feature_builder_version",
@@ -86,6 +86,9 @@ def validation_checkpoint_fingerprint(
         "execution": {
             "fee_bps": str(settings.paper_fee_bps),
             "slippage_bps": str(settings.paper_slippage_bps),
+            "max_volume_participation_pct": str(
+                settings.research_max_volume_participation_pct
+            ),
             "evaluation_interval_minutes": max(
                 1,
                 settings.intelligence_poll_seconds // 60,

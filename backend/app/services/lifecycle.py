@@ -3,9 +3,14 @@ import hashlib
 from decimal import Decimal
 from typing import Any
 
+from app.services.strategy_parameter_registry import (
+    DEFAULT_MUTATION_RATE,
+    LIFECYCLE_MUTATION_PARAMETERS,
+    require_strategy_parameter_spec,
+)
+
 DEATH_MULTIPLIER = Decimal("0.50")
 CLONE_MULTIPLIER = Decimal("3.00")
-DEFAULT_MUTATION_RATE = Decimal("0.05")
 
 
 def lifecycle_state(
@@ -50,28 +55,19 @@ def mutate_genome(
     result = copy.deepcopy(genome)
     seed = f"{parent_id}:{child_generation}"
 
-    ranges = {
-        "entry_threshold": (Decimal("0.05"), Decimal("0.95")),
-        "exit_threshold": (Decimal("0.05"), Decimal("0.95")),
-        "min_confidence": (Decimal("0.05"), Decimal("0.95")),
-        "risk_per_trade_pct": (Decimal("0.001"), Decimal("0.05")),
-        "entry_cash_pct": (Decimal("0.05"), Decimal("0.10")),
-        "max_position_pct": (Decimal("0.05"), Decimal("0.75")),
-        "stop_loss_pct": (Decimal("0.005"), Decimal("0.15")),
-        "take_profit_rr": (Decimal("1.0"), Decimal("5.0")),
-        "max_drawdown_pct": (Decimal("0.05"), Decimal("0.50")),
-    }
-
-    for key, (lower, upper) in ranges.items():
-        if key in result:
-            result[key] = _mutate_number(
-                result[key],
-                seed=seed,
-                key=key,
-                rate=mutation_rate,
-                lower=lower,
-                upper=upper,
-            )
+    for key in LIFECYCLE_MUTATION_PARAMETERS:
+        if key not in result:
+            continue
+        spec = require_strategy_parameter_spec(key)
+        lower, upper = spec.mutation_bounds()
+        result[key] = _mutate_number(
+            result[key],
+            seed=seed,
+            key=key,
+            rate=mutation_rate,
+            lower=lower,
+            upper=upper,
+        )
 
     weights = result.get("weights")
     if isinstance(weights, dict):
@@ -81,8 +77,12 @@ def mutate_genome(
                 seed=seed,
                 key=f"weights.{key}",
                 rate=mutation_rate,
-                lower=Decimal("0.10"),
-                upper=Decimal("3.00"),
+                lower=require_strategy_parameter_spec(
+                    "weights.*"
+                ).hard_min,
+                upper=require_strategy_parameter_spec(
+                    "weights.*"
+                ).hard_max,
             )
 
     timeframe_weights = result.get("timeframe_weights")
@@ -97,8 +97,12 @@ def mutate_genome(
                         seed=seed,
                         key=f"timeframe_weights.{key}",
                         rate=mutation_rate,
-                        lower=Decimal("0.01"),
-                        upper=Decimal("1.00"),
+                        lower=require_strategy_parameter_spec(
+                            "timeframe_weights.*"
+                        ).hard_min,
+                        upper=require_strategy_parameter_spec(
+                            "timeframe_weights.*"
+                        ).hard_max,
                     )
                 )
             )
@@ -118,8 +122,14 @@ def mutate_genome(
             Decimal("1")
             + _direction(seed, "cooldown_minutes") * mutation_rate
         )
+        cooldown_spec = require_strategy_parameter_spec(
+            "cooldown_minutes"
+        )
         result["cooldown_minutes"] = int(
-            max(Decimal("5"), min(Decimal("240"), cooldown_value))
+            max(
+                cooldown_spec.hard_min,
+                min(cooldown_spec.hard_max, cooldown_value),
+            )
         )
 
     result["mutation_rate"] = float(mutation_rate)

@@ -14,7 +14,7 @@ def _fee(notional_usd: Decimal, fee_bps: Decimal) -> Decimal:
     return notional_usd * fee_bps / BPS
 
 
-def _slippage_price(
+def paper_fill_price(
     market_price_usd: Decimal,
     action: TradeAction,
     slippage_bps: Decimal,
@@ -49,7 +49,7 @@ def execute_paper_order(order: PaperOrderRequest) -> PaperFill:
             average_entry_price_after_usd=order.average_entry_price_usd,
         )
 
-    fill_price = _slippage_price(
+    fill_price = paper_fill_price(
         order.market_price_usd,
         order.action,
         order.slippage_bps,
