@@ -890,9 +890,9 @@ async def execute_walk_forward(
             research_experiment_id,
             status="running",
             summary=summarize_walk_forward(
-            results,
-            selection_trial_count=selection_trial_count,
-        ),
+                results,
+                selection_trial_count=selection_trial_count,
+            ),
             strict_persistence=strict_persistence,
         )
         if on_result is not None:
@@ -958,9 +958,9 @@ async def execute_walk_forward(
                 research_experiment_id,
                 status="interrupted",
                 summary=summarize_walk_forward(
-            results,
-            selection_trial_count=selection_trial_count,
-        ),
+                    results,
+                    selection_trial_count=selection_trial_count,
+                ),
                 error=exc,
                 strict_persistence=strict_persistence,
             )
@@ -974,9 +974,9 @@ async def execute_walk_forward(
                 research_experiment_id,
                 status="failed",
                 summary=summarize_walk_forward(
-            results,
-            selection_trial_count=selection_trial_count,
-        ),
+                    results,
+                    selection_trial_count=selection_trial_count,
+                ),
                 error=exc,
                 strict_persistence=strict_persistence,
             )
