@@ -6111,6 +6111,11 @@ class PostgresResearchRepository:
                             "Research job did not fail at analyze_visuals: "
                             f"stage={row['stage']}"
                         )
+                    if row["source_status"] != "failed":
+                        raise ResearchRepositoryError(
+                            "Research source is not failed: "
+                            f"status={row['source_status']}"
+                        )
                     if row["source_deleted_at"] is not None:
                         raise ResearchRepositoryError(
                             "Research source media was already cleaned up"
