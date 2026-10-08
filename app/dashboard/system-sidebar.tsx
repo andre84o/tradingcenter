@@ -1,11 +1,13 @@
 "use client";
 
-import { useRef, useState, useEffect } from "react";
+import { useCallback, useRef, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import type { RuntimeStatus } from "./runtime-status";
 
+import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
+import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { SAGE } from "./sage-ui";
 
 type Module = {
@@ -241,9 +243,10 @@ export function SystemSidebar({
   const [tauriHeaderTarget, setTauriHeaderTarget] = useState<Element | null>(null);
   const [isTauri, setIsTauri] = useState(false);
   const t = useT();
+  const closeMobile = useCallback(() => setMobileOpen(false), []);
 
   useEffect(() => {
-    setPortalTarget(document.getElementById("mobile-system-bar"));
+    setPortalTarget(document.getElementById("mobile-menu-trigger"));
     setTauriHeaderTarget(document.getElementById("tauri-header-indicators"));
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       setIsTauri(true);
@@ -399,17 +402,14 @@ export function SystemSidebar({
     </div>
   );
 
-  const mobileStrip = (
-    <div className="flex items-center justify-center gap-2 px-4 py-1.5">
-      <button
-        onClick={() => setMobileOpen(true)}
-        title={`${primaryIndicator.label} — ${primaryIndicator.detail}`}
-        className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-slate-100 transition-colors"
-      >
-        <span className={`h-2 w-2 rounded-full ${dotColor[primaryIndicator.dot]}`} />
-      </button>
-
-    </div>
+  const mobileTrigger = (
+    <MobileMenuButton
+      icon="hamburger"
+      open={mobileOpen}
+      onClick={() => setMobileOpen((v) => !v)}
+      label={mobileOpen ? t.sidebar.closeMenu : t.sidebar.openMenu}
+      badge={dotColor[primaryIndicator.dot]}
+    />
   );
 
   const tauriHeaderStrip = (
@@ -430,37 +430,48 @@ export function SystemSidebar({
 
   return (
     <>
-      {portalTarget && createPortal(mobileStrip, portalTarget)}
+      {portalTarget && !isTauri && createPortal(mobileTrigger, portalTarget)}
       {isTauri && tauriHeaderTarget && createPortal(tauriHeaderStrip, tauriHeaderTarget)}
 
-      {/* MOBILE + Tauri drawer */}
-      <div
-        className={`fixed inset-0 z-50 transition-all duration-300 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"} ${isTauri ? "" : "sm:hidden"}`}
-        onClick={() => setMobileOpen(false)}
+      {/* MOBILE main menu + Tauri drawer */}
+      <MobileDrawer
+        open={mobileOpen}
+        onClose={closeMobile}
+        side="right"
+        title={isTauri ? t.sidebar.systemPanel : t.sidebar.menu}
+        className={isTauri ? "" : "md:hidden"}
+        footer={
+          isTauri ? undefined : (
+            <form action={logout}>
+              <button
+                type="submit"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 active:scale-[0.98]"
+                style={{ borderColor: SAGE.BORDER }}
+              >
+                <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" aria-hidden>
+                  <path d="M6 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2M10.5 11 13.5 8l-3-3M13.5 8H6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                {t.overview.signOut}
+              </button>
+            </form>
+          )
+        }
       >
-        <div className={`absolute inset-0 bg-slate-900/30 backdrop-blur-sm transition-opacity duration-300 ${mobileOpen ? "opacity-100" : "opacity-0"}`} />
-        <div
-          className={`absolute right-0 top-0 h-full border-l border-slate-200 bg-white backdrop-blur-xl transition-transform duration-300 ease-out overflow-y-auto ${isTauri ? "w-72" : "w-full"} ${mobileOpen ? "translate-x-0" : "translate-x-full"}`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-            <span className="text-xs font-semibold uppercase tracking-widest text-slate-500">{t.sidebar.systemPanel}</span>
-            <button
-              onClick={() => setMobileOpen(false)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition"
-            >
-              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
-                <path d="M10 4l-4 4 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
+        {!isTauri && (
+          <div className="mx-2 mt-1 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+            <span className="text-sm font-medium text-slate-700">TradingCenter</span>
+            <span className="status-pill !border-emerald-200 !bg-emerald-50 !text-emerald-700">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              {t.overview.paperMode}
+            </span>
           </div>
-          <div className="px-3 py-3">{expandedContent}</div>
-        </div>
-      </div>
+        )}
+        {expandedContent}
+      </MobileDrawer>
 
       {/* DESKTOP aside — hidden in Tauri (indicator pill in header takes over) */}
       <aside
-        className={`shrink-0 border-l border-slate-200 transition-all duration-200 ${isTauri ? "hidden" : `hidden sm:sticky sm:top-0 sm:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}`}
+        className={`shrink-0 border-l border-slate-200 transition-all duration-200 ${isTauri ? "hidden" : `hidden md:sticky md:top-0 md:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}`}
         style={{ background: SAGE.SURFACE }}
       >
         {/* icon strip */}

@@ -17,6 +17,11 @@ export const translations = {
     sidebar: {
       systemPanel: "Systempanel",
       closePanel: "Stäng panel",
+      menu: "Meny",
+      openMenu: "Öppna meny",
+      closeMenu: "Stäng meny",
+      sections: "Sektioner",
+      openSections: "Öppna sektioner",
       system: "System",
       pipeline: "Pipeline",
       workers: "Tjänster",
@@ -761,6 +766,11 @@ export const translations = {
     sidebar: {
       systemPanel: "System panel",
       closePanel: "Close panel",
+      menu: "Menu",
+      openMenu: "Open menu",
+      closeMenu: "Close menu",
+      sections: "Sections",
+      openSections: "Open sections",
       system: "System",
       pipeline: "Pipeline",
       workers: "Services",
