@@ -463,7 +463,7 @@ Current architecture:
 - **Claude Macro** — macro/cross-asset interpretation, optionally grounded by deterministic point-in-time FRED observations.
 - **Claude Critic** — independent risk review; may reduce risk or block entry, never create a trade.
 - **Gemini** — optional news/event classification and Research vision processing where configured.
-- **Kimi** — Research Learning evidence review / historical comparison only, not the PAPER Macro role.
+- **OpenAI Research Critic** — Research Learning evidence review through the `research_rules_critic` role; provider selection comes from the model catalog and no legacy Kimi API key is required.
 - **OpenAI** — optional synthesis/explanation, excluded from the deterministic trading score.
 - **Python** — final deterministic Chief Trader and execution-policy authority.
 
