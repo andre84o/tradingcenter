@@ -408,9 +408,10 @@ Claude Sonnet 5 — Critic Agent
   emits risk_level / block_entry warnings only
   separate persisted role/output/cost/shadow metrics
 
-Kimi
-  no longer the PAPER Macro Agent
-  retained for optional Research Learning review and historical shadow comparison
+OpenAI Research Critic
+  optional Research Learning rule/evidence review
+  resolved through the provider-neutral research_rules_critic role
+  no legacy Kimi API key is required
 
 OpenAI
   synthesis / explanation only
@@ -761,7 +762,7 @@ Shared Intelligence and caching reduce duplicate AI cost. A deterministic global
 
 Provider-specific spend guards add a second layer:
 
-- DeepSeek, Anthropic/Claude, OpenAI, Gemini and Kimi have independent hourly/daily soft and hard limits;
+- DeepSeek, Anthropic/Claude, OpenAI and Gemini have independent hourly/daily soft and hard limits; Research Critic usage is accounted under OpenAI because that is its current catalog provider;
 - Anthropic spend combines Claude Macro + Claude Critic because they share the same provider;
 - soft-limit crossings are warnings/observability only and do not alter provider priority, role selection, BUY/SELL/HOLD, Risk Guard or execution;
 - hard-limit crossings reject only new calls to the affected provider;
