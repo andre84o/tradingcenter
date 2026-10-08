@@ -677,11 +677,15 @@ async def validate_strategy_candidate(
     direction = str(
         rule_spec.get("direction") or ""
     ).lower()
-    trading_style = str(
-        rule_spec.get("trading_style")
-        or genome.get("trading_style")
+    genome_trading_style = str(
+        genome.get("trading_style")
         or "unspecified"
     ).strip().lower()
+    rule_trading_style = str(
+        rule_spec.get("trading_style")
+        or genome_trading_style
+    ).strip().lower()
+    trading_style = genome_trading_style
 
     hard_blockers: list[str] = []
     if contradictions:
@@ -756,6 +760,7 @@ async def validate_strategy_candidate(
         "paper_promotion_allowed": False,
         "feature_builder": feature_builder,
         "trading_style": trading_style,
+        "rule_trading_style": rule_trading_style,
     }
 
     if hard_blockers:
@@ -770,12 +775,29 @@ async def validate_strategy_candidate(
             },
         }
 
-    if trading_style not in {"day", "swing"}:
+    supported_trading_styles = {"day", "swing"}
+    style_reason: str | None = None
+    observed_style = trading_style
+    if trading_style not in supported_trading_styles:
         style_reason = (
             "trading_style_unspecified"
             if trading_style in {"", "unspecified"}
             else "unsupported_trading_style"
         )
+    elif rule_trading_style not in supported_trading_styles:
+        observed_style = rule_trading_style
+        style_reason = (
+            "trading_style_unspecified"
+            if rule_trading_style in {"", "unspecified"}
+            else "unsupported_trading_style"
+        )
+    elif rule_trading_style != trading_style:
+        observed_style = (
+            f"genome={trading_style},rule_spec={rule_trading_style}"
+        )
+        style_reason = "trading_style_inconsistent"
+
+    if style_reason is not None:
         return "needs_feature", {
             **base_summary,
             "final_status": "needs_feature",
@@ -791,7 +813,7 @@ async def validate_strategy_candidate(
                 ),
                 "resolutions": [],
                 "field": "trading_style",
-                "observed_value": trading_style,
+                "observed_value": observed_style,
                 "allowed_values": ["day", "swing"],
             },
             "challenger_eligibility": {
