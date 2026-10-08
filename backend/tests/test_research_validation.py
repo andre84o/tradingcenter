@@ -387,6 +387,57 @@ def test_candidate_validation_requires_resolved_trading_style_before_data_access
     assert summary.get("rejection_reason") is None
 
 
+def test_candidate_validation_does_not_let_rule_style_mask_invalid_genome_style() -> None:
+    class NoDataRepository:
+        async def get_historical_candle_bounds(self, **kwargs):
+            raise AssertionError(
+                "Invalid execution style must stop before data reads"
+            )
+
+    candidate = {
+        "id": "aa7144e5-ee4c-5649-a24c-51c3695f4186",
+        "lineage": "research-video-genome-style-gap",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "unspecified",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "long",
+                "trading_style": "day",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": [],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "gt",
+                        "value": 0,
+                    }
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=Settings(),
+            backtest_repository=NoDataRepository(),
+        )
+    )
+
+    assert status == "needs_feature"
+    assert summary["feature_gap"]["reason"] == (
+        "trading_style_unspecified"
+    )
+    assert summary["trading_style"] == "unspecified"
+    assert summary["rule_trading_style"] == "day"
+
+
 def test_candidate_validation_keeps_hard_blocker_precedence_over_style_gap() -> None:
     class NoDataRepository:
         async def get_historical_candle_bounds(self, **kwargs):
