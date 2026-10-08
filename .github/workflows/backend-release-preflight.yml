@@ -1,0 +1,64 @@
+name: Backend release preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: vps-paper
+    steps:
+      - name: Checkout full main history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Read deployed VPS commit
+        id: vps
+        env:
+          VPS_HOST: ${{ secrets.VPS_DEPLOY_HOST }}
+          VPS_USER: ${{ secrets.VPS_DEPLOY_USER }}
+          VPS_PORT: ${{ secrets.VPS_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST"
+          test "$VPS_USER" = "tc-deploy"
+          PORT="${VPS_PORT:-22}"
+          [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || exit 1
+          SHA="$(ssh -i "$HOME/.ssh/id_ed25519" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 -p "$PORT" \
+            "$VPS_USER@$VPS_HOST" \
+            'git -c safe.directory=/opt/tradingcenter/app -C /opt/tradingcenter/app rev-parse HEAD')"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "VPS commit: $SHA"
+
+      - name: Compare VPS revision with GitHub main
+        env:
+          VPS_SHA: ${{ steps.vps.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          python3 deploy/backend_release_preflight.py \
+            --base "$VPS_SHA" --target "$GITHUB_SHA"
