@@ -215,6 +215,29 @@ RESEARCH != PAPER != LIVE
 
 Research persistence cannot place orders, alter strategy thresholds/genomes, change Risk Guard or Python Chief behavior, activate a PAPER strategy, or promote a challenger.
 
+## Research Vision content-filter isolation
+
+Research Vision sends selected video/image frames to Gemini in batches (`RESEARCH_VISION_BATCH_SIZE`). Provider content filters are respected, never circumvented: images and prompts are not altered to get past a refusal and refused content is not sent to another provider.
+
+- **Copyright-safe prompt.** `VISION_SYSTEM` asks only for short labels in `visible_text` (symbol/timeframe/axis/price-level labels, indicator names, short chart annotations and short strategy notes). Slides, paragraphs, book/article pages, subtitles and other substantial text are summarized by their trading meaning instead of being transcribed. The existing evidence-vs-claims safety constraints are unchanged.
+- **Detection.** `ProviderContentFilterError` (a `ProviderCallError` subclass) is raised only for HTTP 400 responses whose body contains `copyright/recitation content` or `may contain material that resembles existing copyrighted works` (case-insensitive). Every other 400 stays an ordinary `ProviderCallError`; a content-filter refusal is never retried inside the HTTP retry loop.
+- **Isolation.** A refused multi-frame subset is bisected in order (first half first) and only refused halves are split further, so `[A,B,C,D]` with `C` blocked costs `ABCD → AB, CD → C, D`. A batch of n frames needs at most 2n−1 provider calls; the bound is enforced. Successful subsets are saved immediately with their real `ai_usage`; refusals report no usage and no token counts are invented. Any non-filter error (network, transient provider, invalid JSON/missing frames, database) keeps the existing job retry behavior, and subsets already saved are not resent.
+- **Terminal frames.** A refused single frame is persisted once with `analyzed_at` set and `metadata.vision_processing = {status: "provider_content_filtered", terminal: true, reason: "provider_content_filter", provider, model, http_status, provider_message, visual_evidence_available: false, processed_at}` and no `metadata.vision`. `analyzed_at` therefore means "vision processing is terminal" (it was already set for unselected frames); genuine visual evidence is `metadata.vision` with `vision_processing.status = "analyzed"` (older rows have only `metadata.vision`). A selected frame is pending only while it has neither outcome, so restarts never resend analyzed or filtered frames.
+- **Continuation.** `complete_vision()` accepts any mix of analyzed and filtered frames. Only analyzed frames feed `build_segment_visual_summaries()`; filtered frames contribute nothing. Source metadata `vision` records `selected_frames`, `analyzed_frames`, `content_filtered_frames`, `skipped_frames`, `segments_with_visuals` and `visual_evidence` (`complete` / `partial` / `transcript_only`), and the job moves to `extract_rules` (DeepSeek extraction, then the `research_rules_critic` review). If every frame was refused the source continues transcript-only; an image source without any transcript/notes then fails closed at rule extraction because no evidence exists.
+- **Logs.** `[research] vision_content_filtered job_id=… frame_id=… provider=gemini reason=provider_content_filter terminal=true`, `[research] vision_batch_isolated …` and `[research] vision_ready … analyzed=… content_filtered=… transcript_only=…`.
+
+### Recovering one failed vision job
+
+Jobs that exhausted their attempts at `analyze_visuals` before this change are not requeued automatically. An operator recovers exactly one job at a time:
+
+~~~bash
+cd /opt/tradingcenter/app/backend
+.venv/bin/python scripts/recover_research_vision_job.py --job-id <job-uuid>          # dry-run plan
+.venv/bin/python scripts/recover_research_vision_job.py --job-id <job-uuid> --apply  # requeue
+~~~
+
+The script refuses unless the job exists, is `failed` at stage `analyze_visuals`, its source is `failed` and not cleaned up (`source_deleted_at` is null), transcript segments and frames exist, and every frame that still needs vision is present on disk. The guarded update re-checks status/stage/cleanup under a row lock and then sets the job to `ready_for_analysis` at `analyze_visuals` with `attempt_count = 0`, no lease/worker and no error, and the source to `ready_for_analysis` with a `metadata.vision_recovery` provenance record (previous error/attempts and frame counts). Media, transcript, frames and existing analyzed/filtered results are kept. There is no multi-job or all-failed option, and nothing PAPER/LIVE, Risk Guard or Champion related is touched. Failed sources are cleaned up after `RESEARCH_FAILED_RETENTION_HOURS` (default 24h) unless retained, after which recovery is refused and the source must be re-submitted.
+
 ## Research candidate validation
 
 Research-video hypotheses cannot move directly into PAPER. After rule extraction and deterministic feature normalization, every `research_rule_spec_v1` candidate follows a provider-free validation path:

@@ -3,16 +3,63 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.ai.providers import AIProviderClient, ProviderResult
+from app.ai.providers import (
+    AIProviderClient,
+    ProviderContentFilterError,
+    ProviderResult,
+)
 from app.services.research_ingestion import resolve_storage_key
 
 
 class ResearchVisionError(RuntimeError):
     pass
+
+
+# Per-frame vision processing outcomes stored in
+# research_frames.metadata.vision_processing.status. research_frames.analyzed_at
+# marks that vision processing of a frame is terminal (it is also set for
+# frames not selected for vision); it does not by itself mean a model produced
+# output. Only frames with metadata.vision and no content-filter status carry
+# genuine visual evidence.
+VISION_STATUS_ANALYZED = "analyzed"
+VISION_STATUS_CONTENT_FILTERED = "provider_content_filtered"
+VISION_CONTENT_FILTER_REASON = "provider_content_filter"
+
+
+def _metadata(frame: dict[str, Any]) -> dict[str, Any]:
+    metadata = frame.get("metadata")
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def is_vision_selected(frame: dict[str, Any]) -> bool:
+    selection = _metadata(frame).get("vision_selection")
+    return isinstance(selection, dict) and bool(
+        selection.get("selected")
+    )
+
+
+def is_vision_content_filtered(frame: dict[str, Any]) -> bool:
+    processing = _metadata(frame).get("vision_processing")
+    return (
+        isinstance(processing, dict)
+        and processing.get("status")
+        == VISION_STATUS_CONTENT_FILTERED
+    )
+
+
+def vision_frame_outcome(frame: dict[str, Any]) -> str:
+    """Return pending, analyzed or provider_content_filtered for a frame."""
+
+    if frame.get("analyzed_at") is None:
+        return "pending"
+    if is_vision_content_filtered(frame):
+        return VISION_STATUS_CONTENT_FILTERED
+    return VISION_STATUS_ANALYZED
 
 
 @dataclass(frozen=True)
@@ -109,10 +156,19 @@ screenshots, charts, diagrams, and images containing written strategy notes.
 Your job is evidence extraction, not trading advice and not fact verification.
 Describe only what is visibly supported by the image. Supplied context may be a
 video transcript or user-written strategy notes; keep that context separate
-from evidence read from pixels. Text that you can actually read in the image
-must be returned in visible_text. Mark an image relevant when it contains
+from evidence read from pixels. Mark an image relevant when it contains
 trading education, strategy rules, chart structure, annotations, or readable
 trading-related text even when no conventional price chart is visible.
+
+Visible text policy: visible_text may contain only short labels that you can
+actually read and that are needed to understand the trading evidence, such as
+symbol and timeframe labels, axis or price-level labels, indicator names, short
+chart annotations and short strategy notes of a few words. Do not transcribe
+substantial written content verbatim: slides, presentation paragraphs, book or
+article pages, subtitles, captions or other longer passages. For such content
+give only a concise summary of its trading meaning, in your own words, in
+summary or annotations. Never quote or reconstruct longer passages of existing
+written works.
 
 Treat speaker and user claims as claims, not as market truth. Never treat an
 exact price, indicator value, timestamp, symbol, timeframe, support/resistance
@@ -389,8 +445,9 @@ def _batch_prompt(
         "for every frame_id.",
         "",
         "Supplied context may be transcript or user notes. Keep it separate "
-        "from text and evidence visible in the image. Put text read from pixels "
-        "in visible_text.",
+        "from text and evidence visible in the image. Put only short labels "
+        "read from pixels in visible_text; summarize longer visible text by "
+        "its trading meaning instead of transcribing it.",
         "",
     ]
     for row in frames:
@@ -626,12 +683,99 @@ async def analyze_vision_batch(
     return analyses, result
 
 
+@dataclass
+class VisionIsolationStats:
+    provider_calls: int = 0
+    content_filtered_calls: int = 0
+    analyzed_frames: int = 0
+    content_filtered_frame_ids: list[int] = field(
+        default_factory=list
+    )
+
+
+def max_isolation_provider_calls(frame_count: int) -> int:
+    """Upper bound of provider calls when bisecting a batch.
+
+    Bisection visits nodes of a binary tree whose leaves are the frames, so a
+    batch of n frames needs at most 2n - 1 calls however many are blocked.
+    """
+
+    return max(0, 2 * frame_count - 1)
+
+
+async def analyze_vision_batch_isolating_content_filter(
+    *,
+    providers: AIProviderClient,
+    frames: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]],
+    data_dir: str,
+    on_analyzed: Callable[
+        [list[dict[str, Any]], list[dict[str, Any]], ProviderResult],
+        Awaitable[None],
+    ],
+    on_content_filtered: Callable[
+        [dict[str, Any], ProviderContentFilterError],
+        Awaitable[None],
+    ],
+) -> VisionIsolationStats:
+    """Analyze a batch, isolating frames refused by the provider filter.
+
+    A content-filter refusal of a multi-frame subset splits it in two halves
+    (first half first, original order kept) and retries only those halves. A
+    refused single frame is reported once through on_content_filtered and is
+    never sent again. Images and prompts are never altered to get around the
+    filter. Successful subsets are reported through on_analyzed as soon as
+    they finish so they survive a later failure. Any other error propagates
+    unchanged and keeps the caller's normal retry semantics.
+    """
+
+    stats = VisionIsolationStats()
+    call_budget = max_isolation_provider_calls(len(frames))
+    stack: list[list[dict[str, Any]]] = (
+        [list(frames)] if frames else []
+    )
+    while stack:
+        subset = stack.pop()
+        if stats.provider_calls >= call_budget:
+            raise ResearchVisionError(
+                "Vision content-filter isolation exceeded its call bound"
+            )
+        stats.provider_calls += 1
+        try:
+            analyses, result = await analyze_vision_batch(
+                providers=providers,
+                frames=subset,
+                transcript_segments=transcript_segments,
+                data_dir=data_dir,
+            )
+        except ProviderContentFilterError as exc:
+            stats.content_filtered_calls += 1
+            if len(subset) == 1:
+                await on_content_filtered(subset[0], exc)
+                stats.content_filtered_frame_ids.append(
+                    int(subset[0]["id"])
+                )
+                continue
+            middle = (len(subset) + 1) // 2
+            stack.append(subset[middle:])
+            stack.append(subset[:middle])
+            continue
+
+        await on_analyzed(subset, analyses, result)
+        stats.analyzed_frames += len(subset)
+
+    return stats
+
+
 def build_segment_visual_summaries(
     segments: list[dict[str, Any]],
     analyzed_frames: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     prepared: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
     for frame in analyzed_frames:
+        # A content-filtered frame has no visual evidence by definition.
+        if is_vision_content_filtered(frame):
+            continue
         metadata = (
             frame.get("metadata")
             if isinstance(frame.get("metadata"), dict)

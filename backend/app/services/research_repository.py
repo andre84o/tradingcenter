@@ -1273,7 +1273,15 @@ class PostgresResearchRepository:
                     await cur.executemany(
                         """
                         update public.research_frames
-                           set metadata = metadata || %(vision)s,
+                           set metadata = metadata
+                                 || %(vision)s
+                                 || jsonb_build_object(
+                                      'vision_processing',
+                                      %(processing)s::jsonb
+                                        || jsonb_build_object(
+                                             'processed_at', now()
+                                           )
+                                    ),
                                analyzed_at = now()
                          where job_id = %(job_id)s
                            and id = %(frame_id)s
@@ -1292,6 +1300,15 @@ class PostgresResearchRepository:
                                             in analysis.items()
                                             if key != "frame_id"
                                         }
+                                    }
+                                ),
+                                "processing": Jsonb(
+                                    {
+                                        "status": "analyzed",
+                                        "terminal": True,
+                                        "provider": provider,
+                                        "model": model,
+                                        "visual_evidence_available": True,
                                     }
                                 ),
                             }
@@ -1330,6 +1347,71 @@ class PostgresResearchRepository:
                 f"Research vision batch save failed: {exc}"
             ) from exc
 
+    async def mark_vision_content_filtered(
+        self,
+        *,
+        job_id: UUID,
+        frame_id: int,
+        provider: str,
+        model: str | None,
+        status_code: int | None,
+        provider_message: str,
+    ) -> bool:
+        """Persist a selected frame as terminally provider_content_filtered.
+
+        The provider refused this exact frame through its content filter, so
+        no visual model evidence exists for it and it must not be sent again.
+        analyzed_at is set because vision processing of the frame is terminal;
+        metadata.vision is not written. No ai_usage row is written because a
+        refused request reports no usage and token counts are never invented.
+        Returns False when the frame was already terminal.
+        """
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_frames
+                           set metadata = metadata
+                                 || jsonb_build_object(
+                                      'vision_processing',
+                                      %s::jsonb
+                                        || jsonb_build_object(
+                                             'processed_at', now()
+                                           )
+                                    ),
+                               analyzed_at = now()
+                         where job_id = %s
+                           and id = %s
+                           and analyzed_at is null
+                        returning id
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "status": "provider_content_filtered",
+                                    "terminal": True,
+                                    "reason": "provider_content_filter",
+                                    "provider": provider,
+                                    "model": model,
+                                    "http_status": status_code,
+                                    "provider_message": str(
+                                        provider_message or ""
+                                    )[:500],
+                                    "visual_evidence_available": False,
+                                }
+                            ),
+                            job_id,
+                            int(frame_id),
+                        ),
+                    )
+                    return await cur.fetchone() is not None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision content-filter save failed: {exc}"
+            ) from exc
+
     async def complete_vision(
         self,
         *,
@@ -1340,6 +1422,7 @@ class PostgresResearchRepository:
         analyzed_count: int,
         skipped_count: int,
         model: str,
+        content_filtered_count: int = 0,
     ) -> None:
         try:
             async with self._connection() as conn:
@@ -1353,6 +1436,12 @@ class PostgresResearchRepository:
                               -> 'vision_selection'
                               ->> 'selected' = 'true'
                           and analyzed_at is null
+                          and coalesce(
+                                metadata
+                                  -> 'vision_processing'
+                                  ->> 'status',
+                                ''
+                              ) <> 'provider_content_filtered'
                         """,
                         (job_id,),
                     )
@@ -1408,9 +1497,21 @@ class PostgresResearchRepository:
                                         "model": model,
                                         "selected_frames": selected_count,
                                         "analyzed_frames": analyzed_count,
+                                        "content_filtered_frames": (
+                                            content_filtered_count
+                                        ),
                                         "skipped_frames": skipped_count,
                                         "segments_with_visuals": len(
                                             segment_summaries
+                                        ),
+                                        "visual_evidence": (
+                                            "transcript_only"
+                                            if analyzed_count == 0
+                                            else (
+                                                "partial"
+                                                if content_filtered_count
+                                                else "complete"
+                                            )
                                         ),
                                     }
                                 }
@@ -5898,6 +5999,189 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research retry update failed: {exc}"
+            ) from exc
+
+    async def get_vision_recovery_state(
+        self,
+        *,
+        job_id: UUID,
+    ) -> dict[str, Any] | None:
+        """Read-only snapshot used to decide a single-job vision recovery."""
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_jobs
+                        where id = %s
+                        """,
+                        (job_id,),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        return None
+                    await cur.execute(
+                        """
+                        select *
+                        from public.research_sources
+                        where id = %s
+                        """,
+                        (job["source_id"],),
+                    )
+                    source = await cur.fetchone()
+                    await cur.execute(
+                        """
+                        select count(*) as segment_count
+                        from public.research_segments
+                        where job_id = %s
+                        """,
+                        (job_id,),
+                    )
+                    segment_row = await cur.fetchone()
+            frames = await self.get_vision_frames(job_id=job_id)
+            return {
+                "job": dict(job),
+                "source": (
+                    dict(source)
+                    if source is not None
+                    else None
+                ),
+                "segment_count": int(
+                    segment_row["segment_count"]
+                    if segment_row
+                    else 0
+                ),
+                "frames": frames,
+            }
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision recovery read failed: {exc}"
+            ) from exc
+
+    async def requeue_failed_vision_job(
+        self,
+        *,
+        job_id: UUID,
+        recovery: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Requeue exactly one FAILED analyze_visuals job.
+
+        Only the job lease/attempt/status and the source status change.
+        Media, transcript segments, extracted frames and every terminal
+        vision result (analyzed or provider_content_filtered) are kept, so the
+        worker resumes at analyze_visuals with only the pending frames. The
+        guarded update re-checks the state under a row lock and refuses a job
+        that is not FAILED at analyze_visuals or whose media was cleaned up.
+        """
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select j.id, j.status, j.stage, j.error,
+                               j.attempt_count, j.max_attempts,
+                               s.id as source_id,
+                               s.status as source_status,
+                               s.source_deleted_at
+                        from public.research_jobs j
+                        join public.research_sources s
+                          on s.id = j.source_id
+                        where j.id = %s
+                        for update of j, s
+                        """,
+                        (job_id,),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchRepositoryError(
+                            "Research job is missing"
+                        )
+                    if row["status"] != "failed":
+                        raise ResearchRepositoryError(
+                            "Research job is not failed: "
+                            f"status={row['status']}"
+                        )
+                    if row["stage"] != "analyze_visuals":
+                        raise ResearchRepositoryError(
+                            "Research job did not fail at analyze_visuals: "
+                            f"stage={row['stage']}"
+                        )
+                    if row["source_deleted_at"] is not None:
+                        raise ResearchRepositoryError(
+                            "Research source media was already cleaned up"
+                        )
+
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               progress_pct = 55,
+                               attempt_count = 0,
+                               lease_until = null,
+                               worker_id = null,
+                               available_at = now(),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                           and status = 'failed'
+                           and stage = 'analyze_visuals'
+                        returning *
+                        """,
+                        (job_id,),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        raise ResearchRepositoryError(
+                            "Research job changed during recovery"
+                        )
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               metadata = metadata || jsonb_build_object(
+                                 'vision_recovery',
+                                 %s::jsonb || jsonb_build_object(
+                                   'recovered_at', now()
+                                 )
+                               ),
+                               updated_at = now()
+                         where id = %s
+                           and source_deleted_at is null
+                        returning id
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    **recovery,
+                                    "job_id": str(job_id),
+                                    "previous_error": row["error"],
+                                    "previous_attempt_count": int(
+                                        row["attempt_count"]
+                                    ),
+                                    "previous_source_status": row[
+                                        "source_status"
+                                    ],
+                                    "resumed_stage": "analyze_visuals",
+                                }
+                            ),
+                            row["source_id"],
+                        ),
+                    )
+                    if await cur.fetchone() is None:
+                        raise ResearchRepositoryError(
+                            "Research source changed during recovery"
+                        )
+                    return dict(job)
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research vision recovery failed: {exc}"
             ) from exc
 
     async def mark_upload_failed(

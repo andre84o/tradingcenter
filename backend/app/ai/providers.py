@@ -19,6 +19,53 @@ class AIProviderDisabledError(ProviderCallError):
     pass
 
 
+class ProviderContentFilterError(ProviderCallError):
+    """The provider refused the request through its content filter.
+
+    This is a deterministic refusal of the specific input, not a transient
+    failure: resending the same input must not be expected to succeed, and
+    callers must not try to rephrase or alter the input to get around it.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int,
+        provider: str | None = None,
+        model: str | None = None,
+        reason: str = "provider_content_filter",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.provider = provider
+        self.model = model
+        self.reason = reason
+
+
+# Narrow, deterministic markers for Gemini's copyright/recitation refusal.
+# Matching is case-insensitive on the HTTP 400 error body only; every other
+# HTTP 400 remains an ordinary ProviderCallError.
+CONTENT_FILTER_HTTP_STATUS = 400
+CONTENT_FILTER_MARKERS: tuple[str, ...] = (
+    "copyright/recitation content",
+    "may contain material that resembles existing copyrighted works",
+)
+
+
+def is_content_filter_response(
+    status_code: int,
+    body: str,
+) -> bool:
+    if status_code != CONTENT_FILTER_HTTP_STATUS:
+        return False
+    normalized = str(body or "").lower()
+    return any(
+        marker in normalized
+        for marker in CONTENT_FILTER_MARKERS
+    )
+
+
 @dataclass(frozen=True)
 class ProviderResult:
     role: str
@@ -142,6 +189,18 @@ async def _post_json(
 
         if response.status_code < 400:
             break
+
+        if is_content_filter_response(
+            response.status_code,
+            response.text,
+        ):
+            # A content-filter refusal is terminal for this input; it is
+            # never retried here like a transient 429/5xx.
+            raise ProviderContentFilterError(
+                f"Provider returned HTTP {response.status_code}: "
+                f"{response.text[:500]}",
+                status_code=response.status_code,
+            )
 
         retryable = response.status_code in {429, 500, 502, 503, 504}
         if retryable and attempt < len(retry_delays) - 1:
@@ -269,32 +328,40 @@ class AIProviderClient:
                 ]
             )
 
-        payload = await _post_json(
-            url="https://generativelanguage.googleapis.com/v1beta/interactions",
-            headers={
-                "x-goog-api-key": key,
-                "Content-Type": "application/json",
-            },
-            json_body={
-                "model": spec.model,
-                "system_instruction": system,
-                "input": input_items,
-                "response_format": {
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": response_schema,
+        try:
+            payload = await _post_json(
+                url="https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers={
+                    "x-goog-api-key": key,
+                    "Content-Type": "application/json",
                 },
-                "generation_config": {
-                    "thinking_level": (
-                        spec.reasoning_effort or "low"
-                    ),
-                    "max_output_tokens": (
-                        spec.max_output_tokens
-                    ),
+                json_body={
+                    "model": spec.model,
+                    "system_instruction": system,
+                    "input": input_items,
+                    "response_format": {
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": response_schema,
+                    },
+                    "generation_config": {
+                        "thinking_level": (
+                            spec.reasoning_effort or "low"
+                        ),
+                        "max_output_tokens": (
+                            spec.max_output_tokens
+                        ),
+                    },
                 },
-            },
-            timeout_seconds=180.0,
-        )
+                timeout_seconds=180.0,
+            )
+        except ProviderContentFilterError as exc:
+            raise ProviderContentFilterError(
+                str(exc),
+                status_code=exc.status_code,
+                provider=spec.provider,
+                model=spec.model,
+            ) from exc
 
         text, _ = _extract_gemini_text_and_urls(
             payload

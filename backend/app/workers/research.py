@@ -64,10 +64,14 @@ from app.services.research_media import (
     transcribe_chunks,
 )
 from app.services.research_vision import (
+    VISION_STATUS_ANALYZED,
+    VISION_STATUS_CONTENT_FILTERED,
     ResearchVisionError,
-    analyze_vision_batch,
+    analyze_vision_batch_isolating_content_filter,
     build_segment_visual_summaries,
+    is_vision_selected,
     select_vision_frames,
+    vision_frame_outcome,
 )
 from app.services.research_rules import (
     RULE_FEATURE_SCHEMA_VERSION,
@@ -1189,23 +1193,14 @@ async def _process_vision(
         selected = [
             frame
             for frame in frames
-            if isinstance(frame.get("metadata"), dict)
-            and isinstance(
-                frame["metadata"].get(
-                    "vision_selection"
-                ),
-                dict,
-            )
-            and bool(
-                frame["metadata"][
-                    "vision_selection"
-                ].get("selected")
-            )
+            if is_vision_selected(frame)
         ]
+        # A selected frame is pending only while it has neither terminal
+        # outcome: analyzed by the vision model or provider_content_filtered.
         pending = [
             frame
             for frame in selected
-            if frame.get("analyzed_at") is None
+            if vision_frame_outcome(frame) == "pending"
         ]
         if not selected:
             raise ResearchVisionError(
@@ -1218,30 +1213,13 @@ async def _process_vision(
             )
         )
         providers = AIProviderClient(settings)
+        vision_spec = get_model_spec("vision")
 
-        batch_size = (
-            settings.research_vision_batch_size
-        )
-        for offset in range(
-            0,
-            len(pending),
-            batch_size,
-        ):
-            batch = pending[
-                offset:offset + batch_size
-            ]
-            analyses, result = (
-                await analyze_vision_batch(
-                    providers=providers,
-                    frames=batch,
-                    transcript_segments=(
-                        transcript_segments
-                    ),
-                    data_dir=(
-                        settings.research_data_dir
-                    ),
-                )
-            )
+        async def save_analyzed(
+            batch,
+            analyses,
+            result,
+        ) -> None:
             await repository.save_vision_batch(
                 job_id=job_id,
                 analyses=analyses,
@@ -1262,40 +1240,106 @@ async def _process_vision(
                 flush=True,
             )
 
+        async def save_content_filtered(
+            frame,
+            exc,
+        ) -> None:
+            provider = exc.provider or vision_spec.provider
+            await repository.mark_vision_content_filtered(
+                job_id=job_id,
+                frame_id=int(frame["id"]),
+                provider=provider,
+                model=exc.model or vision_spec.model,
+                status_code=exc.status_code,
+                provider_message=str(exc),
+            )
+            print(
+                "[research] vision_content_filtered "
+                f"job_id={job_id} "
+                f"frame_id={int(frame['id'])} "
+                f"provider={provider} "
+                f"reason={exc.reason} "
+                "terminal=true",
+                flush=True,
+            )
+
+        batch_size = (
+            settings.research_vision_batch_size
+        )
+        for offset in range(
+            0,
+            len(pending),
+            batch_size,
+        ):
+            batch = pending[
+                offset:offset + batch_size
+            ]
+            stats = (
+                await analyze_vision_batch_isolating_content_filter(
+                    providers=providers,
+                    frames=batch,
+                    transcript_segments=(
+                        transcript_segments
+                    ),
+                    data_dir=(
+                        settings.research_data_dir
+                    ),
+                    on_analyzed=save_analyzed,
+                    on_content_filtered=save_content_filtered,
+                )
+            )
+            if stats.content_filtered_calls:
+                print(
+                    "[research] vision_batch_isolated "
+                    f"job_id={job_id} "
+                    f"frames={len(batch)} "
+                    f"provider_calls={stats.provider_calls} "
+                    f"analyzed={stats.analyzed_frames} "
+                    "content_filtered="
+                    f"{len(stats.content_filtered_frame_ids)}",
+                    flush=True,
+                )
+
         finished_frames = (
             await repository.get_vision_frames(
                 job_id=job_id
             )
         )
-        analyzed_selected = [
+        finished_selected = [
             frame
             for frame in finished_frames
-            if isinstance(frame.get("metadata"), dict)
-            and isinstance(
-                frame["metadata"].get(
-                    "vision_selection"
-                ),
-                dict,
-            )
-            and bool(
-                frame["metadata"][
-                    "vision_selection"
-                ].get("selected")
-            )
-            and frame.get("analyzed_at") is not None
+            if is_vision_selected(frame)
         ]
-        if len(analyzed_selected) != len(selected):
+        analyzed_selected = [
+            frame
+            for frame in finished_selected
+            if vision_frame_outcome(frame)
+            == VISION_STATUS_ANALYZED
+        ]
+        content_filtered_selected = [
+            frame
+            for frame in finished_selected
+            if vision_frame_outcome(frame)
+            == VISION_STATUS_CONTENT_FILTERED
+        ]
+        if (
+            len(analyzed_selected)
+            + len(content_filtered_selected)
+            != len(selected)
+        ):
             raise ResearchVisionError(
                 "Not all selected vision frames were analyzed"
             )
 
+        # Only genuinely analyzed frames contribute visual evidence; the
+        # transcript stays the evidence for content-filtered frames.
         summaries = (
             build_segment_visual_summaries(
                 transcript_segments,
                 analyzed_selected,
             )
         )
-        model = get_model_spec("vision").model
+        model = vision_spec.model
         await repository.complete_vision(
             job_id=job_id,
             source_id=source_id,
@@ -1303,6 +1347,9 @@ async def _process_vision(
             selected_count=len(selected),
             analyzed_count=len(
                 analyzed_selected
+            ),
+            content_filtered_count=len(
+                content_filtered_selected
             ),
             skipped_count=(
                 len(finished_frames)
@@ -1315,7 +1362,11 @@ async def _process_vision(
             f"job_id={job_id} "
             f"selected={len(selected)} "
             f"analyzed={len(analyzed_selected)} "
-            f"segment_summaries={len(summaries)}",
+            f"content_filtered={len(content_filtered_selected)} "
+            f"skipped={len(finished_frames) - len(selected)} "
+            f"segment_summaries={len(summaries)} "
+            "transcript_only="
+            f"{str(not analyzed_selected).lower()}",
             flush=True,
         )
         return 1
