@@ -1,0 +1,90 @@
+name: Deploy VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "verify = read-only checks; deploy-api = pull main and restart API only"
+        required: true
+        type: choice
+        default: verify
+        options:
+          - verify
+          - deploy-api
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tradingcenter-manual-vps
+  cancel-in-progress: false
+
+jobs:
+  vps:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: vps-paper
+    steps:
+      - name: Configure SSH with pinned host identity
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Verify or deploy on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_DEPLOY_HOST }}
+          VPS_USER: ${{ secrets.VPS_DEPLOY_USER }}
+          VPS_PORT: ${{ secrets.VPS_DEPLOY_PORT }}
+          DEPLOY_MODE: ${{ inputs.mode }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST"
+          test -n "$VPS_USER"
+          PORT="${VPS_PORT:-22}"
+          case "$PORT" in *[!0-9]*|'') echo "Invalid SSH port" >&2; exit 1;; esac
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 \
+            -p "$PORT" \
+            "$VPS_USER@$VPS_HOST" \
+            "TC_MODE='$DEPLOY_MODE' EXPECTED_SHA='$EXPECTED_SHA' bash -se" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/tradingcenter/app
+          test "$(git branch --show-current)" = main
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$EXPECTED_SHA" || {
+            echo "main changed since workflow dispatch; run again" >&2
+            exit 1
+          }
+          case "$TC_MODE" in
+            verify)
+              echo "Connection and main SHA verified; VPS unchanged."
+              ;;
+            deploy-api)
+              git pull --ff-only origin main
+              bash deploy/bootstrap-vps.sh --verify-only
+              sudo -n systemctl restart tradingcenter-api.service
+              systemctl is-active --quiet tradingcenter-api.service
+              curl --fail --silent --show-error --retry 10 --retry-delay 2 \
+                --retry-connrefused http://127.0.0.1:8100/health >/dev/null
+              echo "API deployed and healthy: $(git rev-parse --short HEAD)"
+              ;;
+            *)
+              echo "Unsupported deployment mode" >&2
+              exit 2
+              ;;
+          esac
+          REMOTE
