@@ -1,0 +1,110 @@
+name: Backend release approval (plan only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: "Paste full 40-character main commit SHA to acknowledge exact release"
+        required: true
+        type: string
+      review_note:
+        description: "Reason for approving review (not permission to deploy)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tradingcenter-manual-vps
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: vps-paper
+    steps:
+      - name: Checkout commit
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate explicit operator acknowledgement
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          REVIEW_NOTE: ${{ inputs.review_note }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected complete lowercase commit SHA"; exit 1; }
+          [[ "$APPROVED_SHA" == "$GITHUB_SHA" ]] || { echo "::error::Main moved or SHA mismatch"; exit 1; }
+          [[ -n "${REVIEW_NOTE//[[:space:]]/}" ]] || { echo "::error::Review note is required"; exit 1; }
+          echo "Operator acknowledged revision $GITHUB_SHA; no deploy authorized"
+
+      - name: Configure pinned SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Determine deployed commit
+        id: vps
+        env:
+          VPS_HOST: ${{ secrets.VPS_DEPLOY_HOST }}
+          VPS_USER: ${{ secrets.VPS_DEPLOY_USER }}
+          VPS_PORT: ${{ secrets.VPS_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST"
+          test "$VPS_USER" = "tc-deploy"
+          PORT="${VPS_PORT:-22}"
+          [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || exit 1
+          SHA="$(ssh -i "$HOME/.ssh/id_ed25519" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 -p "$PORT" \
+            "$VPS_USER@$VPS_HOST" \
+            'git -c safe.directory=/opt/tradingcenter/app -C /opt/tradingcenter/app rev-parse HEAD')"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Publish read-only release impact plan
+        env:
+          VPS_SHA: ${{ steps.vps.outputs.sha }}
+        run: |
+          set -euo pipefail
+          set +e
+          python3 deploy/backend_release_preflight.py --base "$VPS_SHA" --target "$GITHUB_SHA" > report.json
+          code=$?
+          set -e
+          if [[ "$code" != 0 && "$code" != 2 ]]; then
+            echo "::error::Preflight could not run"
+            exit "$code"
+          fi
+          python3 - <<'PY'
+          import json, os
+          report = json.load(open("report.json"))
+          print(json.dumps(report, indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("# Backend release impact review\n\n")
+              out.write(f"- Main SHA: `{report['target_sha']}`\n")
+              out.write(f"- VPS SHA: `{report['base_sha']}`\n")
+              out.write(f"- Classification: **{report['status']}**\n")
+              out.write("- **No deployment, SQL, pip, or restarts performed.**\n\n")
+              out.write("## Blocking files\n")
+              for item in report["blockers"]:
+                  out.write(f"- `{item['path']}` ({item['reason']})\n")
+              out.write("\nBackend files: " + str(len(report["backend_files"])) + "\n")
+          PY
+          if [[ "$code" == 2 ]]; then
+            echo "::notice::Review plan produced; safety blocks remain in force"
+          fi
