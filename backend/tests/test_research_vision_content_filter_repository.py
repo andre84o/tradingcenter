@@ -367,6 +367,50 @@ async def _exercise_recovery() -> None:
                 recovery={"reason": "test"},
             )
 
+        # Source state changed after planning: fail closed under the same
+        # row lock instead of reviving a source that is no longer FAILED.
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_jobs
+                       set status = 'failed', stage = 'analyze_visuals'
+                     where id = %s
+                    """,
+                    (job_id,),
+                )
+                await cur.execute(
+                    """
+                    update public.research_sources
+                       set status = 'processing'
+                     where id = %s
+                    """,
+                    (source_id,),
+                )
+        with pytest.raises(
+            ResearchRepositoryError,
+            match="source is not failed",
+        ):
+            await repository.requeue_failed_vision_job(
+                job_id=job_id,
+                recovery={"reason": "test"},
+            )
+        changed = await repository.get_vision_recovery_state(job_id=job_id)
+        assert changed["job"]["status"] == "failed"
+        assert changed["source"]["status"] == "processing"
+
+        # Restore the source to FAILED for the remaining refusal cases.
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_sources
+                       set status = 'failed'
+                     where id = %s
+                    """,
+                    (source_id,),
+                )
+
         # Failed at another stage: refused.
         async with repository._connection() as conn:
             async with conn.cursor() as cur:
