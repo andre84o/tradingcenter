@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from app.ai.providers import AIProviderClient
+from app.ai.catalog import get_model_spec
+from app.ai.providers import (
+    AIProviderClient,
+    ai_role_provider_configured,
+)
 from app.config import Settings
 from app.services.research_ingestion import (
     ResearchIngestionError,
@@ -149,6 +153,31 @@ def test_storage_key_cannot_escape_research_root(
             str(tmp_path),
             "../outside/video.mp4",
         )
+
+
+def test_research_rule_critic_uses_catalog_provider_key() -> None:
+    settings = Settings(openai_api_key="test-openai-key")
+    spec = get_model_spec("research_rules_critic")
+
+    assert spec.provider == "openai"
+    assert ai_role_provider_configured(
+        settings,
+        "research_rules_critic",
+    ) is True
+    assert not hasattr(settings, "kimi_api_key")
+
+
+def test_research_workers_do_not_reference_removed_kimi_setting() -> None:
+    research_worker = Path("app/workers/research.py").read_text(
+        encoding="utf-8"
+    )
+    review_worker = Path("app/workers/research_review.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "settings.kimi_api_key" not in research_worker
+    assert "settings.kimi_api_key" not in review_worker
+    assert "research_rules_critic" in review_worker
 
 
 def test_research_feature_requires_database_url() -> None:

@@ -7,7 +7,10 @@ from pathlib import Path
 from uuid import UUID
 
 from app.ai.catalog import get_model_spec
-from app.ai.providers import AIProviderClient
+from app.ai.providers import (
+    AIProviderClient,
+    ai_role_provider_configured,
+)
 from app.config import get_settings
 from app.services.capability_registry import (
     build_capability_registry,
@@ -1561,7 +1564,10 @@ async def _process_rule_extraction(
                 "pending"
                 if candidates
                 and settings.research_rule_review_enabled
-                and settings.kimi_api_key.strip()
+                and ai_role_provider_configured(
+                    settings,
+                    "research_rules_critic",
+                )
                 else "skipped"
             ),
         )

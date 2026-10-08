@@ -1,5 +1,5 @@
 [Unit]
-Description=TradingCenter Research Kimi Review Worker
+Description=TradingCenter Research Rule Critic Review Worker
 After=network-online.target postgresql.service
 Wants=network-online.target
 
