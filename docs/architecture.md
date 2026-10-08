@@ -323,7 +323,7 @@ paper_shadow_runs (execution_authority=false)
 champion_history (append-only transition / rollback provenance)
 ~~~
 
-The dashboard and protected API remain read-only. A narrow Strategy Proposal bridge runs inside the Research worker for `research_source` candidates that are already `validated`, have `challenger_eligibility.eligible=true`, and have a matching immutable Evidence Policy evaluation with `status=EVIDENCE_SUPPORTED`. The bridge itself does not manufacture evidence support: it fails closed until that evidence exists. When allowed, it creates exactly one immutable Strategy Version and Challenger per source candidate, records `created`, `validation_passed` and `marked_eligible` events, and freezes the exact candidate validation plus Evidence Policy snapshot behind a SHA-256 fingerprint.
+Autonomous Strategy Evolution v1 reuses the same registry with `source_kind='autonomous_evolution'`; see that section for its readiness gate. The dashboard and protected API remain read-only. A narrow Strategy Proposal bridge runs inside the Research worker for `research_source` candidates that are already `validated`, have `challenger_eligibility.eligible=true`, and have a matching immutable Evidence Policy evaluation with `status=EVIDENCE_SUPPORTED`. The bridge itself does not manufacture evidence support: it fails closed until that evidence exists. When allowed, it creates exactly one immutable Strategy Version and Challenger per source candidate, records `created`, `validation_passed` and `marked_eligible` events, and freezes the exact candidate validation plus Evidence Policy snapshot behind a SHA-256 fingerprint.
 
 PAPER Shadow v1 is a separate non-executing worker. It bootstraps the first incumbent Champion from an active, unhalted PAPER agent, preferring agents with reliable Lifecycle evidence and then normalized net equity. Once `champion_history` exists, that append-only history is the source of the incumbent snapshot. A Challenger may now receive multiple immutable `paper_shadow_runs` records across its lifecycle, all with `execution_authority=false`. The first run starts from eligibility; a DEFERRED decision caused by thin Shadow evidence starts a larger follow-up sample, while an INVALIDATED stale-Champion comparison starts a fresh run against the current Champion. The worker reuses already-completed shared Intelligence runs, evaluates Champion and Challenger on the same market snapshot, persists at most one observation per run/symbol, and makes zero additional AI provider calls.
 
@@ -685,7 +685,47 @@ The layer does not convert findings from `unscored` to actionable signals, does 
 
 `tradingcenter-learning.service` may run the existing Learning Analyzer over closed PAPER outcomes when `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true`. Targets are isolated by lineage + symbol. The full deterministic observation set is fingerprinted, and `learning_analysis_runs.dataset_fingerprint` is unique for the analyzer/policy/feature-registry + lineage + symbol identity. An unchanged dataset is therefore a no-op across normal polling, process restarts and overlapping invocations.
 
-This runtime path persists descriptive Learning Analyzer runs and their ordinary feature findings only. It deliberately bypasses `create_post_trade_candidate_from_analysis` and has no candidate creation, historical-validation, Strategy Version, Challenger, Risk Guard, PAPER mutation, promotion or LIVE authority. The manual `scripts/run_learning_analyzer.py --source paper` entrypoint retains its explicit post-trade candidate behavior for operator-driven research.
+With `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED=false` (default) this runtime path persists descriptive Learning Analyzer runs and their ordinary feature findings only. It deliberately bypasses `create_post_trade_candidate_from_analysis` and has no candidate creation, historical-validation, Strategy Version, Challenger, Risk Guard, PAPER mutation, promotion or LIVE authority. The manual `scripts/run_learning_analyzer.py --source paper` entrypoint retains its explicit post-trade candidate behavior for operator-driven research. With the flag enabled, each *newly created* analysis run is handed once to Autonomous Strategy Evolution v1 (below); the analysis itself stays descriptive.
+
+## Autonomous Strategy Evolution v1
+
+Autonomous Strategy Evolution connects existing components into one research-only loop. It adds no second learning engine, candidate store, experiment engine, Challenger registry or Shadow engine.
+
+~~~text
+tradingcenter-learning.service
+  trade_learning_outcomes
+    -> Automatic PAPER Learning Analysis (unique dataset fingerprint)
+    -> PAPER Knowledge projection -> C4 -> F4 ---------------> rule_knowledge run
+    -> autonomous_strategy_evolution (evidence floors) -----> post_trade candidate
+                                                              + parameter_genome run
+tradingcenter-research-runner.service (priority order)
+  1. candidate-validation
+  2. closed_learning_evolution_runs (rule_knowledge; parameter_genome when enabled)
+       rule:      D4 -> E1 -> E2 -> E3 (RESEARCH mode) -> E4 -> Knowledge
+       parameter: P1 plan -> P2 discovery -> P3 selection -> P4 holdout
+                  -> P5 comparison -> P6 adapter + Evidence Policy v1
+                  -> candidate validated/rejected
+  3. autonomous challenger bridge (when enabled and idle)
+       readiness: historical_success -> replay_runtime_faithful
+                  -> purged_walk_forward -> regime_analysis -> regime_safety
+                  -> consistency -> evidence_policy (exact child identity)
+       READY -> PostgresStrategyProposalService.create_from_autonomous_evolution
+             -> strategy_versions + challengers(source_kind=autonomous_evolution)
+             -> challenger_events created / validation_passed / marked_eligible
+tradingcenter-paper-shadow.service (unchanged)
+  marked_eligible -> paper_shadow_runs -> Promotion Gate v2 -> champion_history
+  -> PENDING activation -> ACTIVE only with operator approval
+~~~
+
+Flags, all default `false` and independent of existing PAPER/Shadow/Promotion/activation flags: `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED` (requires `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED`), `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED` and `RESEARCH_AUTO_CHALLENGER_ENABLED` (both require `RESEARCH_ISOLATED_RUNNER_ENABLED`).
+
+**Parameter track.** `autonomous-parameter-evidence-v1` requires a PAPER analysis with ≥30 outcomes (≥10 wins, ≥10 losses) and a finding with ≥80 % coverage, |effect| ≥ 0.30, ≥0.60 partition direction consistency, a rank IC whose sign agrees with the win/loss direction and ≥2 IC partitions with ≥0.60 sign consistency. These are provisional floors for *starting* research, never for promotion. Every PAPER observation's persisted entry genome must equal the frozen seed parent on all parent keys. Mapping: `entry_strategy_score → entry_threshold`, `entry_confidence → min_confidence`, `quant_component → weights.quant`, `timeframe_score_{1,5,15,60}m → timeframe_weights.{key}` (existing keys only). News/Macro/Chief weights fail closed because FAITHFUL replay keeps those components neutral. The Strategy Parameter Registry adds an explicit autonomous allow-list (`autonomous-parameter-registry-v1`) whose bounds are the canonical hard bounds, wildcard families resolve only for real runtime keys, sweeps are capped at four children, and `risk_per_trade_pct`, `entry_cash_pct`, `max_position_pct`, `max_drawdown_pct` are hard-forbidden. One candidate per analysis run and one queued run per hypothesis identity (lineage + parent genome fingerprint + parameter + direction + policy versions) are enforced by unique indexes.
+
+The runner freezes the seed parent, rejects parent drift, builds children that each change exactly one existing key, and splits `RESEARCH_VALIDATION_START_DATE..END_DATE` into non-overlapping discovery and holdout halves (each must fit `train_days + test_days * RESEARCH_CHALLENGER_MIN_WINDOWS`). Discovery runs the parent and every child per symbol (symbols sequential, walk-forward workers capped at 3); a child is selectable only if it clears the existing challenger eligibility gate and beats the parent's paired window returns on every symbol; the conservative winner is the best worst-symbol delta, then the smallest move. Holdout re-runs only parent and winner. Paired window identity reuses `historical_parent_child_comparison.paired_window_deltas`, the same function E4 uses. Experiments persist through the shared `execute_persisted_experiment_plan` with `experiment_type='autonomous_parameter_evolution'`, `candidate_id=null` and a fingerprint of genome + protocol + costs + mode + selection trial count only, so identical parent baselines and children are reused instead of re-running history. An orphaned in-progress experiment after a restart blocks the run for explicit recovery without rejecting the hypothesis. On SUCCESS the selected child's discovery and holdout experiments go through the existing Historical Validation Adapter and Evidence Policy v1 (primary = holdout of the first symbol, same-symbol non-overlapping replication = discovery half, cross-symbol confirmation = other symbols).
+
+**Score normalization.** `legacy-retained-v1 → active-contributors-v2` is a versioned categorical child. FAITHFUL replay now honours v2 (denominator = Quant weight, the only historically available contributor) and enforces `required-component-gate-v1` as a BUY-only veto; legacy replay is unchanged. The trigger requires persisted runtime snapshots showing a legacy denominator retaining unavailable component weight and a required-component contract that replay can satisfy, so only `momentum-day` qualifies; Macro/News-required lineages fail closed before compute.
+
+**Bridge.** The readiness gate is pure and re-evaluated inside the proposal transaction against the latest Evidence Policy row for the exact child `(lineage, strategy_version)`. Only READY creates rows: the child Strategy Version (`auto-<lineage>-<genome fp16>`, exact genome as `config_snapshot`), a frozen authority-free parent baseline Strategy Version when none exists, the Challenger with full provenance (evolution run, hypothesis, knowledge IDs, experiments, protocols, mutation, parent/child fingerprints, comparison and evidence fingerprints, readiness gates), `challenger_research_experiments` links and the three canonical events. `NOT_ENOUGH_EVIDENCE` or missing evaluations mean WAITING; FAILED/INCONCLUSIVE, research-only gates, regime degradation, missing purge/embargo or non-positive median window return mean BLOCKED. Rule-track children are BLOCKED at `replay_runtime_faithful` because PAPER runtime/Shadow cannot evaluate a `research_entry_gate_spec`. Promotion Gate only becomes stricter: provenance carries `evidence_policy_identity.exact_match_required=true`, so the gate reads Evidence Policy only for the child's exact Strategy Version, never the parent lineage.
 
 ## Champion Health v1
 
@@ -1138,7 +1178,7 @@ Only after the first exchange and strategy loop are stable:
 Heavy Research Learning validation is separated from the ingestion/orchestration worker when `RESEARCH_ISOLATED_RUNNER_ENABLED=true`.
 
 - `tradingcenter-research.service` continues ingestion, transcription, frame/vision analysis, rule extraction, Feature Builder backlog processing, Challenger proposal and cleanup, but does not claim candidate-validation jobs while isolation is enabled.
-- `tradingcenter-research-runner.service` owns the `candidate-validation` task and prioritizes it. When candidate validation is idle, the same isolated runner may claim one persisted Closed Learning Evolution job and continue an F4-selected hypothesis through D4 → E1–E4 using the shared research-only walk-forward runner. The evolution queue is idempotent by C4 trigger fingerprint and has no PAPER/LIVE authority.
+- `tradingcenter-research-runner.service` owns the `candidate-validation` task and prioritizes it. When candidate validation is idle, the same isolated runner may claim one persisted Closed Learning Evolution job and continue an F4-selected hypothesis through D4 → E1–E4 using the shared research-only walk-forward runner. The evolution queue is idempotent by C4 trigger fingerprint and has no PAPER/LIVE authority. With `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED=true` the same queue also yields `parameter_genome` runs (Autonomous Strategy Evolution v1); with `RESEARCH_AUTO_CHALLENGER_ENABLED=true` the runner, only when idle, bridges fully gated SUCCESS into the canonical Challenger Registry.
 - Candidate validation still uses the same `validate_strategy_candidate`, PostgreSQL data, validation fingerprints, checkpoint table, Evidence/Challenger rules and fail-closed behavior.
 - Native-timeframe walk-forward windows use the shared `walk_forward_runner.execute_walk_forward` process pool. `RESEARCH_WALK_FORWARD_WORKERS` is hard-capped at 3, which is a global maximum because symbols are validated sequentially.
 - Existing completed validation windows are passed into the shared runner as initial checkpoint results. Newly completed windows are persisted to `research_validation_checkpoints` before validation continues, so an interrupted isolated runner resumes instead of duplicating completed windows.

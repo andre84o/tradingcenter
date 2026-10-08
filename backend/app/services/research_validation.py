@@ -271,7 +271,21 @@ def _compact_backtest(result: dict[str, Any]) -> dict[str, Any]:
 def _compact_walk_forward(
     results: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    summary = summarize_walk_forward(results)
+    return compact_walk_forward_summary(
+        summarize_walk_forward(results)
+    )
+
+
+def compact_walk_forward_summary(
+    summary: dict[str, Any],
+) -> dict[str, Any]:
+    """Canonical compact walk-forward shape stored in validation_summary.
+
+    Promotion Gate reads this shape (window strategy returns, regime
+    breakdown, aggregate strategy metrics), so every candidate source —
+    research_source validation and autonomous evolution — must use it.
+    """
+
     compact_windows = []
     for item in summary.get("windows") or []:
         compact_windows.append(

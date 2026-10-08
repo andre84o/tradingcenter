@@ -259,3 +259,63 @@ class PostgresStrategyCandidateRepository:
             raise StrategyCandidateRepositoryError(
                 f"Post-trade strategy candidate persistence failed: {exc}"
             ) from exc
+
+    async def update_candidate_status(
+        self,
+        *,
+        candidate_id: UUID,
+        status: str,
+        validation_summary: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Advance an autonomous post-trade candidate's research status.
+
+        Only post_trade candidates can be moved here, and a candidate that
+        already became a Challenger/promoted/archived row is never moved
+        backwards.
+        """
+
+        if status not in {
+            "walk_forward",
+            "validated",
+            "rejected",
+            "challenger",
+            "archived",
+        }:
+            raise ValueError(f"Unsupported candidate status: {status}")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set status = %s,
+                               validation_summary = coalesce(
+                                 %s,
+                                 validation_summary
+                               ),
+                               updated_at = now()
+                         where id = %s
+                           and origin_type = 'post_trade'
+                           and status not in (
+                             'challenger',
+                             'promoted',
+                             'archived'
+                           )
+                        returning *
+                        """,
+                        (
+                            status,
+                            (
+                                Jsonb(validation_summary)
+                                if validation_summary is not None
+                                else None
+                            ),
+                            candidate_id,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise StrategyCandidateRepositoryError(
+                f"Strategy candidate status update failed: {exc}"
+            ) from exc

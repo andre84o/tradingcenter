@@ -1158,6 +1158,36 @@ Ingen parallell genväg ska byggas.
 
 ---
 
+## Fas H — Autonomous Strategy Evolution v1 (PAPER)
+
+**Implementationsstatus: implementerad i repository-kod, default-off, inte aktiverad på VPS.** Målet är inte att agenterna ska handla mer, utan att TradingCenter själv ska upptäcka en möjlig förbättring, formulera en begränsad hypotes, testa den reproducerbart och bara föra en bevisad förbättring vidare genom den befintliga Challenger/Shadow/Promotion-kedjan. Räcker inte evidensen gör systemet ingenting.
+
+**Root cause till att PAPER-lärandet tidigare stannade:** learning-workern projicerade PAPER-Knowledge med `queue_evolution=False`; Automatic PAPER Learning Analysis var hårdkodad till `candidate_creation_allowed=False` / `historical_validation_allowed=False`; post-trade-sweepen fanns bara som manuell CLI; E4 `SUCCESS` returnerade `challenger_creation=false` utan brygga; Strategy Proposal-bryggan accepterade bara `research_source`-kandidater. Dessutom avvisade `research_experiments.experiment_type`-checken `closed_learning_evolution`, så en riktig E3-körning kunde inte persistera sina experiment (rättat additivt i migration `076`).
+
+Två spår, en arkitektur:
+
+```text
+Regel/knowledge-evidens:   Knowledge → C4 → F4 → D4 → E1 → E2 (immutable child) → E3 → E4
+Parameter-evidens:         PAPER Learning Analyzer → post_trade candidate
+                           → P1 plan → P2 discovery-sweep → P3 urval → P4 holdout
+                           → P5 jämförelse → P6 Historical Validation Adapter + Evidence Policy
+Gemensamt:                 closed_learning_evolution_runs (evolution_track)
+                           → Autonomous Challenger Bridge (låst ordning)
+                           → Strategy Version + Challenger (marked_eligible)
+                           → PAPER Shadow → Promotion Gate → PENDING
+                           → ACTIVE endast med operator_approved=true + no_lookahead_approved=true
+```
+
+Bryggans låsta ordning före Challenger: historisk `SUCCESS` → runtime-trogen replay → purged walk-forward → regimanalys → regim-säkerhetsgate (ingen regimgrupp där child är sämre än parent) → konsistens (varje symbol förbättras, challenger-gate, positiv median-fönsteravkastning) → Evidence Policy `EVIDENCE_SUPPORTED` för exakt child-version. `NOT_ENOUGH_EVIDENCE` ger WAITING; allt annat stopp ger BLOCKED. Regelspårets children stoppas i replay-gaten eftersom PAPER-runtime/Shadow inte kan utvärdera en `research_entry_gate_spec`; deras E4-resultat blir fortfarande Knowledge.
+
+Parameterspåret: evidensgolv `autonomous-parameter-evidence-v1` (≥30 utfall, ≥10 vinster/förluster, ≥80 % täckning, |effekt| ≥ 0,30, riktningskonsistens ≥ 0,60, rank-IC-tecken samstämmigt, ≥2 IC-partitioner med ≥0,60 teckenkonsistens) och PAPER-genomet måste vara exakt den frysta seed-parenten. Golven styr bara om forskning får *starta*, aldrig promotion. Auto-forskning v1: `entry_threshold`, `min_confidence`, `weights.quant`, `timeframe_weights.<befintlig nyckel>` och den kategoriska `score_normalization_policy` (`legacy-retained-v1` → `active-contributors-v2`, bara för lineages vars required-kontrakt historisk replay kan uppfylla, i dag `momentum-day`). Registret har sweep-stöd även för `exit_threshold`, `stop_loss_pct`, `take_profit_rr`, `cooldown_minutes`, men utan robust PAPER-evidensriktning stannar de (fail closed). `weights.news/macro/chief` stannar eftersom FAITHFUL replay saknar historisk News/Macro/Chief. **Förbjudet:** `risk_per_trade_pct`, `entry_cash_pct`, `max_position_pct`, `max_drawdown_pct`, Risk Guard-policy, daily-loss, exponering, positionstak, venue-behörigheter och LIVE.
+
+En parameter per child, max fyra children, kanoniska hårda gränser, urval bara på första halvan och bekräftelse mot parent på den orörda andra halvan med samma kostnader, data och protokoll på alla symboler. Experiment-fingerprint bygger enbart på exekveringssemantik, så parent-baselines och identiska children återanvänds i stället för att köra om BTC/ETH-historiken. Idempotens: unik dataset-fingerprint per analys, en kandidat per analys, unik hypotes-identitet per parameter_genome-körning, en körning per kandidat, unika autonomous-fingerprint-index för Strategy Version och Challenger, `DUPLICATE_CHILD_GENOME` för identiska children från olika körningar och högst en Shadow-start per eligible Challenger.
+
+Flaggor (alla `false`): `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED`, `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED`, `RESEARCH_AUTO_CHALLENGER_ENABLED`. Seeds, Risk Guard-gränser, PAPER-aktiveringens operatörskrav och LIVE ändras inte.
+
+---
+
 # Definition of Done för hela initiativet
 
 Systemet är inte "klart" bara för att Knowledge Bank-tabeller finns.

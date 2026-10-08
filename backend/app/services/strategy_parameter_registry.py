@@ -154,11 +154,150 @@ def parameter_sweep_policy(
     return spec.sweep_policy() if spec is not None else None
 
 
+# Autonomous Strategy Evolution uses an explicit, versioned allow-list on top
+# of the canonical hard bounds above. The manual post-trade sweep policy and
+# lifecycle mutation are unaffected by this layer.
+AUTONOMOUS_PARAMETER_POLICY_VERSION = "autonomous-parameter-registry-v1"
+AUTONOMOUS_MAX_SWEEP_VARIANTS = 4
+
+# Capital-risk parameters belong to Risk Guard / sizing policy, not to
+# strategy improvement. They can never be autonomously optimized.
+AUTONOMOUS_FORBIDDEN_PARAMETERS: frozenset[str] = frozenset(
+    {
+        "risk_per_trade_pct",
+        "entry_cash_pct",
+        "max_position_pct",
+        "max_drawdown_pct",
+    }
+)
+
+_COMPONENT_WEIGHT_KEYS = ("quant", "news", "macro", "chief")
+
+
+@dataclass(frozen=True)
+class AutonomousSweepSpec:
+    registry_key: str
+    step_size: Decimal | None = None
+    step_fraction: Decimal | None = None
+    opposite_direction_steps: int = 1
+    observed_direction_steps: int = 2
+
+
+AUTONOMOUS_SWEEP_SPECS: dict[str, AutonomousSweepSpec] = {
+    "entry_threshold": AutonomousSweepSpec(
+        registry_key="entry_threshold",
+        step_fraction=DEFAULT_MUTATION_RATE,
+        observed_direction_steps=3,
+    ),
+    "exit_threshold": AutonomousSweepSpec(
+        registry_key="exit_threshold",
+        step_fraction=DEFAULT_MUTATION_RATE,
+        observed_direction_steps=3,
+    ),
+    "min_confidence": AutonomousSweepSpec(
+        registry_key="min_confidence",
+        step_fraction=DEFAULT_MUTATION_RATE,
+        observed_direction_steps=3,
+    ),
+    "stop_loss_pct": AutonomousSweepSpec(
+        registry_key="stop_loss_pct",
+        step_fraction=Decimal("0.10"),
+    ),
+    "take_profit_rr": AutonomousSweepSpec(
+        registry_key="take_profit_rr",
+        step_size=Decimal("0.2"),
+    ),
+    "cooldown_minutes": AutonomousSweepSpec(
+        registry_key="cooldown_minutes",
+        step_size=Decimal("5"),
+    ),
+    "weights.*": AutonomousSweepSpec(
+        registry_key="weights.*",
+        step_size=Decimal("0.10"),
+    ),
+    "timeframe_weights.*": AutonomousSweepSpec(
+        registry_key="timeframe_weights.*",
+        step_size=Decimal("0.05"),
+    ),
+}
+
+
+def _autonomous_registry_key(name: str) -> str | None:
+    normalized = str(name or "").strip()
+    if not normalized:
+        return None
+    if normalized in AUTONOMOUS_FORBIDDEN_PARAMETERS:
+        return None
+    if normalized.startswith("weights."):
+        suffix = normalized.split(".", 1)[1]
+        return (
+            "weights.*"
+            if suffix in _COMPONENT_WEIGHT_KEYS
+            else None
+        )
+    if normalized.startswith("timeframe_weights."):
+        suffix = normalized.split(".", 1)[1]
+        return (
+            "timeframe_weights.*"
+            if suffix.isdigit() and int(suffix) > 0
+            else None
+        )
+    if "." in normalized or "*" in normalized:
+        return None
+    return normalized if normalized in AUTONOMOUS_SWEEP_SPECS else None
+
+
+def is_autonomous_parameter_allowed(name: str) -> bool:
+    return _autonomous_registry_key(name) is not None
+
+
+def autonomous_sweep_policy(
+    name: str,
+) -> dict[str, Any] | None:
+    """Return the bounded sweep policy for one autonomous parameter.
+
+    Bounds always come from the canonical StrategyParameterSpec. Wildcard
+    families resolve only for explicit runtime keys, so an autonomous sweep
+    can never create a new component or timeframe key. Risk parameters are
+    rejected regardless of any registry entry.
+    """
+
+    key = _autonomous_registry_key(name)
+    if key is None:
+        return None
+    sweep = AUTONOMOUS_SWEEP_SPECS[key]
+    spec = require_strategy_parameter_spec(sweep.registry_key)
+    payload: dict[str, Any] = {
+        "parameter": str(name).strip(),
+        "registry_key": sweep.registry_key,
+        "hard_min": spec.hard_min,
+        "hard_max": spec.hard_max,
+        "opposite_direction_steps": sweep.opposite_direction_steps,
+        "observed_direction_steps": sweep.observed_direction_steps,
+        "max_variants": AUTONOMOUS_MAX_SWEEP_VARIANTS,
+        "basis": AUTONOMOUS_PARAMETER_POLICY_VERSION,
+    }
+    if sweep.step_size is not None:
+        payload["step_size"] = sweep.step_size
+    elif sweep.step_fraction is not None:
+        payload["step_fraction"] = sweep.step_fraction
+    else:
+        return None
+    return payload
+
+
 __all__ = [
+    "AUTONOMOUS_FORBIDDEN_PARAMETERS",
+    "AUTONOMOUS_MAX_SWEEP_VARIANTS",
+    "AUTONOMOUS_PARAMETER_POLICY_VERSION",
+    "AUTONOMOUS_SWEEP_SPECS",
+    "AutonomousSweepSpec",
     "DEFAULT_MUTATION_RATE",
     "LIFECYCLE_MUTATION_PARAMETERS",
     "STRATEGY_PARAMETER_SPECS",
     "StrategyParameterSpec",
+    "autonomous_sweep_policy",
+    "is_autonomous_parameter_allowed",
     "parameter_sweep_policy",
     "require_strategy_parameter_spec",
     "strategy_parameter_spec",

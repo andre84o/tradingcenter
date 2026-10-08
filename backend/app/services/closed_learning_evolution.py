@@ -9,6 +9,8 @@ from app.services.challenger_repository import (
     PostgresChallengerRepository,
 )
 from app.services.closed_learning_evolution_repository import (
+    EVOLUTION_TRACK_PARAMETER,
+    EVOLUTION_TRACK_RULE,
     PostgresClosedLearningEvolutionRepository,
 )
 from app.services.historical_parent_child_comparison import (
@@ -269,6 +271,95 @@ def _verify_experiment_identity(
         )
 
 
+async def execute_persisted_experiment_plan(
+    *,
+    plan: dict[str, Any],
+    research_results_repository: Any,
+    executor: Callable[..., Awaitable[dict[str, Any]]],
+    execution_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    """Run one fingerprinted research experiment exactly once.
+
+    Shared by the rule-knowledge (E3) and parameter-genome tracks. A matching
+    completed experiment is reused instead of re-running history; a matching
+    experiment in any other state requires explicit recovery; a new one runs
+    under a session-level advisory lease with strict persistence.
+    """
+
+    fingerprint = str(plan["experiment_fingerprint"])
+    async with research_results_repository.experiment_execution_lock(
+        fingerprint=fingerprint
+    ) as lease:
+        if not lease.acquired:
+            raise ClosedLearningEvolutionBlocked(
+                "A matching historical evolution experiment is active"
+            )
+
+        experiment, created = await (
+            research_results_repository
+            .create_idempotent_experiment_locked(
+                lease=lease,
+                plan=plan,
+            )
+        )
+        _verify_experiment_identity(
+            experiment=experiment,
+            plan=plan,
+        )
+        experiment_id = UUID(str(experiment["id"]))
+        status = str(experiment.get("status") or "").strip()
+        persisted = {
+            "experiment_id": str(experiment_id),
+            "experiment_fingerprint": fingerprint,
+            "reused": not created,
+        }
+
+        if not created:
+            if status == "completed":
+                summary = experiment.get("summary")
+                if not isinstance(summary, dict) or not summary:
+                    raise ClosedLearningEvolutionBlocked(
+                        "Completed evolution experiment has no summary"
+                    )
+                return {
+                    "summary": deepcopy(summary),
+                    "persisted_experiment": persisted,
+                }
+            raise ClosedLearningEvolutionBlocked(
+                "Existing evolution experiment requires explicit "
+                f"recovery: status={status or 'unknown'}"
+            )
+
+        async def ownership_check() -> None:
+            try:
+                await (
+                    research_results_repository
+                    .assert_execution_lease_alive(
+                        lease=lease
+                    )
+                )
+            except ResearchResultsRepositoryError as exc:
+                raise WalkForwardExecutionInterrupted(
+                    "Closed learning experiment ownership was lost"
+                ) from exc
+
+        kwargs = dict(execution_kwargs)
+        kwargs.update(
+            {
+                "research_repository": research_results_repository,
+                "research_experiment_id": experiment_id,
+                "strict_persistence": True,
+                "ownership_check": ownership_check,
+                "project_knowledge_on_completion": False,
+            }
+        )
+        report = await executor(**kwargs)
+        if isinstance(report, dict):
+            report = dict(report)
+            report["persisted_experiment"] = persisted
+        return report
+
+
 def _build_persisted_executor(
     *,
     evolution_run: dict[str, Any],
@@ -295,69 +386,12 @@ def _build_persisted_executor(
             role=role,
             kwargs=kwargs,
         )
-        fingerprint = str(plan["experiment_fingerprint"])
-
-        async with research_results_repository.experiment_execution_lock(
-            fingerprint=fingerprint
-        ) as lease:
-            if not lease.acquired:
-                raise ClosedLearningEvolutionBlocked(
-                    "A matching historical evolution experiment is active"
-                )
-
-            experiment, created = await (
-                research_results_repository
-                .create_idempotent_experiment_locked(
-                    lease=lease,
-                    plan=plan,
-                )
-            )
-            _verify_experiment_identity(
-                experiment=experiment,
-                plan=plan,
-            )
-            experiment_id = UUID(str(experiment["id"]))
-            status = str(experiment.get("status") or "").strip()
-
-            if not created:
-                if status == "completed":
-                    summary = experiment.get("summary")
-                    if not isinstance(summary, dict) or not summary:
-                        raise ClosedLearningEvolutionBlocked(
-                            "Completed evolution experiment has no summary"
-                        )
-                    return {"summary": deepcopy(summary)}
-                raise ClosedLearningEvolutionBlocked(
-                    "Existing evolution experiment requires explicit "
-                    f"recovery: status={status or 'unknown'}"
-                )
-
-            async def ownership_check() -> None:
-                try:
-                    await (
-                        research_results_repository
-                        .assert_execution_lease_alive(
-                            lease=lease
-                        )
-                    )
-                except ResearchResultsRepositoryError as exc:
-                    raise WalkForwardExecutionInterrupted(
-                        "Closed learning experiment ownership was lost"
-                    ) from exc
-
-            execution_kwargs = dict(kwargs)
-            execution_kwargs.update(
-                {
-                    "research_repository": (
-                        research_results_repository
-                    ),
-                    "research_experiment_id": experiment_id,
-                    "strict_persistence": True,
-                    "ownership_check": ownership_check,
-                    "project_knowledge_on_completion": False,
-                }
-            )
-            return await executor(**execution_kwargs)
+        return await execute_persisted_experiment_plan(
+            plan=plan,
+            research_results_repository=research_results_repository,
+            executor=executor,
+            execution_kwargs=kwargs,
+        )
 
     return persisted_executor
 
@@ -566,6 +600,10 @@ async def run_closed_learning_evolution(
             "promotion": False,
             "live": False,
         },
+        # SUCCESS is never PAPER authority. A later, separately gated bridge
+        # (autonomous_challenger_bridge) may turn a fully validated SUCCESS
+        # into a canonical Strategy Version + Challenger.
+        "challenger_bridge": "autonomous_challenger_bridge_v1",
     }
 
 
@@ -580,6 +618,9 @@ async def process_closed_learning_evolution_once(
     executor: Callable[..., Awaitable[dict[str, Any]]] = (
         execute_walk_forward
     ),
+    candidate_repository: Any | None = None,
+    learning_repository: Any | None = None,
+    evidence_repository: Any | None = None,
 ) -> int:
     if not str(settings.database_url or "").strip():
         return 0
@@ -609,32 +650,133 @@ async def process_closed_learning_evolution_once(
         )
     )
 
-    evolution_run = await evolution_repository.claim_next(
-        worker_id=worker_id,
-        lease_minutes=int(settings.research_worker_lease_minutes),
+    parameter_track_enabled = bool(
+        getattr(settings, "research_auto_parameter_evolution_enabled", False)
     )
+    if parameter_track_enabled:
+        evolution_run = await evolution_repository.claim_next(
+            worker_id=worker_id,
+            lease_minutes=int(settings.research_worker_lease_minutes),
+            tracks=(EVOLUTION_TRACK_RULE, EVOLUTION_TRACK_PARAMETER),
+        )
+    else:
+        # Parameter-genome runs stay queued (never claimed) until
+        # RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED=true.
+        evolution_run = await evolution_repository.claim_next(
+            worker_id=worker_id,
+            lease_minutes=int(settings.research_worker_lease_minutes),
+        )
     if evolution_run is None:
         return 0
 
     run_id = UUID(str(evolution_run["id"]))
+    track = str(
+        evolution_run.get("evolution_track") or EVOLUTION_TRACK_RULE
+    )
     try:
-        await run_closed_learning_evolution(
-            evolution_run=evolution_run,
-            settings=settings,
-            worker_id=worker_id,
-            evolution_repository=evolution_repository,
-            knowledge_repository=knowledge_repository,
-            challenger_repository=challenger_repository,
-            research_results_repository=research_results_repository,
-            executor=executor,
-        )
-        print(
-            "[research-runner] closed_learning_evolution "
-            f"run_id={run_id} status=completed "
-            "paper_authority=false live_authority=false",
-            flush=True,
-        )
+        if track == EVOLUTION_TRACK_PARAMETER:
+            if not parameter_track_enabled:
+                raise ClosedLearningEvolutionBlocked(
+                    "Parameter evolution track is disabled"
+                )
+            from app.services.autonomous_parameter_evolution import (
+                run_parameter_evolution,
+            )
+            from app.services.evidence_policy_repository import (
+                PostgresEvidencePolicyRepository,
+            )
+            from app.services.learning_analysis_repository import (
+                PostgresLearningAnalysisRepository,
+            )
+            from app.services.strategy_candidate_repository import (
+                PostgresStrategyCandidateRepository,
+            )
+
+            candidate_repository = (
+                candidate_repository
+                or PostgresStrategyCandidateRepository(
+                    database_url=settings.database_url
+                )
+            )
+            outcome = await run_parameter_evolution(
+                evolution_run=evolution_run,
+                settings=settings,
+                worker_id=worker_id,
+                evolution_repository=evolution_repository,
+                candidate_repository=candidate_repository,
+                research_results_repository=research_results_repository,
+                learning_repository=(
+                    learning_repository
+                    or PostgresLearningAnalysisRepository(
+                        database_url=settings.database_url
+                    )
+                ),
+                evidence_repository=(
+                    evidence_repository
+                    or PostgresEvidencePolicyRepository(
+                        database_url=settings.database_url
+                    )
+                ),
+                executor=executor,
+            )
+            print(
+                "[research-runner] parameter_evolution "
+                f"run_id={run_id} status=completed "
+                f"classification={outcome['classification']} "
+                "paper_authority=false live_authority=false",
+                flush=True,
+            )
+        else:
+            await run_closed_learning_evolution(
+                evolution_run=evolution_run,
+                settings=settings,
+                worker_id=worker_id,
+                evolution_repository=evolution_repository,
+                knowledge_repository=knowledge_repository,
+                challenger_repository=challenger_repository,
+                research_results_repository=research_results_repository,
+                executor=executor,
+            )
+            print(
+                "[research-runner] closed_learning_evolution "
+                f"run_id={run_id} status=completed "
+                "paper_authority=false live_authority=false",
+                flush=True,
+            )
     except ClosedLearningEvolutionBlocked as exc:
+        from app.services.autonomous_parameter_evolution import (
+            AutonomousParameterEvolutionBlocked,
+        )
+
+        # Only a policy block rejects the candidate. Recovery states such as
+        # an orphaned in-progress experiment after a restart leave the
+        # candidate untouched so an operator can recover the run.
+        if (
+            track == EVOLUTION_TRACK_PARAMETER
+            and isinstance(exc, AutonomousParameterEvolutionBlocked)
+            and evolution_run.get("source_candidate_id")
+            and candidate_repository is not None
+        ):
+            try:
+                await candidate_repository.update_candidate_status(
+                    candidate_id=UUID(
+                        str(evolution_run["source_candidate_id"])
+                    ),
+                    status="rejected",
+                    validation_summary={
+                        "final_status": "blocked",
+                        "reason": str(exc)[:2000],
+                        "evolution_run_id": str(run_id),
+                        "paper_promotion_allowed": False,
+                    },
+                )
+            except Exception as status_exc:
+                print(
+                    "[research-runner] parameter_evolution "
+                    f"run_id={run_id} candidate_status_update_error="
+                    f"{type(status_exc).__name__}: {status_exc}",
+                    flush=True,
+                )
         await evolution_repository.mark_terminal(
             run_id=run_id,
             worker_id=worker_id,

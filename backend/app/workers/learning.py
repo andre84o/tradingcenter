@@ -48,6 +48,44 @@ from app.services.okx_adapter import (
 from app.services.paper_learning_analysis import (
     run_auto_paper_learning_analyses,
 )
+from app.services.autonomous_strategy_evolution import (
+    process_analysis_for_strategy_evolution,
+)
+from app.services.closed_learning_evolution_repository import (
+    PostgresClosedLearningEvolutionRepository,
+)
+from app.services.strategy_candidate_repository import (
+    PostgresStrategyCandidateRepository,
+)
+
+
+def _auto_strategy_evolution_enabled(settings: object) -> bool:
+    return bool(
+        getattr(settings, "learning_auto_paper_analysis_enabled", False)
+        and getattr(
+            settings,
+            "learning_auto_strategy_evolution_enabled",
+            False,
+        )
+    )
+
+
+def _build_strategy_evolution_hook(settings: object):
+    candidate_repository = PostgresStrategyCandidateRepository(
+        database_url=settings.database_url
+    )
+    evolution_repository = PostgresClosedLearningEvolutionRepository(
+        database_url=settings.database_url
+    )
+
+    async def hook(**kwargs):
+        return await process_analysis_for_strategy_evolution(
+            candidate_repository=candidate_repository,
+            evolution_repository=evolution_repository,
+            **kwargs,
+        )
+
+    return hook
 
 
 async def run_learning_cycle() -> dict[str, int]:
@@ -71,8 +109,12 @@ async def run_learning_cycle() -> dict[str, int]:
             "paper_learning_analysis_reused": 0,
             "paper_learning_analysis_skipped": 0,
             "paper_learning_analysis_errors": 0,
+            "auto_strategy_evolution_queued": 0,
+            "auto_strategy_evolution_skipped": 0,
+            "auto_strategy_evolution_errors": 0,
         }
 
+    auto_strategy_evolution = _auto_strategy_evolution_enabled(settings)
     repository = PostgresLearningRepository(
         database_url=settings.database_url
     )
@@ -213,6 +255,9 @@ async def run_learning_cycle() -> dict[str, int]:
     paper_learning_analysis_reused = 0
     paper_learning_analysis_skipped = 0
     paper_learning_analysis_errors = 0
+    auto_strategy_evolution_queued = 0
+    auto_strategy_evolution_skipped = 0
+    auto_strategy_evolution_errors = 0
     if getattr(
         settings,
         "learning_auto_paper_analysis_enabled",
@@ -222,13 +267,27 @@ async def run_learning_cycle() -> dict[str, int]:
             analysis_repository = PostgresLearningAnalysisRepository(
                 database_url=settings.database_url
             )
+            analysis_kwargs = {"repository": analysis_repository}
+            if auto_strategy_evolution:
+                analysis_kwargs["strategy_evolution"] = (
+                    _build_strategy_evolution_hook(settings)
+                )
             analysis_result = await run_auto_paper_learning_analyses(
-                repository=analysis_repository
+                **analysis_kwargs
             )
             paper_learning_analysis_runs = analysis_result["created"]
             paper_learning_analysis_reused = analysis_result["reused"]
             paper_learning_analysis_skipped = analysis_result["skipped"]
             paper_learning_analysis_errors = analysis_result["errors"]
+            auto_strategy_evolution_queued = int(
+                analysis_result.get("evolution_queued") or 0
+            )
+            auto_strategy_evolution_skipped = int(
+                analysis_result.get("evolution_skipped") or 0
+            )
+            auto_strategy_evolution_errors = int(
+                analysis_result.get("evolution_errors") or 0
+            )
         except Exception as exc:
             paper_learning_analysis_errors += 1
             print(
@@ -447,7 +506,10 @@ async def run_learning_cycle() -> dict[str, int]:
                         knowledge_repository=knowledge_repository,
                         lineage=lineage,
                         symbol=symbol,
-                        queue_evolution=False,
+                        # Rule/knowledge evolution: new C4 triggers queue the
+                        # existing D4 -> E1-E4 chain only when Autonomous
+                        # Strategy Evolution is explicitly enabled.
+                        queue_evolution=auto_strategy_evolution,
                     )
                 )
                 paper_knowledge_projections += 1
@@ -507,6 +569,11 @@ async def run_learning_cycle() -> dict[str, int]:
         "paper_learning_analysis_errors": (
             paper_learning_analysis_errors
         ),
+        "auto_strategy_evolution_queued": auto_strategy_evolution_queued,
+        "auto_strategy_evolution_skipped": (
+            auto_strategy_evolution_skipped
+        ),
+        "auto_strategy_evolution_errors": auto_strategy_evolution_errors,
         "paper_knowledge_projections": paper_knowledge_projections,
         "paper_knowledge_reused": paper_knowledge_reused,
         "paper_knowledge_errors": paper_knowledge_errors,
@@ -523,6 +590,8 @@ async def run_forever() -> None:
         f"enabled={settings.learning_enabled} "
         "auto_paper_analysis="
         f"{settings.learning_auto_paper_analysis_enabled} "
+        "auto_strategy_evolution="
+        f"{_auto_strategy_evolution_enabled(settings)} "
         f"horizons={settings.learning_horizon_list} "
         f"poll_seconds={settings.learning_poll_seconds}",
         flush=True,
@@ -558,6 +627,12 @@ async def run_forever() -> None:
                     f"{result['paper_learning_analysis_skipped']} "
                     "paper_learning_analysis_errors="
                     f"{result['paper_learning_analysis_errors']} "
+                    "auto_strategy_evolution_queued="
+                    f"{result['auto_strategy_evolution_queued']} "
+                    "auto_strategy_evolution_skipped="
+                    f"{result['auto_strategy_evolution_skipped']} "
+                    "auto_strategy_evolution_errors="
+                    f"{result['auto_strategy_evolution_errors']} "
                     "paper_knowledge_projections="
                     f"{result['paper_knowledge_projections']} "
                     "paper_knowledge_reused="
@@ -621,6 +696,12 @@ def main() -> None:
             f"{result['paper_learning_analysis_skipped']} "
             "paper_learning_analysis_errors="
             f"{result['paper_learning_analysis_errors']} "
+            "auto_strategy_evolution_queued="
+            f"{result['auto_strategy_evolution_queued']} "
+            "auto_strategy_evolution_skipped="
+            f"{result['auto_strategy_evolution_skipped']} "
+            "auto_strategy_evolution_errors="
+            f"{result['auto_strategy_evolution_errors']} "
             "paper_knowledge_projections="
             f"{result['paper_knowledge_projections']} "
             "paper_knowledge_reused="

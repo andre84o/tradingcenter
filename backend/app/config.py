@@ -116,6 +116,7 @@ class Settings(BaseSettings):
 
     learning_enabled: bool = False
     learning_auto_paper_analysis_enabled: bool = False
+    learning_auto_strategy_evolution_enabled: bool = False
     learning_poll_seconds: int = 300
     learning_horizons_minutes: str = "15,30,60,240,1440"
     learning_decision_batch_size: int = 200
@@ -127,6 +128,8 @@ class Settings(BaseSettings):
     research_max_source_text_chars: int = 12000
     research_worker_poll_seconds: int = 10
     research_isolated_runner_enabled: bool = False
+    research_auto_parameter_evolution_enabled: bool = False
+    research_auto_challenger_enabled: bool = False
     research_runner_poll_seconds: int = 10
     research_walk_forward_workers: int = 1
     research_worker_lease_minutes: int = 360
@@ -770,6 +773,30 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED requires "
                 "LEARNING_ENABLED=true"
+            )
+        if (
+            self.learning_auto_strategy_evolution_enabled
+            and not self.learning_auto_paper_analysis_enabled
+        ):
+            raise ValueError(
+                "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED requires "
+                "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true"
+            )
+        if (
+            self.research_auto_parameter_evolution_enabled
+            and not self.research_isolated_runner_enabled
+        ):
+            raise ValueError(
+                "RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED requires "
+                "RESEARCH_ISOLATED_RUNNER_ENABLED=true"
+            )
+        if (
+            self.research_auto_challenger_enabled
+            and not self.research_isolated_runner_enabled
+        ):
+            raise ValueError(
+                "RESEARCH_AUTO_CHALLENGER_ENABLED requires "
+                "RESEARCH_ISOLATED_RUNNER_ENABLED=true"
             )
 
         if (

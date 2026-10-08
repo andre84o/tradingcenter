@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 import json
-from typing import Any
+from typing import Any, Awaitable, Callable
 from uuid import UUID
 
 from app.services.learning_analyzer import (
@@ -16,6 +16,8 @@ from app.services.learning_analyzer import (
 
 
 AUTO_PAPER_ANALYSIS_VERSION = "paper-auto-analysis-v1"
+
+StrategyEvolutionHook = Callable[..., Awaitable[dict[str, Any]]]
 
 
 def _json_default(value: Any) -> str:
@@ -50,11 +52,25 @@ def paper_analysis_dataset_fingerprint(
 async def run_auto_paper_learning_analyses(
     *,
     repository: Any,
+    strategy_evolution: StrategyEvolutionHook | None = None,
 ) -> dict[str, int]:
+    """Persist descriptive PAPER analyses; optionally hand new runs onward.
+
+    Without ``strategy_evolution`` (LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED
+    off) this path stays purely descriptive. With it, each *newly created*
+    analysis run is offered once to the Autonomous Strategy Evolution policy,
+    which may create at most one research candidate and queue it. The
+    analysis itself still grants no PAPER, Risk Guard or LIVE authority.
+    """
+
     created = 0
     reused = 0
     skipped = 0
     errors = 0
+    evolution_queued = 0
+    evolution_skipped = 0
+    evolution_errors = 0
+    evolution_enabled = strategy_evolution is not None
 
     targets = await repository.get_paper_analysis_targets()
     for target in targets:
@@ -100,22 +116,35 @@ async def run_auto_paper_learning_analyses(
                 "version": AUTO_PAPER_ANALYSIS_VERSION,
                 "trigger": "learning_worker",
                 "dataset_fingerprint": dataset_fingerprint,
-                "candidate_creation_allowed": False,
-                "historical_validation_allowed": False,
+                "candidate_creation_allowed": evolution_enabled,
+                "historical_validation_allowed": evolution_enabled,
+                "candidate_creation_path": (
+                    "autonomous_strategy_evolution_v1"
+                    if evolution_enabled
+                    else "disabled"
+                ),
                 "paper_mutation_allowed": False,
                 "risk_guard_mutation_allowed": False,
                 "live_authority": False,
             }
 
-            _, was_created = await repository.save_analysis_run_with_status(
+            run_id, was_created = await repository.save_analysis_run_with_status(
                 result=result,
                 dataset_fingerprint=dataset_fingerprint,
                 config_snapshot={
                     "automation_version": AUTO_PAPER_ANALYSIS_VERSION,
                     "trigger": "learning_worker",
                     "dataset_fingerprint": dataset_fingerprint,
-                    "candidate_creation": "disabled",
-                    "historical_validation": "disabled",
+                    "candidate_creation": (
+                        "autonomous_strategy_evolution_v1"
+                        if evolution_enabled
+                        else "disabled"
+                    ),
+                    "historical_validation": (
+                        "isolated_research_runner_queue"
+                        if evolution_enabled
+                        else "disabled"
+                    ),
                     "execution_authority": "none",
                 },
             )
@@ -123,6 +152,38 @@ async def run_auto_paper_learning_analyses(
                 created += 1
             else:
                 reused += 1
+                continue
+
+            if strategy_evolution is not None:
+                try:
+                    evolution = await strategy_evolution(
+                        analysis=result,
+                        analysis_run_id=UUID(str(run_id)),
+                        observations=observations,
+                        dataset_fingerprint=dataset_fingerprint,
+                    )
+                    if evolution.get("status") in {"queued", "existing"}:
+                        evolution_queued += 1
+                    else:
+                        evolution_skipped += 1
+                    print(
+                        "[learning] auto_strategy_evolution "
+                        f"status={evolution.get('status')} "
+                        f"lineage={lineage} symbol={symbol} "
+                        f"analysis_run_id={run_id} "
+                        f"parameter={evolution.get('parameter')} "
+                        f"direction={evolution.get('direction')} "
+                        "live_authority=false execution_authority=false",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    evolution_errors += 1
+                    print(
+                        "[learning] auto_strategy_evolution_error="
+                        f"{type(exc).__name__}: {exc} "
+                        f"lineage={lineage} symbol={symbol}",
+                        flush=True,
+                    )
         except Exception as exc:
             errors += 1
             print(
@@ -137,4 +198,7 @@ async def run_auto_paper_learning_analyses(
         "reused": reused,
         "skipped": skipped,
         "errors": errors,
+        "evolution_queued": evolution_queued,
+        "evolution_skipped": evolution_skipped,
+        "evolution_errors": evolution_errors,
     }

@@ -16,6 +16,14 @@ class ClosedLearningEvolutionRepositoryError(RuntimeError):
     pass
 
 
+EVOLUTION_TRACK_RULE = "rule_knowledge"
+EVOLUTION_TRACK_PARAMETER = "parameter_genome"
+EVOLUTION_TRACKS = (
+    EVOLUTION_TRACK_RULE,
+    EVOLUTION_TRACK_PARAMETER,
+)
+
+
 class PostgresClosedLearningEvolutionRepository:
     def __init__(self, *, database_url: str) -> None:
         if not database_url:
@@ -107,6 +115,222 @@ class PostgresClosedLearningEvolutionRepository:
         except Exception as exc:
             raise ClosedLearningEvolutionRepositoryError(
                 f"Evolution enqueue failed: {exc}"
+            ) from exc
+
+    async def enqueue_parameter_run(
+        self,
+        *,
+        source_candidate_id: UUID,
+        trigger_fingerprint: str,
+        synthesis_fingerprint: str,
+        hypothesis_identity_fingerprint: str,
+    ) -> dict[str, Any]:
+        """Queue one autonomous parameter-genome evolution run.
+
+        Three database barriers make this idempotent across restarts and
+        overlapping learning workers: the trigger fingerprint, the source
+        candidate and the parameter hypothesis identity are each unique.
+        A repeated hypothesis returns the existing run with reused=True.
+        """
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select pg_advisory_xact_lock(
+                            hashtextextended(%s, 0)
+                        )
+                        """,
+                        (
+                            "closed-learning-parameter:"
+                            + hypothesis_identity_fingerprint,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                          from public.closed_learning_evolution_runs
+                         where evolution_track = 'parameter_genome'
+                           and (
+                             hypothesis_identity_fingerprint = %s
+                             or trigger_fingerprint = %s
+                             or source_candidate_id = %s
+                           )
+                         order by created_at asc, id asc
+                         limit 1
+                        """,
+                        (
+                            hypothesis_identity_fingerprint,
+                            trigger_fingerprint,
+                            source_candidate_id,
+                        ),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        result = dict(existing)
+                        result["reused"] = True
+                        return result
+
+                    await cur.execute(
+                        """
+                        insert into public.closed_learning_evolution_runs (
+                            evolution_track,
+                            trigger_id,
+                            source_candidate_id,
+                            trigger_fingerprint,
+                            synthesis_fingerprint,
+                            hypothesis_identity_fingerprint
+                        )
+                        values ('parameter_genome', null, %s, %s, %s, %s)
+                        returning *
+                        """,
+                        (
+                            source_candidate_id,
+                            trigger_fingerprint,
+                            synthesis_fingerprint,
+                            hypothesis_identity_fingerprint,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ClosedLearningEvolutionRepositoryError(
+                            "Parameter evolution run was not persisted"
+                        )
+                    result = dict(row)
+                    result["reused"] = False
+                    return result
+        except ClosedLearningEvolutionRepositoryError:
+            raise
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Parameter evolution enqueue failed: {exc}"
+            ) from exc
+
+    async def get_parameter_hypothesis_run(
+        self,
+        *,
+        hypothesis_identity_fingerprint: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.closed_learning_evolution_runs
+                         where evolution_track = 'parameter_genome'
+                           and hypothesis_identity_fingerprint = %s
+                         limit 1
+                        """,
+                        (hypothesis_identity_fingerprint,),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Parameter hypothesis lookup failed: {exc}"
+            ) from exc
+
+    async def list_bridge_candidates(
+        self,
+        *,
+        limit: int = 50,
+        bridge_version: str,
+    ) -> list[dict[str, Any]]:
+        """Completed SUCCESS runs without a terminal bridge decision.
+
+        Terminal decisions (CREATED / EXISTING / BLOCKED) recorded by the
+        current bridge version are not re-scanned; WAITING runs are, so new
+        Evidence Policy support is picked up without re-running history.
+        """
+
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.closed_learning_evolution_runs
+                         where status = 'completed'
+                           and coalesce(
+                                 artifacts->'e4_comparison'->>'classification',
+                                 artifacts->'p5_comparison'->>'classification'
+                               ) = 'SUCCESS'
+                           and not (
+                             coalesce(
+                               artifacts->'autonomous_bridge'
+                                 ->>'bridge_version',
+                               ''
+                             ) = %s
+                             and coalesce(
+                               artifacts->'autonomous_bridge'->>'status',
+                               ''
+                             ) in (
+                               'CREATED',
+                               'EXISTING',
+                               'DUPLICATE_CHILD_GENOME',
+                               'BLOCKED'
+                             )
+                           )
+                           and not (
+                             coalesce(
+                               artifacts->'autonomous_bridge'->>'status',
+                               ''
+                             ) = 'WAITING'
+                             and nullif(
+                               artifacts->'autonomous_bridge'
+                                 ->>'decided_at',
+                               ''
+                             )::timestamptz
+                               > now() - interval '60 minutes'
+                           )
+                         order by created_at asc, id asc
+                         limit %s
+                        """,
+                        (bridge_version, limit),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution bridge candidate read failed: {exc}"
+            ) from exc
+
+    async def record_bridge_decision(
+        self,
+        *,
+        run_id: Any,
+        decision: dict[str, Any],
+    ) -> None:
+        """Attach the latest bridge decision to a completed run (additive)."""
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.closed_learning_evolution_runs
+                           set artifacts = artifacts || jsonb_build_object(
+                                 'autonomous_bridge',
+                                 %s::jsonb || jsonb_build_object(
+                                   'decided_at',
+                                   now()
+                                 )
+                               ),
+                               updated_at = now()
+                         where id = %s
+                           and status = 'completed'
+                        """,
+                        (
+                            Jsonb(to_json_compatible(decision)),
+                            run_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ClosedLearningEvolutionRepositoryError(
+                f"Evolution bridge decision persistence failed: {exc}"
             ) from exc
 
     async def get_prior_hypotheses(
@@ -215,9 +439,17 @@ class PostgresClosedLearningEvolutionRepository:
         *,
         worker_id: str,
         lease_minutes: int,
+        tracks: tuple[str, ...] = (EVOLUTION_TRACK_RULE,),
     ) -> dict[str, Any] | None:
         if lease_minutes < 1:
             raise ValueError("lease_minutes must be at least 1")
+        selected_tracks = [
+            str(track)
+            for track in tracks
+            if str(track) in EVOLUTION_TRACKS
+        ]
+        if not selected_tracks:
+            raise ValueError("at least one known evolution track is required")
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -226,10 +458,12 @@ class PostgresClosedLearningEvolutionRepository:
                         select id
                           from public.closed_learning_evolution_runs
                          where status = 'queued'
+                           and evolution_track = any(%s)
                          order by created_at asc, id asc
                          for update skip locked
                          limit 1
-                        """
+                        """,
+                        (selected_tracks,),
                     )
                     selected = await cur.fetchone()
                     if selected is None:
@@ -263,6 +497,13 @@ class PostgresClosedLearningEvolutionRepository:
                         raise ClosedLearningEvolutionRepositoryError(
                             "Claimed evolution run disappeared"
                         )
+                    if (
+                        str(run.get("evolution_track") or "")
+                        == EVOLUTION_TRACK_PARAMETER
+                    ):
+                        result = dict(run)
+                        result["trigger_basis"] = {}
+                        return result
                     await cur.execute(
                         """
                         select basis
@@ -347,7 +588,7 @@ class PostgresClosedLearningEvolutionRepository:
         *,
         run_id: UUID,
         worker_id: str,
-        projection_run_id: str,
+        projection_run_id: str | None,
     ) -> dict[str, Any]:
         try:
             async with self._connection() as conn:

@@ -1,0 +1,895 @@
+"""Autonomous Strategy Evolution v1 — learning-side hypothesis policy.
+
+This module turns *persisted* PAPER Learning Analyzer evidence into at most one
+bounded research hypothesis per analysis run, using the canonical
+``post_trade`` Strategy Candidate plus the existing Closed Learning evolution
+queue (``parameter_genome`` track). It never chooses parameter values (the
+runner sweeps deterministic, registry-bounded values), never mutates a seed
+genome, never touches Risk Guard and has no PAPER/LIVE authority.
+
+Rule/knowledge evidence keeps flowing through C4 -> F4 -> D4/E1-E4 (see
+``closed_learning_loop``). This module only covers numeric/categorical genome
+parameters, so the two tracks stay separate but share one queue, one
+Strategy Version/Challenger bridge and one Promotion chain.
+
+When evidence is insufficient, ambiguous or not historically testable, the
+policy fails closed and creates nothing.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from uuid import UUID, uuid4
+
+from app.services.agent_strategy import (
+    SCORE_NORMALIZATION_ACTIVE_V2,
+    SCORE_NORMALIZATION_LEGACY_V1,
+)
+from app.services.knowledge_bank import canonical_fingerprint
+from app.services.post_trade_parameter_policy import (
+    decimal_parameter_value,
+)
+from app.services.seed_genome_capability import (
+    SEED_GENOME_CAPABILITY_CONTRACTS,
+)
+from app.services.strategy_baseline import get_strategy_baseline
+from app.services.strategy_parameter_registry import (
+    AUTONOMOUS_FORBIDDEN_PARAMETERS,
+    AUTONOMOUS_PARAMETER_POLICY_VERSION,
+    autonomous_sweep_policy,
+)
+
+
+AUTONOMOUS_EVOLUTION_VERSION = "autonomous-strategy-evolution-v1"
+AUTONOMOUS_EVIDENCE_POLICY_VERSION = "autonomous-parameter-evidence-v1"
+AUTONOMOUS_CANDIDATE_VERSION = "post-trade-candidate-autonomous-v1"
+SCORE_NORMALIZATION_TRIGGER_VERSION = "score-normalization-trigger-v1"
+
+MUTATION_KIND_NUMERIC = "numeric_parameter"
+MUTATION_KIND_CATEGORICAL = "categorical_score_normalization"
+
+# Provisional research-trigger floors. They decide only whether bounded
+# historical research may *start*; they never promote anything. Promotion
+# still requires the full Replay -> walk-forward -> regime -> consistency ->
+# Evidence Policy -> PAPER Shadow -> Promotion Gate chain.
+EVIDENCE_FLOORS: dict[str, Any] = {
+    "min_sample_size": 30,
+    "min_winner_samples": 10,
+    "min_loser_samples": 10,
+    "min_feature_coverage_pct": Decimal("80"),
+    "min_abs_effect_size": Decimal("0.30"),
+    "min_direction_consistency": Decimal("0.60"),
+    "min_partition_ic_count": 2,
+    "min_partition_sign_consistency": Decimal("0.60"),
+    "require_rank_ic_sign_agreement": True,
+    "threshold_calibration_status": "PROVISIONAL_RESEARCH_TRIGGER_ONLY",
+}
+
+NORMALIZATION_FLOORS: dict[str, Any] = {
+    "min_entry_snapshots": 20,
+    "min_diluted_snapshot_pct": Decimal("80"),
+}
+
+# Persisted Learning Analyzer feature -> canonical genome parameter.
+# Direction semantics are uniform: a feature that is higher in winning
+# PAPER trades (and has a positive rank IC) proposes an *increase*.
+AUTONOMOUS_FEATURE_PARAMETER_MAP: dict[str, str] = {
+    "entry_strategy_score": "entry_threshold",
+    "entry_confidence": "min_confidence",
+    "quant_component": "weights.quant",
+    "news_component": "weights.news",
+    "macro_component": "weights.macro",
+    "timeframe_score_1m": "timeframe_weights.1",
+    "timeframe_score_5m": "timeframe_weights.5",
+    "timeframe_score_15m": "timeframe_weights.15",
+    "timeframe_score_60m": "timeframe_weights.60",
+}
+
+# FAITHFUL historical replay keeps News/Macro/Chief neutral (no point-in-time
+# history). A weight for an unreconstructable component cannot be causally
+# validated historically, so it is never auto-mutated in v1.
+HISTORICALLY_UNRECONSTRUCTABLE_PARAMETERS: frozenset[str] = frozenset(
+    {"weights.news", "weights.macro", "weights.chief"}
+)
+
+HISTORICALLY_RECONSTRUCTABLE_COMPONENTS: frozenset[str] = frozenset(
+    {"quant"}
+)
+
+
+def _authority() -> dict[str, bool]:
+    return {
+        "candidate_creation": True,
+        "historical_validation_queue": True,
+        "challenger_creation": False,
+        "paper_mutation": False,
+        "seed_genome_mutation": False,
+        "risk_guard_mutation": False,
+        "promotion": False,
+        "paper_activation": False,
+        "execution_authority": False,
+        "live_authority": False,
+    }
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
+
+
+def _values_equal(left: Any, right: Any) -> bool:
+    if isinstance(left, dict) and isinstance(right, dict):
+        if set(left) != set(right):
+            return False
+        return all(_values_equal(left[key], right[key]) for key in left)
+    if isinstance(left, (list, tuple)) and isinstance(
+        right,
+        (list, tuple),
+    ):
+        return len(left) == len(right) and all(
+            _values_equal(a, b) for a, b in zip(left, right)
+        )
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    left_number = _decimal(left)
+    right_number = _decimal(right)
+    if left_number is not None and right_number is not None:
+        return left_number == right_number
+    return left == right
+
+
+def genome_fingerprint(genome: dict[str, Any]) -> str:
+    return canonical_fingerprint(genome)
+
+
+def evaluate_paper_parent_consistency(
+    *,
+    observations: list[dict[str, Any]],
+    parent_genome: dict[str, Any],
+) -> dict[str, Any]:
+    """PAPER evidence must come from the exact parent being mutated.
+
+    Every observation must carry a persisted entry genome that agrees with
+    every key of the frozen parent genome. Extra runtime metadata keys are
+    tolerated; any differing strategy key fails closed.
+    """
+
+    missing = 0
+    mismatched: set[str] = set()
+    for item in observations:
+        genome = item.get("entry_genome")
+        if not isinstance(genome, dict) or not genome:
+            missing += 1
+            continue
+        for key, value in parent_genome.items():
+            if key not in genome or not _values_equal(
+                genome[key],
+                value,
+            ):
+                mismatched.add(str(key))
+    consistent = bool(observations) and missing == 0 and not mismatched
+    return {
+        "consistent": consistent,
+        "observation_count": len(observations),
+        "missing_entry_genome_count": missing,
+        "mismatched_parent_keys": sorted(mismatched),
+        "parent_genome_fingerprint": genome_fingerprint(parent_genome),
+    }
+
+
+def _direction_for(finding: dict[str, Any]) -> str | None:
+    direction = str(finding.get("direction") or "")
+    if direction == "higher_in_wins":
+        return "increase"
+    if direction == "lower_in_wins":
+        return "decrease"
+    return None
+
+
+def evaluate_parameter_finding(
+    *,
+    finding: dict[str, Any],
+    analysis: dict[str, Any],
+    parent_genome: dict[str, Any],
+) -> dict[str, Any]:
+    feature = str(finding.get("feature") or "")
+    reasons: list[str] = []
+    parameter = AUTONOMOUS_FEATURE_PARAMETER_MAP.get(feature)
+    direction = _direction_for(finding)
+    effectiveness = (
+        finding.get("effectiveness")
+        if isinstance(finding.get("effectiveness"), dict)
+        else {}
+    )
+
+    if parameter is None:
+        reasons.append("unmapped_feature")
+    else:
+        if parameter in AUTONOMOUS_FORBIDDEN_PARAMETERS:
+            reasons.append("risk_parameter_forbidden")
+        if parameter in HISTORICALLY_UNRECONSTRUCTABLE_PARAMETERS:
+            reasons.append("historical_component_not_reconstructable")
+        if autonomous_sweep_policy(parameter) is None:
+            reasons.append("parameter_not_autonomously_optimizable")
+        if decimal_parameter_value(parent_genome, parameter) is None:
+            reasons.append("parameter_not_in_parent_genome")
+    if direction is None:
+        reasons.append("no_actionable_direction")
+    if str(finding.get("status") or "") == "no_data":
+        reasons.append("no_comparable_data")
+
+    winners = int(finding.get("winner_samples") or 0)
+    losers = int(finding.get("loser_samples") or 0)
+    if winners < EVIDENCE_FLOORS["min_winner_samples"]:
+        reasons.append("insufficient_winner_samples")
+    if losers < EVIDENCE_FLOORS["min_loser_samples"]:
+        reasons.append("insufficient_loser_samples")
+    sample_size = int(analysis.get("sample_size") or 0)
+    coverage = (
+        Decimal(winners + losers) / Decimal(sample_size) * Decimal("100")
+        if sample_size > 0
+        else Decimal("0")
+    )
+    if coverage < EVIDENCE_FLOORS["min_feature_coverage_pct"]:
+        reasons.append("insufficient_feature_coverage")
+
+    effect = _decimal(finding.get("effect_size"))
+    if effect is None or abs(effect) < EVIDENCE_FLOORS["min_abs_effect_size"]:
+        reasons.append("weak_effect_size")
+    consistency = _decimal(finding.get("direction_consistency"))
+    if (
+        consistency is None
+        or consistency < EVIDENCE_FLOORS["min_direction_consistency"]
+    ):
+        reasons.append("inconsistent_partition_direction")
+
+    rank_ic = _decimal(effectiveness.get("rank_ic"))
+    if rank_ic is None or effectiveness.get("status") != "available":
+        reasons.append("missing_feature_effectiveness")
+    elif direction is not None and (
+        (direction == "increase" and rank_ic <= 0)
+        or (direction == "decrease" and rank_ic >= 0)
+    ):
+        reasons.append("rank_ic_sign_disagrees_with_direction")
+    if (
+        int(effectiveness.get("partition_ic_count") or 0)
+        < EVIDENCE_FLOORS["min_partition_ic_count"]
+    ):
+        reasons.append("insufficient_ic_partitions")
+    partition_sign = _decimal(
+        effectiveness.get("partition_sign_consistency")
+    )
+    if (
+        partition_sign is None
+        or partition_sign
+        < EVIDENCE_FLOORS["min_partition_sign_consistency"]
+    ):
+        reasons.append("unstable_partition_ic_sign")
+
+    return {
+        "feature": feature,
+        "parameter": parameter,
+        "direction": direction,
+        "qualified": not reasons,
+        "reasons": sorted(set(reasons)),
+        "metrics": {
+            "winner_samples": winners,
+            "loser_samples": losers,
+            "feature_coverage_pct": str(coverage),
+            "effect_size": str(effect) if effect is not None else None,
+            "direction_consistency": (
+                str(consistency) if consistency is not None else None
+            ),
+            "rank_ic": str(rank_ic) if rank_ic is not None else None,
+            "partition_ic_count": int(
+                effectiveness.get("partition_ic_count") or 0
+            ),
+            "partition_sign_consistency": (
+                str(partition_sign) if partition_sign is not None else None
+            ),
+        },
+    }
+
+
+def _analysis_blocks(analysis: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    if analysis.get("data_source") != "paper":
+        reasons.append("paper_data_source_required")
+    if str(analysis.get("evidence_quality") or "") in {"", "insufficient"}:
+        reasons.append("insufficient_evidence_quality")
+    if int(analysis.get("sample_size") or 0) < EVIDENCE_FLOORS[
+        "min_sample_size"
+    ]:
+        reasons.append("insufficient_sample_size")
+    if int(analysis.get("winner_count") or 0) < EVIDENCE_FLOORS[
+        "min_winner_samples"
+    ]:
+        reasons.append("insufficient_winners")
+    if int(analysis.get("loser_count") or 0) < EVIDENCE_FLOORS[
+        "min_loser_samples"
+    ]:
+        reasons.append("insufficient_losers")
+    return reasons
+
+
+def _resolve_parent(
+    lineage: str,
+) -> tuple[Any | None, list[str]]:
+    try:
+        baseline = get_strategy_baseline(lineage)
+    except ValueError:
+        return None, ["ambiguous_parent_baseline"]
+    if baseline is None:
+        return None, ["no_canonical_parent_baseline"]
+    if baseline.source != "seed":
+        # Only seed weighted-signal genomes have a runtime-faithful replay.
+        return None, ["parent_not_runtime_faithful"]
+    return baseline, []
+
+
+def hypothesis_identity(
+    *,
+    lineage: str,
+    parent_genome_fingerprint: str,
+    mutation_kind: str,
+    parameter: str,
+    direction: str,
+) -> str:
+    return canonical_fingerprint(
+        {
+            "identity_version": AUTONOMOUS_EVOLUTION_VERSION,
+            "parameter_registry_version": (
+                AUTONOMOUS_PARAMETER_POLICY_VERSION
+            ),
+            "track": "parameter_genome",
+            "lineage": lineage,
+            "parent_genome_fingerprint": parent_genome_fingerprint,
+            "mutation_kind": mutation_kind,
+            "parameter": parameter,
+            "direction": direction,
+        }
+    )
+
+
+def _candidate_payload(
+    *,
+    analysis: dict[str, Any],
+    analysis_run_id: UUID,
+    dataset_fingerprint: str | None,
+    baseline: Any,
+    mutation_kind: str,
+    parameter: str,
+    direction: str,
+    evidence: dict[str, Any],
+    selection: dict[str, Any],
+    consistency: dict[str, Any],
+) -> dict[str, Any]:
+    parent_genome = deepcopy(baseline.genome)
+    parent_fingerprint = genome_fingerprint(parent_genome)
+    identity = hypothesis_identity(
+        lineage=baseline.lineage,
+        parent_genome_fingerprint=parent_fingerprint,
+        mutation_kind=mutation_kind,
+        parameter=parameter,
+        direction=direction,
+    )
+    autonomous = {
+        "version": AUTONOMOUS_EVOLUTION_VERSION,
+        "evidence_policy_version": AUTONOMOUS_EVIDENCE_POLICY_VERSION,
+        "parameter_registry_version": (
+            AUTONOMOUS_PARAMETER_POLICY_VERSION
+        ),
+        "track": "parameter_genome",
+        "mutation_kind": mutation_kind,
+        "parameter": parameter,
+        "direction": direction,
+        "hypothesis_identity_fingerprint": identity,
+        "parent": {
+            "lineage": baseline.lineage,
+            "source": baseline.source,
+            "strategy_type": baseline.strategy_type,
+            "genome": parent_genome,
+            "genome_fingerprint": parent_fingerprint,
+        },
+        "paper_parent_consistency": consistency,
+        "evidence": evidence,
+        "selection": selection,
+        "evidence_floors": {
+            "trigger": EVIDENCE_FLOORS,
+            "normalization": NORMALIZATION_FLOORS,
+        },
+        "source_analysis_run_id": str(analysis_run_id),
+        "source_dataset_fingerprint": dataset_fingerprint,
+        "one_parameter_per_child": True,
+        "seed_genome_mutated": False,
+        "authority": _authority(),
+        "live_authority": False,
+        "execution_authority": False,
+    }
+    trigger_fingerprint = canonical_fingerprint(
+        {
+            "trigger_version": AUTONOMOUS_EVOLUTION_VERSION,
+            "source_analysis_run_id": str(analysis_run_id),
+            "source_dataset_fingerprint": dataset_fingerprint,
+            "hypothesis_identity_fingerprint": identity,
+        }
+    )
+    hypothesis = {
+        "schema_version": AUTONOMOUS_CANDIDATE_VERSION,
+        "hypothesis_type": (
+            "feature_direction"
+            if mutation_kind == MUTATION_KIND_NUMERIC
+            else "categorical_score_normalization"
+        ),
+        "feature": evidence.get("feature"),
+        "direction": direction,
+        "source_analysis_run_id": str(analysis_run_id),
+        "source_experiment_id": None,
+        "authority_level": "none",
+        "suggested_experiment": {
+            "experiment_type": (
+                "autonomous_parameter_sweep"
+                if mutation_kind == MUTATION_KIND_NUMERIC
+                else "autonomous_categorical_variant"
+            ),
+            "parameter": parameter,
+            "observed_direction": direction,
+            "baseline": None,
+            "proposed": None,
+            "validation_required": True,
+            "parameter_value_policy": (
+                "deterministic_registry_sweep_at_runner"
+                if mutation_kind == MUTATION_KIND_NUMERIC
+                else "fixed_versioned_alternative"
+            ),
+        },
+        "autonomous_evolution": autonomous,
+    }
+    synthesis_fingerprint = canonical_fingerprint(hypothesis)
+    candidate_evidence = {
+        "schema_version": AUTONOMOUS_CANDIDATE_VERSION,
+        "source_analysis_run_id": str(analysis_run_id),
+        "source_experiment_id": None,
+        "data_source": analysis.get("data_source"),
+        "analyzer_version": analysis.get("analyzer_version"),
+        "analysis_policy_version": analysis.get("analysis_policy_version"),
+        "feature_registry_version": analysis.get(
+            "feature_registry_version"
+        ),
+        "evidence_quality": analysis.get("evidence_quality"),
+        "lineage": analysis.get("lineage"),
+        "symbol": analysis.get("symbol"),
+        "strategy_version": analysis.get("strategy_version"),
+        "observation_start": analysis.get("observation_start"),
+        "observation_end": analysis.get("observation_end"),
+        "sample_size": int(analysis.get("sample_size") or 0),
+        "winner_count": int(analysis.get("winner_count") or 0),
+        "loser_count": int(analysis.get("loser_count") or 0),
+        "baseline_source": baseline.source,
+        "baseline_strategy_type": baseline.strategy_type,
+        "autonomous_evolution": autonomous,
+        "provenance": {
+            "created_by": AUTONOMOUS_EVOLUTION_VERSION,
+            "execution_authority": False,
+            "paper_mutation_allowed": False,
+            "live_authority": False,
+        },
+    }
+    title_value = (
+        f"{parameter} {direction}"
+        if mutation_kind == MUTATION_KIND_NUMERIC
+        else f"{parameter}={direction}"
+    )
+    return {
+        "id": uuid4(),
+        "title": (
+            f"Autonomous evolution: {baseline.lineage} {title_value}"
+        ),
+        "strategy_type": baseline.strategy_type,
+        "lineage": baseline.lineage,
+        "hypothesis": hypothesis,
+        "genome": {},
+        "evidence": candidate_evidence,
+        "hypothesis_identity_fingerprint": identity,
+        "trigger_fingerprint": trigger_fingerprint,
+        "synthesis_fingerprint": synthesis_fingerprint,
+    }
+
+
+def build_numeric_parameter_candidate(
+    *,
+    analysis: dict[str, Any],
+    analysis_run_id: UUID,
+    observations: list[dict[str, Any]],
+    dataset_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Return {"status": "candidate"|"skipped", ...} without persistence."""
+
+    lineage = str(analysis.get("lineage") or "").strip()
+    blocks = _analysis_blocks(analysis)
+    baseline, parent_blocks = _resolve_parent(lineage)
+    blocks.extend(parent_blocks)
+    if baseline is None or blocks:
+        return {"status": "skipped", "reasons": sorted(set(blocks))}
+
+    consistency = evaluate_paper_parent_consistency(
+        observations=observations,
+        parent_genome=baseline.genome,
+    )
+    if not consistency["consistent"]:
+        return {
+            "status": "skipped",
+            "reasons": ["paper_genome_parent_mismatch"],
+            "paper_parent_consistency": consistency,
+        }
+
+    evaluations = [
+        evaluate_parameter_finding(
+            finding=finding,
+            analysis=analysis,
+            parent_genome=baseline.genome,
+        )
+        for finding in analysis.get("feature_findings") or []
+        if isinstance(finding, dict)
+    ]
+    qualified = [item for item in evaluations if item["qualified"]]
+    mapped = [
+        item
+        for item in evaluations
+        if item.get("parameter") is not None
+    ]
+    if not qualified:
+        return {
+            "status": "skipped",
+            "reasons": ["no_robust_parameter_evidence"],
+            "evaluations": evaluations,
+        }
+
+    # Deterministic selection: strongest rank IC, then effect size,
+    # then feature name. Every considered finding is recorded so the
+    # selection trial count is explicit (multiple-testing metadata).
+    def rank_key(item: dict[str, Any]) -> tuple[Decimal, Decimal, str]:
+        metrics = item["metrics"]
+        return (
+            abs(_decimal(metrics.get("rank_ic")) or Decimal("0")),
+            abs(_decimal(metrics.get("effect_size")) or Decimal("0")),
+            str(item["feature"]),
+        )
+
+    qualified.sort(key=rank_key, reverse=True)
+    selected = qualified[0]
+    selected_finding = next(
+        dict(finding)
+        for finding in analysis.get("feature_findings") or []
+        if isinstance(finding, dict)
+        and str(finding.get("feature")) == selected["feature"]
+    )
+    selection = {
+        "features_tested": int(analysis.get("features_tested") or 0),
+        "comparisons_performed": int(
+            analysis.get("comparisons_performed") or 0
+        ),
+        "mapped_findings_considered": len(mapped),
+        "qualified_findings": len(qualified),
+        "selection_rule": "max_abs_rank_ic_then_effect_then_feature",
+        "multiple_comparisons_method": analysis.get(
+            "multiple_comparisons_method"
+        ),
+        "selection_trial_count": max(1, len(mapped)),
+        "rejected_findings": [
+            {
+                "feature": item["feature"],
+                "parameter": item["parameter"],
+                "reasons": item["reasons"],
+            }
+            for item in mapped
+            if not item["qualified"]
+        ],
+    }
+    evidence = {
+        "feature": selected["feature"],
+        "evaluation": selected,
+        "finding": selected_finding,
+    }
+    payload = _candidate_payload(
+        analysis=analysis,
+        analysis_run_id=analysis_run_id,
+        dataset_fingerprint=dataset_fingerprint,
+        baseline=baseline,
+        mutation_kind=MUTATION_KIND_NUMERIC,
+        parameter=str(selected["parameter"]),
+        direction=str(selected["direction"]),
+        evidence=evidence,
+        selection=selection,
+        consistency=consistency,
+    )
+    return {"status": "candidate", "candidate": payload}
+
+
+def evaluate_score_normalization_trigger(
+    *,
+    lineage: str,
+    parent_genome: dict[str, Any],
+    observations: list[dict[str, Any]],
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    policy = str(
+        parent_genome.get("score_normalization_policy")
+        or SCORE_NORMALIZATION_LEGACY_V1
+    ).strip()
+    if policy != SCORE_NORMALIZATION_LEGACY_V1:
+        reasons.append("parent_not_legacy_normalization")
+
+    contract = SEED_GENOME_CAPABILITY_CONTRACTS.get(lineage)
+    required = list((contract or {}).get("required") or [])
+    if not required:
+        reasons.append("required_component_contract_unresolved")
+    unreplayable = sorted(
+        set(required) - HISTORICALLY_RECONSTRUCTABLE_COMPONENTS
+    )
+    if unreplayable:
+        # Under active-contributors-v2 the required-component gate is always
+        # enforced. Historical replay has no News/Macro, so a lineage that
+        # requires them can never BUY in replay: the comparison would be
+        # structurally meaningless. Fail closed before spending compute.
+        reasons.append(
+            "historical_replay_cannot_satisfy_required_components"
+        )
+
+    snapshots = [
+        item.get("entry_strategy_snapshot")
+        for item in observations
+        if isinstance(item.get("entry_strategy_snapshot"), dict)
+    ]
+    diluted = 0
+    for snapshot in snapshots:
+        if (
+            str(snapshot.get("score_normalization_policy") or "")
+            != SCORE_NORMALIZATION_LEGACY_V1
+        ):
+            continue
+        available = snapshot.get("score_contribution_available")
+        denominator = snapshot.get("score_denominator_components")
+        if not isinstance(available, dict) or not isinstance(
+            denominator,
+            dict,
+        ):
+            continue
+        if any(
+            not bool(available.get(role))
+            and (_decimal(weight) or Decimal("0")) > 0
+            for role, weight in denominator.items()
+        ):
+            diluted += 1
+    snapshot_count = len(snapshots)
+    diluted_pct = (
+        Decimal(diluted) / Decimal(snapshot_count) * Decimal("100")
+        if snapshot_count
+        else Decimal("0")
+    )
+    if snapshot_count < NORMALIZATION_FLOORS["min_entry_snapshots"]:
+        reasons.append("insufficient_entry_snapshots")
+    if diluted_pct < NORMALIZATION_FLOORS["min_diluted_snapshot_pct"]:
+        reasons.append("denominator_dilution_not_persistent")
+
+    return {
+        "version": SCORE_NORMALIZATION_TRIGGER_VERSION,
+        "qualified": not reasons,
+        "reasons": sorted(set(reasons)),
+        "required_components": required,
+        "entry_snapshot_count": snapshot_count,
+        "diluted_snapshot_count": diluted,
+        "diluted_snapshot_pct": str(diluted_pct),
+        "candidate_value": SCORE_NORMALIZATION_ACTIVE_V2,
+        "required_component_gate_enforced_in_candidate": True,
+    }
+
+
+def build_score_normalization_candidate(
+    *,
+    analysis: dict[str, Any],
+    analysis_run_id: UUID,
+    observations: list[dict[str, Any]],
+    dataset_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    lineage = str(analysis.get("lineage") or "").strip()
+    baseline, parent_blocks = _resolve_parent(lineage)
+    if baseline is None or parent_blocks:
+        return {"status": "skipped", "reasons": parent_blocks}
+    if analysis.get("data_source") != "paper":
+        return {"status": "skipped", "reasons": ["paper_data_source_required"]}
+    consistency = evaluate_paper_parent_consistency(
+        observations=observations,
+        parent_genome=baseline.genome,
+    )
+    if not consistency["consistent"]:
+        return {
+            "status": "skipped",
+            "reasons": ["paper_genome_parent_mismatch"],
+            "paper_parent_consistency": consistency,
+        }
+    trigger = evaluate_score_normalization_trigger(
+        lineage=baseline.lineage,
+        parent_genome=baseline.genome,
+        observations=observations,
+    )
+    if not trigger["qualified"]:
+        return {
+            "status": "skipped",
+            "reasons": trigger["reasons"],
+            "trigger": trigger,
+        }
+    payload = _candidate_payload(
+        analysis=analysis,
+        analysis_run_id=analysis_run_id,
+        dataset_fingerprint=dataset_fingerprint,
+        baseline=baseline,
+        mutation_kind=MUTATION_KIND_CATEGORICAL,
+        parameter="score_normalization_policy",
+        direction=SCORE_NORMALIZATION_ACTIVE_V2,
+        evidence={"feature": None, "trigger": trigger},
+        selection={
+            "selection_trial_count": 1,
+            "categorical_values": [
+                SCORE_NORMALIZATION_LEGACY_V1,
+                SCORE_NORMALIZATION_ACTIVE_V2,
+            ],
+        },
+        consistency=consistency,
+    )
+    return {"status": "candidate", "candidate": payload}
+
+
+async def process_analysis_for_strategy_evolution(
+    *,
+    analysis: dict[str, Any],
+    analysis_run_id: UUID,
+    observations: list[dict[str, Any]],
+    dataset_fingerprint: str | None,
+    candidate_repository: Any,
+    evolution_repository: Any,
+) -> dict[str, Any]:
+    """Create at most one candidate + queued evolution run, idempotently."""
+
+    built = build_numeric_parameter_candidate(
+        analysis=analysis,
+        analysis_run_id=analysis_run_id,
+        observations=observations,
+        dataset_fingerprint=dataset_fingerprint,
+    )
+    numeric_reasons = list(built.get("reasons") or [])
+    if built["status"] != "candidate":
+        built = build_score_normalization_candidate(
+            analysis=analysis,
+            analysis_run_id=analysis_run_id,
+            observations=observations,
+            dataset_fingerprint=dataset_fingerprint,
+        )
+    if built["status"] != "candidate":
+        return {
+            "status": "skipped",
+            "numeric_reasons": numeric_reasons,
+            "normalization_reasons": list(built.get("reasons") or []),
+        }
+
+    candidate = built["candidate"]
+    identity = candidate["hypothesis_identity_fingerprint"]
+    existing_run = await evolution_repository.get_parameter_hypothesis_run(
+        hypothesis_identity_fingerprint=identity
+    )
+    if existing_run is not None:
+        return {
+            "status": "duplicate_hypothesis",
+            "hypothesis_identity_fingerprint": identity,
+            "existing_run_id": str(existing_run["id"]),
+            "existing_status": str(existing_run.get("status") or ""),
+        }
+
+    row, created = await candidate_repository.create_post_trade_candidate(
+        candidate_id=candidate["id"],
+        source_analysis_run_id=analysis_run_id,
+        title=candidate["title"],
+        strategy_type=candidate["strategy_type"],
+        lineage=candidate["lineage"],
+        hypothesis=candidate["hypothesis"],
+        genome=candidate["genome"],
+        evidence=candidate["evidence"],
+    )
+    persisted_hypothesis = (
+        row.get("hypothesis")
+        if isinstance(row.get("hypothesis"), dict)
+        else {}
+    )
+    persisted_identity = (
+        (persisted_hypothesis.get("autonomous_evolution") or {}).get(
+            "hypothesis_identity_fingerprint"
+        )
+        if isinstance(
+            persisted_hypothesis.get("autonomous_evolution"),
+            dict,
+        )
+        else None
+    )
+    if persisted_identity != identity:
+        # The analysis run already produced a different (manual or older)
+        # candidate. Never re-purpose it for autonomous evolution.
+        return {
+            "status": "skipped",
+            "reason": "analysis_run_already_has_other_candidate",
+            "candidate_id": str(row["id"]),
+        }
+
+    queued = await evolution_repository.enqueue_parameter_run(
+        source_candidate_id=UUID(str(row["id"])),
+        trigger_fingerprint=candidate["trigger_fingerprint"],
+        synthesis_fingerprint=candidate["synthesis_fingerprint"],
+        hypothesis_identity_fingerprint=identity,
+    )
+    if queued.get("reused") and str(
+        queued.get("source_candidate_id") or ""
+    ) != str(row["id"]):
+        # A concurrent worker queued the same hypothesis first. Archive this
+        # duplicate draft so it can never be executed.
+        await candidate_repository.update_candidate_status(
+            candidate_id=UUID(str(row["id"])),
+            status="archived",
+            validation_summary={
+                "final_status": "archived",
+                "reason": "duplicate_autonomous_hypothesis",
+                "hypothesis_identity_fingerprint": identity,
+                "existing_evolution_run_id": str(queued["id"]),
+            },
+        )
+        return {
+            "status": "duplicate_hypothesis",
+            "hypothesis_identity_fingerprint": identity,
+            "existing_run_id": str(queued["id"]),
+            "candidate_id": str(row["id"]),
+        }
+
+    return {
+        "status": "queued" if not queued.get("reused") else "existing",
+        "candidate_created": bool(created),
+        "candidate_id": str(row["id"]),
+        "evolution_run_id": str(queued["id"]),
+        "hypothesis_identity_fingerprint": identity,
+        "mutation_kind": candidate["hypothesis"]["autonomous_evolution"][
+            "mutation_kind"
+        ],
+        "parameter": candidate["hypothesis"]["autonomous_evolution"][
+            "parameter"
+        ],
+        "direction": candidate["hypothesis"]["autonomous_evolution"][
+            "direction"
+        ],
+        "live_authority": False,
+        "execution_authority": False,
+    }
+
+
+__all__ = [
+    "AUTONOMOUS_CANDIDATE_VERSION",
+    "AUTONOMOUS_EVIDENCE_POLICY_VERSION",
+    "AUTONOMOUS_EVOLUTION_VERSION",
+    "AUTONOMOUS_FEATURE_PARAMETER_MAP",
+    "EVIDENCE_FLOORS",
+    "HISTORICALLY_UNRECONSTRUCTABLE_PARAMETERS",
+    "MUTATION_KIND_CATEGORICAL",
+    "MUTATION_KIND_NUMERIC",
+    "NORMALIZATION_FLOORS",
+    "build_numeric_parameter_candidate",
+    "build_score_normalization_candidate",
+    "evaluate_paper_parent_consistency",
+    "evaluate_parameter_finding",
+    "evaluate_score_normalization_trigger",
+    "genome_fingerprint",
+    "hypothesis_identity",
+    "process_analysis_for_strategy_evolution",
+]

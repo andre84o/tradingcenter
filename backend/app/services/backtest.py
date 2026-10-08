@@ -23,6 +23,10 @@ from app.services.quant import (
     prepare_quant_frame,
 )
 from app.services.risk import RiskContext, evaluate_risk
+from app.services.agent_strategy import (
+    SCORE_NORMALIZATION_ACTIVE_V2,
+    evaluate_required_component_gate,
+)
 from app.services.research_feature_engine import (
     history_requirements_for_genome,
 )
@@ -677,6 +681,16 @@ def weighted_timeframe_score(
     return max(-ONE, min(ONE, numerator / denominator))
 
 
+# Only the deterministic Quant component is historically reconstructable.
+# News, Macro and the legacy Chief/reserve are neutral and unavailable.
+FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY: dict[str, bool] = {
+    "quant": True,
+    "news": False,
+    "macro": False,
+    "chief": False,
+}
+
+
 def quant_only_strategy_score(
     *,
     quant_score: Decimal,
@@ -684,6 +698,33 @@ def quant_only_strategy_score(
 ) -> Decimal:
     weights = genome.get("weights") or {}
     quant_weight = _d(weights.get("quant"), "1")
+    if (
+        str(genome.get("score_normalization_policy") or "").strip()
+        == SCORE_NORMALIZATION_ACTIVE_V2
+    ):
+        # active-contributors-v2 rescales over historically available
+        # contributors only (Quant). required-component-gate-v1 is always
+        # enforced under v2, so a lineage that requires News/Macro can
+        # never reach a BUY in a faithful replay. The veto is BUY-only:
+        # positive scores are capped at zero while exit scores are kept.
+        gate = evaluate_required_component_gate(
+            genome=genome,
+            normalization_policy=SCORE_NORMALIZATION_ACTIVE_V2,
+            contribution_available=dict(
+                FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
+            ),
+        )
+        denominator = abs(quant_weight)
+        if denominator <= ZERO:
+            return ZERO
+        score = max(
+            -ONE,
+            min(ONE, quant_score * quant_weight / denominator),
+        )
+        if gate["mode"] == "enforced" and not gate["passed"]:
+            score = min(score, ZERO)
+        return score
+
     denominator = sum(
         (
             abs(_d(weights.get(role), "1"))
