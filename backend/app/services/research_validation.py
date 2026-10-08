@@ -677,6 +677,11 @@ async def validate_strategy_candidate(
     direction = str(
         rule_spec.get("direction") or ""
     ).lower()
+    trading_style = str(
+        rule_spec.get("trading_style")
+        or genome.get("trading_style")
+        or "unspecified"
+    ).strip().lower()
 
     hard_blockers: list[str] = []
     if contradictions:
@@ -750,6 +755,7 @@ async def validate_strategy_candidate(
         "provider_calls": 0,
         "paper_promotion_allowed": False,
         "feature_builder": feature_builder,
+        "trading_style": trading_style,
     }
 
     if hard_blockers:
@@ -761,6 +767,37 @@ async def validate_strategy_candidate(
                 "eligible": False,
                 "paper_promotion_allowed": False,
                 "reason": hard_blockers[0],
+            },
+        }
+
+    if trading_style not in {"day", "swing"}:
+        style_reason = (
+            "trading_style_unspecified"
+            if trading_style in {"", "unspecified"}
+            else "unsupported_trading_style"
+        )
+        return "needs_feature", {
+            **base_summary,
+            "final_status": "needs_feature",
+            "feature_gap": {
+                "reason": style_reason,
+                "required_features": [],
+                "concept_evidence": [],
+                "next_action": (
+                    "resolve_trading_style_from_source_evidence"
+                ),
+                "resume_policy": (
+                    "automatic_revalidation_after_trading_style_resolution"
+                ),
+                "resolutions": [],
+                "field": "trading_style",
+                "observed_value": trading_style,
+                "allowed_values": ["day", "swing"],
+            },
+            "challenger_eligibility": {
+                "eligible": False,
+                "paper_promotion_allowed": False,
+                "reason": style_reason,
             },
         }
 
