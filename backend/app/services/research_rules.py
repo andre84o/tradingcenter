@@ -1914,7 +1914,7 @@ async def extract_rules_with_deepseek(
     )
 
 
-async def review_rules_with_kimi(
+async def review_rules_with_critic(
     *,
     providers: AIProviderClient,
     extracted: dict[str, Any],
@@ -1946,6 +1946,11 @@ async def review_rules_with_kimi(
         candidate_count=candidate_count,
     ):
         raise ResearchRuleError(
-            "Kimi rule review did not cover every candidate"
+            "Research rule critic did not cover every candidate"
         )
     return normalized, result
+
+
+# Backward-compatible import alias for older callers. The active role is
+# provider-neutral and currently resolves to OpenAI via the model catalog.
+review_rules_with_kimi = review_rules_with_critic
