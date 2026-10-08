@@ -64,7 +64,7 @@ jobs:
           cd /opt/tradingcenter/app
           test "$(git branch --show-current)" = main
           test -z "$(git status --porcelain --untracked-files=no)"
-          git fetch --ff-only origin main
+          git fetch origin main
           test "$(git rev-parse origin/main)" = "$EXPECTED_SHA" || {
             echo "main changed since workflow dispatch; run again" >&2
             exit 1
