@@ -329,6 +329,111 @@ def test_candidate_validation_rejects_contradiction_before_data_access() -> None
     assert summary["logical_consistency"]["passed"] is False
 
 
+def test_candidate_validation_requires_resolved_trading_style_before_data_access() -> None:
+    class NoDataRepository:
+        async def get_historical_candle_bounds(self, **kwargs):
+            raise AssertionError(
+                "Unresolved trading style must stop before data reads"
+            )
+
+    candidate = {
+        "id": "a67144e5-ee4c-5649-a24c-51c3695f4186",
+        "lineage": "research-video-style-gap",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "unspecified",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "long",
+                "trading_style": "unspecified",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": [],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "gt",
+                        "value": 0,
+                    }
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=Settings(),
+            backtest_repository=NoDataRepository(),
+        )
+    )
+
+    assert status == "needs_feature"
+    assert summary["final_status"] == "needs_feature"
+    assert summary["trading_style"] == "unspecified"
+    assert summary["feature_gap"]["reason"] == (
+        "trading_style_unspecified"
+    )
+    assert summary["feature_gap"]["field"] == "trading_style"
+    assert summary["feature_gap"]["allowed_values"] == [
+        "day",
+        "swing",
+    ]
+    assert summary["challenger_eligibility"]["eligible"] is False
+    assert summary.get("rejection_reason") is None
+
+
+def test_candidate_validation_keeps_hard_blocker_precedence_over_style_gap() -> None:
+    class NoDataRepository:
+        async def get_historical_candle_bounds(self, **kwargs):
+            raise AssertionError(
+                "Hard-blocked candidate must stop before data reads"
+            )
+
+    candidate = {
+        "id": "b67144e5-ee4c-5649-a24c-51c3695f4186",
+        "lineage": "research-video-short-style-gap",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "unspecified",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": "short",
+                "trading_style": "unspecified",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": [],
+                "entry_rules": [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "lt",
+                        "value": 0,
+                    }
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=candidate,
+            settings=Settings(),
+            backtest_repository=NoDataRepository(),
+        )
+    )
+
+    assert status == "rejected"
+    assert summary["rejection_reason"] == "long_only_spot_adapter"
+
+
 def test_candidate_validation_preserves_unknown_features_for_learning() -> None:
     class NoDataRepository:
         async def get_historical_candle_bounds(self, **kwargs):
