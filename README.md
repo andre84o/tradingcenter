@@ -219,6 +219,8 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 
 Unknown concepts are not silently guessed. They flow into a feature-resolution/re-extraction path and fail closed when deterministic source-grounded semantics cannot be established.
 
+Research Vision respects provider content filters instead of bypassing them. When Gemini refuses a vision batch with its copyright/recitation content filter, the batch is split deterministically until the refused frame(s) are isolated; each refused frame is persisted as terminal `provider_content_filtered` (no visual evidence, never resent) while the rest of the batch is analyzed normally. The source continues to rule extraction with the transcript plus the remaining visual evidence, or transcript-only when every frame was refused. A job that already FAILED at `analyze_visuals` can be requeued explicitly, one job at a time, with `backend/scripts/recover_research_vision_job.py --job-id <uuid> [--apply]`; see `docs/architecture.md`.
+
 ### Required-component gate and PAPER agent diagnostics
 
 `required-component-gate-v1` keeps the seed capability contracts (`seed_genome_capability.py`) separate from score normalization and the entry threshold. It is always enforced under `active-contributors-v2` (fail-closed without a contract) and observational under `legacy-retained-v1`, which seeds still use; it never blocks exits. The reachability audit now classifies each lineage as technically broken / component-blocked / mathematically unreachable / below threshold / legitimately HOLD / ready with the exact blocking gate.
