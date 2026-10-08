@@ -39,6 +39,44 @@ alter table public.closed_learning_evolution_runs
     )
   );
 
+-- Abort rather than silently removing enum values introduced by newer migrations.
+-- The PR branch can lag behind main; a hardcoded replacement allow-list must
+-- never discard a newer experiment or challenger source kind.
+do $
+declare
+  item record;
+  definition text;
+  unexpected text;
+begin
+  for item in
+    select * from (values
+      ('public.research_experiments'::regclass,
+       'research_experiments_experiment_type_check'::text,
+       array['walk_forward', 'historical_backtest', 'strategy_experiment',
+             'closed_learning_evolution', 'autonomous_parameter_evolution']::text[]),
+      ('public.challengers'::regclass,
+       'challengers_source_kind_check'::text,
+       array['manual', 'strategy_candidate', 'learning_analysis',
+             'future_proposal', 'autonomous_evolution']::text[])
+    ) as constraints(table_id, constraint_name, allowed_values)
+  loop
+    select pg_get_constraintdef(c.oid) into definition
+      from pg_constraint c
+     where c.conrelid = item.table_id and c.conname = item.constraint_name;
+    if definition is null then
+      raise exception 'Missing prerequisite constraint: %', item.constraint_name;
+    end if;
+    select match[1] into unexpected
+      from regexp_matches(definition, '''([^'']+)''', 'g') as match
+     where match[1] <> all(item.allowed_values)
+     limit 1;
+    if unexpected is not null then
+      raise exception 'Refusing to narrow %: unexpected value %',
+        item.constraint_name, unexpected;
+    end if;
+  end loop;
+end $;
+
 -- One evolution run per autonomous candidate.
 create unique index if not exists
   closed_learning_evolution_source_candidate_uq
