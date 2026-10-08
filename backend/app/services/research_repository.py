@@ -1458,7 +1458,8 @@ class PostgresResearchRepository:
     ) -> None:
         if metadata_key not in {
             "rule_extraction_deepseek",
-            "rule_extraction_kimi",
+            "rule_extraction_critic",
+            "rule_extraction_kimi",  # legacy persisted metadata
         }:
             raise ValueError(
                 "Unsupported research rule metadata key"
