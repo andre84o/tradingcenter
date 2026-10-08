@@ -66,7 +66,9 @@ class _PostgresBase:
         try:
             yield conn
             await conn.commit()
-        except Exception:
+        except BaseException:
+            # asyncio.CancelledError is a BaseException: roll back before
+            # propagating cancellation, just as for ordinary failures.
             await conn.rollback()
             raise
         finally:
