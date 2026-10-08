@@ -916,6 +916,37 @@ class PostgresPromotionGateRepository:
                                     if value
                                 )
                             )
+                            exact_identity = (
+                                strategy_provenance.get(
+                                    "evidence_policy_identity"
+                                )
+                                if isinstance(
+                                    strategy_provenance.get(
+                                        "evidence_policy_identity"
+                                    ),
+                                    dict,
+                                )
+                                else {}
+                            )
+                            if (
+                                exact_identity.get("exact_match_required")
+                                is True
+                            ):
+                                # Stricter, never weaker: an autonomous child
+                                # shares its parent's lineage, so only the
+                                # child's exact Strategy Version evidence may
+                                # be used. A missing exact identity leaves no
+                                # candidate and the gate defers.
+                                strategy_version_candidates = [
+                                    str(value)
+                                    for value in (
+                                        exact_identity.get(
+                                            "strategy_version"
+                                        ),
+                                    )
+                                    if value
+                                ]
+                                evidence_policy = {}
                             await cur.execute(
                                 """
                                 select *

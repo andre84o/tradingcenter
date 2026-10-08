@@ -16,6 +16,7 @@ class StrategyProposalError(RuntimeError):
 
 
 PROPOSAL_POLICY_VERSION = "validated-candidate-challenger-v3"
+AUTONOMOUS_PROPOSAL_POLICY_VERSION = "autonomous-evolution-challenger-v1"
 
 
 def _fingerprint(payload: dict[str, Any]) -> str:
@@ -527,4 +528,618 @@ class PostgresStrategyProposalService:
         except Exception as exc:
             raise StrategyProposalError(
                 f"Validated candidate proposal failed: {exc}"
+            ) from exc
+
+    async def create_from_autonomous_evolution(
+        self,
+        *,
+        bridge_input: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Turn a fully gated autonomous SUCCESS into one Challenger.
+
+        Same canonical registry as validated research candidates:
+        immutable strategy_versions row, challengers row (source_kind
+        'autonomous_evolution') and append-only created ->
+        validation_passed -> marked_eligible events. The readiness gate is
+        re-evaluated inside the transaction against the *latest* Evidence
+        Policy row for the exact child identity, so stale support is never
+        used. Unique indexes on the autonomous evolution fingerprint, on
+        (lineage, version) and on source_candidate_id make retries, restarts
+        and concurrent workers idempotent. No PAPER/LIVE authority is
+        granted; PAPER Shadow and Promotion Gate remain downstream.
+        """
+
+        from app.services.autonomous_challenger_bridge import (
+            READY,
+            authority as bridge_authority,
+            evaluate_challenger_readiness,
+        )
+        from app.services.knowledge_bank import (
+            canonical_fingerprint,
+            to_json_compatible,
+        )
+
+        fingerprint = str(
+            bridge_input.get("autonomous_evolution_fingerprint") or ""
+        ).strip()
+        lineage = str(bridge_input.get("lineage") or "").strip()
+        strategy_type = str(bridge_input.get("strategy_type") or "").strip()
+        child = (
+            bridge_input.get("child")
+            if isinstance(bridge_input.get("child"), dict)
+            else {}
+        )
+        parent = (
+            bridge_input.get("parent")
+            if isinstance(bridge_input.get("parent"), dict)
+            else {}
+        )
+        source = (
+            bridge_input.get("source")
+            if isinstance(bridge_input.get("source"), dict)
+            else {}
+        )
+        child_version = str(child.get("strategy_version") or "").strip()
+        if not fingerprint or not lineage or not strategy_type:
+            raise StrategyProposalError(
+                "Autonomous bridge input is missing identity"
+            )
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        ("autonomous-challenger:" + fingerprint,),
+                    )
+                    await cur.execute(
+                        """
+                        select sv.id, c.id as challenger_id
+                          from public.strategy_versions sv
+                          left join public.challengers c
+                            on c.strategy_version_id = sv.id
+                         where sv.provenance
+                               ->>'autonomous_evolution_fingerprint' = %s
+                         limit 1
+                        """,
+                        (fingerprint,),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        if existing.get("challenger_id") is None:
+                            raise StrategyProposalError(
+                                "Autonomous strategy version exists "
+                                "without a challenger"
+                            )
+                        return {
+                            "created": False,
+                            "status": "EXISTING",
+                            "reason": "already_bridged",
+                            "strategy_version_id": existing["id"],
+                            "challenger_id": existing["challenger_id"],
+                        }
+
+                    evidence_policy = None
+                    if child_version:
+                        await cur.execute(
+                            """
+                            select *
+                              from public.learning_evidence_policy_evaluations
+                             where lineage = %s
+                               and strategy_version = %s
+                             order by created_at desc, id desc
+                             limit 1
+                            """,
+                            (lineage, child_version),
+                        )
+                        row = await cur.fetchone()
+                        evidence_policy = dict(row) if row else None
+
+                    readiness = evaluate_challenger_readiness(
+                        bridge_input=bridge_input,
+                        evidence_policy=evidence_policy,
+                    )
+                    if readiness["status"] != READY:
+                        return {
+                            "created": False,
+                            "status": readiness["status"],
+                            "reason": readiness["reason"],
+                            "readiness": readiness,
+                        }
+                    if evidence_policy is None:
+                        raise StrategyProposalError(
+                            "READY readiness requires Evidence Policy support"
+                        )
+
+                    await cur.execute(
+                        """
+                        select sv.id, c.id as challenger_id
+                          from public.strategy_versions sv
+                          left join public.challengers c
+                            on c.strategy_version_id = sv.id
+                         where sv.lineage = %s
+                           and sv.version = %s
+                         limit 1
+                        """,
+                        (lineage, child_version),
+                    )
+                    same_child = await cur.fetchone()
+                    if same_child is not None:
+                        # Another evolution run already produced this exact
+                        # child genome. Never create a second version.
+                        return {
+                            "created": False,
+                            "status": "DUPLICATE_CHILD_GENOME",
+                            "reason": "child_strategy_version_exists",
+                            "strategy_version_id": same_child["id"],
+                            "challenger_id": same_child.get(
+                                "challenger_id"
+                            ),
+                        }
+
+                    parent_genome = (
+                        parent.get("genome")
+                        if isinstance(parent.get("genome"), dict)
+                        else {}
+                    )
+                    parent_fingerprint = str(
+                        parent.get("genome_fingerprint") or ""
+                    )
+                    if canonical_fingerprint(parent_genome) != (
+                        parent_fingerprint
+                    ):
+                        raise StrategyProposalError(
+                            "Autonomous parent genome fingerprint mismatch"
+                        )
+                    parent_version_id = parent.get("strategy_version_id")
+                    if not parent_version_id:
+                        await cur.execute(
+                            """
+                            select id, config_snapshot
+                              from public.strategy_versions
+                             where lineage = %s
+                             order by created_at asc, id asc
+                             limit 500
+                            """,
+                            (lineage,),
+                        )
+                        for row in await cur.fetchall():
+                            if canonical_fingerprint(
+                                row.get("config_snapshot") or {}
+                            ) == parent_fingerprint:
+                                parent_version_id = row["id"]
+                                break
+                    if not parent_version_id:
+                        # Freeze the canonical baseline as an immutable,
+                        # authority-free parent Strategy Version.
+                        baseline_version = (
+                            f"baseline-{lineage}-{parent_fingerprint[:16]}"
+                        )
+                        await cur.execute(
+                            """
+                            insert into public.strategy_versions (
+                              lineage,
+                              version,
+                              strategy_type,
+                              config_snapshot,
+                              provenance
+                            )
+                            values (%s, %s, %s, %s, %s)
+                            on conflict (lineage, version) do nothing
+                            """,
+                            (
+                                lineage,
+                                baseline_version,
+                                strategy_type,
+                                Jsonb(parent_genome),
+                                Jsonb(
+                                    {
+                                        "source_kind": (
+                                            "canonical_strategy_baseline"
+                                        ),
+                                        "baseline_source": parent.get(
+                                            "source"
+                                        ),
+                                        "genome_fingerprint": (
+                                            parent_fingerprint
+                                        ),
+                                        "created_by": (
+                                            AUTONOMOUS_PROPOSAL_POLICY_VERSION
+                                        ),
+                                        "paper_promotion_allowed": False,
+                                        "execution_authority": False,
+                                        "live_authority": False,
+                                    }
+                                ),
+                            ),
+                        )
+                        await cur.execute(
+                            """
+                            select id
+                              from public.strategy_versions
+                             where lineage = %s and version = %s
+                            """,
+                            (lineage, baseline_version),
+                        )
+                        parent_version_id = (await cur.fetchone())["id"]
+
+                    await cur.execute(
+                        """
+                        select ch.strategy_version_id
+                          from public.champion_history ch
+                          join public.strategy_versions sv
+                            on sv.id = ch.strategy_version_id
+                         where sv.strategy_type = %s
+                         order by ch.created_at desc, ch.id desc
+                         limit 1
+                        """,
+                        (strategy_type,),
+                    )
+                    champion = await cur.fetchone()
+                    parent_champion_version_id = (
+                        champion["strategy_version_id"]
+                        if champion is not None
+                        else None
+                    )
+
+                    evidence_policy_snapshot = {
+                        "id": str(evidence_policy["id"]),
+                        "created_at": (
+                            evidence_policy["created_at"].isoformat()
+                            if evidence_policy.get("created_at")
+                            else None
+                        ),
+                        "learning_analysis_run_id": str(
+                            evidence_policy["learning_analysis_run_id"]
+                        ),
+                        "evidence_policy_version": evidence_policy[
+                            "evidence_policy_version"
+                        ],
+                        "evidence_set_fingerprint": evidence_policy[
+                            "evidence_set_fingerprint"
+                        ],
+                        "status": evidence_policy["status"],
+                        "lineage": evidence_policy.get("lineage"),
+                        "strategy_version": evidence_policy.get(
+                            "strategy_version"
+                        ),
+                        "primary_symbol": evidence_policy.get(
+                            "primary_symbol"
+                        ),
+                        "analysis_run_ids": (
+                            evidence_policy.get("analysis_run_ids") or []
+                        ),
+                        "policy_snapshot": (
+                            evidence_policy.get("policy_snapshot") or {}
+                        ),
+                        "result_json": (
+                            evidence_policy.get("result_json") or {}
+                        ),
+                    }
+                    validation_summary = (
+                        bridge_input.get("validation_summary")
+                        if isinstance(
+                            bridge_input.get("validation_summary"),
+                            dict,
+                        )
+                        else {}
+                    )
+                    comparison = (
+                        bridge_input.get("comparison")
+                        if isinstance(bridge_input.get("comparison"), dict)
+                        else {}
+                    )
+                    evidence_snapshot = to_json_compatible(
+                        {
+                            "autonomous_evolution_fingerprint": fingerprint,
+                            "child_genome": child.get("genome") or {},
+                            "comparison": comparison,
+                            "validation_summary": validation_summary,
+                            "readiness": readiness,
+                            "evidence_policy": evidence_policy_snapshot,
+                        }
+                    )
+                    evidence_fingerprint = _fingerprint(evidence_snapshot)
+                    source_candidate_id = source.get("source_candidate_id")
+                    provenance = to_json_compatible(
+                        {
+                            "proposal_policy_version": (
+                                AUTONOMOUS_PROPOSAL_POLICY_VERSION
+                            ),
+                            "source_kind": "autonomous_evolution",
+                            "autonomous_evolution_fingerprint": fingerprint,
+                            "bridge_version": bridge_input.get(
+                                "bridge_version"
+                            ),
+                            "evolution_run_id": bridge_input.get(
+                                "evolution_run_id"
+                            ),
+                            "evolution_track": bridge_input.get(
+                                "evolution_track"
+                            ),
+                            "source_candidate_id": source_candidate_id,
+                            "source_hypothesis_identity_fingerprint": (
+                                source.get("hypothesis_identity_fingerprint")
+                            ),
+                            "source_trigger_fingerprint": source.get(
+                                "trigger_fingerprint"
+                            ),
+                            "source_synthesis_fingerprint": source.get(
+                                "synthesis_fingerprint"
+                            ),
+                            "source_knowledge_item_ids": list(
+                                source.get("source_knowledge_item_ids")
+                                or []
+                            ),
+                            "parent_strategy_version_id": str(
+                                parent_version_id
+                            ),
+                            "parent_genome_fingerprint": parent_fingerprint,
+                            "child_genome_fingerprint": child.get(
+                                "genome_fingerprint"
+                            ),
+                            "mutation": child.get("mutation") or {},
+                            "comparison_fingerprint": comparison.get(
+                                "comparison_fingerprint"
+                            ),
+                            "validation_protocols": (
+                                (bridge_input.get("validation") or {}).get(
+                                    "validation_protocols"
+                                )
+                            ),
+                            "execution_protocol": (
+                                (bridge_input.get("validation") or {}).get(
+                                    "execution_protocol"
+                                )
+                            ),
+                            "experiments": (
+                                (bridge_input.get("validation") or {}).get(
+                                    "experiments"
+                                )
+                            ),
+                            "selection_trial_count": (
+                                (bridge_input.get("validation") or {}).get(
+                                    "selection_trial_count"
+                                )
+                            ),
+                            "readiness": readiness,
+                            "evidence_fingerprint_sha256": (
+                                evidence_fingerprint
+                            ),
+                            "candidate_validation_summary": (
+                                validation_summary
+                            ),
+                            "evidence_policy": evidence_policy_snapshot,
+                            "evidence_policy_identity": {
+                                "lineage": lineage,
+                                "strategy_version": child_version,
+                                "exact_match_required": True,
+                            },
+                            "evidence_policy_required_for_proposal": True,
+                            "authority": bridge_authority(),
+                            "paper_promotion_allowed": False,
+                            "execution_authority": False,
+                            "live_authority": False,
+                        }
+                    )
+
+                    await cur.execute(
+                        """
+                        insert into public.strategy_versions (
+                          lineage,
+                          version,
+                          strategy_type,
+                          parent_version_id,
+                          source_candidate_id,
+                          source_learning_analysis_run_id,
+                          config_snapshot,
+                          provenance
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
+                        returning *
+                        """,
+                        (
+                            lineage,
+                            child_version,
+                            strategy_type,
+                            parent_version_id,
+                            source_candidate_id,
+                            evidence_policy["learning_analysis_run_id"],
+                            Jsonb(child.get("genome") or {}),
+                            Jsonb(provenance),
+                        ),
+                    )
+                    strategy_version = dict(await cur.fetchone())
+                    hypothesis = to_json_compatible(
+                        {
+                            "source": "autonomous_strategy_evolution",
+                            "evolution_track": bridge_input.get(
+                                "evolution_track"
+                            ),
+                            "mutation": child.get("mutation") or {},
+                            "hypothesis_identity_fingerprint": source.get(
+                                "hypothesis_identity_fingerprint"
+                            ),
+                        }
+                    )
+                    await cur.execute(
+                        """
+                        insert into public.challengers (
+                          strategy_version_id,
+                          parent_champion_version_id,
+                          source_kind,
+                          source_candidate_id,
+                          source_learning_analysis_run_id,
+                          hypothesis,
+                          provenance
+                        )
+                        values (
+                          %s, %s, 'autonomous_evolution', %s, %s, %s, %s
+                        )
+                        returning *
+                        """,
+                        (
+                            strategy_version["id"],
+                            parent_champion_version_id,
+                            source_candidate_id,
+                            evidence_policy["learning_analysis_run_id"],
+                            Jsonb(hypothesis),
+                            Jsonb(provenance),
+                        ),
+                    )
+                    challenger = dict(await cur.fetchone())
+
+                    source_ref = {
+                        "autonomous_evolution_fingerprint": fingerprint,
+                        "evolution_run_id": bridge_input.get(
+                            "evolution_run_id"
+                        ),
+                        "source_candidate_id": source_candidate_id,
+                        "evidence_fingerprint_sha256": evidence_fingerprint,
+                        "proposal_policy_version": (
+                            AUTONOMOUS_PROPOSAL_POLICY_VERSION
+                        ),
+                        "evidence_policy_evaluation_id": str(
+                            evidence_policy["id"]
+                        ),
+                        "readiness_fingerprint": readiness[
+                            "readiness_fingerprint"
+                        ],
+                    }
+                    await cur.executemany(
+                        """
+                        insert into public.challenger_events (
+                          challenger_id,
+                          event_type,
+                          source,
+                          source_ref,
+                          reason_details
+                        )
+                        values (%s, %s, 'research', %s, %s)
+                        """,
+                        [
+                            (
+                                challenger["id"],
+                                "created",
+                                Jsonb(source_ref),
+                                Jsonb(
+                                    {
+                                        "paper_promotion_allowed": False,
+                                        "execution_authority": False,
+                                        "live_authority": False,
+                                    }
+                                ),
+                            ),
+                            (
+                                challenger["id"],
+                                "validation_passed",
+                                Jsonb(source_ref),
+                                Jsonb(
+                                    {
+                                        "validation_status": "validated",
+                                        "locked_order_passed": readiness[
+                                            "locked_order"
+                                        ],
+                                    }
+                                ),
+                            ),
+                            (
+                                challenger["id"],
+                                "marked_eligible",
+                                Jsonb(source_ref),
+                                Jsonb(
+                                    to_json_compatible(
+                                        {
+                                            "challenger_eligibility": (
+                                                validation_summary.get(
+                                                    "challenger_eligibility"
+                                                )
+                                            ),
+                                            "next_stage": "paper_shadow",
+                                        }
+                                    )
+                                ),
+                            ),
+                        ],
+                    )
+
+                    experiments = (
+                        (bridge_input.get("validation") or {}).get(
+                            "experiments"
+                        )
+                        or {}
+                    )
+                    links: list[tuple[Any, ...]] = []
+                    for role, purpose in (
+                        ("child", "historical_validation"),
+                        ("parent", "benchmark"),
+                    ):
+                        for stage, by_symbol in (
+                            experiments.get(role) or {}
+                        ).items():
+                            for symbol, experiment_id in (
+                                by_symbol or {}
+                            ).items():
+                                if experiment_id:
+                                    links.append(
+                                        (
+                                            challenger["id"],
+                                            UUID(str(experiment_id)),
+                                            purpose,
+                                            Jsonb(
+                                                {
+                                                    "role": role,
+                                                    "stage": stage,
+                                                    "symbol": symbol,
+                                                    "autonomous_evolution_fingerprint": fingerprint,
+                                                }
+                                            ),
+                                        )
+                                    )
+                    if links:
+                        await cur.executemany(
+                            """
+                            insert into public.challenger_research_experiments (
+                              challenger_id,
+                              research_experiment_id,
+                              purpose,
+                              provenance
+                            )
+                            values (%s, %s, %s, %s)
+                            on conflict do nothing
+                            """,
+                            links,
+                        )
+
+                    if source_candidate_id:
+                        await cur.execute(
+                            """
+                            update public.strategy_candidates
+                               set status = 'challenger',
+                                   updated_at = now()
+                             where id = %s
+                               and origin_type = 'post_trade'
+                               and status = 'validated'
+                            """,
+                            (UUID(str(source_candidate_id)),),
+                        )
+
+                    return {
+                        "created": True,
+                        "status": "CREATED",
+                        "reason": readiness["reason"],
+                        "strategy_version_id": strategy_version["id"],
+                        "challenger_id": challenger["id"],
+                        "parent_strategy_version_id": parent_version_id,
+                        "parent_champion_version_id": (
+                            parent_champion_version_id
+                        ),
+                        "evidence_fingerprint_sha256": evidence_fingerprint,
+                        "readiness": readiness,
+                    }
+        except StrategyProposalError:
+            raise
+        except Exception as exc:
+            raise StrategyProposalError(
+                f"Autonomous evolution proposal failed: {exc}"
             ) from exc

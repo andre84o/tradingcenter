@@ -34,6 +34,15 @@ class HistoricalParentChildComparisonError(RuntimeError):
     pass
 
 
+__all__ = [
+    "HISTORICAL_COMPARISON_POLICY_VERSION",
+    "HISTORICAL_COMPARISON_VERSION",
+    "HistoricalParentChildComparisonError",
+    "compare_historical_parent_child",
+    "paired_window_deltas",
+]
+
+
 def _d(value: Any) -> Decimal:
     try:
         return Decimal(str(value))
@@ -103,6 +112,65 @@ def _strategy_return(row: dict[str, Any]) -> Decimal:
             "Paired window is missing strategy return_pct"
         )
     return _d(strategy["return_pct"])
+
+
+def _window_regime_key(row: dict[str, Any]) -> str | None:
+    regime = row.get("regime")
+    if not isinstance(regime, dict):
+        return None
+    trend = regime.get("trend_regime")
+    volatility = regime.get("volatility_regime")
+    if not trend or not volatility:
+        return None
+    return f"{trend}:{volatility}"
+
+
+def paired_window_deltas(
+    *,
+    parent_summary: dict[str, Any],
+    child_summary: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Pair parent/child walk-forward windows on identical partitions.
+
+    Shared by E4 and the autonomous parameter track so both use the same
+    window identity (index, train/test bounds, purge, embargo) and the same
+    strict child-minus-parent strategy return delta. Raises on any integrity
+    problem instead of silently comparing different partitions.
+    """
+
+    parent_windows = _window_map(parent_summary)
+    child_windows = _window_map(child_summary)
+    if not parent_windows or not child_windows:
+        raise HistoricalParentChildComparisonError(
+            "required_historical_data_unavailable"
+        )
+    if set(parent_windows) != set(child_windows):
+        raise HistoricalParentChildComparisonError(
+            "paired_window_set_mismatch"
+        )
+    rows: list[dict[str, Any]] = []
+    for index in sorted(parent_windows):
+        parent_row = parent_windows[index]
+        child_row = child_windows[index]
+        if _window_identity(parent_row) != _window_identity(child_row):
+            raise HistoricalParentChildComparisonError(
+                f"paired_window_identity_mismatch:{index}"
+            )
+        rows.append(
+            {
+                "index": index,
+                "child_minus_parent_return_pct": (
+                    _strategy_return(child_row)
+                    - _strategy_return(parent_row)
+                ),
+                "child_return_pct": _strategy_return(child_row),
+                "regime": (
+                    _window_regime_key(child_row)
+                    or _window_regime_key(parent_row)
+                ),
+            }
+        )
+    return rows
 
 
 def _criteria_settings(

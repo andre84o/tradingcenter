@@ -145,6 +145,9 @@ def test_auto_paper_analysis_persists_new_dataset_without_candidate(
         "reused": 0,
         "skipped": 0,
         "errors": 0,
+        "evolution_queued": 0,
+        "evolution_skipped": 0,
+        "evolution_errors": 0,
     }
     assert len(analyzed) == 1
     assert len(repository.saved) == 1

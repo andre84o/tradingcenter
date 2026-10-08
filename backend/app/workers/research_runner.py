@@ -5,6 +5,9 @@ import asyncio
 import socket
 
 from app.config import get_settings
+from app.services.autonomous_challenger_bridge import (
+    process_autonomous_challenger_bridge_once,
+)
 from app.services.closed_learning_evolution import (
     process_closed_learning_evolution_once,
 )
@@ -39,10 +42,20 @@ async def run_task_once(task: str) -> int:
     if processed > 0:
         return processed
 
-    return await process_closed_learning_evolution_once(
+    processed = await process_closed_learning_evolution_once(
         settings=settings,
         worker_id=worker_id,
     )
+    if processed > 0:
+        return processed
+
+    # Candidate validation and evolution have priority. When idle, turn any
+    # fully gated research SUCCESS into a canonical eligible Challenger
+    # (RESEARCH_AUTO_CHALLENGER_ENABLED, default off). Never PAPER/LIVE.
+    bridge = await process_autonomous_challenger_bridge_once(
+        settings=settings
+    )
+    return int(bridge.get("created") or 0)
 
 
 async def run_forever(task: str) -> None:
@@ -78,6 +91,9 @@ async def run_forever(task: str) -> None:
         f"task={task} "
         f"poll_seconds={settings.research_runner_poll_seconds} "
         f"walk_forward_workers={settings.research_walk_forward_workers} "
+        "auto_parameter_evolution="
+        f"{settings.research_auto_parameter_evolution_enabled} "
+        f"auto_challenger={settings.research_auto_challenger_enabled} "
         f"restart_recovered={recovered_on_start} "
         "execution_authority=false",
         flush=True,

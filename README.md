@@ -47,6 +47,7 @@ Current execution/provenance hardening rollout status:
 10. Learning/risk/provenance hardening v1: implemented, merged in PR #231, deployed and VPS-verified on `main` commit `2e0c1cf`. Closed Learning now consults canonical C4/evolution history and applies an explicit `NOVEL / VARIANT / RETEST_ELIGIBLE / DUPLICATE_NOOP` gate without a second hypothesis registry. Champion Health v1 evaluates the exact current Champion's forward `trade_learning_outcomes` as read-only `HEALTHY / WATCH / DEGRADED / INSUFFICIENT_EVIDENCE` context and is observed by the existing PAPER Shadow worker without gaining rollback or execution authority. Correlated Exposure Context v1 reuses open PAPER positions plus recent 60m market candles and is persisted inside the existing Risk Guard audit snapshot with `risk_guard_effect=false`. Decision Provenance v5 adds source-grounding explanations for AI outputs using existing quant snapshot IDs, Market Intelligence snapshots/source manifests and source URLs; this is provenance linkage, not a semantic fact-check, and creates no separate grounding ledger. Focused VPS verification passed `45` tests; `tradingcenter-api`, `tradingcenter-colony` and `tradingcenter-paper-shadow` all restarted active, and the five-minute post-deploy log check returned `NO_RECENT_ERRORS`.
 11. Selection Bias Evidence + Economic Surprise v1: implemented in repository code. Walk-forward summaries now persist observational PSR/Deflated-Sharpe trial-count proxy evidence from OOS test-window returns and carry real sweep trial counts through the shared runner; the evidence has no Challenger, Promotion Gate, Risk Guard, sizing, PAPER or LIVE authority. PBO remains explicitly unavailable until matched competing variants exist on identical partitions, and CPCV remains deferred until a separately frozen combinatorial-path protocol exists. Market Events can optionally ingest a consensus economic calendar and persist `actual / forecast / previous` plus deterministic surprise magnitude; market direction is deliberately not inferred from the sign of the macro surprise. The calendar source is default-off and requires explicit operator configuration.
 12. Trading hardening v1: **COMPLETE, merged, deployed and VPS-verified.** Recursive Indicator Stability compares the exact Quant implementation at one candle cutoff across 60/120/250/500/1000-candle histories, while EMA200 and EMA200 distance are evaluated only from 500 candles onward to avoid false warmup drift. Final real-data VPS verification returned `PASS` for both BTC/USD and ETH/USD; EMA200 max drift was `0.016563%` for BTC and `0.019924%` for ETH, using only 500/1000-candle comparisons. The diagnostic remains observational with zero execution authority. Portfolio Heat Evidence v1 derives current stop-risk from open PAPER positions, persisted stops and current marks, exposes it in the existing Portfolio tile and records projected post-BUY heat inside the existing Risk Guard audit with `risk_guard_effect=false`; deployment smoke verified the current FLAT state correctly as zero heat when no positions were open. A shared UTC clock seam standardizes domain-time fallbacks in Quant, Risk Guard, lifecycle, holding, protective execution, Colony and monitoring while preserving explicit `now=` injection and exchange-observed timestamps. Final focused VPS checks passed and the API restarted `active` with `NO_RECENT_ERRORS`.
+13. Autonomous Strategy Evolution v1 (PAPER): implemented in repository code, **default-off and not enabled on the VPS**. PAPER outcomes can now continue — behind three explicit flags — through Learning Analysis / Knowledge into bounded, deterministic, evidence-gated research (rule track: C4 → D4/E1–E4; parameter track: post-trade candidate → registry-bounded one-parameter sweep with discovery + holdout halves) and, when the full locked validation order passes, into one immutable Strategy Version and one `marked_eligible` Challenger in the existing registry. PAPER Shadow, Promotion Gate, Champion Health, rollback and PENDING activation are unchanged; PENDING → ACTIVE still requires `operator_approved=true` + `no_lookahead_approved=true`. See [Autonomous Strategy Evolution v1](#autonomous-strategy-evolution-v1).
 
 
 Automatic Champion rollback v1 is implemented behind a default-off flag and may only restore the previous Champion registry version plus a PENDING rollback activation after the exact ACTIVE Champion agent has `execution_halted=true`. The persisted halt reason is audit provenance, not a second trigger filter. Automatic ACTIVE authority remains locked; regime-controlled Champion routing and LIVE exchange execution remain locked.
@@ -270,7 +271,10 @@ VPS migration/backfill is complete: 106 historical PAPER trades were backfilled 
 - `backend/app/services/learning_repository.py` — learning data persistence and query layer.
 - `backend/app/services/learning_decision_layer.py` — explicit learning decision boundary.
 - `backend/app/services/evidence_policy.py` — evidence classification.
-- `backend/app/services/strategy_proposal.py` — evidence-to-strategy proposal bridge.
+- `backend/app/services/strategy_proposal.py` — evidence-to-strategy proposal bridge (validated research candidates and fully gated autonomous evolution SUCCESS).
+- `backend/app/services/autonomous_strategy_evolution.py` — PAPER evidence → bounded parameter/normalization hypothesis policy.
+- `backend/app/services/autonomous_parameter_evolution.py` — parameter-genome track (discovery sweep, holdout confirmation, Evidence Policy connection).
+- `backend/app/services/autonomous_challenger_bridge.py` — locked-order readiness gate for SUCCESS → Strategy Version → Challenger.
 - `backend/app/services/challenger_repository.py` — Challenger registry.
 - `backend/app/services/paper_shadow.py` — non-executing forward Shadow comparison.
 - `backend/app/services/promotion_gate.py` — Promotion Gate v2.
@@ -281,7 +285,66 @@ Runtime Experience Recall v1 is wired into Colony as an observational pre-decisi
 
 Learning Analyzer v1.3 adds Feature Effectiveness v1 to the existing `learning_analysis_findings.result_json` path. Existing registered decision features now receive descriptive rank IC versus realized `net_return_pct`, partition IC mean/std and ICIR when enough partitions exist, partition/regime/cross-symbol sign consistency, coverage and a median-split positive-return rate. Finding status remains `unscored`/`no_data`; these metrics do not automatically select a feature, create a candidate, start validation, mutate a strategy, alter Risk Guard or grant PAPER/LIVE authority. Decay half-life is deliberately not estimated in v1 because Learning Analyzer currently consumes trade-level observations rather than fixed forward-horizon factor samples. Champion Health v1 therefore does not invent factor half-life: it evaluates exact post-promotion Champion trade outcomes with forward net/excess return, economic PnL, positive-return rate, prior-vs-recent deterioration and loss streaks. It is observational only and cannot halt execution or trigger rollback. The existing Learning Analysis Features UI shows IC/ICIR, while Provenance v5 shows runtime recall plus AI source-grounding explanations.
 
-Automatic PAPER Learning Analysis v1 is wired into the existing `tradingcenter-learning.service` behind `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=false` by default. When enabled, the worker groups closed `trade_learning_outcomes` by lineage + symbol, fingerprints the complete deterministic analyzer input and persists a new Learning Analyzer v1.3 run only when that dataset fingerprint changes. Migration `075_auto_paper_learning_analysis.sql` stores the fingerprint and enforces database-level uniqueness across analyzer/policy/registry + lineage + symbol + dataset identity, so restarts or overlapping cycles cannot duplicate the same analysis. This automatic path is descriptive only: it does not create post-trade candidates, start historical validation, mutate strategies or Risk Guard, change PAPER execution, promote a Champion or grant LIVE authority. Manual analyzer scripts remain available for explicit candidate/research workflows.
+Automatic PAPER Learning Analysis v1 is wired into the existing `tradingcenter-learning.service` behind `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=false` by default. When enabled, the worker groups closed `trade_learning_outcomes` by lineage + symbol, fingerprints the complete deterministic analyzer input and persists a new Learning Analyzer v1.3 run only when that dataset fingerprint changes. Migration `075_auto_paper_learning_analysis.sql` stores the fingerprint and enforces database-level uniqueness across analyzer/policy/registry + lineage + symbol + dataset identity, so restarts or overlapping cycles cannot duplicate the same analysis. With `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED=false` (default) this automatic path stays descriptive only: it does not create post-trade candidates, start historical validation, mutate strategies or Risk Guard, change PAPER execution, promote a Champion or grant LIVE authority. Manual analyzer scripts remain available for explicit candidate/research workflows.
+
+### Autonomous Strategy Evolution v1
+
+**Root cause of the previous stop.** PAPER evidence already reached Learning Analysis and Knowledge, but (1) the learning worker projected PAPER Knowledge with `queue_evolution=False`, (2) Automatic PAPER Learning Analysis hard-coded `candidate_creation_allowed=False` / `historical_validation_allowed=False` and bypassed the post-trade candidate path, (3) post-trade parameter sweeps existed only as a manual CLI, (4) Closed Learning E4 `SUCCESS` returned `challenger_creation=false` with no bridge, and (5) the Strategy Proposal bridge only accepted `research_source` candidates. In addition, `research_experiments.experiment_type` rejected `closed_learning_evolution`, so a real E3 run could not persist its experiments; migration `076` widens that check.
+
+**Canonical autonomous chain (all steps reuse existing modules):**
+
+```text
+PAPER trade -> trade_learning_outcomes
+ -> Automatic PAPER Learning Analysis (dataset-fingerprinted, once per dataset)
+ -> Knowledge projection -> C4 re-evaluation -> F4 synthesis        [rule track]
+ |      -> closed_learning_evolution_runs (rule_knowledge) -> D4 -> E1 -> E2 -> E3 -> E4
+ -> evidence-gated post_trade Strategy Candidate                     [parameter track]
+        -> closed_learning_evolution_runs (parameter_genome)
+        -> P1 plan -> P2 discovery sweep -> P3 selection -> P4 holdout -> P5 comparison
+        -> P6 Historical Validation Adapter + Evidence Policy v1
+ -> Autonomous Challenger Bridge readiness gate (locked order):
+      historical SUCCESS -> runtime-faithful replay -> purged walk-forward
+      -> regime analysis -> regime safety -> consistency -> Evidence Policy (exact child)
+ -> PostgresStrategyProposalService: immutable Strategy Version + Challenger
+      (created -> validation_passed -> marked_eligible)
+ -> existing PAPER Shadow -> Promotion Gate v2 -> Champion registry
+ -> immutable PENDING PAPER activation
+ -> ACTIVE only with operator_approved=true + no_lookahead_approved=true (manual)
+```
+
+**Feature flags (all default `false`; this PR does not change VPS env):**
+
+| Flag | Service | Effect |
+| --- | --- | --- |
+| `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED` | `tradingcenter-learning` | Requires `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true`. New PAPER Knowledge projections queue C4/F4 rule evolution (`queue_evolution=true`); each newly created PAPER analysis run is offered once to the parameter policy, which may create at most one candidate and queue one `parameter_genome` run. |
+| `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED` | `tradingcenter-research-runner` | Requires `RESEARCH_ISOLATED_RUNNER_ENABLED=true`. Lets the isolated runner claim `parameter_genome` runs. Without it they stay `queued`. |
+| `RESEARCH_AUTO_CHALLENGER_ENABLED` | `tradingcenter-research-runner` | Requires the isolated runner. When validation/evolution are idle, turns fully gated SUCCESS into one Strategy Version + `marked_eligible` Challenger. |
+
+PAPER Shadow (`PAPER_SHADOW_ENABLED`), Promotion Gate (`PAPER_PROMOTION_GATE_ENABLED`) and activation registration (`PAPER_CHAMPION_ACTIVATION_ENABLED`) keep their own existing flags. `PAPER_CHAMPION_EXECUTION_ENABLED` and the operator approval on PENDING → ACTIVE remain the manual boundary. LIVE is not touched.
+
+**What is autonomous:** learning, analysis, hypothesis formation, research candidate creation, deterministic bounded historical testing, Evidence Policy evaluation, Strategy Version + Challenger creation, PAPER Shadow and Promotion Gate evaluation. **What still requires an operator:** PENDING → ACTIVE PAPER activation (`operator_approved=true`, `no_lookahead_approved=true`, global `PAPER_CHAMPION_EXECUTION_ENABLED=true`), enabling the flags, and explicit recovery of an orphaned in-progress experiment after a restart.
+
+**Rule evolution vs parameter evolution.** The rule track handles knowledge/rule evidence (`knowledge_reevaluation_triggers` → D4 single-rule test plan → immutable child with a fingerprinted `research_entry_gate_spec` → paired RESEARCH-mode walk-forward → E4). The parameter track handles numeric/categorical genome parameters from persisted PAPER Learning Analyzer findings. Both share one queue (`closed_learning_evolution_runs.evolution_track`), one bridge and one Challenger Registry. Rule-track children currently stop at the bridge's replay gate (`runtime_unsupported_research_entry_gate`): PAPER runtime/Shadow cannot evaluate a research entry gate, so promoting it would test the parent instead of the child. Their E4 result still becomes Knowledge.
+
+**Parameter evolution details.** Evidence floors (`autonomous-parameter-evidence-v1`, provisional research-trigger floors that never promote anything): ≥30 PAPER outcomes, ≥10 winners and ≥10 losers, ≥80 % feature coverage, |effect size| ≥ 0.30, partition direction consistency ≥ 0.60, Feature Effectiveness rank-IC sign agreeing with the win/loss direction, ≥2 IC partitions with ≥0.60 sign consistency, and every PAPER observation's entry genome equal to the frozen seed parent. The parent is the canonical seed genome (runtime-faithful FAITHFUL replay); research-strategy parents fail closed. The runner sweeps registry-bounded values (≤4 children, evidence direction first plus one opposite control), each child changing exactly one existing key. Selection uses only the first half of the validation period; the selected child is then confirmed against the parent on the untouched second half, on every configured symbol, with identical costs, data, purge, embargo and protocol. Experiment fingerprints contain only execution semantics (genome, protocol, costs, mode, trial count), so the parent baseline and any identical child are reused instead of re-running BTC/ETH history. Selection trial count is recorded and passed to the walk-forward selection-bias evidence.
+
+| Autonomously researchable (v1) | Evidence source |
+| --- | --- |
+| `entry_threshold` | `entry_strategy_score` |
+| `min_confidence` | `entry_confidence` |
+| `weights.quant` | `quant_component` |
+| `timeframe_weights.<existing key>` | `timeframe_score_1m/5m/15m/60m` |
+| `score_normalization_policy`: `legacy-retained-v1` → `active-contributors-v2` | persisted runtime snapshots showing the legacy denominator retaining unavailable component weight (≥20 snapshots, ≥80 %) |
+
+Registry-bounded sweeps also exist for `exit_threshold`, `stop_loss_pct`, `take_profit_rr` and `cooldown_minutes`, but no persisted PAPER evidence currently produces a robust direction for them, so they fail closed. `weights.news`, `weights.macro` and `weights.chief` fail closed because FAITHFUL replay has no point-in-time News/Macro/Chief history. Max-hold has no canonical genome key and is not researched.
+
+**Never autonomously optimized:** `risk_per_trade_pct`, `entry_cash_pct`, `max_position_pct`, `max_drawdown_pct`, Risk Guard policy, daily-loss/exposure limits, position caps, venue permissions and LIVE state.
+
+**Score normalization candidate.** Only `momentum-day` qualifies today: under `active-contributors-v2` the required-component gate is always enforced, and historical replay has no News/Macro, so `balanced-day` (Macro), `conservative-day` (Macro + News), `news-reactive-day` (News) and `macro-swing` (Macro) fail closed before any compute. FAITHFUL replay now honours `active-contributors-v2` (denominator = historically available Quant weight, BUY-only required-component veto, exits preserved); `legacy-retained-v1` replay is byte-for-byte unchanged, so seed checkpoints and results stay reproducible.
+
+**Idempotency and dedupe.** Analysis runs are unique per dataset fingerprint; one candidate per analysis run; a `parameter_genome` hypothesis (lineage + frozen parent genome + parameter + direction + policy versions) can be queued at most once (unique index), so later PAPER datasets repeating the same finding are no-ops; one run per candidate; experiments are reused by semantic fingerprint under an advisory lease; one Strategy Version / Challenger per autonomous evolution fingerprint (unique indexes) and per `(lineage, version)`; a different run producing an identical child genome returns `DUPLICATE_CHILD_GENOME`; PAPER Shadow starts at most one run per eligible Challenger. Bridge decisions are recorded on the run; WAITING runs are rechecked at most hourly.
+
+**Migration:** `076_autonomous_strategy_evolution.sql` (additive only): `closed_learning_evolution_runs.evolution_track` + `source_candidate_id` + nullable `trigger_id` with a track check, unique candidate/hypothesis indexes, `challengers.source_kind='autonomous_evolution'`, unique autonomous-fingerprint indexes on `strategy_versions` and `challengers`, and the widened `research_experiments.experiment_type` check. No PAPER history is deleted and no seed is migrated.
 
 ### Research Candidate Failure Diagnosis
 
@@ -412,6 +475,7 @@ Already enforced in code:
 - Champion activation is explicit and append-only;
 - stateful/history Champions fail closed when runtime history is unavailable;
 - Risk Guard remains between strategy intent and PAPER execution;
+- Autonomous Strategy Evolution never mutates seed genomes, Risk Guard or capital-risk parameters, and every new artifact carries `execution_authority=false` / `live_authority=false`; research SUCCESS only reaches the existing Challenger → Shadow → Promotion Gate → PENDING chain;
 - risk-reducing exits are not trapped by entry-only restrictions.
 
 Detailed lifecycle and Risk Guard policy: `docs/agent-lifecycle-policy-v1.md`.
