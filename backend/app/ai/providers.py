@@ -40,6 +40,41 @@ def _require_key(value: str, provider: str) -> str:
     return value
 
 
+PROVIDER_API_KEY_ATTRIBUTES: dict[str, str] = {
+    "gemini": "gemini_api_key",
+    "deepseek": "deepseek_api_key",
+    "anthropic": "anthropic_api_key",
+    "openai": "openai_api_key",
+}
+
+
+def provider_api_key_configured(
+    settings: Settings,
+    provider: str,
+) -> bool:
+    """Return whether the configured provider has a non-empty API key."""
+
+    attribute = PROVIDER_API_KEY_ATTRIBUTES.get(
+        str(provider or "").strip().lower()
+    )
+    if attribute is None:
+        return False
+    return bool(str(getattr(settings, attribute, "") or "").strip())
+
+
+def ai_role_provider_configured(
+    settings: Settings,
+    role: str,
+) -> bool:
+    """Resolve the role's current provider instead of relying on legacy keys."""
+
+    normalized_role = str(role or "").strip().lower()
+    if not normalized_role or not settings.ai_role_enabled(normalized_role):
+        return False
+    spec = get_model_spec(normalized_role)
+    return provider_api_key_configured(settings, spec.provider)
+
+
 def _extract_openai_text(payload: dict[str, Any]) -> str:
     parts: list[str] = []
     for item in payload.get("output") or []:
