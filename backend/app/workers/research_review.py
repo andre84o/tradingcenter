@@ -5,7 +5,11 @@ import asyncio
 import socket
 from uuid import UUID
 
-from app.ai.providers import AIProviderClient
+from app.ai.catalog import get_model_spec
+from app.ai.providers import (
+    AIProviderClient,
+    ai_role_provider_configured,
+)
 from app.config import get_settings
 from app.services.research_repository import (
     PostgresResearchRepository,
@@ -18,7 +22,7 @@ from app.services.research_rules import (
     build_evidence_bundle,
     candidate_record,
     review_is_complete,
-    review_rules_with_kimi,
+    review_rules_with_critic,
 )
 from app.workers.research_retry import (
     research_retry_delay_seconds,
@@ -30,7 +34,10 @@ async def run_review_cycle() -> int:
     if (
         not settings.research_learning_enabled
         or not settings.research_rule_review_enabled
-        or not settings.kimi_api_key.strip()
+        or not ai_role_provider_configured(
+            settings,
+            "research_rules_critic",
+        )
     ):
         return 0
 
@@ -70,7 +77,7 @@ async def run_review_cycle() -> int:
         )
         if not isinstance(extracted, dict):
             raise ResearchRuleError(
-                "DeepSeek extraction is missing for Kimi review"
+                "DeepSeek extraction is missing for research critic review"
             )
 
         candidate_count = len(
@@ -88,8 +95,12 @@ async def run_review_cycle() -> int:
             return 1
 
         review = metadata.get(
-            "rule_extraction_kimi"
+            "rule_extraction_critic"
         )
+        if not isinstance(review, dict):
+            review = metadata.get(
+                "rule_extraction_kimi"
+            )
         if not (
             isinstance(review, dict)
             and review.get(
@@ -136,7 +147,7 @@ async def run_review_cycle() -> int:
             )
             providers = AIProviderClient(settings)
             review, result = (
-                await review_rules_with_kimi(
+                await review_rules_with_critic(
                     providers=providers,
                     extracted=extracted,
                     evidence_bundle=evidence_bundle,
@@ -146,7 +157,7 @@ async def run_review_cycle() -> int:
                 job_id=job_id,
                 source_id=source_id,
                 metadata_key=(
-                    "rule_extraction_kimi"
+                    "rule_extraction_critic"
                 ),
                 payload=review,
                 provider=result.provider,
@@ -228,10 +239,17 @@ async def run_review_cycle() -> int:
 
 async def run_forever() -> None:
     settings = get_settings()
+    critic_spec = get_model_spec("research_rules_critic")
+    critic_configured = ai_role_provider_configured(
+        settings,
+        "research_rules_critic",
+    )
     print(
         "[research-review] started "
         f"enabled={settings.research_learning_enabled} "
-        f"kimi_configured={bool(settings.kimi_api_key.strip())} "
+        f"critic_provider={critic_spec.provider} "
+        f"critic_model={critic_spec.model} "
+        f"critic_configured={critic_configured} "
         f"poll_seconds={settings.research_worker_poll_seconds}",
         flush=True,
     )
@@ -268,7 +286,7 @@ def main() -> None:
     parser.add_argument(
         "--once",
         action="store_true",
-        help="Run one Kimi research review cycle and exit",
+        help="Run one research rule critic review cycle and exit",
     )
     args = parser.parse_args()
 
