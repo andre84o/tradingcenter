@@ -38,6 +38,7 @@ import {
   useCapabilities,
 } from "./sage-live-tiles";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
+import { StrategyAdvisorTile } from "./strategy-advisor-tile";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { useT } from "@/app/i18n/useT";
 import type { MarketIntelligenceSnapshot } from "./market-intelligence-card";
@@ -123,6 +124,7 @@ const H = {
   positions: 285,
   blotter: 399,
   colony: 440,
+  advisor: 760,
   market: 302,
   intel: 278,
   signals: 480,
@@ -230,6 +232,7 @@ const SECTIONS = [
   { id: "sg-positions", label: "Open positions" },
   { id: "sg-blotter", label: "Trade blotter" },
   { id: "sg-colony", label: "Agent colony" },
+  { id: "sg-advisor", label: "Strategy advisor" },
   { id: "sg-market", label: "Market" },
   { id: "sg-intel", label: "Market intelligence" },
   { id: "sg-signals", label: "Signals & accuracy" },
@@ -636,6 +639,9 @@ export function SageDashboard({
               capabilities={monitoring?.genome_capability_statuses ?? []}
               maxH={H.colony}
             />
+
+            {/* STRATEGY ADVISOR — why agents do not trade / do not profit, and what to fix */}
+            <StrategyAdvisorTile apiUrl={apiUrl} maxH={H.advisor} />
 
             {/* 4. MARKET — real quant grid (per symbol / timeframe) */}
             <Tile id="sg-market" className="md:col-span-6 xl:col-span-12" maxH={H.market}>
