@@ -165,7 +165,15 @@ def test_legacy_sizing_blocks_all_economic_replay_until_versioned_parent() -> No
     ]
 
 
-def test_legacy_agent_proposes_but_cannot_queue_unfaithful_replay() -> None:
+def test_legacy_agent_validates_against_versioned_legacy_runtime_parent() -> None:
+    """Phase 4: a legacy_sizing_only agent is no longer blocked; it validates
+    against the versioned legacy runtime parent (seed + runtime defaults)."""
+
+    from app.services.legacy_runtime_parent import (
+        PARENT_SOURCE_LEGACY_RUNTIME,
+        resolve_validation_parent,
+    )
+
     agent = _legacy_seed_agent(reachability=WEAK)
     report = build_agent_advisor_report(_evidence(
         agents=[agent],
@@ -179,16 +187,27 @@ def test_legacy_agent_proposes_but_cannot_queue_unfaithful_replay() -> None:
     assert row["genome_identity"]["relation"] == RELATION_LEGACY_SIZING
     assert row["genome_identity"]["missing_keys"] == ["entry_cash_pct"]
     assert row["genome_identity"]["genome_mutation"] is False
+    assert row["genome_identity"]["validation_parent_kind"] == PARENT_SOURCE_LEGACY_RUNTIME
     assert any(f["code"] == "legacy_genome_runtime_defaults" for f in report["findings"])
     rec = next(r for r in row["recommendations"] if r["code"] == "test_lower_entry_threshold")
     assert rec["validation"]["genome_identity"]["legacy"] is True
-    assert "legacy_genome_outcome_not_replay_faithful:entry_cash_pct" in rec["validation"]["blockers"]
-    assert rec["validation"]["queueable"] is False
-    # The hypothesis identity is the seed parent's, unchanged by the legacy gap.
-    baseline = get_strategy_baseline("momentum-day")
+    assert not any(b.startswith("legacy_genome") or b.startswith("agent_genome_differs") for b in rec["validation"]["blockers"])
+    assert rec["validation"]["parent"]["kind"] == PARENT_SOURCE_LEGACY_RUNTIME
+    assert rec["validation"]["parent"]["missing_keys"] == ["entry_cash_pct"]
+    # The hypothesis identity is the legacy runtime parent's, not the seed's.
+    resolved = resolve_validation_parent(lineage="momentum-day", agent_genome=agent["genome"])
+    seed = get_strategy_baseline("momentum-day")
+    assert resolved.baseline.genome["entry_cash_pct"] == 1.0
     assert rec["hypothesis_identity_fingerprint"] == hypothesis_identity(
         lineage="momentum-day",
-        parent_genome_fingerprint=genome_fingerprint(baseline.genome),
+        parent_genome_fingerprint=genome_fingerprint(resolved.baseline.genome),
+        mutation_kind=MUTATION_KIND_NUMERIC,
+        parameter="entry_threshold",
+        direction="decrease",
+    )
+    assert rec["hypothesis_identity_fingerprint"] != hypothesis_identity(
+        lineage="momentum-day",
+        parent_genome_fingerprint=genome_fingerprint(seed.genome),
         mutation_kind=MUTATION_KIND_NUMERIC,
         parameter="entry_threshold",
         direction="decrease",

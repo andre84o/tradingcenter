@@ -34,6 +34,10 @@ from app.services.post_trade_parameter_policy import (
 from app.services.seed_genome_capability import (
     SEED_GENOME_CAPABILITY_CONTRACTS,
 )
+from app.services.legacy_runtime_parent import (
+    PARENT_SOURCE_SEED,
+    rebuild_parent_from_block,
+)
 from app.services.strategy_baseline import get_strategy_baseline
 from app.services.strategy_parameter_registry import (
     AUTONOMOUS_FORBIDDEN_PARAMETERS,
@@ -372,6 +376,7 @@ def _candidate_payload(
     consistency: dict[str, Any],
     created_by: str = AUTONOMOUS_EVOLUTION_VERSION,
     source_reference: dict[str, Any] | None = None,
+    parent_legacy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parent_genome = deepcopy(baseline.genome)
     parent_fingerprint = genome_fingerprint(parent_genome)
@@ -400,6 +405,10 @@ def _candidate_payload(
             "strategy_type": baseline.strategy_type,
             "genome": parent_genome,
             "genome_fingerprint": parent_fingerprint,
+            # A versioned legacy runtime parent records how it was derived
+            # (seed fingerprint + missing keys + runtime defaults) so the
+            # runner can rebuild and verify it before planning.
+            **({"legacy": deepcopy(parent_legacy)} if parent_legacy else {}),
         },
         "paper_parent_consistency": consistency,
         "evidence": evidence,
@@ -526,7 +535,19 @@ def build_advisor_parameter_candidate(
     recommendation itself is the evidence; there is no analysis run.
     """
 
-    baseline, parent_blocks = _resolve_parent(lineage)
+    # The recommendation names the parent it was formed against: the seed,
+    # or a versioned legacy runtime parent that is rebuilt from the seed and
+    # the recorded missing keys and must reproduce its fingerprint.
+    validation_block = (
+        recommendation.get("validation")
+        if isinstance(recommendation.get("validation"), dict)
+        else {}
+    )
+    resolved = rebuild_parent_from_block(
+        lineage=lineage, parent_block=validation_block.get("parent")
+    )
+    baseline = resolved.baseline
+    parent_blocks = list(resolved.blockers)
     if baseline is None or parent_blocks:
         return {"status": "skipped", "reasons": sorted(set(parent_blocks)) or ["parent_unresolved"]}
     if mutation_kind == MUTATION_KIND_NUMERIC:
@@ -562,7 +583,12 @@ def build_advisor_parameter_candidate(
     }
     consistency = {
         "consistent": True,
-        "basis": "advisor_requires_agent_genome_equal_to_seed_parent",
+        "basis": (
+            "advisor_requires_agent_genome_equal_to_seed_parent"
+            if resolved.kind == PARENT_SOURCE_SEED
+            else "advisor_legacy_runtime_parent_equals_agent_effective_genome"
+        ),
+        "parent_kind": resolved.kind,
     }
     payload = _candidate_payload(
         analysis={"lineage": baseline.lineage, "data_source": "paper"},
@@ -581,6 +607,7 @@ def build_advisor_parameter_candidate(
             "recommendation_id": recommendation_id,
             "agent_id": recommendation.get("agent_id"),
         },
+        parent_legacy=resolved.legacy,
     )
     payload["title"] = (
         f"Advisor proposal: {baseline.lineage} "

@@ -896,6 +896,7 @@ class PostgresAgentAdvisorRepository:
               confidence,
               hypothesis_identity_fingerprint,
               hand_off,
+              evidence_gaps,
               observed_at,
               created_at,
               updated_at
@@ -959,14 +960,15 @@ class PostgresAgentAdvisorRepository:
                       agent_id, lineage, analysis_version, window_days,
                       dataset_fingerprint, classification, confidence,
                       summary, periods, hypothesis,
-                      hypothesis_identity_fingerprint, hand_off, observed_at
+                      hypothesis_identity_fingerprint, hand_off, evidence_gaps, observed_at
                     )
                     values (
-                      %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                      %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     on conflict (agent_id, analysis_version, dataset_fingerprint)
                     do update set
                       hand_off = excluded.hand_off,
+                      evidence_gaps = excluded.evidence_gaps,
                       observed_at = excluded.observed_at,
                       updated_at = now()
                     returning id, (xmax = 0) as created
@@ -984,6 +986,7 @@ class PostgresAgentAdvisorRepository:
                         Jsonb(payload.get("hypothesis") or {}),
                         payload.get("hypothesis_identity_fingerprint"),
                         Jsonb(to_json_compatible(hand_off)),
+                        Jsonb(to_json_compatible(payload.get("evidence_gaps") or [])),
                         observed_at,
                     ),
                 )

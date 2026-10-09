@@ -32,6 +32,7 @@ from app.services.agent_root_cause import (
     LIFECYCLE_NO_NEW_ENTRY,
     MATHEMATICALLY_UNREACHABLE,
     MISSING_AI_COMPONENT,
+    NOT_EVALUATED,
     TECHNICALLY_BROKEN,
 )
 from app.services.autonomous_strategy_evolution import (
@@ -40,12 +41,8 @@ from app.services.autonomous_strategy_evolution import (
     hypothesis_identity,
 )
 from app.services.knowledge_bank import canonical_fingerprint, to_json_compatible
-from app.services.legacy_genome import (
-    SIGNAL_RUNTIME_DEFAULTS,
-    classify_parent_relation,
-    replay_faithfulness_blockers,
-)
-from app.services.strategy_baseline import get_strategy_baseline
+from app.services.legacy_genome import SIGNAL_RUNTIME_DEFAULTS
+from app.services.legacy_runtime_parent import resolve_validation_parent
 
 
 INACTIVITY_ANALYSIS_VERSION = "agent-inactivity-learning-v1"
@@ -53,6 +50,7 @@ INACTIVITY_ANALYSIS_VERSION = "agent-inactivity-learning-v1"
 CLASS_LEGITIMATE_WAITING = "legitimate_waiting"
 CLASS_MISCALIBRATED_THRESHOLD = "miscalibrated_threshold"
 CLASS_STRUCTURAL = "structural"
+CLASS_TECHNICAL_FAULT = "technical_fault"
 CLASS_TRADING = "trading"
 CLASS_INSUFFICIENT_EVIDENCE = "insufficient_evidence"
 
@@ -77,16 +75,32 @@ MISCALIBRATION_PERIOD_SHARE = Decimal("0.5")
 # Near misses are compared with a 5 % null share: a signal that merely
 # brushes the band now and then is waiting, not miscalibrated.
 NEAR_MISS_NULL_SHARE = 0.05
+# Structural: the signal arithmetic cannot produce an entry (component gone,
+# threshold unreachable). Technical: the flow itself is broken or halted, so
+# the absence of entries says nothing about the strategy.
 STRUCTURAL_ROOT_CAUSES = frozenset(
     {
         MISSING_AI_COMPONENT,
         MATHEMATICALLY_UNREACHABLE,
+    }
+)
+TECHNICAL_ROOT_CAUSES = frozenset(
+    {
         TECHNICALLY_BROKEN,
+        NOT_EVALUATED,
         EXECUTION_HALTED,
         LIFECYCLE_NO_NEW_ENTRY,
         COLONY_NOT_DECIDING,
     }
 )
+UNKNOWN_REGIMES = frozenset({"unknown", "missing", "unavailable", ""})
+# Evidence floors expressed as gaps so the system can say what is missing.
+GAP_DECISIONS_TOTAL = "decisions_total"
+GAP_QUALIFIED_PERIODS = "qualified_periods"
+GAP_REGIME_DIVERSITY = "regimes_with_near_misses"
+GAP_NEAR_MISS_TIER = "near_miss_evidence_tier"
+GAP_REGIME_DATA = "regime_data_coverage"
+GAP_PERIODS_WITH_NEAR_MISSES = "periods_with_near_misses"
 
 
 def _d(value: Any) -> Decimal | None:
@@ -214,40 +228,28 @@ def _parameter_hypothesis(
     """Express a hypothesis in the autonomous parameter track's identity."""
 
     lineage = str(agent.get("lineage") or "").strip()
-    blockers: list[str] = []
+    genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
+    resolved = resolve_validation_parent(lineage=lineage, agent_genome=genome)
+    blockers: list[str] = list(resolved.blockers)
     identity = None
     parent_fingerprint = None
-    try:
-        baseline = get_strategy_baseline(lineage)
-    except ValueError:
-        baseline = None
-        blockers.append("ambiguous_lineage_baseline")
     genome_identity = None
-    if baseline is None:
-        if not blockers:
-            blockers.append("lineage_has_no_seed_baseline")
-    elif baseline.source != "seed":
-        blockers.append("parent_is_not_seed_baseline")
-    else:
-        genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
-        relation = classify_parent_relation(
-            agent_genome=genome, parent_genome=baseline.genome
-        )
-        blockers.extend(
-            replay_faithfulness_blockers(relation=relation, parameter=parameter)
-        )
-        parent_fingerprint = genome_fingerprint(baseline.genome)
+    parent_block = resolved.parent_block()
+    if resolved.baseline is not None and not resolved.blockers:
+        parent_fingerprint = genome_fingerprint(resolved.baseline.genome)
         identity = hypothesis_identity(
-            lineage=baseline.lineage,
+            lineage=resolved.baseline.lineage,
             parent_genome_fingerprint=parent_fingerprint,
             mutation_kind=MUTATION_KIND_NUMERIC,
             parameter=parameter,
             direction=direction,
         )
+    if resolved.relation is not None:
         genome_identity = {
-            "relation": relation["relation"],
-            "legacy": relation["legacy"],
-            "missing_keys": relation["missing_keys"],
+            "relation": resolved.relation["relation"],
+            "legacy": resolved.relation["legacy"],
+            "missing_keys": resolved.relation["missing_keys"],
+            "validation_parent_kind": resolved.kind,
         }
     if evidence_tier == TIER_OBSERVATION:
         blockers.append("insufficient_evidence_observation_only")
@@ -259,6 +261,7 @@ def _parameter_hypothesis(
         "mutation_kind": MUTATION_KIND_NUMERIC,
         "lineage": lineage or None,
         "parent_genome_fingerprint": parent_fingerprint,
+        "parent": parent_block,
         "hypothesis_identity_fingerprint": identity,
         "genome_identity": genome_identity,
         "evidence_tier": evidence_tier,
@@ -301,12 +304,99 @@ def _research_hypothesis(
     }
 
 
+def _gap(
+    code: str,
+    *,
+    required: Any,
+    observed: Any,
+    sv: str,
+    en: str,
+    blocks: str,
+) -> dict[str, Any]:
+    remaining = None
+    try:
+        remaining = max(0, int(required) - int(observed))
+    except (TypeError, ValueError):
+        remaining = None
+    return {
+        "code": code,
+        "required": required,
+        "observed": observed,
+        "remaining": remaining,
+        "blocks": blocks,
+        "text": _text(sv, en),
+    }
+
+
+def evidence_gaps(
+    *,
+    total_decisions: int,
+    qualified_periods: int,
+    near_periods: int,
+    near_regimes: int,
+    near_tier: str,
+    known_regime_share: Decimal | None,
+) -> list[dict[str, Any]]:
+    """What is still missing before the inactivity verdict can firm up.
+
+    Each gap names the floor, the observation and what the gap blocks
+    (``assessment`` = no verdict at all, ``hypothesis`` = no parameter
+    hypothesis, ``hand_off`` = hypothesis exists but cannot be queued).
+    """
+
+    gaps: list[dict[str, Any]] = []
+    if total_decisions < MIN_DECISIONS_TOTAL:
+        gaps.append(_gap(
+            GAP_DECISIONS_TOTAL, required=MIN_DECISIONS_TOTAL, observed=total_decisions,
+            sv=f"{MIN_DECISIONS_TOTAL - total_decisions} fler persisterade beslut för agentens nuvarande strategiidentitet.",
+            en=f"{MIN_DECISIONS_TOTAL - total_decisions} more persisted decisions for the agent's current strategy identity.",
+            blocks="assessment",
+        ))
+    if qualified_periods < 2:
+        gaps.append(_gap(
+            GAP_QUALIFIED_PERIODS, required=2, observed=qualified_periods,
+            sv=f"Minst 2 veckor med {MIN_DECISIONS_PER_PERIOD}+ beslut; {qualified_periods} finns.",
+            en=f"At least 2 weeks with {MIN_DECISIONS_PER_PERIOD}+ decisions; {qualified_periods} exist.",
+            blocks="assessment",
+        ))
+    elif qualified_periods < MIN_QUALIFIED_PERIODS:
+        gaps.append(_gap(
+            GAP_QUALIFIED_PERIODS, required=MIN_QUALIFIED_PERIODS, observed=qualified_periods,
+            sv=f"Minst {MIN_QUALIFIED_PERIODS} kvalificerade veckor krävs för en tröskelhypotes; {qualified_periods} finns.",
+            en=f"At least {MIN_QUALIFIED_PERIODS} qualified weeks are needed for a threshold hypothesis; {qualified_periods} exist.",
+            blocks="hypothesis",
+        ))
+    if known_regime_share is not None and known_regime_share < Decimal("0.5"):
+        gaps.append(_gap(
+            GAP_REGIME_DATA, required="50%", observed=f"{float(known_regime_share) * 100:.0f}%",
+            sv="Mer än hälften av besluten saknar deterministisk regim i strategisnapshot; regimdiversitet kan inte bedömas.",
+            en="More than half of the decisions lack a deterministic regime in the strategy snapshot; regime diversity cannot be assessed.",
+            blocks="hypothesis",
+        ))
+    if near_periods > 0 and near_regimes < MIN_REGIMES:
+        gaps.append(_gap(
+            GAP_REGIME_DIVERSITY, required=MIN_REGIMES, observed=near_regimes,
+            sv=f"Nästan-träffar i minst {MIN_REGIMES} kända regimer krävs; {near_regimes} finns.",
+            en=f"Near misses in at least {MIN_REGIMES} known regimes are needed; {near_regimes} exist.",
+            blocks="hypothesis",
+        ))
+    if near_periods > 0 and near_tier == TIER_OBSERVATION:
+        gaps.append(_gap(
+            GAP_NEAR_MISS_TIER, required="indicative", observed=near_tier,
+            sv="Andelen nästan-träffar är ännu inte skild från brus (Wilson 95 % mot 5 %); fler beslut krävs.",
+            en="The near-miss share is not yet distinguishable from noise (Wilson 95 % against 5 %); more decisions are needed.",
+            blocks="hand_off",
+        ))
+    return gaps
+
+
 def analyze_agent_inactivity(
     *,
     agent: dict[str, Any],
     period_rows: list[dict[str, Any]],
     root_cause: dict[str, Any] | None,
     window_days: int,
+    excluded_decisions: int = 0,
 ) -> dict[str, Any]:
     """Classify why one agent has not traded across ``period_rows``.
 
@@ -356,6 +446,32 @@ def analyze_agent_inactivity(
         total_near, total_decisions, null_p=NEAR_MISS_NULL_SHARE
     )
     root_code = str((root_cause or {}).get("classification") or "")
+    known_regime_decisions = sum(
+        group["decisions"] for key, group in by_regime.items() if key not in UNKNOWN_REGIMES
+    )
+    known_regime_share = (
+        Decimal(known_regime_decisions) / Decimal(total_decisions) if total_decisions else None
+    )
+    gaps = evidence_gaps(
+        total_decisions=total_decisions,
+        qualified_periods=len(qualified),
+        near_periods=len(near_periods),
+        near_regimes=len(near_regimes),
+        near_tier=str(near_share.get("tier") or TIER_OBSERVATION),
+        known_regime_share=known_regime_share,
+    )
+    covered_days = max(1, min(int(window_days), len(by_period) * 7)) if by_period else max(1, int(window_days))
+    decision_rate_per_day = Decimal(total_decisions) / Decimal(covered_days)
+    missing_decisions = max(0, MIN_DECISIONS_TOTAL - total_decisions)
+    reassessment = {
+        "trigger": "dataset_fingerprint_change",
+        "cadence": "learning_worker_interval",
+        "decision_rate_per_day": decision_rate_per_day,
+        "estimated_days_to_decision_floor": (
+            int((Decimal(missing_decisions) / decision_rate_per_day).to_integral_value(rounding="ROUND_CEILING"))
+            if missing_decisions and decision_rate_per_day > 0 else (0 if not missing_decisions else None)
+        ),
+    }
 
     summary = {
         "window_days": window_days,
@@ -376,6 +492,8 @@ def analyze_agent_inactivity(
         "periods_with_buy_signals": len(crossing_periods),
         "regimes_seen": regimes_seen,
         "regimes_with_near_misses": sorted(near_regimes),
+        "known_regime_share": known_regime_share,
+        "excluded_decisions_other_identity": int(excluded_decisions or 0),
         "root_cause_24h": root_code or None,
     }
     periods = [
@@ -421,6 +539,36 @@ def analyze_agent_inactivity(
         explanation = _text(
             f"Agenten fick {total_approved} godkända köp under {window_days} dagar; inaktivitetsanalysen gäller inte.",
             f"The agent had {total_approved} approved entries in {window_days} days; the inactivity analysis does not apply.",
+        )
+    elif root_code in TECHNICAL_ROOT_CAUSES:
+        classification = CLASS_TECHNICAL_FAULT
+        confidence = CONFIDENCE_HIGH
+        explanation = _text(
+            f"Rotorsaken {root_code} är ett tekniskt fel i flödet, inte en strategiegenskap. Frånvaron av köp över {len(qualified)} veckor säger inget om tröskeln förrän flödet fungerar.",
+            f"Root cause {root_code} is a technical fault in the flow, not a strategy property. The absence of entries over {len(qualified)} weeks says nothing about the threshold until the flow works.",
+        )
+        hypothesis = _research_hypothesis(
+            question=_text(
+                "Åtgärda det tekniska felet (tjänst, lifecycle, halt) och låt systemet ompröva när beslut åter persisteras.",
+                "Fix the technical fault (service, lifecycle, halt) and let the system reassess once decisions are persisted again.",
+            ),
+            blockers=[f"technical_root_cause:{root_code}"],
+            evidence_tier=TIER_DETERMINISTIC,
+        )
+    elif total_decisions == 0 and int(excluded_decisions or 0) > 0:
+        classification = CLASS_TECHNICAL_FAULT
+        confidence = CONFIDENCE_HIGH
+        explanation = _text(
+            f"{excluded_decisions} beslut i fönstret bär en annan strategiidentitet än agentens nuvarande genom; inga beslut hör till den aktiva identiteten. Identitetsdrift i persistensen är ett tekniskt fel, inte väntan.",
+            f"{excluded_decisions} decisions in the window carry a strategy identity other than the agent's current genome; none belong to the active identity. Identity drift in persistence is a technical fault, not waiting.",
+        )
+        hypothesis = _research_hypothesis(
+            question=_text(
+                "Verifiera att agent_decisions.genome_fingerprint/strategy_version_id skrivs för den aktiva identiteten.",
+                "Verify that agent_decisions.genome_fingerprint/strategy_version_id are written for the active identity.",
+            ),
+            blockers=["strategy_identity_mismatch"],
+            evidence_tier=TIER_DETERMINISTIC,
         )
     elif total_decisions < MIN_DECISIONS_TOTAL or len(qualified) < 2:
         classification = CLASS_INSUFFICIENT_EVIDENCE
@@ -556,6 +704,8 @@ def analyze_agent_inactivity(
             "regimes": regimes,
             "hypothesis": hypothesis,
             "hypothesis_identity_fingerprint": hypothesis_identity_fingerprint,
+            "evidence_gaps": gaps,
+            "reassessment": reassessment,
             "execution_authority": False,
         }
     )
@@ -566,6 +716,7 @@ __all__ = [
     "CLASS_LEGITIMATE_WAITING",
     "CLASS_MISCALIBRATED_THRESHOLD",
     "CLASS_STRUCTURAL",
+    "CLASS_TECHNICAL_FAULT",
     "CLASS_TRADING",
     "HYPOTHESIS_PARAMETER",
     "HYPOTHESIS_RESEARCH",
@@ -574,4 +725,5 @@ __all__ = [
     "MIN_DECISIONS_TOTAL",
     "MIN_QUALIFIED_PERIODS",
     "analyze_agent_inactivity",
+    "evidence_gaps",
 ]

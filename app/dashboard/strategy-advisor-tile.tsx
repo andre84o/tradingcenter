@@ -108,6 +108,7 @@ type Recommendation = {
     queueable: boolean;
     queue_enabled: boolean;
     genome_identity?: GenomeIdentity | null;
+    parent?: { kind: string; missing_keys?: string[]; filled_runtime_defaults?: Record<string, unknown> } | null;
     follow_up?: HypothesisFollowUp | null;
   };
 };
@@ -115,6 +116,7 @@ type Recommendation = {
 type GenomeIdentity = {
   relation: string | null;
   legacy: boolean;
+  validation_parent_kind?: string | null;
   missing_keys: string[];
   filled_runtime_defaults: Record<string, string>;
   identity_basis: string | null;
@@ -153,7 +155,37 @@ type InactivityAnalysis = {
     blockers: string[];
     eligible_for_autonomous_validation: boolean;
   } | null;
+  evidence_gaps?: EvidenceGap[];
+  reassessment?: { trigger: string; decision_rate_per_day: number | string | null; estimated_days_to_decision_floor: number | null } | null;
   persisted: { hand_off: { status?: string; reason?: string | null; evolution_run_id?: string | null }; observed_at: string | null; current_dataset: boolean } | null;
+};
+
+type ProcessStep = {
+  step: string;
+  status: string;
+  reason: string | null;
+  detail: LocalText | null;
+  facts: Record<string, unknown>;
+};
+
+type AgentProcess = {
+  version: string;
+  steps: ProcessStep[];
+  current_step: string | null;
+  current_status: string | null;
+  blocked_at: string | null;
+  blocking_reason: string | null;
+  outcome: string | null;
+  terminal: boolean;
+};
+
+type EvidenceGap = {
+  code: string;
+  required: unknown;
+  observed: unknown;
+  remaining: number | null;
+  blocks: string;
+  text: LocalText;
 };
 
 type HypothesisOutcome = {
@@ -200,6 +232,7 @@ type AdvisorAgentRow = {
   recommendations: Recommendation[];
   genome_identity?: GenomeIdentity | null;
   inactivity?: InactivityAnalysis | null;
+  process?: AgentProcess | null;
   evidence_status: {
     decisions_in_window: number;
     closed_outcomes_in_window: number | null;
@@ -279,10 +312,20 @@ const ROOT_CAUSE_TONE: Record<string, ChipTone> = {
   technically_broken: "neg",
   execution_halted: "neg",
 };
+const PROCESS_TONE: Record<string, ChipTone> = {
+  done: "pos",
+  active: "accent",
+  waiting: "warn",
+  blocked: "neg",
+  failed: "neg",
+  not_started: "neutral",
+  not_applicable: "neutral",
+};
 const INACTIVITY_TONE: Record<string, ChipTone> = {
   legitimate_waiting: "neutral",
   miscalibrated_threshold: "warn",
   structural: "neg",
+  technical_fault: "neg",
   trading: "pos",
   insufficient_evidence: "neutral",
 };
@@ -493,6 +536,7 @@ function RecommendationCard({
           {validation.genome_identity?.legacy && (
             <p className="text-slate-500">
               {t.legacyGenome}: {validation.genome_identity.missing_keys.join(", ")} → {Object.entries(validation.genome_identity.filled_runtime_defaults).map(([k, v]) => `${k}=${v}`).join(", ")}
+              {validation.parent?.kind === "legacy_runtime" ? ` · ${t.legacyRuntimeParent}` : ""}
             </p>
           )}
           <p className="text-slate-400">{validation.path.map(humanize).join(" → ")}</p>
@@ -501,6 +545,41 @@ function RecommendationCard({
       <div className="mt-2">
         <EvidenceDetails evidence={rec.evidence} />
       </div>
+    </div>
+  );
+}
+
+function ProcessStrip({ process, lang }: { process: AgentProcess; lang: Lang }) {
+  const t = useT().advisor;
+  return (
+    <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: SAGE.BORDER }}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Label>{t.processTitle}</Label>
+        {process.blocked_at ? (
+          <Chip tone="neg">{t.blockedAt}: {label(t.processSteps, process.blocked_at)}{process.blocking_reason ? ` (${humanize(process.blocking_reason)})` : ""}</Chip>
+        ) : process.current_step ? (
+          <Chip tone={PROCESS_TONE[process.current_status ?? ""] ?? "neutral"}>{label(t.processSteps, process.current_step)} · {label(t.processStatuses, process.current_status)}</Chip>
+        ) : null}
+        {process.outcome && <Chip tone={OUTCOME_TONE[process.outcome] ?? "neutral"}>{label(t.outcomes, process.outcome)}</Chip>}
+      </div>
+      <ol className="mt-2 flex flex-wrap gap-1">
+        {process.steps.map((step) => (
+          <li key={step.step} className="flex items-center gap-1" title={step.detail ? step.detail[lang] || step.detail.en : step.reason ?? ""}>
+            <Chip tone={PROCESS_TONE[step.status] ?? "neutral"}>{label(t.processSteps, step.step)}</Chip>
+            <span className="text-slate-300">›</span>
+          </li>
+        ))}
+      </ol>
+      {process.steps
+        .filter((step) => ["blocked", "failed", "waiting"].includes(step.status) && (step.reason || step.detail))
+        .slice(0, 3)
+        .map((step) => (
+          <p key={step.step} className="mt-1 text-slate-600">
+            <span className="font-medium">{label(t.processSteps, step.step)}</span> · {label(t.processStatuses, step.status)}
+            {step.reason ? ` · ${humanize(step.reason)}` : ""}
+            {step.detail ? ` — ${step.detail[lang] || step.detail.en}` : ""}
+          </p>
+        ))}
     </div>
   );
 }
@@ -598,6 +677,7 @@ function AgentCard({
             />
           </div>
         )}
+        {row.process && <ProcessStrip process={row.process} lang={lang} />}
         {row.inactivity && row.inactivity.classification !== "trading" && (
           <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: SAGE.BORDER }}>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -614,6 +694,20 @@ function AgentCard({
                 {t.inactivityHypothesis}: {humanize(row.inactivity.hypothesis.kind)} {row.inactivity.hypothesis.parameter ?? ""} {row.inactivity.hypothesis.direction ? `(${humanize(row.inactivity.hypothesis.direction)})` : ""} · {t.evidenceTier}: {label(t.tiers, row.inactivity.hypothesis.evidence_tier)}
                 {row.inactivity.hypothesis.blockers.length > 0 ? ` · ${t.blockers}: ${row.inactivity.hypothesis.blockers.map(humanize).join("; ")}` : ` · ${t.autonomyEligible}`}
               </p>
+            )}
+            {(row.inactivity.evidence_gaps ?? []).length > 0 && (
+              <ul className="mt-1 list-disc pl-4 text-slate-600">
+                {(row.inactivity.evidence_gaps ?? []).map((gap) => (
+                  <li key={gap.code}>
+                    {gap.text[lang] || gap.text.en}
+                    {gap.remaining !== null && gap.remaining !== undefined ? ` (${t.remaining}: ${gap.remaining})` : ""}
+                    {" · "}{t.gapBlocks}: {humanize(gap.blocks)}
+                  </li>
+                ))}
+                {row.inactivity.reassessment?.estimated_days_to_decision_floor !== null && row.inactivity.reassessment?.estimated_days_to_decision_floor !== undefined && (
+                  <li>{t.reassessEta}: ~{row.inactivity.reassessment.estimated_days_to_decision_floor} {t.days} · {t.reassessTrigger}</li>
+                )}
+              </ul>
             )}
             {row.inactivity.persisted && (
               <p className="mt-1 text-slate-500">
