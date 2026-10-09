@@ -745,6 +745,11 @@ class PostgresAgentAdvisorRepository:
               r.status as run_status,
               r.stage,
               r.hypothesis_identity_fingerprint,
+              coalesce(
+                c.hypothesis->'autonomous_evolution'->'retry'->>'base_identity',
+                r.hypothesis_identity_fingerprint
+              ) as base_hypothesis_identity_fingerprint,
+              c.hypothesis->'autonomous_evolution'->'retry'->>'attempt' as retry_attempt,
               r.source_candidate_id,
               r.error_metadata,
               r.created_at,
@@ -772,22 +777,30 @@ class PostgresAgentAdvisorRepository:
             conn,
             """
             select
-              hypothesis_identity_fingerprint,
-              evolution_run_id,
-              candidate_id,
-              lineage,
-              parameter,
-              direction,
-              created_by,
-              stage,
-              outcome,
-              reason_code,
-              lesson,
-              stage_history,
-              first_observed_at,
-              updated_at
-            from public.agent_advisor_hypothesis_outcomes
-            order by updated_at desc, hypothesis_identity_fingerprint
+              o.hypothesis_identity_fingerprint,
+              coalesce(
+                c.hypothesis->'autonomous_evolution'->'retry'->>'base_identity',
+                o.hypothesis_identity_fingerprint
+              ) as base_hypothesis_identity_fingerprint,
+              o.evolution_run_id,
+              o.candidate_id,
+              o.lineage,
+              o.parameter,
+              o.direction,
+              o.created_by,
+              o.stage,
+              o.outcome,
+              o.reason_code,
+              o.lesson,
+              o.stage_history,
+              o.first_observed_at,
+              o.updated_at
+            from public.agent_advisor_hypothesis_outcomes o
+            left join public.closed_learning_evolution_runs r
+              on r.id = o.evolution_run_id
+            left join public.strategy_candidates c
+              on c.id = r.source_candidate_id
+            order by r.created_at desc nulls last, o.updated_at desc
             limit %s
             """,
             (HYPOTHESIS_OUTCOME_LIMIT,),
@@ -939,6 +952,106 @@ class PostgresAgentAdvisorRepository:
                 )
                 row = await cur.fetchone()
             return int((row or {}).get("n") or 0)
+        finally:
+            await conn.close()
+
+    async def latest_advisor_retry_context(
+        self, *, base_identity: str,
+    ) -> dict[str, Any] | None:
+        """Latest immutable attempt in a hypothesis family; never mutate it."""
+        conn = await self._connect()
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                select
+                  r.id as run_id,
+                  r.status as run_status,
+                  r.hypothesis_identity_fingerprint as run_identity,
+                  r.artifacts->'p1_plan' as prior_plan,
+                  c.status as candidate_status,
+                  c.validation_summary->>'classification' as classification,
+                  c.validation_summary->>'decision' as decision,
+                  coalesce((c.hypothesis->'autonomous_evolution'
+                    ->'retry'->>'attempt')::int, 0) as attempt
+                from public.closed_learning_evolution_runs r
+                join public.strategy_candidates c on c.id = r.source_candidate_id
+                where r.evolution_track = 'parameter_genome'
+                  and c.evidence->'provenance'->>'created_by'
+                      = 'agent-strategy-advisor-v2'
+                  and (
+                    r.hypothesis_identity_fingerprint = %s
+                    or c.hypothesis->'autonomous_evolution'
+                        ->'retry'->>'base_identity' = %s
+                  )
+                order by r.created_at desc, r.id desc
+                limit 1
+                """,
+                (base_identity, base_identity),
+            )
+            return rows[0] if rows else None
+        finally:
+            await conn.close()
+
+    async def advisor_retry_candle_coverage(
+        self, *, symbols: list[str], previous_end: Any, through: Any,
+        interval_minutes: int = 240,
+    ) -> dict[str, dict[str, Any]]:
+        """Independent 4h archive evidence, constrained to the new window."""
+        conn = await self._connect()
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                select symbol, max(open_time) as latest, count(*)::int as n
+                from public.historical_candles
+                where exchange = 'kraken'
+                  and interval_minutes = %s
+                  and symbol = any(%s)
+                  and open_time >= %s
+                  and open_time < %s
+                group by symbol
+                """,
+                (interval_minutes, symbols, previous_end, through),
+            )
+            return {
+                "latest": {row["symbol"]: row["latest"] for row in rows},
+                "counts": {row["symbol"]: row["n"] for row in rows},
+            }
+        finally:
+            await conn.close()
+
+
+    async def advisor_retry_structure_coverage(
+        self, *, symbols: list[str], previous_end: Any, through: Any,
+        interval_minutes: int, history_candles: int,
+        market_structure_version: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Read only the required structure-cache rows for the new period."""
+        conn = await self._connect()
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                select symbol, max(source_candle_open_time) as latest,
+                       count(*)::int as n
+                from public.historical_market_structure
+                where exchange = 'kraken'
+                  and symbol = any(%s)
+                  and interval_minutes = %s
+                  and market_structure_version = %s
+                  and history_candles = %s
+                  and source_candle_open_time >= %s
+                  and source_candle_open_time < %s
+                group by symbol
+                """,
+                (symbols, interval_minutes, market_structure_version,
+                 history_candles, previous_end, through),
+            )
+            return {
+                "latest": {row["symbol"]: row["latest"] for row in rows},
+                "counts": {row["symbol"]: row["n"] for row in rows},
+            }
         finally:
             await conn.close()
 

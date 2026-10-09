@@ -225,11 +225,13 @@ def build_agent_process(
     outcome = str(ledger.get("outcome") or "")
     reached, reached_status = _STAGE_STEP.get(stage, (None, None))
     if stage == "rejected" and outcome == OUTCOME_INCONCLUSIVE:
-        # The old run is rejected in the candidate table even though its
-        # evidence was inconclusive.  Unique hypothesis identities prevent
-        # queueing another run under that same identity.  Do not display a
-        # negative economic verdict or imply an automatic retry exists.
-        reached_status = STATUS_BLOCKED
+        # The latest immutable run is inconclusive. The learning worker
+        # records whether fresh historical data is being collected, a retry
+        # was queued, or the finite retry policy exhausted its budget.
+        reached_status = (
+            STATUS_WAITING if hand_off.get("status") in {"waiting_for_evidence", "queued", "existing", "deferred"}
+            else STATUS_BLOCKED
+        )
     if reached is None and v_status in {"queued", "running"}:
         reached, reached_status = STEP_VALIDATION, (STATUS_WAITING if v_status == "queued" else STATUS_ACTIVE)
     if reached is None and v_status in {"validated", "rejected", "blocked", "failed"}:
@@ -249,7 +251,11 @@ def build_agent_process(
         elif position == reached_position:
             reason = ledger.get("reason_code") or v_status
             if stage == "rejected" and outcome == OUTCOME_INCONCLUSIVE:
-                reason = "inconclusive_retry_requires_new_hypothesis_identity"
+                reason = (
+                    str(hand_off.get("reason"))
+                    if hand_off.get("status") in {"waiting_for_evidence", "blocked", "queued", "existing", "deferred"}
+                    else "inconclusive_retry_requires_new_hypothesis_identity"
+                )
             if code == STEP_VALIDATION and reached_status == STATUS_WAITING and not runner_enabled:
                 reason = "research_auto_parameter_evolution_disabled"
             lesson = ledger.get("lesson") if isinstance(ledger.get("lesson"), dict) else None
