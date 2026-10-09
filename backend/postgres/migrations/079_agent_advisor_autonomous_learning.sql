@@ -90,9 +90,8 @@ create table if not exists public.agent_advisor_hypothesis_outcomes (
 create index if not exists agent_advisor_hypothesis_outcomes_lineage_idx
   on public.agent_advisor_hypothesis_outcomes(lineage, updated_at desc);
 
--- The advisor and the inactivity analysis scan agent decisions by agent and
--- time; the existing indexes cover other access paths only.
-create index if not exists agent_decisions_agent_created_idx
-  on public.agent_decisions(agent_id, created_at desc);
+-- Avoid blocking writes to the existing agent_decisions table here.
+-- Inspect the live EXPLAIN plan first; if needed, use a separately reviewed
+-- online CREATE INDEX CONCURRENTLY migration instead.
 
 commit;

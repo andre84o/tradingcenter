@@ -10,16 +10,15 @@ explicit without ever touching the stored genome:
   as decisions, outcomes and Strategy Versions record it;
 * the *effective* genome is the stored genome plus the documented runtime
   defaults, with a separate descriptive fingerprint;
-* keys are classified as signal keys (read by the deterministic signal path,
-  never by sizing) or sizing keys (read only by Risk Guard), so a hypothesis
-  can be judged against the frozen seed parent on the evidence that actually
-  depends on it.
+* signal/sizing keys are distinguished for diagnostics, but the existing
+  parameter runner evaluates economic outcomes against a frozen seed parent.
+  A different legacy sizing default blocks automatic hand-off until the
+  runner can validate a versioned runtime-faithful legacy parent.
 
-A parameter hypothesis is replay-faithful for a legacy agent only when every
-key the hypothesis depends on equals the seed parent. Sizing hypotheses from
-a legacy agent are therefore blocked, matching the autonomous track's
-``paper_genome_parent_mismatch`` rule, while signal hypotheses may proceed
-when the signal keys match.
+Signal comparisons can remain informative, but a signal match does not make
+PAPER outcome economics comparable when legacy sizing differs from the seed.
+All legacy differences block the current parameter track; the hypothesis
+remains visible as research evidence without automatic execution.
 """
 
 from __future__ import annotations
@@ -206,12 +205,10 @@ def replay_faithfulness_blockers(
 ) -> list[str]:
     """Blockers for validating ``parameter`` against the seed parent.
 
-    Empty when every key the hypothesis depends on equals the parent. An
-    explicitly mutated genome blocks every hypothesis (it is a different
-    strategy). A legacy sizing-only difference (keys absent, runtime
-    defaults applied) never blocks a signal-key hypothesis, because the
-    signal path provably does not read sizing keys; it always blocks a
-    sizing-key hypothesis, because realised outcomes depend on it.
+    This runner always evaluates economic outcomes against a frozen seed.
+    A signal-only adjustment can still alter trade count, fees and sizing.
+    Therefore any legacy sizing discrepancy blocks the automatic hand-off
+    until a runtime-faithful versioned legacy parent is supported.
     """
 
     differing = sorted(relation.get("differing_keys") or [])
@@ -221,11 +218,7 @@ def replay_faithfulness_blockers(
         # An explicitly mutated genome is a different strategy, whatever the
         # parameter: its PAPER evidence does not motivate a seed-parent child.
         return ["agent_genome_differs_from_seed_parent:" + ",".join(differing)]
-    dependencies = parameter_dependencies(parameter)
-    violated = [key for key in differing if key in dependencies]
-    if not violated:
-        return []
-    return ["legacy_genome_sizing_not_replay_faithful:" + ",".join(violated)]
+    return ["legacy_genome_outcome_not_replay_faithful:" + ",".join(differing)]
 
 
 __all__ = [

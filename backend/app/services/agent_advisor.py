@@ -2596,15 +2596,17 @@ def _legacy_genome_findings(
                 "Nycklarna saknas i det lagrade genomet; runtime använder fasta standardvärden "
                 f"({', '.join(f'{k}={v}' for k, v in defaults.items())}). Det lagrade genomet och dess fingerprint "
                 "är fortfarande agentens identitet och ändras inte. "
-                + ("Signalnycklarna är identiska med seed-föräldern, så signalhypoteser kan valideras; "
-                   "sizing-hypoteser blockeras eftersom utfallen inte vore replay-trogna."
+                + ("Signalnycklarna är identiska med seed-föräldern, men ekonomisk replay "
+                   "skulle använda andra sizing-värden. Automatisk validering blockeras "
+                   "tills en versionerad legacy-förälder kan replayas troget."
                    if sizing_only else
                    "Genomet skiljer sig även i signalnycklar, så ingen hypotes kan valideras mot seed-föräldern."),
                 "The keys are absent from the stored genome; runtime applies fixed defaults "
                 f"({', '.join(f'{k}={v}' for k, v in defaults.items())}). The stored genome and its fingerprint "
                 "remain the agent's identity and are not changed. "
-                + ("Signal keys equal the seed parent, so signal hypotheses can be validated; "
-                   "sizing hypotheses are blocked because outcomes would not be replay faithful."
+                + ("Signal keys equal the seed parent, but economic replay would use different "
+                   "sizing values. Automatic validation stays blocked until a versioned "
+                   "legacy parent can be replayed faithfully."
                    if sizing_only else
                    "The genome also differs in signal keys, so no hypothesis can be validated against the seed parent."),
             ),

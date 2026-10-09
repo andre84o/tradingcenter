@@ -817,6 +817,7 @@ class PostgresAgentAdvisorRepository:
               date_trunc('week', d.created_at) as period_start,
               coalesce(
                 d.strategy_snapshot->'deterministic_market_regime'->>'primary_regime',
+                d.strategy_snapshot->'deterministic_market_regime'->>'regime',
                 'unknown'
               ) as regime,
               d.genome_fingerprint,
@@ -855,6 +856,7 @@ class PostgresAgentAdvisorRepository:
               date_trunc('week', re.created_at) as period_start,
               coalesce(
                 d.strategy_snapshot->'deterministic_market_regime'->>'primary_regime',
+                d.strategy_snapshot->'deterministic_market_regime'->>'regime',
                 'unknown'
               ) as regime,
               d.genome_fingerprint,
@@ -916,6 +918,28 @@ class PostgresAgentAdvisorRepository:
         finally:
             await conn.close()
         return row["observed_at"] if row else None
+
+    async def count_advisor_hypotheses_queued_since(self, *, since: Any) -> int:
+        """Persisted daily safety budget for advisor validation requests."""
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select count(*)::int as n
+                    from public.closed_learning_evolution_runs r
+                    join public.strategy_candidates c on c.id = r.source_candidate_id
+                    where r.evolution_track = 'parameter_genome'
+                      and r.created_at >= %s
+                      and c.evidence->'provenance'->>'created_by'
+                          = 'agent-strategy-advisor-v2'
+                    """,
+                    (since,),
+                )
+                row = await cur.fetchone()
+            return int((row or {}).get("n") or 0)
+        finally:
+            await conn.close()
 
     async def save_inactivity_analysis(
         self,

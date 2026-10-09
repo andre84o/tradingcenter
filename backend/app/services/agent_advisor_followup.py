@@ -199,12 +199,13 @@ def derive_hypothesis_outcome(
             stage, outcome = STAGE_BRIDGE_BLOCKED, OUTCOME_INCONCLUSIVE
             reason = "duplicate_child_genome"
         else:
-            stage, outcome = STAGE_BRIDGE_BLOCKED, OUTCOME_NOT_SUPPORTED
+            # Policy and operational blockers are not evidence of negative P&L.
+            stage, outcome = STAGE_BRIDGE_BLOCKED, OUTCOME_BLOCKED
             reason = str(bridge.get("first_failed_gate") or bridge.get("reason") or "bridge_blocked")
             lesson = _lesson(
-                "bridge_gate_failed",
-                f"{parameter} {direction} validerades men stoppades av challenger-bron ({reason}). Evidensen räckte inte för en challenger.",
-                f"{parameter} {direction} validated but was stopped by the challenger bridge ({reason}). The evidence was not enough for a challenger.",
+                "bridge_gate_blocked",
+                f"{parameter} {direction} stoppades av challenger-bron ({reason}). Detta bevisar inte dålig avkastning; åtgärda blockeringen och ompröva evidensen.",
+                f"{parameter} {direction} was blocked by the challenger bridge ({reason}). This does not prove underperformance; resolve the blocker and re-evaluate evidence.",
                 parameter=parameter, direction=direction, reason=reason,
             )
     elif run_status == "completed":

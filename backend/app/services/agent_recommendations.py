@@ -149,11 +149,8 @@ def _seed_parent(
 
     Returns ``(baseline, blockers, relation)``. ``relation`` is the legacy
     genome comparability classification of the stored agent genome against
-    the seed parent. When ``parameter`` is given the blockers are
-    domain-aware: a legacy agent that only lacks sizing keys may still test
-    a signal hypothesis against its seed parent, because the signal path
-    never reads sizing keys, while a sizing hypothesis is blocked since the
-    realised outcomes would not be replay-faithful.
+    the seed parent. A legacy sizing difference blocks the current economic
+    replay runner even when the proposed parameter changes signal logic.
     """
 
     lineage = str(agent.get("lineage") or "").strip()

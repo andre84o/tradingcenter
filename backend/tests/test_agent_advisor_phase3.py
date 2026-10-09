@@ -141,25 +141,21 @@ def test_seed_genomes_are_equal_to_themselves_and_legacy_genomes_are_classified(
     assert "cooldown_minutes" in relation["differing_sizing_keys"]
 
 
-def test_replay_faithfulness_is_domain_aware_for_legacy_only() -> None:
+def test_legacy_sizing_blocks_all_economic_replay_until_versioned_parent() -> None:
     legacy = {k: v for k, v in SEED.items() if k not in {"lineage", "entry_cash_pct"}}
     relation = classify_parent_relation(agent_genome=legacy, parent_genome=SEED)
-    assert replay_faithfulness_blockers(relation=relation, parameter="entry_threshold") == []
-    assert replay_faithfulness_blockers(relation=relation, parameter="min_confidence") == []
-    assert replay_faithfulness_blockers(relation=relation, parameter="score_normalization_policy") == []
-    assert replay_faithfulness_blockers(relation=relation, parameter="take_profit_rr") == [
-        "legacy_genome_sizing_not_replay_faithful:entry_cash_pct"
-    ]
-    assert replay_faithfulness_blockers(relation=relation, parameter="stop_loss_pct") == [
-        "legacy_genome_sizing_not_replay_faithful:entry_cash_pct"
-    ]
+    for parameter in ("entry_threshold", "min_confidence", "score_normalization_policy",
+                      "take_profit_rr", "stop_loss_pct"):
+        assert replay_faithfulness_blockers(relation=relation, parameter=parameter) == [
+            "legacy_genome_outcome_not_replay_faithful:entry_cash_pct"
+        ]
     mutated = classify_parent_relation(agent_genome={**legacy, "cooldown_minutes": 99}, parent_genome=SEED)
     assert replay_faithfulness_blockers(relation=mutated, parameter="entry_threshold") == [
         "agent_genome_differs_from_seed_parent:cooldown_minutes,entry_cash_pct"
     ]
 
 
-def test_legacy_agent_can_queue_signal_hypothesis_but_not_sizing() -> None:
+def test_legacy_agent_proposes_but_cannot_queue_unfaithful_replay() -> None:
     agent = _legacy_seed_agent(reachability=WEAK)
     report = build_agent_advisor_report(_evidence(
         agents=[agent],
@@ -176,7 +172,8 @@ def test_legacy_agent_can_queue_signal_hypothesis_but_not_sizing() -> None:
     assert any(f["code"] == "legacy_genome_runtime_defaults" for f in report["findings"])
     rec = next(r for r in row["recommendations"] if r["code"] == "test_lower_entry_threshold")
     assert rec["validation"]["genome_identity"]["legacy"] is True
-    assert not any(b.startswith("agent_genome_differs") or b.startswith("legacy_genome") for b in rec["validation"]["blockers"])
+    assert "legacy_genome_outcome_not_replay_faithful:entry_cash_pct" in rec["validation"]["blockers"]
+    assert rec["validation"]["queueable"] is False
     # The hypothesis identity is the seed parent's, unchanged by the legacy gap.
     baseline = get_strategy_baseline("momentum-day")
     assert rec["hypothesis_identity_fingerprint"] == hypothesis_identity(
@@ -434,7 +431,9 @@ def test_followup_stages_follow_the_persisted_chain() -> None:
     assert stale["lesson"]["code"] == "bridge_waiting_stale"
     bridge_blocked = d(run_status="completed", candidate_status="validated",
                        bridge={"status": "BLOCKED", "first_failed_gate": "parent_consistency"})
-    assert (bridge_blocked["stage"], bridge_blocked["outcome"]) == ("bridge_blocked", OUTCOME_NOT_SUPPORTED)
+    assert (bridge_blocked["stage"], bridge_blocked["outcome"]) == ("bridge_blocked", OUTCOME_BLOCKED)
+    assert bridge_blocked["terminal"] is False
+    assert bridge_blocked["lesson"]["code"] == "bridge_gate_blocked"
     chall = d(run_status="completed", candidate_status="challenger", challenger_id=uuid4(), challenger_event="marked_eligible")
     assert chall["stage"] == "challenger"
     shadow = d(run_status="completed", candidate_status="challenger", challenger_id=uuid4(), challenger_event="shadow_started", shadow_event="started")
@@ -527,14 +526,20 @@ class _Settings:
 
 
 class _AdvisorRepository:
-    def __init__(self, evidence, last_at=None):
+    def __init__(self, evidence, last_at=None, queued_today=0):
         self.evidence = evidence
         self.last_at = last_at
+        self.queued_today = queued_today
         self.saved = []
         self.collect_calls = []
+        self.count_calls = []
 
     async def latest_inactivity_analysis_at(self):
         return self.last_at
+
+    async def count_advisor_hypotheses_queued_since(self, *, since):
+        self.count_calls.append(since)
+        return self.queued_today
 
     async def collect_evidence(self, **kwargs):
         self.collect_calls.append(kwargs)
@@ -628,6 +633,34 @@ def test_autonomy_is_default_off_and_respects_interval_and_daily_limit() -> None
     assert statuses == ["deferred", "queued"]
     assert all(hand_off["authority"]["genome_mutation"] is False for _, hand_off in repo.saved)
     assert result["authority"]["ai_calls"] is False
+
+
+def test_persisted_utc_daily_budget_survives_worker_restart() -> None:
+    agent = _seed_agent(reachability=WEAK)
+    evidence = _autonomy_evidence([agent])
+    fast = type("FastSettings", (), {
+        **vars(_Settings), "advisor_auto_hypothesis_interval_hours": 1,
+    })()
+    repo = _AdvisorRepository(evidence, last_at=NOW - timedelta(hours=2), queued_today=1)
+    candidates, evolution = _CandidateRepository(), _EvolutionRepository()
+    result = asyncio.run(run_advisor_autonomous_learning_once(
+        settings=fast, advisor_repository=repo, candidate_repository=candidates,
+        evolution_repository=evolution, now=NOW,
+    ))
+    assert result["status"] == "ran"
+    assert result["hypotheses_queued"] == 0
+    assert result["hypotheses_blocked"] == 1
+    assert repo.saved[0][1]["reason"] == "daily_limit_reached"
+    assert not candidates.created and not evolution.queued
+    assert len(repo.count_calls) == 1
+    assert repo.count_calls[0].hour == 0 and repo.count_calls[0].minute == 0
+
+
+def test_multi_regime_query_fallback_and_online_migration_policy() -> None:
+    source = (BACKEND / "app/services/agent_advisor_repository.py").read_text()
+    assert source.count("d.strategy_snapshot->'deterministic_market_regime'->>'regime'") >= 2
+    migration = (BACKEND / "postgres/migrations/079_agent_advisor_autonomous_learning.sql").read_text()
+    assert "create index if not exists agent_decisions_agent_created_idx" not in migration.lower()
 
 
 def test_autonomy_blocks_legacy_sizing_and_prior_not_supported() -> None:

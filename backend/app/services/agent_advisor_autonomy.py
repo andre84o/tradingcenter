@@ -20,7 +20,7 @@ decides later whether to execute the queued run.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.services.agent_advisor import build_agent_advisor_report
@@ -102,6 +102,14 @@ async def run_advisor_autonomous_learning_once(
         if identity:
             recommendations_by_identity.setdefault((str(item.get("agent_id")), str(identity)), item)
 
+    # Persisted runs enforce the UTC daily cap even after worker restarts.
+    # Operator-queued advisor runs count conservatively towards this budget.
+    utc_day_start = now.astimezone(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    queued_today = await advisor_repository.count_advisor_hypotheses_queued_since(
+        since=utc_day_start
+    )
     queued_this_run = 0
     result["status"] = "ran"
     for row in report.get("agents") or []:
@@ -136,7 +144,7 @@ async def run_advisor_autonomous_learning_once(
                     ",".join(validation.get("blockers") or []) or "not_queueable",
                     recommendation_id=recommendation.get("id"),
                 )
-            elif queued_this_run >= daily_limit:
+            elif queued_today + queued_this_run >= daily_limit:
                 hand_off = _hand_off("deferred", "daily_limit_reached", recommendation_id=recommendation.get("id"))
             else:
                 try:

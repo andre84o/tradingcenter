@@ -342,8 +342,10 @@ def analyze_agent_inactivity(
     near_periods = [
         key for key, group in qualified.items() if group["near_misses"] > 0
     ]
+    # An unknown regime must never qualify as an independent second regime.
     near_regimes = [
-        key for key, group in by_regime.items() if group["near_misses"] > 0
+        key for key, group in by_regime.items()
+        if group["near_misses"] > 0 and key not in {"unknown", "missing", "unavailable"}
     ]
     crossing_periods = [
         key for key, group in qualified.items() if group["buy_signals"] > 0
