@@ -379,6 +379,19 @@ def _recommendation(
     proposed_change: dict[str, Any],
     validation: dict[str, Any],
 ) -> dict[str, Any]:
+    # Descriptive observations are useful suggestions, not permission to
+    # enqueue an expensive parameter validation without adequate evidence.
+    if (
+        evidence_tier == TIER_OBSERVATION
+        and validation.get("mechanism") == MECHANISM_PARAMETER_TRACK
+        and validation.get("status") == STATUS_NOT_QUEUED
+    ):
+        validation = {
+            **validation,
+            "blockers": list(validation.get("blockers") or [])
+            + ["insufficient_evidence_observation_only"],
+            "queueable": False,
+        }
     parameter = proposed_change.get("parameter") or "-"
     direction = proposed_change.get("direction") or "-"
     identity = validation.get("hypothesis_identity_fingerprint")

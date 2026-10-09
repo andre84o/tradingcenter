@@ -73,6 +73,12 @@ async def queue_recommendation_validation(
             "authority": _authority(),
         }
 
+    if recommendation.get("insufficient_evidence"):
+        raise AdvisorQueueBlocked(
+            "Insufficient evidence: observation-only recommendation cannot "
+            "create a validation run"
+        )
+
     kind = str(change.get("kind") or "")
     mutation_kind = (
         MUTATION_KIND_NUMERIC

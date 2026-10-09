@@ -819,3 +819,72 @@ def test_failed_validation_runs_source_cannot_offer_queueable_recommendations() 
         },
     ))
     assert report["agents"][0]["recommendations"] == []
+
+
+def test_missing_risk_evaluations_have_consistent_root_and_primary_issue() -> None:
+    report = build_agent_advisor_report(_evidence(
+        agents=[_seed_agent(reachability={
+            "classification": "ready", "buy_reachable": True,
+        })],
+        risk_reasons=[],
+        decision_stats=_decision_rows(
+            decisions=200, max_score="0.12", p90="0.10"
+        ),
+    ))
+    agent = report["agents"][0]
+    assert agent["root_cause"]["classification"] == "technically_broken"
+    assert agent["primary_issue"] == "risk_evaluations_missing_for_decisions"
+    assert any(
+        item["code"] == "risk_evaluations_missing_for_decisions"
+        for item in report["findings"]
+    )
+    assert not any(
+        item["code"] == "agent_not_evaluated"
+        for item in report["findings"]
+    )
+
+
+def test_observation_only_parameter_recommendations_are_not_queueable() -> None:
+    rec = {**_queueable_recommendation(), "insufficient_evidence": True}
+    candidates, runs = FakeCandidateRepository(), FakeEvolutionRepository()
+    try:
+        asyncio.run(queue_recommendation_validation(
+            recommendation=rec, queue_enabled=True,
+            candidate_repository=candidates, evolution_repository=runs,
+        ))
+        assert False, "Observation-only recommendation must be blocked"
+    except AdvisorQueueBlocked as exc:
+        assert "Insufficient evidence" in str(exc)
+    assert not candidates.created and not runs.enqueued
+
+
+def test_parameter_observation_disables_queue_button_at_source() -> None:
+    from app.services.agent_recommendations import _recommendation, MECHANISM_PARAMETER_TRACK
+
+    agent = _seed_agent()
+    recommendation = _recommendation(
+        agent=agent,
+        code="test_cautious_change",
+        priority=1,
+        root_cause_code="weak_signal",
+        domain="signal",
+        title={"sv": "test", "en": "test"},
+        rationale={"sv": "test", "en": "test"},
+        evidence={},
+        evidence_tier=TIER_OBSERVATION,
+        expected_effect={"kind": "unknown"},
+        uncertainty={"level": "high"},
+        proposed_change={
+            "kind": "numeric_parameter", "parameter": "entry_threshold",
+            "direction": "decrease",
+        },
+        validation={
+            "mechanism": MECHANISM_PARAMETER_TRACK,
+            "status": "not_queued",
+            "queueable": True,
+            "blockers": [],
+        },
+    )
+    assert recommendation["insufficient_evidence"] is True
+    assert recommendation["validation"]["queueable"] is False
+    assert "insufficient_evidence_observation_only" in recommendation["validation"]["blockers"]

@@ -1349,6 +1349,36 @@ def _no_trade_findings(
         return findings, None
 
     if risk["evaluations"] == 0:
+        if int(decisions.get("decisions") or 0) > 0:
+            count = int(decisions["decisions"])
+            findings.append(
+                _finding(
+                    code="risk_evaluations_missing_for_decisions",
+                    severity=CRITICAL,
+                    category=CATEGORY_FLOW,
+                    scope=scope,
+                    title=_text(
+                        f"{label}: beslut finns men Risk Guard-logg saknas",
+                        f"{label}: decisions exist but Risk Guard records are missing",
+                    ),
+                    detail=_text(
+                        f"{count} beslut finns under {decision_hours} h men inga "
+                        "Risk Guard-utvärderingar. Agenten har utvärderats; "
+                        "den efterföljande riskregistreringen måste undersökas.",
+                        f"{count} decisions exist within {decision_hours} h, but "
+                        "there are no Risk Guard evaluations. The agent is "
+                        "evaluated; investigate risk-evaluation persistence.",
+                    ),
+                    action=_text(
+                        "Granska colony-loggar och risk_evaluations för decision_id. "
+                        "Ändra inte Risk Guard eller handelsläge.",
+                        "Inspect colony logs and risk_evaluations by decision_id. "
+                        "Do not change Risk Guard or execution mode.",
+                    ),
+                    evidence={"decisions": count, "risk_evaluations": 0},
+                )
+            )
+            return findings, "risk_evaluations_missing_for_decisions"
         if not colony_fresh:
             # The system-level freshness finding already explains this.
             return findings, "colony_not_deciding"
