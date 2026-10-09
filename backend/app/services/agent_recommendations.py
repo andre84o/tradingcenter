@@ -544,12 +544,12 @@ def build_agent_recommendations(
 ) -> list[dict[str, Any]]:
     runs_by_identity: dict[str, dict[str, Any]] = {}
     for run in validation_runs or []:
-        identity = str(run.get("hypothesis_identity_fingerprint") or "")
+        identity = str(run.get("base_hypothesis_identity_fingerprint") or run.get("hypothesis_identity_fingerprint") or "")
         if identity and identity not in runs_by_identity:
             runs_by_identity[identity] = run
     outcomes_by_identity: dict[str, dict[str, Any]] = {}
     for row in hypothesis_outcomes or []:
-        identity = str(row.get("hypothesis_identity_fingerprint") or "")
+        identity = str(row.get("base_hypothesis_identity_fingerprint") or row.get("hypothesis_identity_fingerprint") or "")
         if identity and identity not in outcomes_by_identity:
             outcomes_by_identity[identity] = row
     queue_enabled = bool(settings.get("advisor_validation_queue_enabled"))
