@@ -81,6 +81,33 @@ class ProviderResult:
     finish_reason: str | None = None
 
 
+def anthropic_request_body(
+    spec: ModelSpec,
+    system: str,
+    prompt: str,
+) -> dict[str, Any]:
+    """Build the Messages API body for one Anthropic role.
+
+    Roles that keep ``thinking="disabled"`` send the explicit parameter the
+    Sonnet 5 generation accepts. Roles on the Claude 5.5 generation omit it,
+    because those models reject ``thinking.type=disabled`` and run adaptive
+    thinking by default; depth is controlled through ``output_config.effort``.
+    """
+
+    body: dict[str, Any] = {
+        "model": spec.model,
+        "system": system,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": spec.max_output_tokens,
+        "output_config": {
+            "effort": spec.reasoning_effort or "low",
+        },
+    }
+    if spec.thinking != "adaptive":
+        body["thinking"] = {"type": "disabled"}
+    return body
+
+
 def _require_key(value: str, provider: str) -> str:
     if not value:
         raise ProviderCallError(f"{provider} API key is missing")
@@ -528,17 +555,10 @@ class AIProviderClient:
                 "anthropic-version": "2023-06-01",
                 "Content-Type": "application/json",
             },
-            json_body={
-                "model": spec.model,
-                "system": system,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": spec.max_output_tokens,
-                "thinking": {"type": "disabled"},
-                "output_config": {
-                    "effort": spec.reasoning_effort or "low",
-                },
-            },
-            timeout_seconds=120.0,
+            json_body=anthropic_request_body(spec, system, prompt),
+            timeout_seconds=(
+                300.0 if spec.thinking == "adaptive" else 120.0
+            ),
         )
 
         text = "\n".join(

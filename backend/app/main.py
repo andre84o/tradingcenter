@@ -42,9 +42,28 @@ from app.domain.research import (
     ResearchExperimentWindowsResponse,
 )
 from app.services.agent_advisor import build_agent_advisor_report
+from app.services.agent_advisor_ai import (
+    AdvisorSynthesisError,
+    semantic_fingerprint as advisor_semantic_fingerprint,
+    synthesize_advisor_report,
+)
+from app.services.agent_advisor_queue import (
+    AdvisorQueueBlocked,
+    queue_recommendation_validation,
+)
 from app.services.agent_advisor_repository import (
     AgentAdvisorRepositoryError,
     PostgresAgentAdvisorRepository,
+)
+from app.ai.budget import AIBudgetBlockedError
+from app.ai.providers import AIProviderClient, ProviderCallError
+from app.services.closed_learning_evolution_repository import (
+    ClosedLearningEvolutionRepositoryError,
+    PostgresClosedLearningEvolutionRepository,
+)
+from app.services.strategy_candidate_repository import (
+    PostgresStrategyCandidateRepository,
+    StrategyCandidateRepositoryError,
 )
 from app.services.agent_replay import (
     build_decision_timeline,
@@ -1074,13 +1093,7 @@ def _require_agent_advisor_repository():
         ) from exc
 
 
-@protected_api.get("/advisor/report")
-async def agent_advisor_report(
-    decision_hours: int = 24,
-    outcome_days: int = 30,
-):
-    """Deterministic, read-only diagnosis of the PAPER colony."""
-
+def _validate_advisor_windows(decision_hours: int, outcome_days: int) -> None:
     if not 1 <= decision_hours <= 168:
         raise HTTPException(
             status_code=400,
@@ -1091,7 +1104,14 @@ async def agent_advisor_report(
             status_code=400,
             detail="outcome_days must be between 1 and 180",
         )
-    repository = _require_agent_advisor_repository()
+
+
+async def _build_advisor_report(
+    repository,
+    *,
+    decision_hours: int,
+    outcome_days: int,
+) -> dict:
     try:
         evidence = await repository.collect_evidence(
             decision_hours=decision_hours,
@@ -1103,6 +1123,156 @@ async def agent_advisor_report(
             detail="Agent advisor unavailable",
         ) from exc
     return build_agent_advisor_report(evidence)
+
+
+async def _attach_cached_synthesis(repository, report: dict) -> dict:
+    """Attach an existing AI synthesis when one matches this report."""
+
+    try:
+        cached = await repository.get_ai_synthesis(
+            semantic_fingerprint=advisor_semantic_fingerprint(report)
+        )
+    except Exception:
+        cached = None
+    report["ai_synthesis"] = cached
+    return report
+
+
+@protected_api.get("/advisor/report")
+async def agent_advisor_report(
+    decision_hours: int = 24,
+    outcome_days: int = 30,
+):
+    """Deterministic, read-only diagnosis of the PAPER colony."""
+
+    _validate_advisor_windows(decision_hours, outcome_days)
+    repository = _require_agent_advisor_repository()
+    report = await _build_advisor_report(
+        repository,
+        decision_hours=decision_hours,
+        outcome_days=outcome_days,
+    )
+    return await _attach_cached_synthesis(repository, report)
+
+
+@protected_api.post("/advisor/ai-synthesis")
+async def agent_advisor_ai_synthesis(
+    decision_hours: int = 24,
+    outcome_days: int = 30,
+    force_refresh: bool = False,
+):
+    """Explain and prioritise the deterministic report with the advisor AI role.
+
+    Operator-triggered, cached by the report's semantic fingerprint, budget
+    guarded, and without any authority over strategies or execution.
+    """
+
+    _validate_advisor_windows(decision_hours, outcome_days)
+    settings = get_settings()
+    if not settings.advisor_ai_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="ADVISOR_AI_ENABLED is false",
+        )
+    repository = _require_agent_advisor_repository()
+    report = await _build_advisor_report(
+        repository,
+        decision_hours=decision_hours,
+        outcome_days=outcome_days,
+    )
+    try:
+        synthesis = await synthesize_advisor_report(
+            report=report,
+            providers=_advisor_ai_client(settings),
+            repository=repository,
+            force_refresh=force_refresh,
+        )
+    except AIBudgetBlockedError as exc:
+        raise HTTPException(status_code=429, detail=f"AI budget blocked: {exc}") from exc
+    except (ProviderCallError, AdvisorSynthesisError) as exc:
+        raise HTTPException(status_code=502, detail=f"AI synthesis failed: {exc}") from exc
+    except AgentAdvisorRepositoryError as exc:
+        raise HTTPException(status_code=503, detail="Agent advisor unavailable") from exc
+    return {
+        "semantic_fingerprint": synthesis.get("semantic_fingerprint"),
+        "cached": bool(synthesis.get("cached")),
+        "provider": synthesis.get("provider"),
+        "model": synthesis.get("model"),
+        "estimated_cost_usd": synthesis.get("estimated_cost_usd"),
+        "synthesis": synthesis.get("synthesis"),
+        "validation": synthesis.get("validation"),
+        "created_at": synthesis.get("created_at"),
+    }
+
+
+def _advisor_ai_client(settings):
+    return AIProviderClient(settings)
+
+
+def _advisor_queue_repositories(settings):
+    return (
+        PostgresStrategyCandidateRepository(database_url=settings.database_url),
+        PostgresClosedLearningEvolutionRepository(database_url=settings.database_url),
+    )
+
+
+@protected_api.post("/advisor/recommendations/{recommendation_id}/queue-validation")
+async def agent_advisor_queue_validation(
+    recommendation_id: str,
+    decision_hours: int = 24,
+    outcome_days: int = 30,
+):
+    """Hand one advisor recommendation to the existing parameter track.
+
+    Persists a post_trade candidate and a queued parameter_genome evolution
+    run; the isolated research runner validates it later. Never changes an
+    agent genome, a threshold, Risk Guard, PAPER or LIVE.
+    """
+
+    _validate_advisor_windows(decision_hours, outcome_days)
+    settings = get_settings()
+    if not settings.advisor_validation_queue_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="ADVISOR_VALIDATION_QUEUE_ENABLED is false",
+        )
+    repository = _require_agent_advisor_repository()
+    report = await _build_advisor_report(
+        repository,
+        decision_hours=decision_hours,
+        outcome_days=outcome_days,
+    )
+    recommendation = next(
+        (
+            item
+            for item in report.get("recommendations") or []
+            if str(item.get("id")) == recommendation_id
+        ),
+        None,
+    )
+    if recommendation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Recommendation not found in the current report",
+        )
+    candidate_repository, evolution_repository = _advisor_queue_repositories(settings)
+    try:
+        return await queue_recommendation_validation(
+            recommendation=recommendation,
+            queue_enabled=settings.advisor_validation_queue_enabled,
+            candidate_repository=candidate_repository,
+            evolution_repository=evolution_repository,
+        )
+    except AdvisorQueueBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (
+        StrategyCandidateRepositoryError,
+        ClosedLearningEvolutionRepositoryError,
+    ) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Validation queue unavailable",
+        ) from exc
 
 
 @protected_api.get("/champion-health/current")

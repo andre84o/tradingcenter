@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     claude_macro_enabled: bool = True
     claude_critic_enabled: bool = True
     openai_synthesis_enabled: bool = True
+    # Agent Strategy Advisor v2. Both default off: the deterministic report
+    # never needs them, AI only explains it, and queueing hands a proposal
+    # to the existing research validation chain (never to PAPER/LIVE).
+    advisor_ai_enabled: bool = False
+    advisor_validation_queue_enabled: bool = False
 
     bea_api_key: str = ""
     bls_api_key: str = ""
@@ -247,6 +252,8 @@ class Settings(BaseSettings):
             return self.claude_critic_enabled
         if normalized == "synthesis":
             return self.openai_synthesis_enabled
+        if normalized == "advisor":
+            return self.advisor_ai_enabled
         return True
 
     @property

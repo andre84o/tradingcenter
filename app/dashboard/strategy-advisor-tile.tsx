@@ -1,11 +1,14 @@
 "use client";
 
 // Strategy advisor: deterministic diagnosis of why agents do not trade or do
-// not make money, and what is broken in the flow. Read-only; the backend
-// report carries no execution authority and calls no AI provider.
+// not make money, what is broken in the flow, and what to test next. The
+// backend report carries no execution authority. The optional AI synthesis
+// only explains and ranks the deterministic findings; it never changes them.
 
 import { useMemo, useState } from "react";
 
+import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useLang } from "../i18n/context";
 import { useT } from "../i18n/useT";
 import {
@@ -23,6 +26,7 @@ import {
 import { SAGE, num, signUsd, toneColor } from "./sage-ui";
 
 type LocalText = { sv: string; en: string };
+type Lang = "sv" | "en";
 
 type Severity = "critical" | "warning" | "info";
 type Category = "flow" | "no_trades" | "profitability" | "learning" | "research";
@@ -39,8 +43,71 @@ type AdvisorFinding = {
   action: LocalText;
   evidence: Record<string, unknown>;
   evidence_strength: string | null;
+  evidence_tier: string | null;
+  problem_domain: string | null;
   hypothesis_family: string | null;
   validation_path: string[] | null;
+};
+
+type RootCause = {
+  classification: string;
+  confidence: string;
+  summary: LocalText;
+  blockers: string[];
+  insufficient_evidence: boolean;
+  gate_integrity_ok: boolean;
+  threshold_analysis: {
+    entry_threshold: number | null;
+    min_confidence: number | null;
+    max_score: number | null;
+    p90_score: number | null;
+    gap_to_threshold: number | null;
+    near_misses_within_0_05: number;
+    decisions: number;
+  };
+  normalization: {
+    live_policy: string;
+    legacy_retained_v1: { max_reachable_buy_score: number | null; buy_reachable: boolean } | null;
+    active_contributors_v2: { max_reachable_buy_score: number | null; buy_reachable: boolean } | null;
+    v2_unlocks_buy: boolean;
+    v2_blocked_by_required_gate: boolean;
+    required_component_gate_under_v2: { mode: string | null; passed: boolean | null; missing_required_components: string[] };
+    safety_check: { required_component_gate_enforced_under_v2: boolean; normalization_cannot_bypass_required_components: boolean };
+  };
+};
+
+type Recommendation = {
+  id: string;
+  agent_id: string;
+  code: string;
+  priority: number;
+  root_cause_code: string | null;
+  problem_domain: string;
+  title: LocalText;
+  rationale: LocalText;
+  evidence: Record<string, unknown>;
+  evidence_tier: string;
+  insufficient_evidence: boolean;
+  expected_effect: { kind: string; estimate: unknown; unit: string; basis: LocalText };
+  uncertainty: { level: string; reasons: LocalText[] };
+  proposed_change: {
+    kind: string;
+    parameter: string | null;
+    direction: string | null;
+    current_value?: string | null;
+    candidate_values?: string[];
+    registry_bounds?: { hard_min: string; hard_max: string } | null;
+  };
+  validation: {
+    mechanism: string;
+    path: string[];
+    status: string;
+    run_id: string | null;
+    candidate_id: string | null;
+    blockers: string[];
+    queueable: boolean;
+    queue_enabled: boolean;
+  };
 };
 
 type AdvisorAgentRow = {
@@ -59,6 +126,29 @@ type AdvisorAgentRow = {
   win_rate_pct: number | null;
   net_pnl_usd: number | string | null;
   primary_issue: string | null;
+  root_cause: RootCause | null;
+  recommendations: Recommendation[];
+  evidence_status: {
+    decisions_in_window: number;
+    closed_outcomes_in_window: number | null;
+    sufficient_for_no_trade_analysis: boolean;
+    sufficient_for_profitability_analysis: boolean;
+    statistically_supported_findings: number;
+  } | null;
+};
+
+type AiSynthesis = {
+  provider: string;
+  model: string;
+  estimated_cost_usd: number | string | null;
+  created_at: string;
+  synthesis: {
+    headline: LocalText;
+    flow_summary: LocalText | null;
+    agents: { agent_id: string; explanation: LocalText; caveats: LocalText[] }[];
+    priorities: { recommendation_id: string; rank: number; reason: LocalText }[];
+  };
+  validation: Record<string, unknown>;
 };
 
 export type AdvisorReport = {
@@ -82,26 +172,56 @@ export type AdvisorReport = {
   };
   findings: AdvisorFinding[];
   agents: AdvisorAgentRow[];
+  recommendations: Recommendation[];
+  ai_synthesis: AiSynthesis | null;
   evidence_fingerprint: string;
   limitations: LocalText[];
 };
 
-const CATEGORIES: Category[] = ["flow", "no_trades", "profitability", "learning", "research"];
-
-const SEVERITY_TONE: Record<Severity, ChipTone> = {
-  critical: "neg",
-  warning: "warn",
-  info: "neutral",
+export type AdvisorActions = {
+  queueValidation: (recommendationId: string) => Promise<{ status: string; validation_status?: string; evolution_run_id?: string }>;
+  synthesize: () => Promise<AiSynthesis & { cached: boolean }>;
 };
 
-const STATUS_TONE: Record<ReportStatus, ChipTone> = {
-  CRITICAL: "neg",
-  ATTENTION: "warn",
-  INCOMPLETE: "warn",
-  OK: "pos",
+const CATEGORIES: Category[] = ["flow", "no_trades", "profitability", "learning", "research"];
+
+const SEVERITY_TONE: Record<Severity, ChipTone> = { critical: "neg", warning: "warn", info: "neutral" };
+const STATUS_TONE: Record<ReportStatus, ChipTone> = { CRITICAL: "neg", ATTENTION: "warn", INCOMPLETE: "warn", OK: "pos" };
+const TIER_TONE: Record<string, ChipTone> = {
+  deterministic: "accent",
+  statistically_supported: "pos",
+  indicative: "warn",
+  observation: "neutral",
+};
+const ROOT_CAUSE_TONE: Record<string, ChipTone> = {
+  trading: "pos",
+  neutral_market_signal: "neutral",
+  insufficient_evidence: "neutral",
+  weak_signal: "warn",
+  safety_filter_block: "neutral",
+  risk_guard_block: "warn",
+  missing_ai_component: "neg",
+  mathematically_unreachable: "neg",
+  technically_broken: "neg",
+  execution_halted: "neg",
+};
+const VALIDATION_TONE: Record<string, ChipTone> = {
+  not_queued: "neutral",
+  queued: "accent",
+  running: "accent",
+  validated: "pos",
+  challenger: "pos",
+  promoted: "pos",
+  rejected: "neg",
+  blocked: "neg",
+  failed: "neg",
 };
 
 const humanize = (value: string | null | undefined) => (value ? value.replace(/_/g, " ") : "—");
+const fixed = (value: number | null | undefined, digits = 3) =>
+  value === null || value === undefined ? "—" : Number.isInteger(value) ? String(value) : value.toFixed(digits);
+const label = (map: unknown, key: string | null | undefined) =>
+  key ? ((map as Record<string, string>)[key] ?? humanize(key)) : "—";
 
 /** Evidence is shown verbatim, with long floats rounded for readability. */
 function formatEvidence(evidence: Record<string, unknown>): string {
@@ -113,17 +233,49 @@ function formatEvidence(evidence: Record<string, unknown>): string {
   );
 }
 
-function FindingCard({ finding, lang }: { finding: AdvisorFinding; lang: "sv" | "en" }) {
+function formatEstimate(estimate: unknown): string {
+  if (estimate === null || estimate === undefined) return "—";
+  if (typeof estimate === "number") return Number.isInteger(estimate) ? String(estimate) : estimate.toFixed(2);
+  if (typeof estimate === "boolean") return estimate ? "✓" : "—";
+  if (typeof estimate === "object") {
+    return Object.entries(estimate as Record<string, unknown>)
+      .map(([key, value]) => `${key} → ${String(value)}`)
+      .join(" · ");
+  }
+  return String(estimate);
+}
+
+function EvidenceDetails({ evidence }: { evidence: Record<string, unknown> }) {
   const t = useT().advisor;
-  const severityLabel = (t.severity as Record<string, string>)[finding.severity] ?? finding.severity;
+  if (!evidence || Object.keys(evidence).length === 0) return null;
+  return (
+    <details className="text-xs">
+      <summary className="cursor-pointer text-slate-500">{t.evidence}</summary>
+      <pre
+        className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg p-2 text-slate-600"
+        style={{ background: SAGE.SURFACE }}
+      >
+        {formatEvidence(evidence)}
+      </pre>
+    </details>
+  );
+}
+
+function FindingCard({ finding, lang }: { finding: AdvisorFinding; lang: Lang }) {
+  const t = useT().advisor;
   return (
     <Expandable
       defaultOpen={finding.severity === "critical"}
       title={
         <>
-          <Chip tone={SEVERITY_TONE[finding.severity] ?? "neutral"}>{severityLabel}</Chip>
+          <Chip tone={SEVERITY_TONE[finding.severity] ?? "neutral"}>{label(t.severity, finding.severity)}</Chip>
           <span className="text-sm font-medium text-slate-700">{finding.title[lang]}</span>
         </>
+      }
+      right={
+        finding.evidence_tier ? (
+          <Chip tone={TIER_TONE[finding.evidence_tier] ?? "neutral"}>{label(t.tiers, finding.evidence_tier)}</Chip>
+        ) : undefined
       }
     >
       <div className="space-y-2 text-sm">
@@ -132,38 +284,236 @@ function FindingCard({ finding, lang }: { finding: AdvisorFinding; lang: "sv" | 
           <Label>{t.action}</Label>
           <p className="mt-1 text-slate-700">{finding.action[lang]}</p>
         </div>
-        {(finding.hypothesis_family || finding.evidence_strength) && (
-          <div className="flex flex-wrap gap-1.5">
-            {finding.hypothesis_family && (
-              <Chip tone="accent">
-                {t.hypothesis}: {humanize(finding.hypothesis_family)}
-              </Chip>
+        <div className="flex flex-wrap gap-1.5">
+          {finding.problem_domain && <Chip>{t.domain}: {label(t.domains, finding.problem_domain)}</Chip>}
+          {finding.hypothesis_family && <Chip tone="accent">{t.hypothesis}: {humanize(finding.hypothesis_family)}</Chip>}
+          {finding.evidence_strength && <Chip>{t.strength}: {label(t.strengthLabels, finding.evidence_strength)}</Chip>}
+        </div>
+        {finding.validation_path && (
+          <p className="text-xs text-slate-500">{t.validation}: {finding.validation_path.map(humanize).join(" → ")}</p>
+        )}
+        <EvidenceDetails evidence={finding.evidence} />
+      </div>
+    </Expandable>
+  );
+}
+
+function RecommendationCard({
+  rec,
+  lang,
+  aiRank,
+  aiReason,
+  onQueue,
+}: {
+  rec: Recommendation;
+  lang: Lang;
+  aiRank: number | null;
+  aiReason: LocalText | null;
+  onQueue?: (id: string) => Promise<string>;
+}) {
+  const t = useT().advisor;
+  const [queueState, setQueueState] = useState<{ busy: boolean; message: string | null; tone: ChipTone }>({
+    busy: false,
+    message: null,
+    tone: "neutral",
+  });
+  const change = rec.proposed_change;
+  const validation = rec.validation;
+  const queue = async () => {
+    if (!onQueue) return;
+    setQueueState({ busy: true, message: null, tone: "neutral" });
+    try {
+      const message = await onQueue(rec.id);
+      setQueueState({ busy: false, message, tone: "pos" });
+    } catch (error: unknown) {
+      setQueueState({ busy: false, message: `${t.queueFailed}: ${error instanceof Error ? error.message : "?"}`, tone: "neg" });
+    }
+  };
+  return (
+    <div className="rounded-lg border p-3" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Chip tone="accent">#{rec.priority}</Chip>
+        {aiRank !== null && <Chip tone="pos">{t.aiPriority} {aiRank}</Chip>}
+        <span className="text-sm font-medium text-slate-800">{rec.title[lang]}</span>
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <Chip>{t.domain}: {label(t.domains, rec.problem_domain)}</Chip>
+        <Chip tone={TIER_TONE[rec.evidence_tier] ?? "neutral"}>{t.evidenceTier}: {label(t.tiers, rec.evidence_tier)}</Chip>
+        {rec.insufficient_evidence && <Chip tone="warn">{t.insufficientEvidence}</Chip>}
+        {rec.root_cause_code && <Chip>{t.rootCause}: {label(t.rootCauses, rec.root_cause_code)}</Chip>}
+      </div>
+      <p className="mt-2 text-sm text-slate-600">{rec.rationale[lang]}</p>
+      {aiReason && (aiReason[lang] || aiReason.en) && (
+        <p className="mt-1 text-xs italic text-slate-500">AI: {aiReason[lang] || aiReason.en}</p>
+      )}
+      <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+        <div>
+          <Label>{t.expectedEffect}</Label>
+          <p className="text-slate-700">
+            {humanize(rec.expected_effect.kind)}: {formatEstimate(rec.expected_effect.estimate)}
+            {rec.expected_effect.unit ? ` (${humanize(rec.expected_effect.unit)})` : ""}
+          </p>
+          <p className="text-slate-500">{rec.expected_effect.basis?.[lang]}</p>
+        </div>
+        <div>
+          <Label>{t.uncertainty}: {label(t.confidenceLabels, rec.uncertainty.level)}</Label>
+          {rec.uncertainty.reasons.map((reason, index) => (
+            <p key={index} className="text-slate-500">{reason[lang]}</p>
+          ))}
+        </div>
+        <div>
+          <Label>{t.proposedChange}</Label>
+          <p className="text-slate-700">
+            {humanize(change.kind)} · {change.parameter ?? "—"} {change.direction ? `(${humanize(change.direction)})` : ""}
+          </p>
+          {change.current_value !== undefined && (
+            <p className="text-slate-500">
+              {t.currentValue}: {change.current_value ?? "—"}
+              {change.candidate_values && change.candidate_values.length > 0 ? ` · ${t.candidateValues}: ${change.candidate_values.join(", ")}` : ""}
+              {change.registry_bounds ? ` · [${change.registry_bounds.hard_min}, ${change.registry_bounds.hard_max}]` : ""}
+            </p>
+          )}
+        </div>
+        <div>
+          <Label>{t.validationStatus}</Label>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Chip tone={VALIDATION_TONE[validation.status] ?? "neutral"}>{label(t.validationStatuses, validation.status)}</Chip>
+            <Chip>{t.validationMechanism}: {label(t.mechanisms, validation.mechanism)}</Chip>
+            {validation.queueable && onQueue && (
+              <button
+                onClick={queue}
+                disabled={queueState.busy}
+                className="rounded-lg border px-2 py-0.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                style={{ borderColor: SAGE.BORDER }}
+              >
+                {queueState.busy ? t.queueing : t.queueValidation}
+              </button>
             )}
-            {finding.evidence_strength && (
-              <Chip>
-                {t.strength}:{" "}
-                {(t.strengthLabels as Record<string, string>)[finding.evidence_strength] ??
-                  humanize(finding.evidence_strength)}
-              </Chip>
+          </div>
+          {queueState.message && <p className="mt-1 text-xs" style={{ color: queueState.tone === "neg" ? SAGE.NEG : SAGE.POS }}>{queueState.message}</p>}
+          {validation.blockers.length > 0 && (
+            <p className="mt-1 text-slate-500">{t.blockers}: {validation.blockers.map(humanize).join("; ")}</p>
+          )}
+          {validation.run_id && <p className="text-slate-500">run {validation.run_id.slice(0, 8)}</p>}
+          <p className="text-slate-400">{validation.path.map(humanize).join(" → ")}</p>
+        </div>
+      </div>
+      <div className="mt-2">
+        <EvidenceDetails evidence={rec.evidence} />
+      </div>
+    </div>
+  );
+}
+
+function AgentCard({
+  row,
+  lang,
+  synthesis,
+  onQueue,
+}: {
+  row: AdvisorAgentRow;
+  lang: Lang;
+  synthesis: AiSynthesis | null;
+  onQueue?: (id: string) => Promise<string>;
+}) {
+  const t = useT().advisor;
+  const cause = row.root_cause;
+  const net = num(row.net_pnl_usd);
+  const aiAgent = synthesis?.synthesis.agents.find((item) => item.agent_id === row.agent_id) ?? null;
+  const aiRank = (id: string) => synthesis?.synthesis.priorities.find((item) => item.recommendation_id === id) ?? null;
+  const threshold = cause?.threshold_analysis;
+  const normalization = cause?.normalization;
+  const insufficient = row.evidence_status && !row.evidence_status.sufficient_for_no_trade_analysis && !row.evidence_status.sufficient_for_profitability_analysis;
+  return (
+    <Expandable
+      defaultOpen={cause ? !["trading", "neutral_market_signal"].includes(cause.classification) : false}
+      title={
+        <>
+          <span className="text-sm font-medium text-slate-800">
+            {row.agent_number !== null ? `#${row.agent_number} ` : ""}
+            {row.lineage ?? "—"}
+          </span>
+          {cause && (
+            <Chip tone={ROOT_CAUSE_TONE[cause.classification] ?? "neutral"}>{label(t.rootCauses, cause.classification)}</Chip>
+          )}
+          {cause && <Chip>{t.confidence}: {label(t.confidenceLabels, cause.confidence)}</Chip>}
+          {insufficient && <Chip tone="warn">{t.insufficientEvidence}</Chip>}
+        </>
+      }
+      right={
+        <span className="text-xs tabular-nums text-slate-500">
+          {row.outcomes ?? "—"} {t.outcomesInWindow} · {net !== null && row.outcomes ? signUsd(net, 2) : "—"}
+        </span>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        {cause && (
+          <div>
+            <Label>{t.rootCause}</Label>
+            <p className="mt-1 text-slate-700">{cause.summary[lang]}</p>
+            {cause.blockers.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {cause.blockers.map((blocker) => (
+                  <Chip key={blocker} tone="warn">{humanize(blocker)}</Chip>
+                ))}
+              </div>
             )}
           </div>
         )}
-        {finding.validation_path && (
-          <p className="text-xs text-slate-500">
-            {t.validation}: {finding.validation_path.map(humanize).join(" → ")}
-          </p>
+        {aiAgent && (
+          <div className="rounded-lg border px-3 py-2" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+            <Label>{t.aiTitle}</Label>
+            <p className="mt-1 text-slate-700">{aiAgent.explanation[lang] || aiAgent.explanation.en}</p>
+            {aiAgent.caveats.length > 0 && (
+              <ul className="mt-1 list-disc pl-4 text-xs text-slate-500">
+                {aiAgent.caveats.map((caveat, index) => (
+                  <li key={index}>{caveat[lang] || caveat.en}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
-        {Object.keys(finding.evidence ?? {}).length > 0 && (
-          <details className="text-xs">
-            <summary className="cursor-pointer text-slate-500">{t.evidence}</summary>
-            <pre
-              className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg p-2 text-slate-600"
-              style={{ background: SAGE.SURFACE }}
-            >
-              {formatEvidence(finding.evidence)}
-            </pre>
-          </details>
+        {threshold && normalization && (
+          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            <Stat k="entry_threshold" v={fixed(threshold.entry_threshold)} />
+            <Stat k={t.maxScore} v={fixed(threshold.max_score)} />
+            <Stat k={t.nearMisses} v={`${threshold.near_misses_within_0_05} / ${threshold.decisions}`} />
+            <Stat k="min_confidence" v={fixed(threshold.min_confidence)} />
+            <Stat k={t.legacyMax} v={fixed(normalization.legacy_retained_v1?.max_reachable_buy_score)} />
+            <Stat k={t.v2Max} v={fixed(normalization.active_contributors_v2?.max_reachable_buy_score)} />
+            <Stat
+              k={t.gateEnforced}
+              v={normalization.safety_check.required_component_gate_enforced_under_v2 ? "✓" : "✗"}
+              tone={normalization.safety_check.required_component_gate_enforced_under_v2 ? SAGE.POS : SAGE.NEG}
+            />
+            <Stat
+              k={t.v2UnlocksBuy}
+              v={normalization.v2_unlocks_buy ? "✓" : normalization.v2_blocked_by_required_gate ? `✗ (${normalization.required_component_gate_under_v2.missing_required_components.join(", ")})` : "—"}
+            />
+          </div>
         )}
+        <div>
+          <Label>{t.recommendations}</Label>
+          <div className="mt-2 space-y-2">
+            {row.recommendations.length === 0 ? (
+              <Empty>{t.noRecommendations}</Empty>
+            ) : (
+              row.recommendations.map((rec) => {
+                const ranked = aiRank(rec.id);
+                return (
+                  <RecommendationCard
+                    key={rec.id}
+                    rec={rec}
+                    lang={lang}
+                    aiRank={ranked?.rank ?? null}
+                    aiReason={ranked?.reason ?? null}
+                    onQueue={onQueue}
+                  />
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
     </Expandable>
   );
@@ -189,7 +539,7 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
               <th className="py-1 pr-3 font-medium">{t.columns.trades}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.winRate}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.netPnl}</th>
-              <th className="py-1 font-medium">{t.columns.issue}</th>
+              <th className="py-1 font-medium">{t.rootCause}</th>
             </tr>
           </thead>
           <tbody className="text-slate-700">
@@ -215,7 +565,7 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
                   <td className="py-1.5 pr-3" style={{ color: net !== null && row.outcomes !== null && row.outcomes > 0 ? toneColor(net) : undefined }}>
                     {net !== null && row.outcomes !== null && row.outcomes > 0 ? signUsd(net, 2) : "—"}
                   </td>
-                  <td className="py-1.5">{humanize(row.primary_issue)}</td>
+                  <td className="py-1.5">{row.root_cause ? label(t.rootCauses, row.root_cause.classification) : humanize(row.primary_issue)}</td>
                 </tr>
               );
             })}
@@ -226,20 +576,34 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
   );
 }
 
+async function apiPost<T>(apiUrl: string, path: string, token: string): Promise<T> {
+  const res = await fetch(`${apiUrl}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
+    throw new Error(detail);
+  }
+  return body as T;
+}
+
 export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: number }) {
+  const supabase = useMemo(() => createClient(), []);
   const s = useLoad(
     [apiUrl],
     async (getToken, force) => apiGet<AdvisorReport>(apiUrl, "/v1/advisor/report", await getToken(), force),
     120_000,
   );
+  const actions: AdvisorActions = {
+    queueValidation: async (id) =>
+      apiPost(apiUrl, `/v1/advisor/recommendations/${encodeURIComponent(id)}/queue-validation`, await requireAccessToken(supabase)),
+    synthesize: async () => apiPost(apiUrl, "/v1/advisor/ai-synthesis", await requireAccessToken(supabase)),
+  };
   return (
-    <StrategyAdvisorView
-      report={s.data}
-      loading={s.loading}
-      error={s.error}
-      onRefresh={s.reload}
-      maxH={maxH}
-    />
+    <StrategyAdvisorView report={s.data} loading={s.loading} error={s.error} onRefresh={s.reload} actions={actions} maxH={maxH} />
   );
 }
 
@@ -249,17 +613,21 @@ export function StrategyAdvisorView({
   loading,
   error,
   onRefresh,
+  actions,
   maxH,
 }: {
   report: AdvisorReport | null;
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
+  actions?: AdvisorActions;
   maxH?: number;
 }) {
   const t = useT().advisor;
   const { lang } = useLang();
   const [category, setCategory] = useState<Category | "all">("all");
+  const [synthesis, setSynthesis] = useState<AiSynthesis | null>(null);
+  const [aiState, setAiState] = useState<{ busy: boolean; error: string | null; cached: boolean | null }>({ busy: false, error: null, cached: null });
 
   const counts = useMemo(() => {
     const byCategory: Partial<Record<Category, number>> = {};
@@ -269,29 +637,54 @@ export function StrategyAdvisorView({
     return byCategory;
   }, [report]);
 
+  const activeSynthesis = synthesis ?? report?.ai_synthesis ?? null;
   const visible = (report?.findings ?? []).filter((finding) => category === "all" || finding.category === category);
   const net = num(report?.summary.net_pnl_usd ?? null);
   const friction = num(report?.summary.friction_usd ?? null);
   const breakEven = num(report?.summary.break_even_move_pct ?? null);
+
+  const runSynthesis = async () => {
+    if (!actions) return;
+    setAiState({ busy: true, error: null, cached: null });
+    try {
+      const result = await actions.synthesize();
+      setSynthesis(result);
+      setAiState({ busy: false, error: null, cached: result.cached });
+    } catch (err: unknown) {
+      setAiState({ busy: false, error: err instanceof Error ? err.message : "?", cached: null });
+    }
+  };
+
+  const onQueue = actions
+    ? async (id: string) => {
+        const result = await actions.queueValidation(id);
+        onRefresh();
+        return `${t.queuedOk} (${result.status}${result.evolution_run_id ? ` · run ${result.evolution_run_id.slice(0, 8)}` : ""})`;
+      }
+    : undefined;
 
   return (
     <Tile id="sg-advisor" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <TileTitle>{t.title}</TileTitle>
-          {report && (
-            <Chip tone={STATUS_TONE[report.status] ?? "neutral"}>
-              {(t.status as Record<string, string>)[report.status] ?? report.status}
-            </Chip>
-          )}
+          {report && <Chip tone={STATUS_TONE[report.status] ?? "neutral"}>{label(t.status, report.status)}</Chip>}
         </div>
-        <button
-          onClick={onRefresh}
-          className="rounded-lg border px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
-          style={{ borderColor: SAGE.BORDER }}
-        >
-          {t.refresh}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {actions && report && (
+            <button
+              onClick={runSynthesis}
+              disabled={aiState.busy}
+              className="rounded-lg border px-3 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              style={{ borderColor: SAGE.BORDER }}
+            >
+              {aiState.busy ? t.aiRunning : t.aiExplain}
+            </button>
+          )}
+          <button onClick={onRefresh} className="rounded-lg border px-3 py-1 text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: SAGE.BORDER }}>
+            {t.refresh}
+          </button>
+        </div>
       </div>
       <p className="text-xs text-slate-500">{t.subtitle}</p>
 
@@ -310,17 +703,46 @@ export function StrategyAdvisorView({
 
           <p className="mt-3 text-sm font-medium text-slate-800">{report.headline[lang]}</p>
 
+          <div className="mt-3 rounded-xl p-3" style={{ background: SAGE.SURFACE_ALT }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label>{t.aiTitle}</Label>
+              {activeSynthesis && (
+                <span className="text-xs text-slate-400">
+                  {activeSynthesis.model} · {aiState.cached === null ? "" : aiState.cached ? t.aiCached : t.aiFresh}
+                  {activeSynthesis.estimated_cost_usd !== null ? ` · ${t.aiCost} $${Number(activeSynthesis.estimated_cost_usd).toFixed(3)}` : ""}
+                </span>
+              )}
+            </div>
+            {aiState.error && <p className="mt-1 text-xs" style={{ color: SAGE.NEG }}>{t.aiFailed}: {aiState.error}</p>}
+            {activeSynthesis ? (
+              <>
+                <p className="mt-1 text-sm text-slate-800">{activeSynthesis.synthesis.headline[lang] || activeSynthesis.synthesis.headline.en}</p>
+                {activeSynthesis.synthesis.flow_summary && (
+                  <p className="mt-1 text-sm text-slate-600">{activeSynthesis.synthesis.flow_summary[lang] || activeSynthesis.synthesis.flow_summary.en}</p>
+                )}
+              </>
+            ) : (
+              !aiState.error && <p className="mt-1 text-xs text-slate-500">{t.aiNone}</p>
+            )}
+          </div>
+
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
-            <Stat
-              k={t.agents}
-              v={`${report.summary.agents_with_entries ?? "—"}/${report.summary.agents_total} ${t.withEntries}`}
-            />
+            <Stat k={t.agents} v={`${report.summary.agents_with_entries ?? "—"}/${report.summary.agents_total} ${t.withEntries}`} />
             <Stat k={t.withFills} v={`${report.summary.agents_with_buy_fills ?? "—"}/${report.summary.agents_total}`} />
             <Stat k={t.profitable} v={`${report.summary.agents_profitable}/${report.summary.agents_total}`} />
             <Stat k={t.closedTrades} v={report.summary.closed_outcomes ?? "—"} />
             <Stat k={t.netPnl} v={net !== null ? signUsd(net, 2) : "—"} tone={net !== null ? toneColor(net) : undefined} />
             <Stat k={t.friction} v={friction !== null ? signUsd(-friction, 2) : "—"} tone={friction ? SAGE.NEG : undefined} />
             <Stat k={t.breakEven} v={breakEven !== null ? `${breakEven.toFixed(2)}%` : "—"} />
+          </div>
+
+          <div className="mt-4">
+            <Label>{t.agentsTitle}</Label>
+            <div className="mt-2 space-y-2">
+              {report.agents.map((row) => (
+                <AgentCard key={row.agent_id} row={row} lang={lang} synthesis={activeSynthesis} onQueue={onQueue} />
+              ))}
+            </div>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-1.5" role="tablist">
@@ -335,23 +757,16 @@ export function StrategyAdvisorView({
                   aria-selected={on}
                   onClick={() => setCategory(key)}
                   className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
-                  style={{
-                    background: on ? SAGE.ACCENT : SAGE.SURFACE_ALT,
-                    color: on ? "#fff" : "#475569",
-                  }}
+                  style={{ background: on ? SAGE.ACCENT : SAGE.SURFACE_ALT, color: on ? "#fff" : "#475569" }}
                 >
-                  {key === "all" ? t.all : (t.category as Record<string, string>)[key]} · {count}
+                  {key === "all" ? t.all : label(t.category, key)} · {count}
                 </button>
               );
             })}
           </div>
 
           <div className="mt-3 space-y-2">
-            {visible.length === 0 ? (
-              <Empty>{t.noFindings}</Empty>
-            ) : (
-              visible.map((finding) => <FindingCard key={finding.id} finding={finding} lang={lang} />)
-            )}
+            {visible.length === 0 ? <Empty>{t.noFindings}</Empty> : visible.map((finding) => <FindingCard key={finding.id} finding={finding} lang={lang} />)}
           </div>
 
           <AgentTable rows={report.agents} />
