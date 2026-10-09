@@ -37,7 +37,9 @@ import {
   type ColonyAgent,
   useCapabilities,
 } from "./sage-live-tiles";
+import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import type { PaperMonitoring } from "./paper-monitoring-section";
+import { useT } from "@/app/i18n/useT";
 import type { MarketIntelligenceSnapshot } from "./market-intelligence-card";
 
 /* ----------------------------- palette tokens ----------------------------- */
@@ -242,6 +244,38 @@ const SECTIONS = [
   { id: "sg-ai-ops", label: "AI budget & data" },
 ] as const;
 
+function SectionList({ active, onSelect }: { active: string; onSelect: (id: string) => void }) {
+  return (
+    <ol className="mt-3 space-y-1 pl-3">
+      {SECTIONS.map((s, i) => {
+        const on = active === s.id;
+        return (
+          <li key={s.id}>
+            <button
+              onClick={() => onSelect(s.id)}
+              aria-current={on ? "true" : undefined}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors"
+              style={{
+                background: on ? SURFACE_ALT : "transparent",
+                color: on ? ACCENT : "#64748b",
+                fontWeight: on ? 600 : 400,
+              }}
+            >
+              <span
+                className="inline-flex h-5 w-5 items-center justify-center rounded-md text-xs tabular-nums"
+                style={{ background: on ? ACCENT : SURFACE, color: on ? "#fff" : "#94a3b8" }}
+              >
+                {i + 1}
+              </span>
+              {s.label}
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /* ------------------------------- component --------------------------------- */
 export function SageDashboard({
   summary,
@@ -259,13 +293,26 @@ export function SageDashboard({
   headerRight,
   systemSidebar,
 }: SageDashboardProps) {
+  const t = useT();
   const [active, setActive] = useState<string>("sg-portfolio");
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const closeSections = useCallback(() => setSectionsOpen(false), []);
 
   const go = useCallback((id: string) => {
     setActive(id);
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
+
+  // Mobile: close the drawer first so the body scroll lock is released before
+  // the smooth scroll starts.
+  const goFromDrawer = useCallback(
+    (id: string) => {
+      setSectionsOpen(false);
+      window.setTimeout(() => go(id), 20);
+    },
+    [go],
+  );
 
   /* --- Portfolio (real) --- */
   const risk = monitoring?.risk;
@@ -355,51 +402,51 @@ export function SageDashboard({
 
   return (
     <div
-      className="mx-auto max-w-[1400px] py-6 xl:max-w-[1680px] 2xl:max-w-[2100px] min-[1920px]:max-w-[2240px] min-[2400px]:max-w-[2480px]"
+      className="mx-auto max-w-[1400px] px-4 pb-6 md:px-0 md:pt-6 xl:max-w-[1680px] 2xl:max-w-[2100px] min-[1920px]:max-w-[2240px] min-[2400px]:max-w-[2480px]"
       style={{ color: "#1f2937", scrollBehavior: "smooth" }}
     >
-      {/* slim top header: logo + lang/paper/sign-out */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: BORDER }}>
-        <div className="flex items-center gap-3">{headerLeft}</div>
-        <div className="flex items-center gap-2">{headerRight}</div>
+      {/* slim top header: logo + lang/paper/sign-out. On mobile it is sticky with
+          the section menu trigger far left and the main hamburger far right. */}
+      <header
+        className="sticky top-0 z-40 -mx-4 flex items-center gap-3 border-b bg-white/85 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md md:static md:mx-0 md:flex-wrap md:justify-between md:bg-transparent md:px-0 md:pb-4 md:pt-0 md:backdrop-blur-none"
+        style={{ borderColor: BORDER }}
+      >
+        <div className="md:hidden">
+          <MobileMenuButton
+            icon="sections"
+            open={sectionsOpen}
+            onClick={() => setSectionsOpen((v) => !v)}
+            label={t.sidebar.openSections}
+          />
+        </div>
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:flex-none">{headerLeft}</div>
+        <div className="hidden items-center gap-2 md:flex">{headerRight}</div>
+        {/* SystemSidebar portals the mobile hamburger trigger in here. */}
+        <div id="mobile-menu-trigger" className="flex md:hidden" />
       </header>
+
+      {/* ---------- MOBILE SECTION MENU ---------- */}
+      <MobileDrawer
+        open={sectionsOpen}
+        onClose={closeSections}
+        side="left"
+        title={t.sidebar.sections}
+        className="md:hidden"
+      >
+        <SectionList active={active} onSelect={goFromDrawer} />
+      </MobileDrawer>
 
       <div className="flex gap-8">
         {/* ---------- LEFT SECTION NAV ---------- */}
         <nav className="hidden w-52 shrink-0 pt-10 md:block">
           <div className="sticky top-6">
             <p className="px-3 text-xs font-medium uppercase tracking-wide text-slate-500">Sections</p>
-            <ol className="mt-3 space-y-1 pl-3">
-              {SECTIONS.map((s, i) => {
-                const on = active === s.id;
-                return (
-                  <li key={s.id}>
-                    <button
-                      onClick={() => go(s.id)}
-                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors"
-                      style={{
-                        background: on ? SURFACE_ALT : "transparent",
-                        color: on ? ACCENT : "#64748b",
-                        fontWeight: on ? 600 : 400,
-                      }}
-                    >
-                      <span
-                        className="inline-flex h-5 w-5 items-center justify-center rounded-md text-xs tabular-nums"
-                        style={{ background: on ? ACCENT : SURFACE, color: on ? "#fff" : "#94a3b8" }}
-                      >
-                        {i + 1}
-                      </span>
-                      {s.label}
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
+            <SectionList active={active} onSelect={go} />
           </div>
         </nav>
 
         {/* ---------- MAIN + RIGHT SYSTEM PANEL ---------- */}
-        <div className="min-w-0 flex-1 pt-6">
+        <div className="min-w-0 flex-1 pt-4 md:pt-6">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
             {/* 1. PORTFOLIO OVERVIEW — hero tile */}
             <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-6 xl:row-auto" maxH={H.portfolio}>

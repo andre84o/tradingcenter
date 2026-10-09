@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   useTransition,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -32,7 +33,9 @@ const BORDER = SAGE.BORDER;
 /* ================================ atoms ================================== */
 
 /** Bento tile. `maxH` fixes the height (px) to the demo's and scrolls overflow,
- *  so real data keeps the demo layout regardless of row counts. */
+ *  so real data keeps the demo layout regardless of row counts. On mobile
+ *  (single column) the tile shrinks to its content, capped at `maxH` or 70% of
+ *  the viewport, whichever is taller. */
 export function Tile({
   className = "",
   id,
@@ -47,8 +50,8 @@ export function Tile({
   return (
     <section
       id={id}
-      className={`sage-scroll scroll-mt-6 rounded-2xl border p-5 ${maxH ? "overflow-y-auto" : ""} ${className}`}
-      style={{ background: SURFACE, borderColor: BORDER, height: maxH }}
+      className={`sage-scroll scroll-mt-20 rounded-2xl border p-5 md:scroll-mt-6 ${maxH ? "max-h-[max(var(--tile-h),70svh)] overflow-y-auto md:max-h-none md:h-(--tile-h)" : ""} ${className}`}
+      style={{ background: SURFACE, borderColor: BORDER, ...(maxH ? { "--tile-h": `${maxH}px` } : {}) } as CSSProperties}
     >
       {children}
     </section>
