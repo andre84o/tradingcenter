@@ -200,7 +200,29 @@ type HypothesisOutcome = {
   updated_at: string | null;
 };
 
+type AutonomyRunAgent = {
+  agent_id: string;
+  agent_number: number | null;
+  lineage: string | null;
+  analysed: boolean;
+  classification?: string | null;
+  hand_off_status?: string | null;
+  reason?: string | null;
+};
+
+type AutonomyLastRun = {
+  status: string;
+  observed_at: string | null;
+  counts: Record<string, number | null>;
+  missing_sources: string[];
+  agents: AutonomyRunAgent[];
+  error: string | null;
+};
+
 type AutonomyStatus = {
+  last_run?: AutonomyLastRun | null;
+  research_auto_challenger_enabled?: boolean;
+  learning_analyzer_track_enabled?: boolean;
   auto_hypothesis_enabled: boolean;
   followup_enabled: boolean;
   validation_queue_enabled: boolean;
@@ -981,7 +1003,36 @@ export function StrategyAdvisorView({
                 <Chip tone={report.autonomy.research_auto_parameter_evolution_enabled ? "pos" : "warn"}>{t.runner}: {report.autonomy.research_auto_parameter_evolution_enabled ? t.on : t.off}</Chip>
                 <Chip>{t.hypothesesTracked}: {report.autonomy.hypotheses_tracked}</Chip>
               </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <Chip tone={report.autonomy.learning_analyzer_track_enabled ? "pos" : "neutral"}>{t.analyzerTrack}: {report.autonomy.learning_analyzer_track_enabled ? t.on : t.off}</Chip>
+                <Chip tone={report.autonomy.research_auto_challenger_enabled ? "pos" : "neutral"}>{t.challengerBridge}: {report.autonomy.research_auto_challenger_enabled ? t.on : t.off}</Chip>
+              </div>
               <p className="mt-1 text-slate-500">{t.autonomySubtitle}</p>
+              {report.autonomy.last_run ? (
+                <div className="mt-2">
+                  <p className="text-slate-600">
+                    {t.lastCycle}:{" "}
+                    <Chip tone={report.autonomy.last_run.status === "ran" ? "pos" : "warn"}>{humanize(report.autonomy.last_run.status)}</Chip>
+                    {report.autonomy.last_run.observed_at ? ` ${new Date(report.autonomy.last_run.observed_at).toLocaleString(lang === "sv" ? "sv-SE" : "en-GB")}` : ""}
+                    {report.autonomy.last_run.missing_sources.length > 0 ? ` · ${t.missingSources}: ${report.autonomy.last_run.missing_sources.join(", ")}` : ""}
+                    {report.autonomy.last_run.error ? ` · ${report.autonomy.last_run.error}` : ""}
+                  </p>
+                  {report.autonomy.last_run.agents.length > 0 && (
+                    <ul className="mt-1 space-y-0.5 text-slate-600">
+                      {report.autonomy.last_run.agents.map((agent) => (
+                        <li key={agent.agent_id}>
+                          {agent.agent_number !== null ? `#${agent.agent_number} ` : ""}{agent.lineage ?? "—"}:{" "}
+                          {agent.analysed
+                            ? `${label(t.inactivity, agent.classification)} · ${t.handOff} ${humanize(agent.hand_off_status)}${agent.reason ? ` (${humanize(agent.reason)})` : ""}`
+                            : `${t.notAnalysed} (${humanize(agent.reason)})`}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                report.autonomy.auto_hypothesis_enabled && <p className="mt-1" style={{ color: SAGE.NEG }}>{t.noCycleYet}</p>
+              )}
               {(report.hypothesis_outcomes ?? []).length > 0 && (
                 <div className="mt-2 space-y-1">
                   {(report.hypothesis_outcomes ?? []).slice(0, 20).map((item) => (

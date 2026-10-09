@@ -35,8 +35,10 @@ from app.services.seed_genome_capability import (
     SEED_GENOME_CAPABILITY_CONTRACTS,
 )
 from app.services.legacy_runtime_parent import (
+    PARENT_SOURCE_LEGACY_RUNTIME,
     PARENT_SOURCE_SEED,
     rebuild_parent_from_block,
+    resolve_validation_parent,
 )
 from app.services.strategy_baseline import get_strategy_baseline
 from app.services.strategy_parameter_registry import (
@@ -616,6 +618,70 @@ def build_advisor_parameter_candidate(
     return {"status": "candidate", "candidate": payload}
 
 
+def resolve_paper_evidence_parent(
+    *,
+    lineage: str,
+    seed: Any,
+    observations: list[dict[str, Any]],
+) -> tuple[Any | None, dict[str, Any], dict[str, Any] | None]:
+    """Resolve the frozen parent that PAPER outcome evidence comes from.
+
+    The seed is accepted when every observation's entry genome agrees with
+    it (unchanged rule). Otherwise the evidence may still come from one
+    versioned legacy runtime parent: every observation must carry a stored
+    genome that is ``legacy_sizing_only`` against the seed, and all of them
+    must resolve to the *same* parent and the *same* stored identity. Mixed,
+    mutated or missing entry genomes fail closed exactly as before.
+
+    Returns ``(baseline, consistency, parent_legacy)``.
+    """
+
+    consistency = evaluate_paper_parent_consistency(
+        observations=observations,
+        parent_genome=seed.genome,
+    )
+    if consistency["consistent"]:
+        return seed, {**consistency, "parent_kind": PARENT_SOURCE_SEED}, None
+    resolutions = []
+    for item in observations:
+        genome = item.get("entry_genome")
+        if not isinstance(genome, dict) or not genome:
+            return None, consistency, None
+        resolutions.append(
+            resolve_validation_parent(lineage=lineage, agent_genome=genome)
+        )
+    if not resolutions or any(
+        not resolved.ok or resolved.kind != PARENT_SOURCE_LEGACY_RUNTIME
+        for resolved in resolutions
+    ):
+        return None, consistency, None
+    parent_fingerprints = {
+        genome_fingerprint(resolved.baseline.genome) for resolved in resolutions
+    }
+    stored_fingerprints = {
+        (resolved.legacy or {}).get("stored_genome_fingerprint")
+        for resolved in resolutions
+    }
+    if len(parent_fingerprints) != 1 or len(stored_fingerprints) != 1:
+        return None, {
+            **consistency,
+            "legacy_parent_candidates": sorted(parent_fingerprints),
+            "legacy_stored_identities": sorted(str(item) for item in stored_fingerprints),
+        }, None
+    resolved = resolutions[0]
+    return resolved.baseline, {
+        "consistent": True,
+        "basis": "every_entry_genome_resolves_to_one_legacy_runtime_parent",
+        "parent_kind": PARENT_SOURCE_LEGACY_RUNTIME,
+        "observation_count": len(observations),
+        "missing_entry_genome_count": 0,
+        "mismatched_parent_keys": [],
+        "seed_parent_consistency": consistency,
+        "parent_genome_fingerprint": genome_fingerprint(resolved.baseline.genome),
+        "stored_genome_fingerprint": next(iter(stored_fingerprints)),
+    }, resolved.legacy
+
+
 def build_numeric_parameter_candidate(
     *,
     analysis: dict[str, Any],
@@ -632,11 +698,10 @@ def build_numeric_parameter_candidate(
     if baseline is None or blocks:
         return {"status": "skipped", "reasons": sorted(set(blocks))}
 
-    consistency = evaluate_paper_parent_consistency(
-        observations=observations,
-        parent_genome=baseline.genome,
+    baseline, consistency, parent_legacy = resolve_paper_evidence_parent(
+        lineage=lineage, seed=baseline, observations=observations,
     )
-    if not consistency["consistent"]:
+    if baseline is None:
         return {
             "status": "skipped",
             "reasons": ["paper_genome_parent_mismatch"],
@@ -722,6 +787,7 @@ def build_numeric_parameter_candidate(
         evidence=evidence,
         selection=selection,
         consistency=consistency,
+        parent_legacy=parent_legacy,
     )
     return {"status": "candidate", "candidate": payload}
 
@@ -818,11 +884,10 @@ def build_score_normalization_candidate(
         return {"status": "skipped", "reasons": parent_blocks}
     if analysis.get("data_source") != "paper":
         return {"status": "skipped", "reasons": ["paper_data_source_required"]}
-    consistency = evaluate_paper_parent_consistency(
-        observations=observations,
-        parent_genome=baseline.genome,
+    baseline, consistency, parent_legacy = resolve_paper_evidence_parent(
+        lineage=lineage, seed=baseline, observations=observations,
     )
-    if not consistency["consistent"]:
+    if baseline is None:
         return {
             "status": "skipped",
             "reasons": ["paper_genome_parent_mismatch"],
@@ -856,6 +921,7 @@ def build_score_normalization_candidate(
             ],
         },
         consistency=consistency,
+        parent_legacy=parent_legacy,
     )
     return {"status": "candidate", "candidate": payload}
 
@@ -988,6 +1054,7 @@ async def process_analysis_for_strategy_evolution(
 
 
 __all__ = [
+    "resolve_paper_evidence_parent",
     "ADVISOR_CANDIDATE_CREATED_BY",
     "AUTONOMOUS_CANDIDATE_VERSION",
     "AUTONOMOUS_EVIDENCE_POLICY_VERSION",

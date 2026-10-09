@@ -811,6 +811,16 @@ class Settings(BaseSettings):
                 "ADVISOR_AUTO_HYPOTHESIS_ENABLED requires "
                 "ADVISOR_VALIDATION_QUEUE_ENABLED=true"
             )
+        if (
+            self.advisor_auto_hypothesis_enabled
+            and not self.advisor_followup_enabled
+        ):
+            # Autonomous hypotheses must be followed up: without the ledger
+            # a not-supported or inconclusive result is never learned from.
+            raise ValueError(
+                "ADVISOR_AUTO_HYPOTHESIS_ENABLED requires "
+                "ADVISOR_FOLLOWUP_ENABLED=true"
+            )
         if self.advisor_followup_enabled and not self.learning_enabled:
             raise ValueError(
                 "ADVISOR_FOLLOWUP_ENABLED requires LEARNING_ENABLED=true"

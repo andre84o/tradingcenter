@@ -37,12 +37,22 @@ from app.services.agent_inactivity_learning import (
     analyze_agent_inactivity,
 )
 from app.services.agent_advisor_process import build_agent_process
-from app.services.agent_recommendations import build_agent_recommendations
+from app.services.agent_recommendations import (
+    build_agent_recommendations,
+    run_status,
+)
 from app.services.agent_root_cause import analyze_agent_root_cause
 from app.services.legacy_genome import classify_parent_relation
 from app.services.legacy_runtime_parent import resolve_validation_parent
 from app.services.strategy_baseline import get_strategy_baseline
-from app.services.autonomous_strategy_evolution import EVIDENCE_FLOORS
+from app.services.autonomous_strategy_evolution import (
+    AUTONOMOUS_EVOLUTION_VERSION,
+    EVIDENCE_FLOORS,
+    MUTATION_KIND_CATEGORICAL,
+    MUTATION_KIND_NUMERIC,
+    genome_fingerprint,
+    hypothesis_identity,
+)
 from app.services.knowledge_bank import (
     canonical_fingerprint,
     to_json_compatible,
@@ -2636,6 +2646,63 @@ def _legacy_genome_findings(
     ]
 
 
+def _analyzer_track(
+    *,
+    agent: dict[str, Any],
+    validation_runs: list[dict[str, Any]] | None,
+    settings: dict[str, Any],
+    closed_outcomes_in_window: int | None,
+) -> dict[str, Any]:
+    """The Learning Analyzer track's latest run for this agent's parent.
+
+    A run belongs to the agent when its hypothesis identity recomputes from
+    the agent's own validation parent (seed or legacy runtime parent), so a
+    run for another agent of the same lineage is never attributed here.
+    """
+
+    genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
+    lineage = str(agent.get("lineage") or "")
+    resolved = resolve_validation_parent(lineage=lineage, agent_genome=genome)
+    parent_fp = (
+        genome_fingerprint(resolved.baseline.genome)
+        if resolved.baseline is not None and resolved.ok
+        else None
+    )
+    matched = None
+    if parent_fp:
+        for run in validation_runs or []:
+            if str(run.get("created_by") or "") != AUTONOMOUS_EVOLUTION_VERSION:
+                continue
+            if str(run.get("lineage") or "") != resolved.baseline.lineage:
+                continue
+            identity = str(run.get("hypothesis_identity_fingerprint") or "")
+            if any(
+                identity == hypothesis_identity(
+                    lineage=resolved.baseline.lineage,
+                    parent_genome_fingerprint=parent_fp,
+                    mutation_kind=kind,
+                    parameter=str(run.get("parameter") or ""),
+                    direction=str(run.get("direction") or ""),
+                )
+                for kind in (MUTATION_KIND_NUMERIC, MUTATION_KIND_CATEGORICAL)
+            ):
+                matched = run
+                break
+    return {
+        "enabled": bool(
+            settings.get("learning_auto_paper_analysis_enabled")
+            and settings.get("learning_auto_strategy_evolution_enabled")
+        ),
+        "run": matched,
+        "validation": run_status(matched) if matched else None,
+        "parent_kind": resolved.kind,
+        "closed_outcomes_in_window": closed_outcomes_in_window,
+        "min_sample_size": EVIDENCE_FLOORS["min_sample_size"],
+        "min_winner_samples": EVIDENCE_FLOORS["min_winner_samples"],
+        "min_loser_samples": EVIDENCE_FLOORS["min_loser_samples"],
+    }
+
+
 def _agent_process(
     *,
     root_cause: dict[str, Any] | None,
@@ -2644,6 +2711,7 @@ def _agent_process(
     hypothesis_outcomes: list[dict[str, Any]],
     settings: dict[str, Any],
     diagnostics_ready: bool,
+    analyzer_track: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Ordered process view: diagnosis → evidence → hypothesis → chain."""
 
@@ -2657,6 +2725,11 @@ def _agent_process(
     inactivity_identity = (inactivity or {}).get("hypothesis_identity_fingerprint")
     if inactivity_identity:
         identities.insert(0, str(inactivity_identity))
+    analyzer_run = (analyzer_track or {}).get("run") or {}
+    if analyzer_run.get("hypothesis_identity_fingerprint") and str(
+        (inactivity or {}).get("classification") or ""
+    ) == CLASS_TRADING:
+        identities.insert(0, str(analyzer_run["hypothesis_identity_fingerprint"]))
     outcome = next(
         (
             row for identity in identities
@@ -2671,6 +2744,7 @@ def _agent_process(
         recommendations=recommendations,
         hypothesis_outcome=outcome,
         settings=settings,
+        analyzer_track=analyzer_track,
     )
 
 
@@ -2825,10 +2899,79 @@ def _hypothesis_followup_findings(
     return findings
 
 
+def _autonomy_findings(
+    settings: dict[str, Any],
+    last_run: dict[str, Any] | None,
+    generated_at: Any,
+    run_log_available: bool,
+) -> list[dict[str, Any]]:
+    """Make a silent or blocked autonomous learning cycle visible."""
+
+    if not settings.get("advisor_auto_hypothesis_enabled") or not run_log_available:
+        return []
+    interval = timedelta(hours=int(settings.get("advisor_auto_hypothesis_interval_hours") or 24))
+    observed = (last_run or {}).get("observed_at")
+    stale = (
+        last_run is None
+        or not isinstance(observed, datetime)
+        or not isinstance(generated_at, datetime)
+        or generated_at - observed > interval * 2 + timedelta(hours=1)
+    )
+    if stale:
+        return [
+            _finding(
+                code="advisor_autonomy_not_running",
+                severity=WARNING,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="advisor_autonomy"),
+                title=_text(
+                    "Autonom inlärning är påslagen men ingen cykel har körts",
+                    "Autonomous learning is enabled but no cycle has run",
+                ),
+                detail=_text(
+                    "ADVISOR_AUTO_HYPOTHESIS_ENABLED är på, men learning-tjänsten har inte loggat någon autonomicykel inom två intervall.",
+                    "ADVISOR_AUTO_HYPOTHESIS_ENABLED is on, but the learning service has not logged an autonomy cycle within two intervals.",
+                ),
+                action=_text(
+                    "Kontrollera tradingcenter-learning.service, LEARNING_ENABLED och att migration 081 är applicerad.",
+                    "Check tradingcenter-learning.service, LEARNING_ENABLED and that migration 081 is applied.",
+                ),
+                evidence={"last_run": last_run},
+            )
+        ]
+    status = str(last_run.get("status") or "")
+    if status == "ran":
+        return []
+    return [
+        _finding(
+            code="advisor_autonomy_blocked",
+            severity=WARNING,
+            category=CATEGORY_LEARNING,
+            scope=_system_scope(component="advisor_autonomy"),
+            title=_text(
+                f"Senaste autonoma inlärningscykel: {status}",
+                f"Latest autonomous learning cycle: {status}",
+            ),
+            detail=_text(
+                "Cykeln köade inget eftersom en evidenskälla saknades eller körningen misslyckades: "
+                + (", ".join(last_run.get("missing_sources") or []) or str(last_run.get("error") or "-")),
+                "The cycle queued nothing because an evidence source was missing or the run failed: "
+                + (", ".join(last_run.get("missing_sources") or []) or str(last_run.get("error") or "-")),
+            ),
+            action=_text(
+                "Åtgärda källan; jobbet försöker igen inom en timme utan att köra om tunga frågor varje cykel.",
+                "Fix the source; the job retries within an hour without rerunning heavy queries every cycle.",
+            ),
+            evidence={"last_run": last_run},
+        )
+    ]
+
+
 def _autonomy_status(
     settings: dict[str, Any],
     outcomes: list[dict[str, Any]],
     agent_rows: list[dict[str, Any]],
+    last_run: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     stages = Counter(str(row.get("stage") or "") for row in outcomes)
     results = Counter(str(row.get("outcome") or "") for row in outcomes)
@@ -2848,6 +2991,18 @@ def _autonomy_status(
         "stages": dict(stages),
         "outcomes": dict(results),
         "inactivity_classifications": dict(classifications),
+        "last_run": (
+            {
+                key: last_run.get(key)
+                for key in ("status", "observed_at", "counts", "missing_sources", "agents", "error")
+            }
+            if last_run else None
+        ),
+        "research_auto_challenger_enabled": bool(settings.get("research_auto_challenger_enabled")),
+        "learning_analyzer_track_enabled": bool(
+            settings.get("learning_auto_paper_analysis_enabled")
+            and settings.get("learning_auto_strategy_evolution_enabled")
+        ),
         "ai_calls": False,
         "authority": AUTHORITY,
     }
@@ -3186,6 +3341,12 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             hypothesis_outcomes=hypothesis_outcomes,
             settings=settings,
             diagnostics_ready=diagnostics_ready,
+            analyzer_track=_analyzer_track(
+                agent=agent,
+                validation_runs=evidence.get("validation_runs"),
+                settings=settings,
+                closed_outcomes_in_window=profile["n"] if outcomes_ready else None,
+            ),
         )
         evidence_status = {
             "decisions_in_window": int(decisions.get("decisions") or 0),
@@ -3264,6 +3425,14 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         )
     )
     findings.extend(_research_findings(evidence.get("research_recommendations")))
+    findings.extend(
+        _autonomy_findings(
+            settings,
+            evidence.get("autonomy_last_run"),
+            generated_at,
+            bool((sections.get("autonomy_runs") or {}).get("available")),
+        )
+    )
     findings.extend(
         _hypothesis_followup_findings(
             hypothesis_outcomes if (sections.get("hypothesis_outcomes") or {}).get("available") else None,
@@ -3345,7 +3514,10 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             "agents": agent_rows,
             "recommendations": all_recommendations,
             "hypothesis_outcomes": hypothesis_outcomes,
-            "autonomy": _autonomy_status(settings, hypothesis_outcomes, agent_rows),
+            "autonomy": _autonomy_status(
+                settings, hypothesis_outcomes, agent_rows,
+                last_run=evidence.get("autonomy_last_run"),
+            ),
             "ai_synthesis": evidence.get("ai_synthesis"),
             "evidence_sections": sections,
             "evidence_fingerprint": canonical_fingerprint(fingerprint_source),

@@ -25,6 +25,9 @@ from app.services.champion_health_repository import (
     PostgresChampionHealthRepository,
 )
 from app.services.clock import utc_now
+from app.services.autonomous_strategy_evolution import (
+    AUTONOMOUS_EVOLUTION_VERSION,
+)
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
@@ -324,6 +327,11 @@ class PostgresAgentAdvisorRepository:
                 "inactivity_analyses",
                 lambda: self._latest_inactivity_analyses(conn),
             )
+            autonomy_runs = await section(
+                "autonomy_runs",
+                lambda: self._latest_autonomy_runs(conn, limit=1),
+            )
+            evidence["autonomy_last_run"] = (autonomy_runs or [None])[0]
             evidence["outcomes"] = await section(
                 "outcomes",
                 lambda: self._outcomes(conn, agent_ids, outcome_since),
@@ -920,6 +928,84 @@ class PostgresAgentAdvisorRepository:
 
     # -- phase 3 persistence (learning worker) -------------------------------
 
+    async def save_autonomy_run(self, *, run: dict[str, Any]) -> dict[str, Any]:
+        """Persist one autonomy cycle as its heartbeat (any status)."""
+        payload = to_json_compatible(run)
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.agent_advisor_autonomy_runs (
+                      autonomy_version, status, counts, missing_sources,
+                      agents, settings, error, observed_at
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    returning id, status, observed_at
+                    """,
+                    (
+                        payload["version"],
+                        payload["status"],
+                        Jsonb(payload.get("counts") or {}),
+                        Jsonb(payload.get("missing_sources") or []),
+                        Jsonb(payload.get("agents") or []),
+                        Jsonb(payload.get("settings") or {}),
+                        payload.get("error"),
+                        run["observed_at"],
+                    ),
+                )
+                row = await cur.fetchone()
+        finally:
+            await conn.close()
+        return dict(row)
+
+    async def latest_autonomy_run(self) -> dict[str, Any] | None:
+        conn = await self._connect()
+        try:
+            rows = await self._latest_autonomy_runs(conn, limit=1)
+        finally:
+            await conn.close()
+        return rows[0] if rows else None
+
+    async def _latest_autonomy_runs(
+        self,
+        conn: AsyncConnection,
+        *,
+        limit: int = 1,
+    ) -> list[dict[str, Any]]:
+        return await self._fetchall(
+            conn,
+            """
+            select id, autonomy_version, status, counts, missing_sources,
+                   agents, settings, error, observed_at
+            from public.agent_advisor_autonomy_runs
+            order by observed_at desc, id desc
+            limit %s
+            """,
+            (limit,),
+        )
+
+    async def count_advisor_runs_awaiting_runner(self) -> int:
+        """Advisor runs queued but not yet claimed by the research runner."""
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select count(*)::int as n
+                    from public.closed_learning_evolution_runs r
+                    join public.strategy_candidates c on c.id = r.source_candidate_id
+                    where r.evolution_track = 'parameter_genome'
+                      and r.status = 'queued'
+                      and c.evidence->'provenance'->>'created_by'
+                          like 'agent-strategy-advisor%%'
+                    """
+                )
+                row = await cur.fetchone()
+            return int((row or {}).get("n") or 0)
+        finally:
+            await conn.close()
+
     async def latest_inactivity_analysis_at(self) -> Any:
         conn = await self._connect()
         try:
@@ -1170,11 +1256,16 @@ class PostgresAgentAdvisorRepository:
                   order by created_at desc, id desc limit 1
                 ) hist on true
                 where r.evolution_track = 'parameter_genome'
-                  and c.evidence->'provenance'->>'created_by' like 'agent-strategy-advisor%%'
+                  -- Advisor and Learning Analyzer hypotheses share one
+                  -- ledger, so a failure on either track is learned once.
+                  and (
+                    c.evidence->'provenance'->>'created_by' like 'agent-strategy-advisor%%'
+                    or c.evidence->'provenance'->>'created_by' = %s
+                  )
                 order by r.created_at desc, r.id desc
                 limit %s
                 """,
-                (HYPOTHESIS_OUTCOME_LIMIT,),
+                (AUTONOMOUS_EVOLUTION_VERSION, HYPOTHESIS_OUTCOME_LIMIT),
             )
         finally:
             await conn.close()

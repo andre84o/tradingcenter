@@ -598,16 +598,9 @@ async def run_learning_cycle() -> dict[str, int]:
                 advisor_auto_hypotheses_blocked = int(
                     autonomy.get("hypotheses_blocked") or 0
                 )
+                # The autonomy job persists and logs its own heartbeat for
+                # every cycle status (ran, blocked, failed).
                 advisor_auto_errors = int(autonomy.get("errors") or 0)
-                if autonomy.get("status") == "ran":
-                    print(
-                        "[learning] advisor_autonomy "
-                        f"queued={advisor_auto_hypotheses_queued} "
-                        f"existing={autonomy.get('hypotheses_existing')} "
-                        f"blocked={advisor_auto_hypotheses_blocked} "
-                        f"analyses_persisted={autonomy.get('analyses_persisted')}",
-                        flush=True,
-                    )
         except Exception as exc:
             advisor_auto_errors += 1
             print(

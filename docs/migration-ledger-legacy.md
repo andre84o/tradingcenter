@@ -50,6 +50,8 @@ empty even though the schema is not. The repository rule is unchanged:
      --apply-explicit 077_champion_health_halt_reason.sql \
                       078_agent_advisor_ai_syntheses.sql \
                       079_agent_advisor_autonomous_learning.sql \
+                      080_agent_advisor_learning_recovery.sql \
+                      081_agent_advisor_autonomy_runs.sql \
      --acknowledge-legacy-ledger
    ```
 

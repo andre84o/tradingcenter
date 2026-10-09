@@ -821,6 +821,19 @@ Phase 4 closes the loop for agents that never produce BUY signals: the system in
 5. The report's per-agent `process` names the blocking step and reason for blocked, waiting and failed chains, and `promoted` ends at `paper_monitoring`.
 6. `Settings()` defaults keep both automatic flags off; no phase 4 code path writes `agents.genome`, Risk Guard settings, PAPER execution, Champion state or LIVE authority.
 
+
+## Agent Strategy Advisor: autonomous activation readiness
+
+The phase 3/4 chain could not run unattended. These gaps are closed; the step-by-step activation plan and the PAPER self-repair gap analysis are in `docs/advisor-autonomous-activation.md`.
+
+* **Loss path for legacy genomes.** The Learning Analyzer track (`build_numeric_parameter_candidate`, `build_score_normalization_candidate`) required every PAPER outcome's entry genome to equal the seed, so trading legacy agents never produced a hypothesis. `resolve_paper_evidence_parent` keeps that rule and additionally accepts one verified legacy runtime parent when every observation resolves to the same parent and stored identity; mixed, mutated or missing entry genomes still fail closed, and the runner re-verifies the parent before planning.
+* **No silent stalls.** Every autonomy cycle writes a heartbeat to `agent_advisor_autonomy_runs` (migration `081`) with its status, counts, missing evidence sources, the settings it saw and one entry per agent (analysed or the reason it was not). The interval guard reads the heartbeat: a completed cycle waits the configured interval, a blocked or failed cycle retries after one hour instead of re-reading 90 days of decisions every poll. Every status is logged. The report shows the latest cycle and raises `advisor_autonomy_not_running` / `advisor_autonomy_blocked`.
+* **No pile-up behind the runner.** At most `MAX_ADVISOR_RUNS_AWAITING_RUNNER` (1) advisor run may wait unclaimed; further hand-offs defer with `research_runner_backlog`, alongside the persisted UTC daily limit.
+* **Faults are not waiting.** Technical faults and structural problems hand off as `blocked` with their cause instead of `waiting_for_evidence`.
+* **Flag dependency.** `ADVISOR_AUTO_HYPOTHESIS_ENABLED` requires `ADVISOR_FOLLOWUP_ENABLED`, so autonomous results are always learned from.
+* **One ledger for both tracks.** The follow-up ledger covers advisor and Learning Analyzer hypotheses.
+* **Process view.** Trading agents show the Learning Analyzer track (disabled, waiting on its evidence floors, or the attributed run, matched by recomputing the hypothesis identity from the agent's own parent). Disabled downstream stages are named (`research_auto_challenger_disabled`, `paper_shadow_disabled`, `paper_promotion_gate_disabled`), and a promoted hypothesis states that activation requires operator approval.
+
 ## Correlated Exposure Context v1
 
 The existing Colony Risk snapshot now adds observational cross-symbol concentration context from current PAPER exposure by symbol plus recent 60m market candles. Pairwise return correlation, highly correlated clusters and correlation-weighted overlap are stored in the existing Risk evaluation audit snapshot. Raw `colony_total_exposure_usd` remains the only exposure value used by the current Risk Guard; correlated exposure has `risk_guard_effect=false` and is deliberately not a second risk gate.
