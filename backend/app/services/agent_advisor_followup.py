@@ -295,6 +295,14 @@ def derive_hypothesis_outcome(
         if age is not None and age > QUEUE_STALE_AFTER:
             reason = "queued_not_claimed"
 
+    economic = economic_result(row.get("comparison"))
+    if economic and economic.get("verdict") == "higher_return_with_disproportionate_risk" and outcome == OUTCOME_NOT_SUPPORTED:
+        lesson = _lesson(
+            "not_better_risk_adjusted",
+            f"{parameter} {direction} gav högre avkastning än föräldern men till oproportionerligt högre risk (drawdown eller fler förlustfönster). Det räknas inte som en förbättring.",
+            f"{parameter} {direction} returned more than the parent but at disproportionately higher risk (drawdown or more losing windows). That does not count as an improvement.",
+            parameter=parameter, direction=direction, economic_result=economic,
+        )
     return to_json_compatible(
         {
             "version": FOLLOWUP_VERSION,
@@ -303,9 +311,60 @@ def derive_hypothesis_outcome(
             "reason_code": reason,
             "lesson": lesson,
             "paper_monitoring": monitoring,
+            "economic_result": economic,
             "terminal": outcome in TERMINAL_OUTCOMES,
         }
     )
+
+
+def economic_result(comparison: Any) -> dict[str, Any] | None:
+    """Did the tested change improve net profit and risk against its parent?
+
+    Derived from the holdout comparison the research runner persisted
+    (``artifacts.p5_comparison``): per-symbol mean return delta and the
+    risk-adjusted check. ``None`` before a comparison exists.
+    """
+
+    if not isinstance(comparison, dict) or not comparison:
+        return None
+    decision = str(comparison.get("decision") or "")
+    classification = str(comparison.get("classification") or "")
+    per_symbol = {
+        symbol: {
+            "mean_return_delta_pct": item.get("mean_child_minus_parent_return_pct"),
+            "paired_windows": item.get("paired_windows"),
+        }
+        for symbol, item in (comparison.get("holdout_per_symbol") or {}).items()
+        if isinstance(item, dict)
+    }
+    risk = {
+        symbol: {
+            "passed": item.get("passed"),
+            "deltas": item.get("deltas"),
+            "reason": item.get("reason"),
+        }
+        for symbol, item in (comparison.get("holdout_economic_risk_check") or {}).items()
+        if isinstance(item, dict)
+    }
+    if classification == "SUCCESS":
+        verdict = "improved_net_return_and_risk"
+    elif decision == "CHILD_NOT_BETTER_RISK_ADJUSTED":
+        verdict = "higher_return_with_disproportionate_risk"
+    elif classification == "INCONCLUSIVE":
+        verdict = "insufficient_evidence"
+    elif classification:
+        verdict = "did_not_improve_net_return"
+    else:
+        verdict = "pending"
+    return {
+        "verdict": verdict,
+        "classification": classification or None,
+        "decision": decision or None,
+        "holdout_per_symbol": per_symbol,
+        "risk_adjusted": risk,
+        "historical_only": True,
+        "note": "Historical holdout against the frozen parent; PAPER Shadow and Promotion Gate decide forward evidence.",
+    }
 
 
 async def run_advisor_followup_once(
@@ -344,6 +403,7 @@ async def run_advisor_followup_once(
                 lesson={
                     **(derived["lesson"] or {}),
                     **({"paper_monitoring": derived["paper_monitoring"]} if derived["paper_monitoring"] else {}),
+                    **({"economic_result": derived["economic_result"]} if derived.get("economic_result") else {}),
                 },
                 observed_at=now,
             )
@@ -362,6 +422,7 @@ async def run_advisor_followup_once(
 
 
 __all__ = [
+    "economic_result",
     "BRIDGE_WAITING_STALE_AFTER",
     "FOLLOWUP_VERSION",
     "OUTCOME_BLOCKED",

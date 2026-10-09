@@ -219,6 +219,19 @@ def build_agent_process(
         if classification in {CLASS_STRUCTURAL, CLASS_TECHNICAL_FAULT} and hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
             steps.append(_step(STEP_HYPOTHESIS, STATUS_BLOCKED, ",".join(hypothesis.get("blockers") or []) or classification,
                                hypothesis.get("reason")))
+        elif ((hypothesis.get("economic_rationale") or {}).get("abstain_is_correct")):
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_NOT_APPLICABLE, "abstaining_is_economically_correct",
+                               _text("De affärer en lägre tröskel skulle släppa igenom hade förlorat pengar efter kostnader. Att inte handla är rätt.",
+                                     "The trades a lower threshold would admit would have lost money after costs. Not trading is correct."),
+                               economic_rationale=hypothesis.get("economic_rationale")))
+        elif hypothesis.get("kind") == HYPOTHESIS_PARAMETER and any(
+            str(blocker).startswith("no_economic_case:") for blocker in hypothesis.get("blockers") or []
+        ):
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_WAITING,
+                               ",".join(b for b in hypothesis.get("blockers") or [] if str(b).startswith("no_economic_case:")),
+                               _text("Hypotesen saknar ännu ett belagt ekonomiskt syfte; systemet samlar framåtutfall.",
+                                     "The hypothesis has no established economic purpose yet; the system is collecting forward outcomes."),
+                               economic_rationale=hypothesis.get("economic_rationale")))
         elif hypothesis.get("kind") == HYPOTHESIS_PARAMETER or primary is not None:
             source = hypothesis if hypothesis.get("kind") == HYPOTHESIS_PARAMETER else (primary or {}).get("proposed_change") or {}
             parent = ((primary or {}).get("validation") or {}).get("parent") or hypothesis.get("parent")

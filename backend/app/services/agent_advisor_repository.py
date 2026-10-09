@@ -52,6 +52,7 @@ MAX_AGENTS = 200
 DEFAULT_INACTIVITY_WINDOW_DAYS = 90
 MAX_INACTIVITY_WINDOW_DAYS = 120
 HYPOTHESIS_OUTCOME_LIMIT = 300
+MAX_MISSED_ROWS = 30000
 RESEARCH_RECOMMENDATION_LIMIT = 5
 PROMOTION_DECISION_LIMIT = 20
 LEARNING_BACKLOG_GRACE = timedelta(hours=1)
@@ -326,6 +327,10 @@ class PostgresAgentAdvisorRepository:
             evidence["inactivity_analyses"] = await section(
                 "inactivity_analyses",
                 lambda: self._latest_inactivity_analyses(conn),
+            )
+            evidence["missed_opportunities"] = await section(
+                "missed_opportunities",
+                lambda: self._missed_opportunities(conn, agent_ids, inactivity_since),
             )
             autonomy_runs = await section(
                 "autonomy_runs",
@@ -898,6 +903,65 @@ class PostgresAgentAdvisorRepository:
         )
         return [*decisions, *risk]
 
+    async def _missed_opportunities(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        """Forward outcomes of trades the agents passed on.
+
+        ``near_miss``: non-BUY decisions whose score was within 0.05 below
+        the agent's entry threshold. ``rejected_low_confidence``: BUY intents
+        Risk Guard rejected with confidence_below_threshold. Labels come from
+        ``decision_forward_outcomes`` written by the learning worker; only
+        the day (240 min) and swing (1440 min) horizons are read.
+        """
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            (
+              select
+                d.agent_id, d.genome_fingerprint, d.strategy_version_id,
+                'near_miss'::text as kind, o.horizon_minutes,
+                o.forward_return_pct, o.mfe_pct, o.mae_pct, d.created_at
+              from public.agent_decisions d
+              join public.agents a on a.id = d.agent_id
+              join public.decision_forward_outcomes o
+                on o.decision_id = d.id and o.horizon_minutes in (240, 1440)
+              where d.agent_id = any(%s::uuid[])
+                and d.created_at >= %s
+                and d.action <> 'buy'
+                and d.strategy_score is not null
+                and d.strategy_score < coalesce((a.genome->>'entry_threshold')::numeric, 0.35)
+                and d.strategy_score >= coalesce((a.genome->>'entry_threshold')::numeric, 0.35) - 0.05
+              order by d.created_at desc
+              limit %s
+            )
+            union all
+            (
+              select
+                d.agent_id, d.genome_fingerprint, d.strategy_version_id,
+                'rejected_low_confidence'::text as kind, o.horizon_minutes,
+                o.forward_return_pct, o.mfe_pct, o.mae_pct, d.created_at
+              from public.risk_evaluations re
+              join public.agent_decisions d on d.id = re.decision_id
+              join public.decision_forward_outcomes o
+                on o.decision_id = d.id and o.horizon_minutes in (240, 1440)
+              where re.agent_id = any(%s::uuid[])
+                and re.created_at >= %s
+                and re.requested_action = 'buy'
+                and not re.approved
+                and re.reason = 'confidence_below_threshold'
+              order by d.created_at desc
+              limit %s
+            )
+            """,
+            (agent_ids, since, MAX_MISSED_ROWS, agent_ids, since, MAX_MISSED_ROWS),
+        )
+
     async def _latest_inactivity_analyses(
         self,
         conn: AsyncConnection,
@@ -1208,6 +1272,7 @@ class PostgresAgentAdvisorRepository:
                   r.stage,
                   r.error_metadata,
                   r.artifacts->'autonomous_bridge' as bridge,
+                  r.artifacts->'p5_comparison' as comparison,
                   (r.artifacts->'autonomous_bridge'->>'decided_at')::timestamptz as bridge_decided_at,
                   r.created_at as run_created_at,
                   r.updated_at as run_updated_at,

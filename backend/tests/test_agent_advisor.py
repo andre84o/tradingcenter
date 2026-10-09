@@ -105,7 +105,40 @@ def _evidence(**overrides):
         "champion_health": {"status": "HEALTHY"},
     }
     evidence.update(overrides)
+    if "missed_opportunities" not in overrides:
+        # Default fixture: the trades the agents passed on would have been
+        # profitable after costs, so activity-increasing hypotheses carry an
+        # economic case. Tests of the economic gate override this.
+        evidence["missed_opportunities"] = profitable_missed_rows(evidence.get("agents") or [])
+        evidence["sections"] = {
+            **(evidence.get("sections") or {}),
+            "missed_opportunities": {"available": True, "error": None},
+        }
     return evidence
+
+
+def missed_rows(agents, *, forward: tuple[str, ...], kinds=("near_miss", "rejected_low_confidence"), n: int = 40,
+                mfe: str = "2.0", mae: str = "0.5"):
+    rows = []
+    for agent in agents:
+        for kind in kinds:
+            for horizon in (240, 1440):
+                for index in range(n):
+                    rows.append({
+                        "agent_id": agent.get("id"),
+                        "genome_fingerprint": agent.get("genome_fingerprint"),
+                        "strategy_version_id": agent.get("strategy_version_id"),
+                        "kind": kind,
+                        "horizon_minutes": horizon,
+                        "forward_return_pct": Decimal(forward[index % len(forward)]),
+                        "mfe_pct": Decimal(mfe),
+                        "mae_pct": Decimal(mae),
+                    })
+    return rows
+
+
+def profitable_missed_rows(agents):
+    return missed_rows(agents, forward=("1.4", "1.8"))
 
 
 def _outcome(

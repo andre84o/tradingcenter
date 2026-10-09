@@ -88,6 +88,7 @@ type Recommendation = {
   evidence: Record<string, unknown>;
   evidence_tier: string;
   insufficient_evidence: boolean;
+  economic_rationale?: EconomicRationale | null;
   expected_effect: { kind: string; estimate: unknown; unit: string; basis: LocalText };
   uncertainty: { level: string; reasons: LocalText[] };
   proposed_change: {
@@ -126,7 +127,7 @@ type HypothesisFollowUp = {
   stage: string | null;
   outcome: string | null;
   reason_code: string | null;
-  lesson: { code?: string; text?: LocalText } | null;
+  lesson: { code?: string; text?: LocalText; economic_result?: EconomicResult } | null;
   evolution_run_id?: string | null;
   candidate_id?: string | null;
   updated_at?: string | null;
@@ -158,6 +159,55 @@ type InactivityAnalysis = {
   evidence_gaps?: EvidenceGap[];
   reassessment?: { trigger: string; decision_rate_per_day: number | string | null; estimated_days_to_decision_floor: number | null } | null;
   persisted: { hand_off: { status?: string; reason?: string | null; evolution_run_id?: string | null }; observed_at: string | null; current_dataset: boolean } | null;
+};
+
+type EconomicRationale = {
+  agent_status: string;
+  problem: string;
+  why: LocalText;
+  mechanism: LocalText;
+  expected_effect: Record<string, unknown>;
+  required_proof: string[];
+  eligible: boolean;
+  blockers: string[];
+  abstain_is_correct: boolean;
+  priority_score: number | string | null;
+  priority_unit: string;
+};
+
+type MissedOpportunity = {
+  kind: string;
+  horizon_minutes: number;
+  n: number;
+  mean_net_value_pct: number | string | null;
+  profitable_share: number | string | null;
+  verdict: string;
+  expected_net_pct_per_week: number | string | null;
+  test: { tier: string };
+};
+
+type EconomicCase = {
+  status: string;
+  problem: string;
+  problem_text: LocalText;
+  metrics: {
+    closed_trades: number;
+    net_pnl_usd: number | string | null;
+    costs_usd: number | string | null;
+    expected_net_value_per_trade_usd: number | string | null;
+    mean_net_return_pct: number | string | null;
+    win_rate_pct: number | null;
+    round_trip_cost_pct: number | string | null;
+  };
+  missed_opportunities: Record<string, MissedOpportunity> | null;
+};
+
+type EconomicResult = {
+  verdict: string;
+  classification: string | null;
+  decision: string | null;
+  holdout_per_symbol: Record<string, { mean_return_delta_pct: string | null; paired_windows: number | null }>;
+  risk_adjusted: Record<string, { passed: boolean | null; deltas: Record<string, string> | null; reason: string | null }>;
 };
 
 type ProcessStep = {
@@ -255,6 +305,7 @@ type AdvisorAgentRow = {
   genome_identity?: GenomeIdentity | null;
   inactivity?: InactivityAnalysis | null;
   process?: AgentProcess | null;
+  economics?: EconomicCase | null;
   evidence_status: {
     decisions_in_window: number;
     closed_outcomes_in_window: number | null;
@@ -496,6 +547,12 @@ function RecommendationCard({
         {rec.root_cause_code && <Chip>{t.rootCause}: {label(t.rootCauses, rec.root_cause_code)}</Chip>}
       </div>
       <p className="mt-2 text-sm text-slate-600">{rec.rationale[lang]}</p>
+      {rec.economic_rationale && (
+        <p className="mt-1 text-xs" style={{ color: rec.economic_rationale.eligible ? SAGE.POS : SAGE.NEG }}>
+          {t.economicPurpose}: {rec.economic_rationale.why[lang] || rec.economic_rationale.why.en}
+          {rec.economic_rationale.blockers.length > 0 ? ` · ${rec.economic_rationale.blockers.map(humanize).join("; ")}` : ""}
+        </p>
+      )}
       {aiReason && (aiReason[lang] || aiReason.en) && (
         <p className="mt-1 text-xs italic text-slate-500">AI: {aiReason[lang] || aiReason.en}</p>
       )}
@@ -567,6 +624,92 @@ function RecommendationCard({
       <div className="mt-2">
         <EvidenceDetails evidence={rec.evidence} />
       </div>
+    </div>
+  );
+}
+
+const ECON_TONE: Record<string, ChipTone> = { losing: "neg", profitable: "pos", inactive: "neutral", insufficient_evidence: "neutral" };
+const VERDICT_TONE: Record<string, ChipTone> = {
+  improved_net_return_and_risk: "pos",
+  higher_return_with_disproportionate_risk: "neg",
+  did_not_improve_net_return: "neg",
+  insufficient_evidence: "warn",
+  pending: "neutral",
+};
+
+function EconomicsCard({ row, lang }: { row: AdvisorAgentRow; lang: Lang }) {
+  const t = useT().advisor;
+  const econ = row.economics;
+  if (!econ) return null;
+  const primary =
+    row.recommendations.find((rec) => rec.validation.mechanism === "autonomous_parameter_track" && rec.economic_rationale?.eligible) ??
+    row.recommendations.find((rec) => rec.validation.mechanism === "autonomous_parameter_track") ??
+    null;
+  const rationale = primary?.economic_rationale ?? null;
+  const result = primary?.validation.follow_up?.lesson?.economic_result ?? null;
+  const lesson = primary?.validation.follow_up?.lesson?.text ?? null;
+  const near = econ.missed_opportunities?.near_miss ?? null;
+  const net = num(econ.metrics.net_pnl_usd);
+  const ev = num(econ.metrics.expected_net_value_per_trade_usd);
+  const nextStep = row.process?.blocked_at ?? row.process?.current_step ?? null;
+  return (
+    <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Label>{t.economicsTitle}</Label>
+        <Chip tone={ECON_TONE[econ.status] ?? "neutral"}>{label(t.economicStatuses, econ.status)}</Chip>
+        <Chip>{label(t.economicProblems, econ.problem)}</Chip>
+      </div>
+      <p className="mt-1 text-slate-700">{econ.problem_text[lang] || econ.problem_text.en}</p>
+      <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat k={t.econNet} v={net !== null ? signUsd(net, 2) : "—"} tone={net !== null ? toneColor(net) : undefined} />
+        <Stat k={t.econEv} v={ev !== null ? signUsd(ev, 2) : "—"} tone={ev !== null ? toneColor(ev) : undefined} />
+        <Stat k={t.econTrades} v={econ.metrics.closed_trades} />
+        <Stat k={t.econCost} v={econ.metrics.round_trip_cost_pct !== null ? `${Number(econ.metrics.round_trip_cost_pct).toFixed(2)}%` : "—"} />
+      </div>
+      {near && (
+        <p className="mt-1 text-slate-600">
+          {t.missedTrades}: {label(t.missedVerdicts, near.verdict)} · {near.n} {t.samples}
+          {near.mean_net_value_pct !== null ? ` · ${t.meanNetValue} ${Number(near.mean_net_value_pct).toFixed(2)}%` : ""}
+          {` · ${t.evidenceTier}: ${label(t.tiers, near.test?.tier)}`}
+        </p>
+      )}
+      {rationale && (
+        <div className="mt-2 space-y-0.5">
+          <p className="text-slate-700"><span className="font-medium">{t.whyChange}:</span> {rationale.why[lang] || rationale.why.en}</p>
+          <p className="text-slate-600"><span className="font-medium">{t.expectedImprovement}:</span> {rationale.mechanism[lang] || rationale.mechanism.en} {formatEvidence(rationale.expected_effect)}</p>
+          {rationale.blockers.length > 0 && (
+            <p style={{ color: rationale.abstain_is_correct ? SAGE.POS : SAGE.NEG }}>
+              {rationale.abstain_is_correct ? t.abstainCorrect : `${t.blockers}: ${rationale.blockers.map(humanize).join("; ")}`}
+            </p>
+          )}
+          <details>
+            <summary className="cursor-pointer text-slate-500">{t.requiredProof}</summary>
+            <ul className="list-disc pl-4 text-slate-500">
+              {rationale.required_proof.map((item) => <li key={item}>{humanize(item)}</li>)}
+            </ul>
+          </details>
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <span className="font-medium text-slate-700">{t.testedResult}:</span>
+        {result ? (
+          <Chip tone={VERDICT_TONE[result.verdict] ?? "neutral"}>{label(t.economicVerdicts, result.verdict)}</Chip>
+        ) : (
+          <span className="text-slate-500">{t.notTestedYet}</span>
+        )}
+        {result && Object.entries(result.risk_adjusted).map(([symbol, item]) => (
+          <span key={symbol} className="text-slate-500">
+            {symbol}: Δ{t.econReturn} {item.deltas?.mean_return_pct ?? "?"} · ΔDD {item.deltas?.worst_max_drawdown_pct ?? "?"} · Δ{t.econRiskAdjusted} {item.deltas?.risk_adjusted_return ?? "?"}
+          </span>
+        ))}
+      </div>
+      {lesson && <p className="mt-1 text-slate-600"><span className="font-medium">{t.learned}:</span> {lesson[lang] || lesson.en}</p>}
+      {nextStep && (
+        <p className="mt-1 text-slate-600">
+          <span className="font-medium">{t.nextStep}:</span> {label(t.processSteps, nextStep)}
+          {row.process?.blocking_reason ? ` (${humanize(row.process.blocking_reason)})` : ""}
+        </p>
+      )}
     </div>
   );
 }
@@ -699,6 +842,7 @@ function AgentCard({
             />
           </div>
         )}
+        <EconomicsCard row={row} lang={lang} />
         {row.process && <ProcessStrip process={row.process} lang={lang} />}
         {row.inactivity && row.inactivity.classification !== "trading" && (
           <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: SAGE.BORDER }}>

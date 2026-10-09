@@ -70,6 +70,24 @@ LIVE unchanged; they are outside this plan and require a separate decision.
 * The follow-up ledger covers advisor and Learning Analyzer hypotheses, so a
   failure on either track is learned once.
 
+## Economic objective
+
+Autonomy serves long-term risk-adjusted net profit, not activity. Before
+anything is queued the hypothesis must carry an economic purpose
+(`economic_rationale`): an inactive agent only gets a "lower threshold"
+hypothesis when the trades it passed on are shown profitable after costs
+(forward outcomes, conservative stop/target valuation); when they would have
+lost money, not trading is recorded as the correct decision. Losing agents get
+changes that target an established loss cause, never more trades. A
+validated child must beat its parent on drawdown-adjusted return and on the
+share of losing windows, not only on mean return. See
+`docs/architecture.md` → "Strategy Advisor economic objective".
+
+The forward outcomes come from `decision_forward_outcomes`, which the learning
+worker labels when `LEARNING_ENABLED=true` (horizons include 240 and 1440
+minutes by default via `LEARNING_HORIZONS_MINUTES`). If those horizons are
+removed, inactive agents stay `waiting_for_evidence`.
+
 ## PAPER self-repair: what exists and what is missing
 
 The research and proof half of the loop exists. Putting a proven strategy into

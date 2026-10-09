@@ -419,7 +419,17 @@ async def _run_cycle(
             return False, "research_runner_backlog"
         return True, ""
 
-    for row in report.get("agents") or []:
+    def economic_priority(row: dict[str, Any]) -> float:
+        rationale = ((row.get("inactivity") or {}).get("hypothesis") or {}).get("economic_rationale") or {}
+        try:
+            return float(rationale.get("priority_score") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    # The daily slot goes to the hypothesis with the largest expected net
+    # value, not to the lowest agent number. Ties keep report order.
+    ranked_rows = sorted(report.get("agents") or [], key=lambda row: -economic_priority(row))
+    for row in ranked_rows:
         analysis = row.get("inactivity")
         agent_entry = {
             "agent_id": row.get("agent_id"),
@@ -467,12 +477,29 @@ async def _run_cycle(
             )
         elif hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
             hand_off = _hand_off("not_applicable", "no_parameter_hypothesis")
-        elif hypothesis.get("blockers"):
+        elif any(
+            str(blocker).startswith("no_economic_case:missed_trades_unprofitable")
+            for blocker in hypothesis.get("blockers") or []
+        ):
+            # The trades a lower threshold would add lose money after costs:
+            # not trading is the economically correct decision.
             hand_off = _hand_off(
-                "waiting_for_evidence" if "insufficient_evidence_observation_only" in hypothesis["blockers"] else "blocked",
+                "not_applicable", "abstaining_is_economically_correct",
+                economic_rationale=hypothesis.get("economic_rationale"),
+            )
+        elif hypothesis.get("blockers"):
+            waiting = any(
+                blocker == "insufficient_evidence_observation_only"
+                or str(blocker).startswith("no_economic_case:missed_trades_not_shown_profitable")
+                or str(blocker).startswith("no_economic_case:observation_only")
+                for blocker in hypothesis["blockers"]
+            )
+            hand_off = _hand_off(
+                "waiting_for_evidence" if waiting else "blocked",
                 ",".join(hypothesis["blockers"]),
                 evidence_gaps=gaps or None,
                 reassessment=analysis.get("reassessment"),
+                economic_rationale=hypothesis.get("economic_rationale"),
             )
         elif analysis.get("confidence") not in {"high", "medium"}:
             hand_off = _hand_off("blocked", "low_confidence")
@@ -546,6 +573,8 @@ async def _run_cycle(
         agents_log.append({
             **agent_entry,
             "analysed": True,
+            "economic_problem": ((row.get("economics") or {}).get("problem")),
+            "economic_priority": economic_priority(row),
             "classification": analysis.get("classification"),
             "confidence": analysis.get("confidence"),
             "dataset_fingerprint": analysis.get("dataset_fingerprint"),

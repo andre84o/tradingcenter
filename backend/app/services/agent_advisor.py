@@ -37,6 +37,10 @@ from app.services.agent_inactivity_learning import (
     analyze_agent_inactivity,
 )
 from app.services.agent_advisor_process import build_agent_process
+from app.services.agent_economic_case import (
+    build_agent_economic_case,
+    economic_rationale,
+)
 from app.services.agent_recommendations import (
     build_agent_recommendations,
     run_status,
@@ -2703,6 +2707,57 @@ def _analyzer_track(
     }
 
 
+def _apply_economics_to_hypothesis(
+    analysis: dict[str, Any],
+    case: dict[str, Any],
+) -> None:
+    """Every autonomous hypothesis must carry an economic purpose."""
+
+    hypothesis = analysis.get("hypothesis")
+    if not isinstance(hypothesis, dict) or hypothesis.get("kind") != "parameter":
+        return
+    rationale = economic_rationale(
+        case=case,
+        parameter=hypothesis.get("parameter"),
+        direction=hypothesis.get("direction"),
+        evidence_tier=None,
+    )
+    hypothesis["economic_rationale"] = rationale
+    blockers = list(hypothesis.get("blockers") or [])
+    for blocker in rationale["blockers"]:
+        if blocker not in blockers:
+            blockers.append(blocker)
+    hypothesis["blockers"] = blockers
+    hypothesis["eligible_for_autonomous_validation"] = not blockers
+
+
+def _apply_economics_to_recommendation(
+    recommendation: dict[str, Any],
+    case: dict[str, Any],
+) -> None:
+    change = recommendation.get("proposed_change") or {}
+    rationale = economic_rationale(
+        case=case,
+        parameter=change.get("parameter"),
+        direction=change.get("direction"),
+        domain=recommendation.get("problem_domain"),
+        evidence_tier=recommendation.get("evidence_tier"),
+    )
+    recommendation["economic_rationale"] = rationale
+    validation = recommendation.get("validation")
+    if not isinstance(validation, dict) or validation.get("mechanism") != "autonomous_parameter_track":
+        return
+    if validation.get("status") not in {None, "not_queued"}:
+        return
+    blockers = list(validation.get("blockers") or [])
+    for blocker in rationale["blockers"]:
+        if blocker not in blockers:
+            blockers.append(blocker)
+    validation["blockers"] = blockers
+    if blockers:
+        validation["queueable"] = False
+
+
 def _agent_process(
     *,
     root_cause: dict[str, Any] | None,
@@ -3151,6 +3206,10 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     for row in evidence.get("inactivity_periods") or []:
         inactivity_rows[str(row.get("agent_id"))].append(row)
     inactivity_ready = (sections.get("inactivity_periods") or {}).get("available", False)
+    missed_ready = (sections.get("missed_opportunities") or {}).get("available", False)
+    missed_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("missed_opportunities") or []:
+        missed_by_agent[str(row.get("agent_id"))].append(row)
     inactivity_window_days = int(window.get("inactivity_window_days") or 0)
     persisted_inactivity: dict[str, dict[str, Any]] = {
         str(row.get("agent_id")): row
@@ -3318,6 +3377,25 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 persisted_inactivity.get(agent_id), inactivity
             )
             findings.extend(_inactivity_findings(agent, inactivity))
+        economic_case = build_agent_economic_case(
+            agent=agent,
+            profile=profile if outcomes_ready else None,
+            profit_findings=profit_findings,
+            root_cause=root_cause,
+            inactivity=inactivity,
+            missed_rows=(
+                [
+                    row for row in missed_by_agent.get(agent_id, [])
+                    if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                                 version_key="strategy_version_id")
+                ]
+                if missed_ready else None
+            ),
+            break_even_pct=break_even,
+            window_days=inactivity_window_days,
+        )
+        if inactivity is not None:
+            _apply_economics_to_hypothesis(inactivity, economic_case)
         agent_recommendations = (
             build_agent_recommendations(
                 agent=agent,
@@ -3333,6 +3411,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             )
             if root_cause is not None and outcomes_ready and (sections.get("validation_runs") or {}).get("available", True) else []
         )
+        for recommendation in agent_recommendations:
+            _apply_economics_to_recommendation(recommendation, economic_case)
         all_recommendations.extend(agent_recommendations)
         process = _agent_process(
             root_cause=root_cause,
@@ -3369,6 +3449,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "evidence_status": evidence_status,
                 "genome_identity": genome_identity,
                 "inactivity": inactivity,
+                "economics": economic_case,
                 "process": process,
                 "agent_id": agent_id,
                 "agent_number": agent.get("agent_number"),
