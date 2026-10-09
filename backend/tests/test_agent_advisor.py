@@ -302,19 +302,21 @@ def test_agent_reachability_uses_the_live_genome() -> None:
         ],
         "final_decisions": {"decision_engine": "python_agent_strategy_v2"},
     }
-    weighted = _agent_reachability(
+    weighted, comparison = _agent_reachability(
         settings=settings,
         intelligence_run=run,
         agent={"lineage": "momentum-day", "genome": genome},
     )
     assert weighted is not None
+    assert set(comparison) == {"legacy_retained_v1", "active_contributors_v2"}
+    assert comparison["active_contributors_v2"]["required_component_gate"]["mode"] == "enforced"
     # Without a quant context the runtime cannot score at all.
     assert weighted["classification"] == "technically_broken"
     assert weighted["blocking_gate_by_symbol"] == {
         "BTC/USD": "quant_context_missing"
     }
 
-    research_only = _agent_reachability(
+    research_only, _ = _agent_reachability(
         settings=settings,
         intelligence_run=run,
         agent={
@@ -708,7 +710,7 @@ def test_advisor_endpoint_returns_report(monkeypatch) -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert body["version"] == "agent-strategy-advisor-v1"
+    assert body["version"] == "agent-strategy-advisor-v2"
     assert body["status"] == "OK"
     assert repository.calls == [{"decision_hours": 48, "outcome_days": 14}]
 

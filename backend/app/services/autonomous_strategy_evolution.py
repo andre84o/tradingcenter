@@ -361,7 +361,7 @@ def hypothesis_identity(
 def _candidate_payload(
     *,
     analysis: dict[str, Any],
-    analysis_run_id: UUID,
+    analysis_run_id: UUID | None,
     dataset_fingerprint: str | None,
     baseline: Any,
     mutation_kind: str,
@@ -370,9 +370,12 @@ def _candidate_payload(
     evidence: dict[str, Any],
     selection: dict[str, Any],
     consistency: dict[str, Any],
+    created_by: str = AUTONOMOUS_EVOLUTION_VERSION,
+    source_reference: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parent_genome = deepcopy(baseline.genome)
     parent_fingerprint = genome_fingerprint(parent_genome)
+    source_run_id = str(analysis_run_id) if analysis_run_id is not None else None
     identity = hypothesis_identity(
         lineage=baseline.lineage,
         parent_genome_fingerprint=parent_fingerprint,
@@ -405,7 +408,7 @@ def _candidate_payload(
             "trigger": EVIDENCE_FLOORS,
             "normalization": NORMALIZATION_FLOORS,
         },
-        "source_analysis_run_id": str(analysis_run_id),
+        "source_analysis_run_id": source_run_id,
         "source_dataset_fingerprint": dataset_fingerprint,
         "one_parameter_per_child": True,
         "seed_genome_mutated": False,
@@ -416,7 +419,7 @@ def _candidate_payload(
     trigger_fingerprint = canonical_fingerprint(
         {
             "trigger_version": AUTONOMOUS_EVOLUTION_VERSION,
-            "source_analysis_run_id": str(analysis_run_id),
+            "source_analysis_run_id": source_run_id,
             "source_dataset_fingerprint": dataset_fingerprint,
             "hypothesis_identity_fingerprint": identity,
         }
@@ -430,7 +433,7 @@ def _candidate_payload(
         ),
         "feature": evidence.get("feature"),
         "direction": direction,
-        "source_analysis_run_id": str(analysis_run_id),
+        "source_analysis_run_id": source_run_id,
         "source_experiment_id": None,
         "authority_level": "none",
         "suggested_experiment": {
@@ -455,7 +458,7 @@ def _candidate_payload(
     synthesis_fingerprint = canonical_fingerprint(hypothesis)
     candidate_evidence = {
         "schema_version": AUTONOMOUS_CANDIDATE_VERSION,
-        "source_analysis_run_id": str(analysis_run_id),
+        "source_analysis_run_id": source_run_id,
         "source_experiment_id": None,
         "data_source": analysis.get("data_source"),
         "analyzer_version": analysis.get("analyzer_version"),
@@ -476,7 +479,7 @@ def _candidate_payload(
         "baseline_strategy_type": baseline.strategy_type,
         "autonomous_evolution": autonomous,
         "provenance": {
-            "created_by": AUTONOMOUS_EVOLUTION_VERSION,
+            "created_by": created_by,
             "execution_authority": False,
             "paper_mutation_allowed": False,
             "live_authority": False,
@@ -501,6 +504,89 @@ def _candidate_payload(
         "trigger_fingerprint": trigger_fingerprint,
         "synthesis_fingerprint": synthesis_fingerprint,
     }
+
+
+ADVISOR_CANDIDATE_CREATED_BY = "agent-strategy-advisor-v2"
+
+
+def build_advisor_parameter_candidate(
+    *,
+    lineage: str,
+    mutation_kind: str,
+    parameter: str,
+    direction: str,
+    recommendation: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a parameter-track candidate from an advisor recommendation.
+
+    The payload has exactly the ``autonomous_evolution`` provenance block the
+    isolated runner's ``build_parameter_evolution_plan`` requires, with the
+    frozen seed parent, so the proposal is validated by the existing
+    discovery/holdout chain instead of a second experiment engine. The
+    recommendation itself is the evidence; there is no analysis run.
+    """
+
+    baseline, parent_blocks = _resolve_parent(lineage)
+    if baseline is None or parent_blocks:
+        return {"status": "skipped", "reasons": sorted(set(parent_blocks)) or ["parent_unresolved"]}
+    if mutation_kind == MUTATION_KIND_NUMERIC:
+        if autonomous_sweep_policy(parameter) is None:
+            return {"status": "skipped", "reasons": ["parameter_not_autonomously_optimizable"]}
+        if parameter in HISTORICALLY_UNRECONSTRUCTABLE_PARAMETERS:
+            return {"status": "skipped", "reasons": ["historical_component_not_reconstructable"]}
+        if direction not in {"increase", "decrease"}:
+            return {"status": "skipped", "reasons": ["unsupported_direction"]}
+    elif mutation_kind == MUTATION_KIND_CATEGORICAL:
+        if parameter != "score_normalization_policy" or direction != SCORE_NORMALIZATION_ACTIVE_V2:
+            return {"status": "skipped", "reasons": ["unsupported_categorical_candidate"]}
+    else:
+        return {"status": "skipped", "reasons": ["unsupported_mutation_kind"]}
+
+    recommendation_id = str(recommendation.get("id") or "")
+    evidence = {
+        "feature": None,
+        "recommendation_id": recommendation_id,
+        "recommendation_code": recommendation.get("code"),
+        "root_cause_code": recommendation.get("root_cause_code"),
+        "evidence_tier": recommendation.get("evidence_tier"),
+        "recommendation_evidence": recommendation.get("evidence"),
+        "expected_effect": recommendation.get("expected_effect"),
+        "uncertainty": recommendation.get("uncertainty"),
+    }
+    selection = {
+        "selection_rule": "operator_queued_advisor_recommendation",
+        "selection_trial_count": 1,
+        "mapped_findings_considered": 1,
+        "qualified_findings": 1,
+        "rejected_findings": [],
+    }
+    consistency = {
+        "consistent": True,
+        "basis": "advisor_requires_agent_genome_equal_to_seed_parent",
+    }
+    payload = _candidate_payload(
+        analysis={"lineage": baseline.lineage, "data_source": "paper"},
+        analysis_run_id=None,
+        dataset_fingerprint=None,
+        baseline=baseline,
+        mutation_kind=mutation_kind,
+        parameter=parameter,
+        direction=direction,
+        evidence=evidence,
+        selection=selection,
+        consistency=consistency,
+        created_by=ADVISOR_CANDIDATE_CREATED_BY,
+        source_reference={
+            "kind": "advisor_recommendation",
+            "recommendation_id": recommendation_id,
+            "agent_id": recommendation.get("agent_id"),
+        },
+    )
+    payload["title"] = (
+        f"Advisor proposal: {baseline.lineage} "
+        + (f"{parameter} {direction}" if mutation_kind == MUTATION_KIND_NUMERIC else f"{parameter}={direction}")
+    )
+    return {"status": "candidate", "candidate": payload}
 
 
 def build_numeric_parameter_candidate(
@@ -875,6 +961,7 @@ async def process_analysis_for_strategy_evolution(
 
 
 __all__ = [
+    "ADVISOR_CANDIDATE_CREATED_BY",
     "AUTONOMOUS_CANDIDATE_VERSION",
     "AUTONOMOUS_EVIDENCE_POLICY_VERSION",
     "AUTONOMOUS_EVOLUTION_VERSION",
@@ -884,6 +971,7 @@ __all__ = [
     "MUTATION_KIND_CATEGORICAL",
     "MUTATION_KIND_NUMERIC",
     "NORMALIZATION_FLOORS",
+    "build_advisor_parameter_candidate",
     "build_numeric_parameter_candidate",
     "build_score_normalization_candidate",
     "evaluate_paper_parent_consistency",

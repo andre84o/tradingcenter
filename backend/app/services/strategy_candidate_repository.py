@@ -260,6 +260,85 @@ class PostgresStrategyCandidateRepository:
                 f"Post-trade strategy candidate persistence failed: {exc}"
             ) from exc
 
+    async def create_advisor_candidate(
+        self,
+        *,
+        candidate_id: UUID,
+        hypothesis_identity_fingerprint: str,
+        title: str,
+        strategy_type: str | None,
+        lineage: str | None,
+        hypothesis: dict[str, Any],
+        evidence: dict[str, Any],
+        genome: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        """Persist one operator-queued advisor proposal as a post_trade candidate.
+
+        Idempotent on the parameter hypothesis identity: a second queue
+        request for the same lineage/parent/parameter/direction returns the
+        existing row instead of fanning out duplicates.
+        """
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select pg_advisory_xact_lock(
+                            hashtextextended(%s, 0)
+                        )
+                        """,
+                        ("advisor-candidate:" + hypothesis_identity_fingerprint,),
+                    )
+                    await cur.execute(
+                        """
+                        select *
+                          from public.strategy_candidates
+                         where origin_type = 'post_trade'
+                           and hypothesis->'autonomous_evolution'
+                               ->>'hypothesis_identity_fingerprint' = %s
+                         order by created_at asc, id asc
+                         limit 1
+                        """,
+                        (hypothesis_identity_fingerprint,),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        return dict(existing), False
+
+                    await cur.execute(
+                        """
+                        insert into public.strategy_candidates (
+                            id, origin_type, research_source_id, title,
+                            strategy_type, lineage, hypothesis, genome,
+                            evidence, status
+                        )
+                        values (%s, 'post_trade', null, %s, %s, %s, %s, %s, %s, 'draft')
+                        returning *
+                        """,
+                        (
+                            candidate_id,
+                            title,
+                            strategy_type,
+                            lineage,
+                            Jsonb(hypothesis),
+                            Jsonb(genome or {}),
+                            Jsonb(evidence),
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise StrategyCandidateRepositoryError(
+                            "Advisor strategy candidate insert returned no row"
+                        )
+                    return dict(row), True
+        except StrategyCandidateRepositoryError:
+            raise
+        except Exception as exc:
+            raise StrategyCandidateRepositoryError(
+                f"Advisor strategy candidate persistence failed: {exc}"
+            ) from exc
+
     async def update_candidate_status(
         self,
         *,

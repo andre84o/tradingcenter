@@ -13,14 +13,22 @@ from typing import Any, Awaitable, Callable
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.ai.budget import AIBudgetGuard
 from app.config import Settings
-from app.services.knowledge_bank import canonical_fingerprint
+from app.services.knowledge_bank import (
+    canonical_fingerprint,
+    to_json_compatible,
+)
 from app.services.champion_health_repository import (
     PostgresChampionHealthRepository,
 )
 from app.services.clock import utc_now
+from app.services.agent_strategy import (
+    SCORE_NORMALIZATION_ACTIVE_V2,
+    SCORE_NORMALIZATION_LEGACY_V1,
+)
 from app.services.component_reachability_audit import (
     build_component_reachability_audit,
 )
@@ -43,6 +51,8 @@ PROMOTION_DECISION_LIMIT = 20
 LEARNING_BACKLOG_GRACE = timedelta(hours=1)
 
 SETTINGS_FLAGS = (
+    "advisor_ai_enabled",
+    "advisor_validation_queue_enabled",
     "learning_enabled",
     "learning_auto_paper_analysis_enabled",
     "learning_auto_strategy_evolution_enabled",
@@ -76,6 +86,18 @@ _REACHABILITY_KEYS = (
     "reachability_status",
     "max_reachable_buy_score",
     "threshold_margin",
+    "current_state_max_score",
+    "required_macro_state",
+    "denominator_weight",
+    "contributing_weight",
+    "unavailable_weight",
+    "required_component_gate",
+    "score_normalization_policy",
+)
+
+NORMALIZATION_POLICIES = (
+    SCORE_NORMALIZATION_LEGACY_V1,
+    SCORE_NORMALIZATION_ACTIVE_V2,
 )
 
 
@@ -96,26 +118,18 @@ def _settings_snapshot(settings: Settings) -> dict[str, Any]:
     return snapshot
 
 
-def _agent_reachability(
+def _audit_row(
     *,
     settings: Settings,
     intelligence_run: dict[str, Any],
-    agent: dict[str, Any],
+    genome: dict[str, Any],
+    lineage: Any,
 ) -> dict[str, Any] | None:
-    genome = agent.get("genome")
-    if not isinstance(genome, dict):
-        return None
-    try:
-        definition = get_strategy_definition(genome)
-    except Exception:
-        return None
-    if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
-        return None
     try:
         audit = build_component_reachability_audit(
             settings=settings,
             intelligence_run=intelligence_run,
-            genomes=[{**genome, "lineage": agent.get("lineage")}],
+            genomes=[{**genome, "lineage": lineage}],
         )
     except Exception:
         return None
@@ -123,6 +137,50 @@ def _agent_reachability(
     if not rows:
         return None
     return {key: rows[0].get(key) for key in _REACHABILITY_KEYS}
+
+
+def _agent_reachability(
+    *,
+    settings: Settings,
+    intelligence_run: dict[str, Any],
+    agent: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Return (live-policy reachability, per-policy comparison rows).
+
+    The live genome is audited under its own normalization policy and, for
+    the comparison, under both ``legacy-retained-v1`` and
+    ``active-contributors-v2``. Only weighted-signal genomes have a score
+    model to audit; research-only strategy types return (None, {}).
+    """
+
+    genome = agent.get("genome")
+    if not isinstance(genome, dict):
+        return None, {}
+    try:
+        definition = get_strategy_definition(genome)
+    except Exception:
+        return None, {}
+    if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
+        return None, {}
+    live = _audit_row(
+        settings=settings,
+        intelligence_run=intelligence_run,
+        genome=genome,
+        lineage=agent.get("lineage"),
+    )
+    comparison = {
+        policy: _audit_row(
+            settings=settings,
+            intelligence_run=intelligence_run,
+            genome={**genome, "score_normalization_policy": policy},
+            lineage=agent.get("lineage"),
+        )
+        for policy in NORMALIZATION_POLICIES
+    }
+    return live, {
+        "legacy_retained_v1": comparison[SCORE_NORMALIZATION_LEGACY_V1],
+        "active_contributors_v2": comparison[SCORE_NORMALIZATION_ACTIVE_V2],
+    }
 
 
 class PostgresAgentAdvisorRepository:
@@ -228,6 +286,14 @@ class PostgresAgentAdvisorRepository:
                 "executions",
                 lambda: self._execution_path(conn, agent_ids, decision_since, now),
             )
+            evidence["decision_scores"] = await section(
+                "decision_scores",
+                lambda: self._decision_score_buckets(conn, agent_ids, decision_since),
+            )
+            evidence["validation_runs"] = await section(
+                "validation_runs",
+                lambda: self._validation_runs(conn),
+            )
             evidence["outcomes"] = await section(
                 "outcomes",
                 lambda: self._outcomes(conn, agent_ids, outcome_since),
@@ -292,15 +358,19 @@ class PostgresAgentAdvisorRepository:
             agent["entry_threshold"] = genome.get("entry_threshold")
             agent["min_confidence"] = genome.get("min_confidence")
             agent["stop_loss_pct"] = genome.get("stop_loss_pct")
-            agent["reachability"] = (
-                _agent_reachability(
+            agent["take_profit_rr"] = genome.get("take_profit_rr")
+            agent["exit_threshold"] = genome.get("exit_threshold")
+            agent["cooldown_minutes"] = genome.get("cooldown_minutes")
+            if isinstance(intelligence_run, dict):
+                live, comparison = _agent_reachability(
                     settings=settings,
                     intelligence_run=intelligence_run,
                     agent=agent,
                 )
-                if isinstance(intelligence_run, dict)
-                else None
-            )
+            else:
+                live, comparison = None, {}
+            agent["reachability"] = live
+            agent["normalization_comparison"] = comparison
         evidence["agents"] = agents
         evidence["components"] = components
 
@@ -359,6 +429,122 @@ class PostgresAgentAdvisorRepository:
     async def _latest_intelligence_run(self) -> dict[str, Any] | None:
         repository = create_intelligence_repository(self.settings)
         return await repository.get_latest_completed_run()
+
+    # -- AI synthesis cache ----------------------------------------------------
+
+    async def get_ai_synthesis(
+        self,
+        *,
+        semantic_fingerprint: str,
+    ) -> dict[str, Any] | None:
+        try:
+            conn = await self._connect()
+        except Exception as exc:
+            raise AgentAdvisorRepositoryError(
+                f"Advisor database unavailable: {type(exc).__name__}"
+            ) from exc
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                select id, advisor_version, synthesis_version,
+                       semantic_fingerprint, report_fingerprint, provider,
+                       model, input_tokens, output_tokens, estimated_cost_usd,
+                       synthesis, validation, created_at
+                from public.agent_advisor_ai_syntheses
+                where semantic_fingerprint = %s
+                order by created_at desc, id desc
+                limit 1
+                """,
+                (semantic_fingerprint,),
+            )
+        finally:
+            await conn.close()
+        return rows[0] if rows else None
+
+    async def save_ai_synthesis(
+        self,
+        *,
+        advisor_version: str,
+        synthesis_version: str,
+        semantic_fingerprint: str,
+        report_fingerprint: str,
+        result: Any,
+        synthesis: dict[str, Any],
+        validation: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            conn = await self._connect()
+        except Exception as exc:
+            raise AgentAdvisorRepositoryError(
+                f"Advisor database unavailable: {type(exc).__name__}"
+            ) from exc
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                insert into public.agent_advisor_ai_syntheses (
+                  advisor_version, synthesis_version, semantic_fingerprint,
+                  report_fingerprint, provider, model, input_tokens,
+                  output_tokens, estimated_cost_usd, synthesis, validation
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                on conflict (synthesis_version, semantic_fingerprint)
+                do update set validation = excluded.validation
+                returning id, advisor_version, synthesis_version,
+                          semantic_fingerprint, report_fingerprint, provider,
+                          model, input_tokens, output_tokens,
+                          estimated_cost_usd, synthesis, validation, created_at
+                """,
+                (
+                    advisor_version,
+                    synthesis_version,
+                    semantic_fingerprint,
+                    report_fingerprint,
+                    result.provider,
+                    result.model,
+                    int(result.input_tokens),
+                    int(result.output_tokens),
+                    result.estimated_cost_usd,
+                    Jsonb(to_json_compatible(synthesis)),
+                    Jsonb(to_json_compatible(validation)),
+                ),
+            )
+        finally:
+            await conn.close()
+        if not rows:
+            raise AgentAdvisorRepositoryError("AI synthesis was not persisted")
+        return rows[0]
+
+    async def record_ai_usage(self, *, result: Any, purpose: str) -> None:
+        try:
+            conn = await self._connect()
+        except Exception as exc:
+            raise AgentAdvisorRepositoryError(
+                f"Advisor database unavailable: {type(exc).__name__}"
+            ) from exc
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.ai_usage (
+                      provider, model, input_tokens, output_tokens,
+                      cached_tokens, cost_usd, purpose
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        result.provider,
+                        result.model,
+                        int(result.input_tokens),
+                        int(result.output_tokens),
+                        int(result.cached_tokens),
+                        result.estimated_cost_usd,
+                        purpose,
+                    ),
+                )
+        finally:
+            await conn.close()
 
     # -- database sources ----------------------------------------------------
 
@@ -473,6 +659,71 @@ class PostgresAgentAdvisorRepository:
             (agent_ids, since),
         )
 
+
+    async def _decision_score_buckets(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        """Persisted strategy-score distribution, 0.01 wide, per strategy."""
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            select
+              re.agent_id,
+              d.genome_fingerprint,
+              d.strategy_version_id,
+              round(d.strategy_score::numeric, 2) as score,
+              count(*)::int as n
+            from public.risk_evaluations re
+            join public.agent_decisions d on d.id = re.decision_id
+            where re.agent_id = any(%s::uuid[])
+              and re.created_at >= %s
+              and d.strategy_score is not null
+            group by 1, 2, 3, 4
+            """,
+            (agent_ids, since),
+        )
+
+    async def _validation_runs(
+        self,
+        conn: AsyncConnection,
+    ) -> list[dict[str, Any]]:
+        """Parameter-track evolution runs with their candidate state.
+
+        The advisor links a recommendation to a run by the same
+        hypothesis identity the autonomous track uses, so it can show
+        whether a proposal is already queued, running, validated or
+        rejected without creating a second queue.
+        """
+        return await self._fetchall(
+            conn,
+            """
+            select
+              r.id as run_id,
+              r.status as run_status,
+              r.stage,
+              r.hypothesis_identity_fingerprint,
+              r.source_candidate_id,
+              r.error_metadata,
+              r.created_at,
+              r.updated_at,
+              c.status as candidate_status,
+              c.lineage,
+              c.validation_summary->>'final_status' as final_status,
+              c.hypothesis->'autonomous_evolution'->>'parameter' as parameter,
+              c.hypothesis->'autonomous_evolution'->>'direction' as direction,
+              c.evidence->'provenance'->>'created_by' as created_by
+            from public.closed_learning_evolution_runs r
+            left join public.strategy_candidates c on c.id = r.source_candidate_id
+            where r.evolution_track = 'parameter_genome'
+            order by r.created_at desc, r.id desc
+            limit 300
+            """,
+        )
 
     async def _execution_path(
         self, conn: AsyncConnection, agent_ids: list[Any], since: Any, now: Any,

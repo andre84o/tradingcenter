@@ -10,6 +10,10 @@ class ModelSpec:
     model: str
     max_output_tokens: int
     reasoning_effort: str | None = None
+    # Anthropic only. "disabled" sends thinking.type=disabled (accepted by
+    # claude-sonnet-5); "adaptive" omits the thinking parameter, which the
+    # Claude 5.5 generation requires because thinking cannot be disabled.
+    thinking: str = "disabled"
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
@@ -42,6 +46,23 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     "synthesis": ModelSpec(
         "chief_trader", "openai", "gpt-5.6-terra", 1800, "medium"
     ),
+    # Agent Strategy Advisor: explains and prioritises the deterministic
+    # advisor report. Called only on operator demand, cached per report.
+    "advisor": ModelSpec(
+        "advisor",
+        "anthropic",
+        "claude-opus-5-5",
+        6000,
+        "medium",
+        thinking="adaptive",
+    ),
+}
+
+
+# Per-model Anthropic list prices (USD per million tokens) where they differ
+# from the Sonnet-tier default below.
+ANTHROPIC_MODEL_RATES: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
 }
 
 
@@ -89,8 +110,10 @@ def estimate_cost_usd(
         input_rate, output_rate, cached_rate = _deepseek_rates(when)
         search_cost = Decimal("0")
     elif spec.provider == "anthropic":
-        input_rate = Decimal("2.00")
-        output_rate = Decimal("10.00")
+        input_rate, output_rate = ANTHROPIC_MODEL_RATES.get(
+            spec.model,
+            (Decimal("2.00"), Decimal("10.00")),
+        )
         cached_rate = input_rate
         search_cost = Decimal("0")
     elif spec.provider == "openai":

@@ -21,6 +21,15 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
+from app.services.agent_advisor_statistics import (
+    TIER_INDICATIVE,
+    TIER_OBSERVATION,
+    TIER_SUPPORTED,
+    mean_test,
+    proportion_test,
+)
+from app.services.agent_recommendations import build_agent_recommendations
+from app.services.agent_root_cause import analyze_agent_root_cause
 from app.services.autonomous_strategy_evolution import EVIDENCE_FLOORS
 from app.services.knowledge_bank import (
     canonical_fingerprint,
@@ -30,7 +39,7 @@ from app.services.loss_path_analyzer import estimate_break_even_mfe_pct
 from app.services.paper_agent_diagnostics import evidence_strength
 
 
-ADVISOR_VERSION = "agent-strategy-advisor-v1"
+ADVISOR_VERSION = "agent-strategy-advisor-v2"
 
 CRITICAL = "critical"
 WARNING = "warning"
@@ -232,6 +241,8 @@ def _finding(
         "validation_path": (
             list(VALIDATION_PATH) if requires_validation else None
         ),
+        "evidence_tier": None,
+        "problem_domain": None,
     }
 
 
@@ -1105,6 +1116,7 @@ def _outcome_profile(
     n = len(rows)
     wins = sum(1 for row in rows if row.get("outcome") == "win")
     losses_rows = [row for row in rows if row.get("outcome") == "loss"]
+    winner_rows = [row for row in rows if row.get("outcome") == "win"]
     net = sum((_d(row.get("net_trade_pnl_usd")) or Decimal("0") for row in rows), Decimal("0"))
     friction = sum(
         (
@@ -1130,6 +1142,11 @@ def _outcome_profile(
         if (value := _d(row.get("economic_pnl_after_entry_ai_cost_usd")))
         is not None
     ]
+    winner_mae = [
+        value
+        for row in winner_rows
+        if (value := _d(row.get("mae_pct"))) is not None
+    ]
     no_opportunity = 0
     giveback = 0
     for row in losses_rows:
@@ -1141,37 +1158,13 @@ def _outcome_profile(
         else:
             giveback += 1
 
-    by_exit: dict[str, dict[str, Any]] = {}
-    exit_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        exit_groups[str(row.get("exit_reason") or "unknown")].append(row)
-    for reason, group in sorted(exit_groups.items()):
+    def _group_stats(group: list[dict[str, Any]]) -> dict[str, Any]:
         group_returns = [
             value
             for row in group
             if (value := _d(row.get("net_return_pct"))) is not None
         ]
-        by_exit[reason] = {
-            "n": len(group),
-            "losses": sum(1 for row in group if row.get("outcome") == "loss"),
-            "mean_net_return_pct": (
-                sum(group_returns, Decimal("0")) / len(group_returns)
-                if group_returns
-                else None
-            ),
-        }
-
-    by_regime: dict[str, dict[str, Any]] = {}
-    regime_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        regime_groups[str(row.get("primary_regime") or "unknown")].append(row)
-    for regime, group in sorted(regime_groups.items()):
-        group_returns = [
-            value
-            for row in group
-            if (value := _d(row.get("net_return_pct"))) is not None
-        ]
-        by_regime[regime] = {
+        return {
             "n": len(group),
             "losses": sum(1 for row in group if row.get("outcome") == "loss"),
             "net_pnl_usd": sum(
@@ -1183,7 +1176,22 @@ def _outcome_profile(
                 if group_returns
                 else None
             ),
+            "return_test": mean_test(group_returns),
         }
+
+    by_exit: dict[str, dict[str, Any]] = {}
+    exit_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        exit_groups[str(row.get("exit_reason") or "unknown")].append(row)
+    for reason, group in sorted(exit_groups.items()):
+        by_exit[reason] = _group_stats(group)
+
+    by_regime: dict[str, dict[str, Any]] = {}
+    regime_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        regime_groups[str(row.get("primary_regime") or "unknown")].append(row)
+    for regime, group in sorted(regime_groups.items()):
+        by_regime[regime] = _group_stats(group)
 
     return {
         "n": n,
@@ -1196,9 +1204,11 @@ def _outcome_profile(
         "mean_net_return_pct": (
             sum(returns, Decimal("0")) / len(returns) if returns else None
         ),
+        "return_test": mean_test(returns),
         "mean_excess_return_pct": (
             sum(excess, Decimal("0")) / len(excess) if excess else None
         ),
+        "excess_test": mean_test(excess),
         "excess_samples": len(excess),
         "economic_pnl_after_ai_cost_usd": (
             sum(economic_values, Decimal("0")) if economic_values else None
@@ -1206,14 +1216,80 @@ def _outcome_profile(
         "break_even_move_pct": break_even_pct,
         "losses_without_opportunity": no_opportunity,
         "losses_after_giveback": giveback,
+        "mean_mae_winners_pct": (
+            sum(winner_mae, Decimal("0")) / len(winner_mae) if winner_mae else None
+        ),
         "by_exit_reason": by_exit,
         "by_regime": by_regime,
     }
 
 
-# ---------------------------------------------------------------------------
-# Per-agent rules
-# ---------------------------------------------------------------------------
+def _sample_tier(n: int) -> str:
+    """Tier for window accounting facts whose generality depends on n only."""
+
+    if n >= 30:
+        return TIER_SUPPORTED
+    if n >= 10:
+        return TIER_INDICATIVE
+    return TIER_OBSERVATION
+
+
+_FINDING_DOMAIN = {
+    "agent_losing_money": "overall",
+    "agent_profitable": "overall",
+    "friction_destroys_edge": "entry",
+    "high_friction_drag": "entry",
+    "entries_without_opportunity": "entry",
+    "profit_giveback": "exit",
+    "stop_loss_dominates": "risk",
+    "max_hold_exits_losing": "exit",
+    "underperforms_holding": "signal",
+    "regime_concentrated_losses": "regime",
+    "ai_cost_exceeds_profit": "flow",
+    "agent_capital_eroding": "risk",
+}
+
+
+def _assign_evidence_tiers(
+    findings: list[dict[str, Any]],
+    profile: dict[str, Any],
+) -> None:
+    """Attach a statistical tier and problem domain to profitability findings.
+
+    Observation: a pattern in the window. Indicative: survives a weak test.
+    Statistically supported: n >= 30 and the statistic clears its bound.
+    """
+
+    n = int(profile.get("n") or 0)
+    losses = int(profile.get("losses") or 0)
+    for finding in findings:
+        code = finding["code"]
+        finding["problem_domain"] = _FINDING_DOMAIN.get(code)
+        stats: dict[str, Any] | None = None
+        if code in {"agent_losing_money", "agent_profitable"}:
+            stats = profile.get("return_test")
+        elif code in {"friction_destroys_edge", "high_friction_drag", "ai_cost_exceeds_profit"}:
+            stats = {"n": n, "tier": _sample_tier(n), "rule": "window accounting; tier by sample size"}
+        elif code == "entries_without_opportunity":
+            stats = proportion_test(int(profile.get("losses_without_opportunity") or 0), losses, null_p=0.5)
+        elif code == "profit_giveback":
+            stats = proportion_test(int(profile.get("losses_after_giveback") or 0), losses, null_p=0.3)
+        elif code == "stop_loss_dominates":
+            stop = (profile.get("by_exit_reason") or {}).get("stop_loss_exit") or {}
+            stats = proportion_test(int(stop.get("losses") or 0), losses, null_p=0.5)
+        elif code == "max_hold_exits_losing":
+            stats = ((profile.get("by_exit_reason") or {}).get("maximum_holding_time_exit") or {}).get("return_test")
+        elif code == "underperforms_holding":
+            stats = profile.get("excess_test")
+        elif code == "regime_concentrated_losses":
+            regime = (finding.get("evidence") or {}).get("regime")
+            stats = ((profile.get("by_regime") or {}).get(str(regime)) or {}).get("return_test")
+        if stats:
+            finding["evidence_tier"] = stats.get("tier") or TIER_OBSERVATION
+            finding["evidence"] = {**(finding.get("evidence") or {}), "statistics": to_json_compatible(stats)}
+        elif code in _FINDING_DOMAIN:
+            finding["evidence_tier"] = TIER_OBSERVATION
+
 
 _REACHABILITY_SEVERITY = {
     "technically_broken": CRITICAL,
@@ -2548,8 +2624,12 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     outcome_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in outcomes:
         outcome_rows[str(row.get("agent_id"))].append(row)
+    bucket_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("decision_scores") or []:
+        bucket_rows[str(row.get("agent_id"))].append(row)
 
     agent_rows = []
+    all_recommendations: list[dict[str, Any]] = []
     for agent in agents:
         agent_id = str(agent.get("id"))
         # Do not attribute previous genome decisions or trade outcomes to
@@ -2633,12 +2713,86 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             _execution_findings(agent, current_execution_rows)
             if execution_ready else ([], None)
         )
+        _assign_evidence_tiers(profit_findings, profile)
+        capital_findings = _capital_findings(agent)
+        for finding in capital_findings:
+            finding["problem_domain"] = _FINDING_DOMAIN.get(finding["code"])
         findings.extend(trade_findings)
         findings.extend(exec_findings)
         findings.extend(profit_findings)
-        findings.extend(_capital_findings(agent))
+        findings.extend(capital_findings)
+
+        agent_buckets = [
+            row for row in bucket_rows.get(agent_id, [])
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        root_cause = (
+            analyze_agent_root_cause(
+                agent=agent,
+                risk=risk,
+                decisions=decisions,
+                buckets=agent_buckets,
+                components=evidence.get("components"),
+                colony_fresh=colony_fresh,
+            )
+            if risk_ready and decisions_ready else None
+        )
+        if root_cause is not None and not root_cause.get("gate_integrity_ok", True):
+            findings.append(
+                _finding(
+                    code="normalization_gate_integrity",
+                    severity=CRITICAL,
+                    category=CATEGORY_FLOW,
+                    scope=_agent_scope(agent),
+                    title=_text(
+                        f"{_agent_label(agent)}: required-component-gate är inte enforced under v2",
+                        f"{_agent_label(agent)}: required-component gate is not enforced under v2",
+                    ),
+                    detail=_text(
+                        "Normalisering active-contributors-v2 skulle kunna låta agenten köpa utan en krävd komponent. Detta bryter säkerhetskontraktet.",
+                        "Normalization active-contributors-v2 could let the agent buy without a required component. This breaks the safety contract.",
+                    ),
+                    action=_text(
+                        "Stoppa all v2-forskning för linjen tills evaluate_required_component_gate rapporterar mode=enforced.",
+                        "Stop all v2 research for the lineage until evaluate_required_component_gate reports mode=enforced.",
+                    ),
+                    evidence=(root_cause.get("normalization") or {}).get("safety_check") or {},
+                )
+            )
+        agent_recommendations = (
+            build_agent_recommendations(
+                agent=agent,
+                root_cause=root_cause,
+                profile=profile,
+                profit_findings=profit_findings,
+                buckets=agent_buckets,
+                validation_runs=evidence.get("validation_runs"),
+                settings=settings,
+                components=evidence.get("components"),
+            )
+            if root_cause is not None and outcomes_ready else []
+        )
+        all_recommendations.extend(agent_recommendations)
+        evidence_status = {
+            "decisions_in_window": int(decisions.get("decisions") or 0),
+            "closed_outcomes_in_window": profile["n"] if outcomes_ready else None,
+            "sufficient_for_no_trade_analysis": bool(
+                root_cause is not None and not root_cause.get("insufficient_evidence")
+            ),
+            "sufficient_for_profitability_analysis": bool(
+                outcomes_ready and profile["n"] >= MIN_OUTCOMES_FOR_RULES
+            ),
+            "statistically_supported_findings": sum(
+                1 for finding in profit_findings
+                if finding.get("evidence_tier") == TIER_SUPPORTED
+            ),
+        }
         agent_rows.append(
             {
+                "root_cause": root_cause,
+                "recommendations": agent_recommendations,
+                "evidence_status": evidence_status,
                 "agent_id": agent_id,
                 "agent_number": agent.get("agent_number"),
                 "lineage": agent.get("lineage"),
@@ -2766,6 +2920,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             },
             "findings": findings,
             "agents": agent_rows,
+            "recommendations": all_recommendations,
+            "ai_synthesis": evidence.get("ai_synthesis"),
             "evidence_sections": sections,
             "evidence_fingerprint": canonical_fingerprint(fingerprint_source),
             "authority": AUTHORITY,

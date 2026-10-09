@@ -68,3 +68,5 @@
 074_agent_decision_runtime_context.sql
 075_auto_paper_learning_analysis.sql
 076_autonomous_strategy_evolution.sql
+077_champion_health_halt_reason.sql
+078_agent_advisor_ai_syntheses.sql
