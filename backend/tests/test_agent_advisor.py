@@ -730,3 +730,61 @@ def test_advisor_endpoint_requires_authentication() -> None:
     app.dependency_overrides.clear()
     response = TestClient(app).get("/v1/advisor/report")
     assert response.status_code in {401, 403}
+
+
+
+def test_previous_genome_outcomes_are_not_current_strategy_profit() -> None:
+    old = _outcome(outcome="loss", net="-25", ret="-2.5", mfe="0.1")
+    old["entry_genome_fingerprint"] = "old-genome"
+    current = _outcome(outcome="win", net="2", ret="0.2", mfe="1.5", index=1)
+    current["entry_genome_fingerprint"] = "current-genome"
+    rows = list(_evidence()["risk_reasons"])
+    rows[0] = {**rows[0], "genome_fingerprint": "current-genome"}
+    report = build_agent_advisor_report(
+        _evidence(
+            agents=[_agent(genome_fingerprint="current-genome")],
+            risk_reasons=rows,
+            outcomes=[old, current],
+        )
+    )
+    assert report["agents"][0]["outcomes"] == 1
+    assert report["agents"][0]["net_pnl_usd"] == 2
+    assert report["summary"]["net_pnl_usd"] == 2
+    assert report["summary"]["closed_outcomes"] == 1
+    assert report["summary"]["excluded_historical_outcomes"] == 1
+    assert "historical_strategy_outcomes_excluded" in _codes(report)
+    assert "agent_losing_money" not in _codes(report)
+
+
+def test_unavailable_outcome_and_risk_sources_do_not_look_like_zero() -> None:
+    sections = {
+        "agents": {"available": True},
+        "risk_evaluations": {"available": False, "error": "database timeout"},
+        "decisions": {"available": False, "error": "database timeout"},
+        "outcomes": {"available": False, "error": "database timeout"},
+    }
+    report = build_agent_advisor_report(
+        _evidence(sections=sections, risk_reasons=[], outcomes=[])
+    )
+    assert report["status"] == "INCOMPLETE"
+    assert report["agents"][0]["evaluations"] is None
+    assert report["agents"][0]["outcomes"] is None
+    assert report["summary"]["closed_outcomes"] is None
+    assert report["summary"]["net_pnl_usd"] is None
+    assert "agent_not_evaluated" not in _codes(report)
+    assert "no_learning_evidence" not in _codes(report)
+
+
+def test_fingerprint_ignores_sliding_window_clock_cutoffs() -> None:
+    first = _evidence()
+    second = _evidence()
+    first["window"] = {**first["window"], "decision_since": NOW, "outcome_since": NOW}
+    second["window"] = {
+        **second["window"],
+        "decision_since": NOW + timedelta(seconds=60),
+        "outcome_since": NOW + timedelta(seconds=60),
+    }
+    assert (
+        build_agent_advisor_report(first)["evidence_fingerprint"]
+        == build_agent_advisor_report(second)["evidence_fingerprint"]
+    )

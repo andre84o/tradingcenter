@@ -2415,6 +2415,10 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     )
     findings.extend(_schema_findings(evidence.get("schema_checks"), settings))
 
+    risk_ready = (sections.get("risk_evaluations") or {}).get("available", True)
+    decisions_ready = (sections.get("decisions") or {}).get("available", True)
+    outcomes_ready = (sections.get("outcomes") or {}).get("available", True)
+
     agents_section_available = (sections.get("agents") or {}).get(
         "available",
         True,
@@ -2463,23 +2467,75 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     agent_rows = []
     for agent in agents:
         agent_id = str(agent.get("id"))
-        risk = _risk_profile(risk_rows.get(agent_id, []))
-        decisions = _decision_profile(decision_rows.get(agent_id, []))
-        profile = _outcome_profile(
-            outcome_rows.get(agent_id, []),
-            break_even_pct=break_even,
+        # Do not attribute previous genome decisions or trade outcomes to
+        # the currently active strategy. Unknown historical identity is
+        # excluded rather than silently treated as a current result.
+        active_fp = agent.get("genome_fingerprint")
+        agent_risk_rows = risk_rows.get(agent_id, [])
+        agent_decision_rows = decision_rows.get(agent_id, [])
+        historical_outcomes = outcome_rows.get(agent_id, [])
+        if active_fp:
+            agent_risk_rows = [
+                row for row in agent_risk_rows
+                if row.get("genome_fingerprint") == active_fp
+            ]
+            agent_decision_rows = [
+                row for row in agent_decision_rows
+                if row.get("genome_fingerprint") == active_fp
+            ]
+            current_outcomes = [
+                row for row in historical_outcomes
+                if row.get("entry_genome_fingerprint") == active_fp
+            ]
+        else:
+            current_outcomes = historical_outcomes
+        excluded_outcomes = len(historical_outcomes) - len(current_outcomes)
+        if outcomes_ready and excluded_outcomes:
+            findings.append(
+                _finding(
+                    code="historical_strategy_outcomes_excluded",
+                    severity=INFO,
+                    category=CATEGORY_PROFITABILITY,
+                    scope=_agent_scope(agent),
+                    title=_text(
+                        f"{_agent_label(agent)}: äldre strategiutfall exkluderade",
+                        f"{_agent_label(agent)}: older strategy outcomes excluded",
+                    ),
+                    detail=_text(
+                        f"{excluded_outcomes} affärer tillhör en annan eller okänd "
+                        "genomversion och ingår inte i nuvarande strategis P&L.",
+                        f"{excluded_outcomes} trades have a different or unknown "
+                        "genome identity and are not counted in current-strategy P&L.",
+                    ),
+                    action=_text(
+                        "Granska äldre utfall separat i Decision Provenance. "
+                        "Jämför inte olika strategiversioner som en enda population.",
+                        "Review older outcomes separately in Decision Provenance. "
+                        "Do not pool different strategy versions as one population.",
+                    ),
+                    evidence={
+                        "current_genome_fingerprint": active_fp,
+                        "excluded_outcomes": excluded_outcomes,
+                        "current_outcomes": len(current_outcomes),
+                    },
+                )
+            )
+        risk = _risk_profile(agent_risk_rows)
+        decisions = _decision_profile(agent_decision_rows)
+        profile = _outcome_profile(current_outcomes, break_even_pct=break_even)
+        trade_findings, trade_primary = (
+            _no_trade_findings(
+                agent,
+                risk,
+                decisions,
+                decision_hours=decision_hours,
+                colony_fresh=colony_fresh,
+            )
+            if risk_ready and decisions_ready else ([], None)
         )
-        trade_findings, trade_primary = _no_trade_findings(
-            agent,
-            risk,
-            decisions,
-            decision_hours=decision_hours,
-            colony_fresh=colony_fresh,
-        )
-        profit_findings, profit_primary = _profitability_findings(
-            agent,
-            profile,
-            outcome_days=outcome_days,
+        profit_findings, profit_primary = (
+            _profitability_findings(agent, profile, outcome_days=outcome_days)
+            if outcomes_ready else ([], None)
         )
         findings.extend(trade_findings)
         findings.extend(profit_findings)
@@ -2499,34 +2555,36 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "reachability_classification": (
                     (agent.get("reachability") or {}).get("classification")
                 ),
-                "evaluations": risk["evaluations"],
-                "buy_requests": risk["buy_requests"],
-                "approved_entries": risk["approved_entries"],
-                "top_rejection_reason": next(
-                    iter(risk["rejected_entry_reasons"]),
-                    None,
+                "evaluations": risk["evaluations"] if risk_ready else None,
+                "buy_requests": risk["buy_requests"] if risk_ready else None,
+                "approved_entries": risk["approved_entries"] if risk_ready else None,
+                "top_rejection_reason": (
+                    next(iter(risk["rejected_entry_reasons"]), None)
+                    if risk_ready else None
                 ),
                 "max_score": decisions["max_score"],
                 "vetoed_buys": decisions["vetoed_buys"],
-                "outcomes": profile["n"],
-                "wins": profile["wins"],
-                "losses": profile["losses"],
-                "win_rate_pct": profile["win_rate_pct"],
-                "net_pnl_usd": profile["net_pnl_usd"],
-                "friction_usd": profile["friction_usd"],
-                "mean_net_return_pct": profile["mean_net_return_pct"],
+                "outcomes": profile["n"] if outcomes_ready else None,
+                "excluded_historical_outcomes": excluded_outcomes,
+                "wins": profile["wins"] if outcomes_ready else None,
+                "losses": profile["losses"] if outcomes_ready else None,
+                "win_rate_pct": profile["win_rate_pct"] if outcomes_ready else None,
+                "net_pnl_usd": profile["net_pnl_usd"] if outcomes_ready else None,
+                "friction_usd": profile["friction_usd"] if outcomes_ready else None,
+                "mean_net_return_pct": profile["mean_net_return_pct"] if outcomes_ready else None,
                 "primary_issue": trade_primary or profit_primary,
             }
         )
 
-    findings.extend(
-        _learning_findings(
-            agents=agents,
-            outcomes=outcomes,
-            analyses=evidence.get("learning_analyses"),
-            settings=settings,
+    if outcomes_ready:
+        findings.extend(
+            _learning_findings(
+                agents=agents,
+                outcomes=outcomes,
+                analyses=evidence.get("learning_analyses"),
+                settings=settings,
+            )
         )
-    )
     findings.extend(_champion_findings(evidence.get("champion_health")))
     findings.extend(
         _pipeline_findings(
@@ -2555,12 +2613,19 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         for key, value in evidence.items()
         if key != "generated_at"
     }
+    # Sliding-window clock timestamps are not source evidence; otherwise
+    # identical data receives a different fingerprint on every poll.
+    fingerprint_source["window"] = {
+        key: value for key, value in window.items()
+        if key not in {"decision_since", "outcome_since"}
+    }
 
     trading_agents = sum(1 for row in agent_rows if row["approved_entries"] > 0)
     profitable_agents = sum(
         1
         for row in agent_rows
-        if row["outcomes"] > 0 and (_d(row["net_pnl_usd"]) or Decimal("0")) > 0
+        if row["outcomes"] is not None and row["outcomes"] > 0
+        and (_d(row["net_pnl_usd"]) or Decimal("0")) > 0
     )
     total_net = sum(
         (_d(row["net_pnl_usd"]) or Decimal("0") for row in agent_rows),
@@ -2585,9 +2650,16 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "agents_total": len(agent_rows),
                 "agents_with_entries": trading_agents,
                 "agents_profitable": profitable_agents,
-                "closed_outcomes": len(outcomes),
-                "net_pnl_usd": total_net,
-                "friction_usd": total_friction,
+                "closed_outcomes": (
+                    sum(row["outcomes"] for row in agent_rows)
+                    if outcomes_ready else None
+                ),
+                "excluded_historical_outcomes": (
+                    sum(row["excluded_historical_outcomes"] for row in agent_rows)
+                    if outcomes_ready else None
+                ),
+                "net_pnl_usd": total_net if outcomes_ready else None,
+                "friction_usd": total_friction if outcomes_ready else None,
                 "break_even_move_pct": break_even,
             },
             "findings": findings,

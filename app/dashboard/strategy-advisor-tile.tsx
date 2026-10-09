@@ -49,11 +49,11 @@ type AdvisorAgentRow = {
   lineage: string | null;
   lifecycle_state: string | null;
   execution_halted: boolean;
-  evaluations: number;
-  buy_requests: number;
-  approved_entries: number;
+  evaluations: number | null;
+  buy_requests: number | null;
+  approved_entries: number | null;
   top_rejection_reason: string | null;
-  outcomes: number;
+  outcomes: number | null;
   win_rate_pct: number | null;
   net_pnl_usd: number | string | null;
   primary_issue: string | null;
@@ -72,7 +72,7 @@ export type AdvisorReport = {
     agents_total: number;
     agents_with_entries: number;
     agents_profitable: number;
-    closed_outcomes: number;
+    closed_outcomes: number | null;
     net_pnl_usd: number | string | null;
     friction_usd: number | string | null;
     break_even_move_pct: number | string | null;
@@ -197,16 +197,16 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
                     {row.lineage ?? "—"}
                     {row.execution_halted ? " ⏸" : ""}
                   </td>
-                  <td className="py-1.5 pr-3">{row.evaluations}</td>
-                  <td className="py-1.5 pr-3">{row.buy_requests}</td>
-                  <td className="py-1.5 pr-3" style={{ color: row.buy_requests > 0 && row.approved_entries === 0 ? SAGE.NEG : undefined }}>
-                    {row.approved_entries}
+                  <td className="py-1.5 pr-3">{row.evaluations ?? "—"}</td>
+                  <td className="py-1.5 pr-3">{row.buy_requests ?? "—"}</td>
+                  <td className="py-1.5 pr-3" style={{ color: row.buy_requests !== null && row.buy_requests > 0 && row.approved_entries === 0 ? SAGE.NEG : undefined }}>
+                    {row.approved_entries ?? "—"}
                   </td>
                   <td className="py-1.5 pr-3">{humanize(row.top_rejection_reason)}</td>
-                  <td className="py-1.5 pr-3">{row.outcomes}</td>
+                  <td className="py-1.5 pr-3">{row.outcomes ?? "—"}</td>
                   <td className="py-1.5 pr-3">{row.win_rate_pct !== null ? `${row.win_rate_pct.toFixed(0)}%` : "—"}</td>
-                  <td className="py-1.5 pr-3" style={{ color: net !== null && row.outcomes > 0 ? toneColor(net) : undefined }}>
-                    {net !== null && row.outcomes > 0 ? signUsd(net, 2) : "—"}
+                  <td className="py-1.5 pr-3" style={{ color: net !== null && row.outcomes !== null && row.outcomes > 0 ? toneColor(net) : undefined }}>
+                    {net !== null && row.outcomes !== null && row.outcomes > 0 ? signUsd(net, 2) : "—"}
                   </td>
                   <td className="py-1.5">{humanize(row.primary_issue)}</td>
                 </tr>
@@ -309,7 +309,7 @@ export function StrategyAdvisorView({
               v={`${report.summary.agents_with_entries}/${report.summary.agents_total} ${t.withEntries}`}
             />
             <Stat k={t.profitable} v={`${report.summary.agents_profitable}/${report.summary.agents_total}`} />
-            <Stat k={t.closedTrades} v={report.summary.closed_outcomes} />
+            <Stat k={t.closedTrades} v={report.summary.closed_outcomes ?? "—"} />
             <Stat k={t.netPnl} v={net !== null ? signUsd(net, 2) : "—"} tone={net !== null ? toneColor(net) : undefined} />
             <Stat k={t.friction} v={friction !== null ? signUsd(-friction, 2) : "—"} tone={friction ? SAGE.NEG : undefined} />
             <Stat k={t.breakEven} v={breakEven !== null ? `${breakEven.toFixed(2)}%` : "—"} />

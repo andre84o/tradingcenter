@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 
 from app.ai.budget import AIBudgetGuard
 from app.config import Settings
+from app.services.knowledge_bank import canonical_fingerprint
 from app.services.champion_health_repository import (
     PostgresChampionHealthRepository,
 )
@@ -189,6 +190,11 @@ class PostgresAgentAdvisorRepository:
             "intelligence",
             self._latest_intelligence_run,
         )
+        if intelligence_run is None and sections["intelligence"]["available"]:
+            sections["intelligence"] = {
+                "available": False,
+                "error": "no_completed_intelligence_run",
+            }
 
         try:
             conn = await self._connect()
@@ -201,6 +207,13 @@ class PostgresAgentAdvisorRepository:
                 "agents",
                 lambda: self._agents(conn),
             ) or []
+            for agent in agents:
+                genome = agent.get("genome")
+                agent["genome_fingerprint"] = (
+                    canonical_fingerprint(genome)
+                    if isinstance(genome, dict) and genome
+                    else None
+                )
             agent_ids = [agent["id"] for agent in agents]
 
             evidence["risk_reasons"] = await section(
@@ -400,12 +413,14 @@ class PostgresAgentAdvisorRepository:
               re.requested_action::text as requested_action,
               re.approved,
               re.reason,
+              d.genome_fingerprint,
               count(*)::int as n,
               max(re.created_at) as last_at
             from public.risk_evaluations re
+            join public.agent_decisions d on d.id = re.decision_id
             where re.agent_id = any(%s::uuid[])
               and re.created_at >= %s
-            group by 1, 2, 3, 4, 5
+            group by 1, 2, 3, 4, 5, 6
             """,
             (agent_ids, since),
         )
@@ -424,6 +439,7 @@ class PostgresAgentAdvisorRepository:
             select
               re.agent_id,
               re.symbol,
+              d.genome_fingerprint,
               count(*)::int as decisions,
               count(*) filter (where d.action = 'buy')::int as buy_signals,
               max(d.strategy_score) as max_score,
@@ -445,7 +461,7 @@ class PostgresAgentAdvisorRepository:
             join public.agent_decisions d on d.id = re.decision_id
             where re.agent_id = any(%s::uuid[])
               and re.created_at >= %s
-            group by 1, 2
+            group by 1, 2, 3
             """,
             (agent_ids, since),
         )
@@ -465,6 +481,8 @@ class PostgresAgentAdvisorRepository:
               tlo.agent_id,
               tlo.symbol,
               tlo.closed_at,
+              tlo.entry_genome_fingerprint,
+              tlo.entry_strategy_version_id,
               tlo.outcome,
               tlo.net_trade_pnl_usd,
               tlo.net_return_pct,
