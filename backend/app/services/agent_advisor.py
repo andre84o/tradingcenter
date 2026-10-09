@@ -2620,7 +2620,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         if key not in {"decision_since", "outcome_since"}
     }
 
-    trading_agents = sum(1 for row in agent_rows if row["approved_entries"] > 0)
+    trading_agents = sum(1 for row in agent_rows if (row["approved_entries"] or 0) > 0)
     profitable_agents = sum(
         1
         for row in agent_rows
@@ -2648,7 +2648,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "warning": counts[WARNING],
                 "info": counts[INFO],
                 "agents_total": len(agent_rows),
-                "agents_with_entries": trading_agents,
+                "agents_with_entries": trading_agents if risk_ready else None,
                 "agents_profitable": profitable_agents,
                 "closed_outcomes": (
                     sum(row["outcomes"] for row in agent_rows)

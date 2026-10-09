@@ -70,7 +70,7 @@ export type AdvisorReport = {
     warning: number;
     info: number;
     agents_total: number;
-    agents_with_entries: number;
+    agents_with_entries: number | null;
     agents_profitable: number;
     closed_outcomes: number | null;
     net_pnl_usd: number | string | null;
@@ -306,7 +306,7 @@ export function StrategyAdvisorView({
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
             <Stat
               k={t.agents}
-              v={`${report.summary.agents_with_entries}/${report.summary.agents_total} ${t.withEntries}`}
+              v={`${report.summary.agents_with_entries ?? "—"}/${report.summary.agents_total} ${t.withEntries}`}
             />
             <Stat k={t.profitable} v={`${report.summary.agents_profitable}/${report.summary.agents_total}`} />
             <Stat k={t.closedTrades} v={report.summary.closed_outcomes ?? "—"} />
