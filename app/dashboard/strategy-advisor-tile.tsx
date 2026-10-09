@@ -52,6 +52,8 @@ type AdvisorAgentRow = {
   evaluations: number | null;
   buy_requests: number | null;
   approved_entries: number | null;
+  submitted_buy_orders: number | null;
+  filled_buy_decisions: number | null;
   top_rejection_reason: string | null;
   outcomes: number | null;
   win_rate_pct: number | null;
@@ -71,6 +73,7 @@ export type AdvisorReport = {
     info: number;
     agents_total: number;
     agents_with_entries: number | null;
+    agents_with_buy_fills: number | null;
     agents_profitable: number;
     closed_outcomes: number | null;
     net_pnl_usd: number | string | null;
@@ -173,13 +176,15 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
     <div className="mt-4">
       <Label>{t.agents}</Label>
       <div className="mt-2 overflow-x-auto">
-        <table className="w-full min-w-[640px] text-left text-xs tabular-nums">
+        <table className="w-full min-w-[850px] text-left text-xs tabular-nums">
           <thead className="text-slate-500">
             <tr>
               <th className="py-1 pr-3 font-medium">{t.columns.agent}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.evaluations}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.buys}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.approved}</th>
+              <th className="py-1 pr-3 font-medium">{t.columns.orders}</th>
+              <th className="py-1 pr-3 font-medium">{t.columns.fills}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.topBlock}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.trades}</th>
               <th className="py-1 pr-3 font-medium">{t.columns.winRate}</th>
@@ -202,6 +207,8 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
                   <td className="py-1.5 pr-3" style={{ color: row.buy_requests !== null && row.buy_requests > 0 && row.approved_entries === 0 ? SAGE.NEG : undefined }}>
                     {row.approved_entries ?? "—"}
                   </td>
+                  <td className="py-1.5 pr-3">{row.submitted_buy_orders ?? "—"}</td>
+                  <td className="py-1.5 pr-3">{row.filled_buy_decisions ?? "—"}</td>
                   <td className="py-1.5 pr-3">{humanize(row.top_rejection_reason)}</td>
                   <td className="py-1.5 pr-3">{row.outcomes ?? "—"}</td>
                   <td className="py-1.5 pr-3">{row.win_rate_pct !== null ? `${row.win_rate_pct.toFixed(0)}%` : "—"}</td>
@@ -303,11 +310,12 @@ export function StrategyAdvisorView({
 
           <p className="mt-3 text-sm font-medium text-slate-800">{report.headline[lang]}</p>
 
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
             <Stat
               k={t.agents}
               v={`${report.summary.agents_with_entries ?? "—"}/${report.summary.agents_total} ${t.withEntries}`}
             />
+            <Stat k={t.withFills} v={`${report.summary.agents_with_buy_fills ?? "—"}/${report.summary.agents_total}`} />
             <Stat k={t.profitable} v={`${report.summary.agents_profitable}/${report.summary.agents_total}`} />
             <Stat k={t.closedTrades} v={report.summary.closed_outcomes ?? "—"} />
             <Stat k={t.netPnl} v={net !== null ? signUsd(net, 2) : "—"} tone={net !== null ? toneColor(net) : undefined} />

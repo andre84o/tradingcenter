@@ -788,3 +788,142 @@ def test_fingerprint_ignores_sliding_window_clock_cutoffs() -> None:
         build_agent_advisor_report(first)["evidence_fingerprint"]
         == build_agent_advisor_report(second)["evidence_fingerprint"]
     )
+
+
+def test_approved_buy_without_order_is_visible() -> None:
+    data = [{
+        "agent_id": AGENT_ID,
+        "approved_buy_decisions": 5,
+        "decisions_with_orders": 0,
+        "decisions_with_fills": 0,
+        "missing_orders": 5,
+        "unfilled_orders": 0,
+        "rejected_or_cancelled_orders": 0,
+    }]
+    report = build_agent_advisor_report(_evidence(execution_path=data))
+    finding = _finding(report, "approved_buy_missing_order")
+    assert finding["severity"] == "critical"
+    assert finding["evidence"]["missing_orders_after_10m"] == 5
+    assert report["agents"][0]["primary_issue"] == "approved_buy_missing_order"
+    assert report["summary"]["agents_with_buy_fills"] == 0
+
+
+def test_approved_order_without_fill_is_not_counted_as_trade() -> None:
+    data = [{
+        "agent_id": AGENT_ID,
+        "approved_buy_decisions": 5,
+        "decisions_with_orders": 5,
+        "decisions_with_fills": 2,
+        "missing_orders": 0,
+        "unfilled_orders": 3,
+        "rejected_or_cancelled_orders": 2,
+    }]
+    report = build_agent_advisor_report(_evidence(execution_path=data))
+    assert report["agents"][0]["approved_entries"] == 5
+    assert report["agents"][0]["submitted_buy_orders"] == 5
+    assert report["agents"][0]["filled_buy_decisions"] == 2
+    assert report["summary"]["agents_with_buy_fills"] == 1
+    finding = _finding(report, "buy_order_without_fill")
+    assert finding["severity"] == "warning"
+    assert finding["evidence"]["rejected_or_cancelled_orders_after_10m"] == 2
+
+
+def test_filled_approved_buys_have_no_execution_failure() -> None:
+    data = [{
+        "agent_id": AGENT_ID,
+        "approved_buy_decisions": 5,
+        "decisions_with_orders": 5,
+        "decisions_with_fills": 5,
+        "missing_orders": 0,
+        "unfilled_orders": 0,
+        "rejected_or_cancelled_orders": 0,
+    }]
+    report = build_agent_advisor_report(_evidence(execution_path=data))
+    assert "approved_buy_missing_order" not in _codes(report)
+    assert "buy_order_without_fill" not in _codes(report)
+
+
+def test_immutable_strategy_version_wins_over_matching_genome_hash() -> None:
+    old = _outcome(outcome="loss", net="-25", ret="-2.5", mfe="0.1")
+    old["entry_genome_fingerprint"] = "same-hash"
+    old["entry_strategy_version_id"] = "old-version"
+    current = _outcome(outcome="win", net="2", ret="0.2", mfe="1.5", index=1)
+    current["entry_genome_fingerprint"] = "same-hash"
+    current["entry_strategy_version_id"] = "current-version"
+    template = _evidence()["risk_reasons"][0]
+    risks = [
+        {**template, "genome_fingerprint": "same-hash",
+         "strategy_version_id": "old-version", "n": 8},
+        {**template, "genome_fingerprint": "same-hash",
+         "strategy_version_id": "current-version", "n": 2},
+    ]
+    report = build_agent_advisor_report(_evidence(
+        agents=[_agent(genome_fingerprint="same-hash",
+                       strategy_version_id="current-version")],
+        risk_reasons=risks, outcomes=[old, current],
+    ))
+    assert report["agents"][0]["approved_entries"] == 2
+    assert report["agents"][0]["outcomes"] == 1
+    assert report["summary"]["net_pnl_usd"] == 2
+    assert report["summary"]["excluded_historical_outcomes"] == 1
+    assert _finding(report, "learning_evidence_below_floor")["scope"][
+        "strategy_version_id"
+    ] == "current-version"
+
+
+def test_learning_floors_exclude_old_strategy_version_outcomes() -> None:
+    outcomes = [
+        {**_outcome(outcome="loss", net="-2", ret="-1", mfe="0.2", index=i),
+         "entry_genome_fingerprint": "same-hash",
+         "entry_strategy_version_id": "old-version"}
+        for i in range(30)
+    ]
+    report = build_agent_advisor_report(_evidence(
+        agents=[_agent(genome_fingerprint="same-hash",
+                       strategy_version_id="current-version")],
+        outcomes=outcomes,
+    ))
+    assert "learning_evidence_below_floor" not in _codes(report)
+    finding = _finding(report, "no_learning_evidence")
+    assert finding["scope"]["strategy_version_id"] == "current-version"
+    assert report["agents"][0]["outcomes"] == 0
+
+
+def test_execution_source_unavailable_does_not_look_like_zero_fills() -> None:
+    sections = {
+        **_evidence()["sections"],
+        "executions": {"available": False, "error": "database unavailable"},
+    }
+    report = build_agent_advisor_report(_evidence(sections=sections))
+    assert report["status"] == "INCOMPLETE"
+    assert report["agents"][0]["submitted_buy_orders"] is None
+    assert report["agents"][0]["filled_buy_decisions"] is None
+    assert report["summary"]["agents_with_buy_fills"] is None
+    assert "approved_buy_missing_order" not in _codes(report)
+
+
+def test_execution_sql_compiles_on_canonical_postgres() -> None:
+    import asyncio
+    import os
+    from uuid import uuid4
+
+    import pytest
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    from app.services.agent_advisor_repository import PostgresAgentAdvisorRepository
+
+    database_url = os.getenv("TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("requires canonical migrated TEST_DATABASE_URL")
+
+    async def check() -> list[dict]:
+        async with await AsyncConnection.connect(
+            database_url, row_factory=dict_row, autocommit=True,
+        ) as conn:
+            repository = object.__new__(PostgresAgentAdvisorRepository)
+            return await repository._execution_path(
+                conn, [uuid4()], NOW - timedelta(days=1), NOW,
+            )
+
+    assert asyncio.run(check()) == []

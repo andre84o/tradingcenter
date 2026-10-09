@@ -224,6 +224,10 @@ class PostgresAgentAdvisorRepository:
                 "decisions",
                 lambda: self._decision_stats(conn, agent_ids, decision_since),
             )
+            evidence["execution_path"] = await section(
+                "executions",
+                lambda: self._execution_path(conn, agent_ids, decision_since, now),
+            )
             evidence["outcomes"] = await section(
                 "outcomes",
                 lambda: self._outcomes(conn, agent_ids, outcome_since),
@@ -382,6 +386,7 @@ class PostgresAgentAdvisorRepository:
               a.execution_halted,
               a.execution_halt_reason,
               a.execution_role,
+              a.strategy_version_id,
               a.birth_capital_usd,
               a.net_equity_usd,
               a.peak_net_equity_usd,
@@ -414,13 +419,14 @@ class PostgresAgentAdvisorRepository:
               re.approved,
               re.reason,
               d.genome_fingerprint,
+              d.strategy_version_id,
               count(*)::int as n,
               max(re.created_at) as last_at
             from public.risk_evaluations re
             join public.agent_decisions d on d.id = re.decision_id
             where re.agent_id = any(%s::uuid[])
               and re.created_at >= %s
-            group by 1, 2, 3, 4, 5, 6
+            group by 1, 2, 3, 4, 5, 6, 7
             """,
             (agent_ids, since),
         )
@@ -440,6 +446,7 @@ class PostgresAgentAdvisorRepository:
               re.agent_id,
               re.symbol,
               d.genome_fingerprint,
+              d.strategy_version_id,
               count(*)::int as decisions,
               count(*) filter (where d.action = 'buy')::int as buy_signals,
               max(d.strategy_score) as max_score,
@@ -461,9 +468,74 @@ class PostgresAgentAdvisorRepository:
             join public.agent_decisions d on d.id = re.decision_id
             where re.agent_id = any(%s::uuid[])
               and re.created_at >= %s
-            group by 1, 2, 3
+            group by 1, 2, 3, 4
             """,
             (agent_ids, since),
+        )
+
+
+    async def _execution_path(
+        self, conn: AsyncConnection, agent_ids: list[Any], since: Any, now: Any,
+    ) -> list[dict[str, Any]]:
+        """Read-only PAPER BUY approval -> order -> fill reconciliation."""
+        if not agent_ids:
+            return []
+        grace = now - timedelta(minutes=10)
+        return await self._fetchall(
+            conn,
+            """
+            with approvals as (
+              select re.decision_id, re.agent_id, re.created_at,
+                     d.genome_fingerprint, d.strategy_version_id
+              from public.risk_evaluations re
+              join public.agent_decisions d on d.id = re.decision_id
+              where re.agent_id = any(%s::uuid[])
+                and re.created_at >= %s
+                and re.requested_action = 'buy'
+                and re.approved = true
+                and re.approved_action = 'buy'
+            )
+            select
+              ap.agent_id, ap.genome_fingerprint, ap.strategy_version_id,
+              count(*)::int as approved_buy_decisions,
+              count(*) filter (where o.order_count > 0)::int as decisions_with_orders,
+              count(*) filter (where f.fill_count > 0)::int as decisions_with_fills,
+              count(*) filter (
+                where ap.created_at < %s and o.order_count = 0
+              )::int as missing_orders,
+              count(*) filter (
+                where ap.created_at < %s
+                  and o.order_count > 0 and f.fill_count = 0
+              )::int as unfilled_orders,
+              count(*) filter (
+                where ap.created_at < %s
+                  and o.order_count > 0 and f.fill_count = 0
+                  and o.terminal_count = o.order_count
+              )::int as rejected_or_cancelled_orders
+            from approvals ap
+            cross join lateral (
+              select count(*)::int as order_count,
+                     count(*) filter (
+                       where status in ('rejected', 'cancelled')
+                     )::int as terminal_count
+              from public.execution_orders
+              where decision_id = ap.decision_id
+                and agent_id = ap.agent_id
+                and side = 'buy' and execution_mode = 'paper'
+                and simulated = true
+            ) o
+            cross join lateral (
+              select count(*)::int as fill_count
+              from public.execution_fills ef
+              join public.execution_orders eo on eo.id = ef.order_id
+              where eo.decision_id = ap.decision_id
+                and eo.agent_id = ap.agent_id
+                and eo.side = 'buy' and eo.execution_mode = 'paper'
+                and eo.simulated = true and ef.side = 'buy'
+            ) f
+            group by ap.agent_id, ap.genome_fingerprint, ap.strategy_version_id
+            """,
+            (agent_ids, since, grace, grace, grace),
         )
 
     async def _outcomes(

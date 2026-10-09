@@ -179,6 +179,8 @@ def _agent_scope(
         "agent_number": agent.get("agent_number"),
         "lineage": agent.get("lineage"),
         "symbol": symbol,
+        "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+        "genome_fingerprint": agent.get("genome_fingerprint"),
     }
 
 
@@ -210,6 +212,8 @@ def _finding(
             "component",
             "candidate_id",
             "recommendation_key",
+            "strategy_version_id",
+            "genome_fingerprint",
         )
         if scope.get(key) is not None
     )
@@ -948,6 +952,83 @@ def _schema_findings(
 # ---------------------------------------------------------------------------
 # Per-agent aggregation
 # ---------------------------------------------------------------------------
+
+
+
+def _matches_current_strategy(
+    agent: dict[str, Any], row: dict[str, Any], *,
+    genome_key: str, version_key: str,
+) -> bool:
+    """Use immutable Strategy Version first; genome hash for legacy only."""
+    version = agent.get("strategy_version_id")
+    observed = row.get(version_key)
+    if version is not None:
+        return str(observed or "") == str(version)
+    if observed is not None:
+        return False
+    genome = agent.get("genome_fingerprint")
+    return genome is None or row.get(genome_key) == genome
+
+
+def _execution_findings(
+    agent: dict[str, Any], rows: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str | None]:
+    missing = sum(int(r.get("missing_orders") or 0) for r in rows)
+    unfilled = sum(int(r.get("unfilled_orders") or 0) for r in rows)
+    terminal = sum(int(r.get("rejected_or_cancelled_orders") or 0) for r in rows)
+    filled = sum(int(r.get("decisions_with_fills") or 0) for r in rows)
+    evidence = {
+        "approved_buy_decisions": sum(int(r.get("approved_buy_decisions") or 0) for r in rows),
+        "decisions_with_orders": sum(int(r.get("decisions_with_orders") or 0) for r in rows),
+        "decisions_with_fills": filled,
+        "missing_orders_after_10m": missing,
+        "unfilled_orders_after_10m": unfilled,
+        "rejected_or_cancelled_orders_after_10m": terminal,
+        "grace_minutes": 10,
+        "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+        "genome_fingerprint": agent.get("genome_fingerprint"),
+    }
+    findings = []
+    label = _agent_label(agent)
+    if missing:
+        findings.append(_finding(
+            code="approved_buy_missing_order",
+            severity=CRITICAL if filled == 0 else WARNING,
+            category=CATEGORY_FLOW,
+            scope=_agent_scope(agent),
+            title=_text(f"{label}: {missing} godkända köp utan order",
+                        f"{label}: {missing} approved buys without orders"),
+            detail=_text(
+                "Risk Guard godkände köp, men ingen PAPER-köporder registrerades inom tio minuter.",
+                "Risk Guard approved entries, but no PAPER buy order was recorded within ten minutes.",
+            ),
+            action=_text(
+                "Spåra decision_id från Risk Guard till execution_orders och kontrollera colony/realtime-execution.",
+                "Trace decision_id from Risk Guard to execution_orders and inspect colony/realtime-execution.",
+            ),
+            evidence=evidence,
+        ))
+    if unfilled:
+        findings.append(_finding(
+            code="buy_order_without_fill",
+            severity=CRITICAL if filled == 0 else WARNING,
+            category=CATEGORY_FLOW,
+            scope=_agent_scope(agent),
+            title=_text(f"{label}: {unfilled} order utan fill",
+                        f"{label}: {unfilled} orders without fills"),
+            detail=_text(
+                f"Order finns men ingen BUY-fill efter tio minuter. {terminal} orderförsök är enbart avvisade eller annullerade.",
+                f"Orders exist but no BUY fill after ten minutes. {terminal} orders were only rejected or cancelled.",
+            ),
+            action=_text(
+                "Granska execution_order_events och execution_fills. Ändra inte Risk Guard för att kringgå problemet.",
+                "Review execution_order_events and execution_fills. Do not bypass Risk Guard.",
+            ),
+            evidence=evidence,
+        ))
+    primary = ("approved_buy_missing_order" if missing else
+               "buy_order_without_fill" if unfilled else None)
+    return findings, primary
 
 
 def _risk_profile(
@@ -1998,18 +2079,22 @@ def _learning_findings(
     settings: dict[str, Any],
 ) -> list[dict[str, Any]]:
     findings = []
-    lineage_by_agent = {
-        str(agent.get("id")): str(agent.get("lineage") or "")
-        for agent in agents
-    }
+    # Window diagnostics, not the complete sample used by the evolution gate.
+    # Attribute each outcome to the active Strategy Version of that agent.
     counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    for row in outcomes:
-        lineage = lineage_by_agent.get(str(row.get("agent_id")))
-        if not lineage:
-            continue
-        key = (lineage, str(row.get("symbol") or ""))
-        counts[key]["total"] += 1
-        counts[key][str(row.get("outcome") or "")] += 1
+    for agent in agents:
+        aid = str(agent.get("id"))
+        for row in outcomes:
+            if str(row.get("agent_id")) != aid:
+                continue
+            if not _matches_current_strategy(
+                agent, row, genome_key="entry_genome_fingerprint",
+                version_key="entry_strategy_version_id",
+            ):
+                continue
+            key = (aid, str(row.get("symbol") or ""))
+            counts[key]["total"] += 1
+            counts[key][str(row.get("outcome") or "")] += 1
 
     analysed = {
         (str(row.get("lineage") or ""), str(row.get("symbol") or ""))
@@ -2018,19 +2103,22 @@ def _learning_findings(
     min_total = int(EVIDENCE_FLOORS["min_sample_size"])
     min_wins = int(EVIDENCE_FLOORS["min_winner_samples"])
     min_losses = int(EVIDENCE_FLOORS["min_loser_samples"])
-    lineages = sorted({lineage for lineage in lineage_by_agent.values() if lineage})
-    symbols = sorted({key[1] for key in counts} or set())
-    for lineage in lineages:
-        lineage_symbols = [
-            symbol for symbol in symbols if counts.get((lineage, symbol))
-        ]
+    for agent in agents:
+        lineage = str(agent.get("lineage") or "")
+        aid = str(agent.get("id"))
+        if not lineage:
+            continue
+        lineage_symbols = sorted({
+            symbol for agent_id, symbol in counts
+            if agent_id == aid
+        })
         if not lineage_symbols:
             findings.append(
                 _finding(
                     code="no_learning_evidence",
                     severity=INFO,
                     category=CATEGORY_LEARNING,
-                    scope={"type": "lineage", "lineage": lineage},
+                    scope=_agent_scope(agent),
                     title=_text(
                         f"{lineage}: inga stängda affärer att lära av",
                         f"{lineage}: no closed trades to learn from",
@@ -2052,7 +2140,7 @@ def _learning_findings(
             )
             continue
         for symbol in lineage_symbols:
-            counter = counts[(lineage, symbol)]
+            counter = counts[(aid, symbol)]
             total = counter["total"]
             wins = counter["win"]
             losses = counter["loss"]
@@ -2063,6 +2151,7 @@ def _learning_findings(
                 "outcomes": total,
                 "wins": wins,
                 "losses": losses,
+                "population": "current_strategy_closed_outcomes_in_window",
                 "floors": {
                     "min_sample_size": min_total,
                     "min_winner_samples": min_wins,
@@ -2075,11 +2164,7 @@ def _learning_findings(
                         code="learning_evidence_below_floor",
                         severity=INFO,
                         category=CATEGORY_LEARNING,
-                        scope={
-                            "type": "lineage",
-                            "lineage": lineage,
-                            "symbol": symbol,
-                        },
+                        scope=_agent_scope(agent, symbol),
                         title=_text(
                             f"{lineage} {symbol}: {total} av {min_total} "
                             "utfall för autonom forskning",
@@ -2090,17 +2175,17 @@ def _learning_findings(
                             f"Det behövs {missing_total} fler utfall, "
                             f"{missing_wins} fler vinster och "
                             f"{missing_losses} fler förluster innan "
-                            "autonom strategievolution får starta.",
+                            "denna fönsterpopulation når provstorleksgolven.",
                             f"{missing_total} more outcomes, "
                             f"{missing_wins} more wins and "
                             f"{missing_losses} more losses are needed "
-                            "before autonomous strategy evolution may "
-                            "start.",
+                            "for these window counts to reach the preliminary "
+                            "sample floors.",
                         ),
                         action=_text(
-                            "Låt agenten handla vidare. Sänk inte "
+                            "Detta är fönsterstatistik, inte en behörighetskontroll. Sänk inte "
                             "golven, de skyddar mot överanpassning.",
-                            "Let the agent keep trading. Do not lower the "
+                            "This is window evidence, not an eligibility decision. Do not lower "
                             "floors, they protect against overfitting.",
                         ),
                         evidence=evidence,
@@ -2116,11 +2201,7 @@ def _learning_findings(
                         code="learning_analysis_missing",
                         severity=WARNING,
                         category=CATEGORY_LEARNING,
-                        scope={
-                            "type": "lineage",
-                            "lineage": lineage,
-                            "symbol": symbol,
-                        },
+                        scope=_agent_scope(agent, symbol),
                         title=_text(
                             f"{lineage} {symbol}: tillräcklig evidens men "
                             "ingen analys",
@@ -2416,6 +2497,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     findings.extend(_schema_findings(evidence.get("schema_checks"), settings))
 
     risk_ready = (sections.get("risk_evaluations") or {}).get("available", True)
+    execution_ready = (sections.get("executions") or {}).get("available", evidence.get("execution_path") is not None)
     decisions_ready = (sections.get("decisions") or {}).get("available", True)
     outcomes_ready = (sections.get("outcomes") or {}).get("available", True)
 
@@ -2460,6 +2542,9 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     decision_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in evidence.get("decision_stats") or []:
         decision_rows[str(row.get("agent_id"))].append(row)
+    execution_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("execution_path") or []:
+        execution_rows[str(row.get("agent_id"))].append(row)
     outcome_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in outcomes:
         outcome_rows[str(row.get("agent_id"))].append(row)
@@ -2474,21 +2559,27 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         agent_risk_rows = risk_rows.get(agent_id, [])
         agent_decision_rows = decision_rows.get(agent_id, [])
         historical_outcomes = outcome_rows.get(agent_id, [])
-        if active_fp:
-            agent_risk_rows = [
-                row for row in agent_risk_rows
-                if row.get("genome_fingerprint") == active_fp
-            ]
-            agent_decision_rows = [
-                row for row in agent_decision_rows
-                if row.get("genome_fingerprint") == active_fp
-            ]
-            current_outcomes = [
-                row for row in historical_outcomes
-                if row.get("entry_genome_fingerprint") == active_fp
-            ]
-        else:
-            current_outcomes = historical_outcomes
+        agent_risk_rows = [
+            row for row in agent_risk_rows
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        agent_decision_rows = [
+            row for row in agent_decision_rows
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        current_execution_rows = [
+            row for row in execution_rows.get(agent_id, [])
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        current_outcomes = [
+            row for row in historical_outcomes
+            if _matches_current_strategy(agent, row,
+                                         genome_key="entry_genome_fingerprint",
+                                         version_key="entry_strategy_version_id")
+        ]
         excluded_outcomes = len(historical_outcomes) - len(current_outcomes)
         if outcomes_ready and excluded_outcomes:
             findings.append(
@@ -2515,6 +2606,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                     ),
                     evidence={
                         "current_genome_fingerprint": active_fp,
+                        "current_strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
                         "excluded_outcomes": excluded_outcomes,
                         "current_outcomes": len(current_outcomes),
                     },
@@ -2537,7 +2629,12 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             _profitability_findings(agent, profile, outcome_days=outcome_days)
             if outcomes_ready else ([], None)
         )
+        exec_findings, exec_primary = (
+            _execution_findings(agent, current_execution_rows)
+            if execution_ready else ([], None)
+        )
         findings.extend(trade_findings)
+        findings.extend(exec_findings)
         findings.extend(profit_findings)
         findings.extend(_capital_findings(agent))
         agent_rows.append(
@@ -2547,6 +2644,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "lineage": agent.get("lineage"),
                 "generation": agent.get("generation"),
                 "execution_role": agent.get("execution_role"),
+                "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+                "genome_fingerprint": agent.get("genome_fingerprint"),
                 "lifecycle_state": agent.get("lifecycle_state"),
                 "execution_halted": bool(agent.get("execution_halted")),
                 "net_equity_usd": agent.get("net_equity_usd"),
@@ -2558,6 +2657,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "evaluations": risk["evaluations"] if risk_ready else None,
                 "buy_requests": risk["buy_requests"] if risk_ready else None,
                 "approved_entries": risk["approved_entries"] if risk_ready else None,
+                "submitted_buy_orders": sum(int(r.get("decisions_with_orders") or 0) for r in current_execution_rows) if execution_ready else None,
+                "filled_buy_decisions": sum(int(r.get("decisions_with_fills") or 0) for r in current_execution_rows) if execution_ready else None,
                 "top_rejection_reason": (
                     next(iter(risk["rejected_entry_reasons"]), None)
                     if risk_ready else None
@@ -2572,7 +2673,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "net_pnl_usd": profile["net_pnl_usd"] if outcomes_ready else None,
                 "friction_usd": profile["friction_usd"] if outcomes_ready else None,
                 "mean_net_return_pct": profile["mean_net_return_pct"] if outcomes_ready else None,
-                "primary_issue": trade_primary or profit_primary,
+                "primary_issue": exec_primary or trade_primary or profit_primary,
             }
         )
 
@@ -2650,6 +2751,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "agents_total": len(agent_rows),
                 "agents_with_entries": trading_agents if risk_ready else None,
                 "agents_profitable": profitable_agents,
+                "agents_with_buy_fills": sum(1 for row in agent_rows if (row["filled_buy_decisions"] or 0) > 0) if execution_ready else None,
                 "closed_outcomes": (
                     sum(row["outcomes"] for row in agent_rows)
                     if outcomes_ready else None
