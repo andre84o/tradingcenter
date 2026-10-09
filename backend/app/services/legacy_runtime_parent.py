@@ -36,6 +36,7 @@ from app.services.legacy_genome import (
     RELATION_LEGACY_SIZING,
     RISK_RUNTIME_DEFAULTS,
     SIGNAL_RUNTIME_DEFAULTS,
+    SIZING_KEYS,
     classify_parent_relation,
 )
 from app.services.strategy_baseline import StrategyBaseline, get_strategy_baseline
@@ -230,6 +231,13 @@ def rebuild_parent_from_block(
     missing_keys = [str(key) for key in legacy_block.get("missing_keys") or []]
     if not missing_keys:
         reasons.append("legacy_parent_without_missing_keys")
+    elif (
+        len(missing_keys) != len(set(missing_keys))
+        or not set(missing_keys).issubset(SIZING_KEYS)
+    ):
+        # Only historically omitted sizing keys are eligible for this
+        # exception.  Missing signal keys would change the strategy itself.
+        reasons.append("legacy_parent_invalid_missing_keys")
     if str(legacy_block.get("seed_genome_fingerprint") or "") != canonical_fingerprint(seed.genome):
         reasons.append("seed_genome_drifted_from_legacy_parent")
     if reasons:
@@ -239,6 +247,24 @@ def rebuild_parent_from_block(
     except ValueError as exc:
         return ParentResolution(None, kind, (f"legacy_parent_invalid_key:{exc}",), None, None)
     fingerprint = canonical_fingerprint(parent_genome)
+    recorded_defaults = legacy_block.get("filled_runtime_defaults")
+    if (
+        not isinstance(recorded_defaults, dict)
+        or canonical_fingerprint(recorded_defaults) != canonical_fingerprint(filled)
+    ):
+        reasons.append("legacy_parent_runtime_defaults_mismatch")
+    # Stored legacy agent genomes can omit the redundant lineage field.
+    # In either representation, deleting the declared missing keys from
+    # the frozen seed must reproduce the original agent identity.
+    stored_genome = deepcopy(seed.genome)
+    for key in missing_keys:
+        stored_genome.pop(key, None)
+    stored_fingerprints = {
+        canonical_fingerprint(stored_genome),
+        canonical_fingerprint({k: v for k, v in stored_genome.items() if k != "lineage"}),
+    }
+    if str(legacy_block.get("stored_genome_fingerprint") or "") not in stored_fingerprints:
+        reasons.append("legacy_parent_stored_identity_mismatch")
     recorded = str(block.get("genome_fingerprint") or "")
     if not recorded:
         # Fail closed: a legacy parent without its frozen fingerprint cannot

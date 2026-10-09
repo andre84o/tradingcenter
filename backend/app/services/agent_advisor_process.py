@@ -224,6 +224,12 @@ def build_agent_process(
     stage = str(ledger.get("stage") or "")
     outcome = str(ledger.get("outcome") or "")
     reached, reached_status = _STAGE_STEP.get(stage, (None, None))
+    if stage == "rejected" and outcome == OUTCOME_INCONCLUSIVE:
+        # The old run is rejected in the candidate table even though its
+        # evidence was inconclusive.  Unique hypothesis identities prevent
+        # queueing another run under that same identity.  Do not display a
+        # negative economic verdict or imply an automatic retry exists.
+        reached_status = STATUS_BLOCKED
     if reached is None and v_status in {"queued", "running"}:
         reached, reached_status = STEP_VALIDATION, (STATUS_WAITING if v_status == "queued" else STATUS_ACTIVE)
     if reached is None and v_status in {"validated", "rejected", "blocked", "failed"}:
@@ -242,6 +248,8 @@ def build_agent_process(
             steps.append(_step(code, STATUS_DONE, None))
         elif position == reached_position:
             reason = ledger.get("reason_code") or v_status
+            if stage == "rejected" and outcome == OUTCOME_INCONCLUSIVE:
+                reason = "inconclusive_retry_requires_new_hypothesis_identity"
             if code == STEP_VALIDATION and reached_status == STATUS_WAITING and not runner_enabled:
                 reason = "research_auto_parameter_evolution_disabled"
             lesson = ledger.get("lesson") if isinstance(ledger.get("lesson"), dict) else None

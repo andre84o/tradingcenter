@@ -45,7 +45,7 @@ from app.services.legacy_genome import SIGNAL_RUNTIME_DEFAULTS
 from app.services.legacy_runtime_parent import resolve_validation_parent
 
 
-INACTIVITY_ANALYSIS_VERSION = "agent-inactivity-learning-v1"
+INACTIVITY_ANALYSIS_VERSION = "agent-inactivity-learning-v2"
 
 CLASS_LEGITIMATE_WAITING = "legitimate_waiting"
 CLASS_MISCALIBRATED_THRESHOLD = "miscalibrated_threshold"
@@ -675,6 +675,18 @@ def analyze_agent_inactivity(
                 f"The signal peaked at {max_score} against the threshold {threshold} ({gap} below) with no near misses over {len(qualified)} weeks; too few regimes or periods to call the threshold miscalibrated.",
             )
 
+    # A hypothesis is not safe to hand off while any assessment, regime or
+    # evidence-tier prerequisite is still missing.  Do not turn a descriptive
+    # multi-period pattern into a runnable experiment just because one metric
+    # (such as near-miss frequency) happened to pass.
+    if hypothesis is not None and hypothesis.get("kind") == HYPOTHESIS_PARAMETER:
+        for evidence_gap in gaps:
+            if evidence_gap.get("blocks") in {"assessment", "hypothesis", "hand_off"}:
+                blocker = f"evidence_gap:{evidence_gap['code']}"
+                if blocker not in hypothesis["blockers"]:
+                    hypothesis["blockers"].append(blocker)
+        hypothesis["eligible_for_autonomous_validation"] = not hypothesis["blockers"]
+
     hypothesis_identity_fingerprint = (
         hypothesis.get("hypothesis_identity_fingerprint") if hypothesis else None
     )
@@ -686,6 +698,8 @@ def analyze_agent_inactivity(
             str(agent.get("strategy_version_id")) if agent.get("strategy_version_id") else None
         ),
         "window_days": window_days,
+        "root_cause_24h": root_code or None,
+        "excluded_decisions_other_identity": int(excluded_decisions or 0),
         "cells": to_json_compatible(cells),
     }
     return to_json_compatible(

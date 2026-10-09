@@ -102,7 +102,11 @@ def test_legacy_runtime_parent_is_versioned_rebuildable_and_tamper_proof() -> No
     tampered_fp = rebuild_parent_from_block(lineage="momentum-day", parent_block={"kind": PARENT_SOURCE_LEGACY_RUNTIME, "genome_fingerprint": "f" * 64, "legacy": block})
     assert tampered_fp.blockers == ("legacy_parent_fingerprint_mismatch",)
     tampered_keys = rebuild_parent_from_block(lineage="momentum-day", parent_block={"kind": PARENT_SOURCE_LEGACY_RUNTIME, "genome_fingerprint": block["genome_fingerprint"], "legacy": {**block, "missing_keys": ["entry_threshold"]}})
-    assert tampered_keys.blockers == ("legacy_parent_fingerprint_mismatch",)
+    assert "legacy_parent_invalid_missing_keys" in tampered_keys.blockers
+    tampered_defaults = rebuild_parent_from_block(lineage="momentum-day", parent_block={"kind": PARENT_SOURCE_LEGACY_RUNTIME, "genome_fingerprint": block["genome_fingerprint"], "legacy": {**block, "filled_runtime_defaults": {"entry_cash_pct": 0.1}}})
+    assert "legacy_parent_runtime_defaults_mismatch" in tampered_defaults.blockers
+    tampered_stored = rebuild_parent_from_block(lineage="momentum-day", parent_block={"kind": PARENT_SOURCE_LEGACY_RUNTIME, "genome_fingerprint": block["genome_fingerprint"], "legacy": {**block, "stored_genome_fingerprint": "0" * 64}})
+    assert "legacy_parent_stored_identity_mismatch" in tampered_stored.blockers
     no_fingerprint = rebuild_parent_from_block(lineage="momentum-day", parent_block={"kind": PARENT_SOURCE_LEGACY_RUNTIME, "legacy": block})
     assert no_fingerprint.blockers == ("legacy_parent_fingerprint_missing",)
     tampered_version = rebuild_parent_from_block(lineage="momentum-day", parent_block={"kind": PARENT_SOURCE_LEGACY_RUNTIME, "genome_fingerprint": block["genome_fingerprint"], "legacy": {**block, "version": "legacy-runtime-parent-v0"}})
@@ -491,3 +495,73 @@ def test_phase4_persists_technical_fault_and_evidence_gaps_in_isolated_postgres(
                 await conn.execute("delete from public.agents where id = %s", (agent_id,))
 
     asyncio.run(check())
+
+
+def test_analysis_identity_changes_with_current_root_cause_and_excluded_decisions() -> None:
+    agent = _seed_agent(reachability=WEAK)
+    rows = [_period(w, "range", decisions=120, max_score="0.20") for w in range(3)]
+    common = dict(agent=agent, period_rows=rows, window_days=90)
+    first = analyze_agent_inactivity(**common, root_cause=_weak_root_cause())
+    fault = analyze_agent_inactivity(
+        **common, root_cause={"classification": "technically_broken"}
+    )
+    drift = analyze_agent_inactivity(
+        **common, root_cause=_weak_root_cause(), excluded_decisions=5
+    )
+    assert first["version"] == "agent-inactivity-learning-v2"
+    assert first["dataset_fingerprint"] != fault["dataset_fingerprint"]
+    assert first["dataset_fingerprint"] != drift["dataset_fingerprint"]
+
+
+def test_missing_regime_coverage_blocks_automatic_parameter_hand_off() -> None:
+    agent = _seed_agent(reachability=WEAK)
+    threshold = Decimal(str(agent["genome"]["entry_threshold"]))
+    near_score = str(threshold - Decimal("0.01"))
+    rows = [
+        _period(w, ("range", "trend_up")[w % 2], decisions=120,
+                max_score=near_score, near=100)
+        for w in range(4)
+    ] + [
+        _period(w, "unknown", decisions=600, max_score=near_score, near=0)
+        for w in range(4)
+    ]
+    analysis = analyze_agent_inactivity(
+        agent=agent, period_rows=rows, root_cause=_weak_root_cause(), window_days=90
+    )
+    assert analysis["classification"] == CLASS_MISCALIBRATED_THRESHOLD
+    assert any(g["code"] == "regime_data_coverage" for g in analysis["evidence_gaps"])
+    assert "evidence_gap:regime_data_coverage" in analysis["hypothesis"]["blockers"]
+    assert analysis["hypothesis"]["eligible_for_autonomous_validation"] is False
+
+
+def test_inconclusive_persisted_run_is_not_a_new_queueable_hypothesis() -> None:
+    rec = {
+        "hypothesis_identity_fingerprint": "a" * 64,
+        "proposed_change": {"parameter": "entry_threshold", "direction": "decrease"},
+        "validation": {
+            "mechanism": "autonomous_parameter_track",
+            "status": "rejected",
+            "queueable": False,
+            "blockers": [],
+        },
+    }
+    process = build_agent_process(
+        root_cause={"classification": "weak_signal", "confidence": "high"},
+        inactivity={"classification": CLASS_MISCALIBRATED_THRESHOLD,
+                    "confidence": "medium", "evidence_gaps": [],
+                    "hypothesis": {"kind": "parameter", "parameter": "entry_threshold",
+                                   "direction": "decrease",
+                                   "hypothesis_identity_fingerprint": "a" * 64}},
+        recommendations=[rec],
+        hypothesis_outcome={"stage": "rejected", "outcome": OUTCOME_INCONCLUSIVE,
+                            "reason_code": "insufficient_evidence",
+                            "lesson": {"text": {"sv": "Oavgjort", "en": "Inconclusive"}}},
+        settings={"advisor_validation_queue_enabled": True,
+                  "advisor_auto_hypothesis_enabled": True,
+                  "research_auto_parameter_evolution_enabled": True},
+    )
+    by_step = {step["step"]: step for step in process["steps"]}
+    assert by_step["historical_validation"]["status"] == "blocked"
+    assert by_step["historical_validation"]["reason"] == "inconclusive_retry_requires_new_hypothesis_identity"
+    assert process["blocking_reason"] == "inconclusive_retry_requires_new_hypothesis_identity"
+
