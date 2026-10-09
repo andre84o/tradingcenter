@@ -2576,6 +2576,14 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     execution_ready = (sections.get("executions") or {}).get("available", evidence.get("execution_path") is not None)
     decisions_ready = (sections.get("decisions") or {}).get("available", True)
     outcomes_ready = (sections.get("outcomes") or {}).get("available", True)
+    diagnostics_ready = (
+        risk_ready
+        and decisions_ready
+        and (sections.get("decision_scores") or {}).get("available", True)
+        and (sections.get("intelligence") or {}).get("available", True)
+        and (sections.get("reachability") or {}).get("available", True)
+        and evidence.get("components") is not None
+    )
 
     agents_section_available = (sections.get("agents") or {}).get(
         "available",
@@ -2736,7 +2744,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 components=evidence.get("components"),
                 colony_fresh=colony_fresh,
             )
-            if risk_ready and decisions_ready else None
+            if diagnostics_ready and agent.get("reachability") is not None else None
         )
         if root_cause is not None and not root_cause.get("gate_integrity_ok", True):
             findings.append(
@@ -2771,7 +2779,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 settings=settings,
                 components=evidence.get("components"),
             )
-            if root_cause is not None and outcomes_ready else []
+            if root_cause is not None and outcomes_ready and (sections.get("validation_runs") or {}).get("available", True) else []
         )
         all_recommendations.extend(agent_recommendations)
         evidence_status = {

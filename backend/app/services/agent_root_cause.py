@@ -347,6 +347,18 @@ def analyze_agent_root_cause(
             f"Lifecycle-status {lifecycle_state} tillåter inga nya köp.",
             f"Lifecycle state {lifecycle_state} allows no new entries.",
         )
+    elif evaluations == 0 and decision_count > 0:
+        code = TECHNICALLY_BROKEN
+        blockers = ["risk_evaluations_missing_for_persisted_decisions"]
+        detail["persisted_decisions_without_risk_evaluations"] = decision_count
+        summary = _text(
+            f"{decision_count} agentbeslut finns men inga Risk Guard-utvärderingar "
+            "för samma agent och period. Kontrollera riskpersistensen; "
+            "agenten är inte 'ej utvärderad'.",
+            f"{decision_count} agent decisions exist but no Risk Guard "
+            "evaluations for the same agent and window. Inspect risk persistence; "
+            "the agent is not 'unevaluated'.",
+        )
     elif evaluations == 0 and not colony_fresh:
         code = COLONY_NOT_DECIDING
         summary = _text(

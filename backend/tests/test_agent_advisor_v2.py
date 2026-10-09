@@ -727,3 +727,95 @@ def test_queue_endpoint_is_gated_and_queues_known_recommendation(monkeypatch) ->
         assert len(runs.enqueued) == 1
     finally:
         app.dependency_overrides.clear()
+
+
+# Phase 2 audit: diagnostics must not fabricate confidence from missing sources.
+def test_incomplete_component_or_score_sources_do_not_produce_recommendations() -> None:
+    agent = _seed_agent(
+        reachability={
+            "classification": "reachable_but_currently_below_threshold",
+            "buy_reachable": True,
+        }
+    )
+    for source in ("decision_scores", "intelligence", "reachability"):
+        evidence = _evidence(
+            agents=[agent],
+            risk_reasons=_hold_rows(300),
+            decision_stats=_decision_rows(decisions=300, max_score="0.20", p90="0.15"),
+            decision_scores=_buckets({"0.20": 300}),
+            sections={
+                "outcomes": {"available": True},
+                source: {"available": False, "error": "source unavailable"},
+            },
+        )
+        report = build_agent_advisor_report(evidence)
+        assert report["agents"][0]["root_cause"] is None, source
+        assert report["agents"][0]["recommendations"] == [], source
+        assert report["status"] == "INCOMPLETE", source
+
+
+def test_missing_component_data_never_claims_missing_ai_component() -> None:
+    report = build_agent_advisor_report(
+        _evidence(components=None, risk_reasons=_hold_rows(300),
+                  decision_stats=_decision_rows(
+                      decisions=300, max_score="0.20", p90="0.15"
+                  ))
+    )
+    assert report["agents"][0]["root_cause"] is None
+    assert report["agents"][0]["recommendations"] == []
+
+
+def test_decisions_with_missing_risk_evaluations_are_not_called_unevaluated() -> None:
+    result = analyze_agent_root_cause(
+        agent=_seed_agent(reachability={"classification": "ready", "buy_reachable": True}),
+        risk={"evaluations": 0, "buy_requests": 0, "approved_entries": 0, "rejected_entry_reasons": {}},
+        decisions=_decision_rows(decisions=200, max_score="0.10", p90="0.05")[0],
+        buckets=[],
+        components={"quant": {"contribution_available": True}},
+        colony_fresh=True,
+    )
+    assert result["classification"] == "technically_broken"
+    assert result["blockers"] == ["risk_evaluations_missing_for_persisted_decisions"]
+
+
+def test_score_bucket_query_uses_lower_bound_and_decisions_independent_of_risk(monkeypatch) -> None:
+    from app.services.agent_advisor_repository import PostgresAgentAdvisorRepository
+
+    seen = []
+
+    async def capture(self, conn, query, params=()):
+        seen.append(query)
+        return []
+
+    monkeypatch.setattr(PostgresAgentAdvisorRepository, "_fetchall", capture)
+    repository = object.__new__(PostgresAgentAdvisorRepository)
+
+    async def run():
+        await repository._decision_stats(None, [AGENT_ID], NOW)
+        await repository._decision_score_buckets(None, [AGENT_ID], NOW)
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert "from public.agent_decisions d" in seen[0]
+    assert "from public.risk_evaluations" not in seen[0]
+    assert "floor(d.strategy_score::numeric * 100) / 100 as score" in seen[1]
+    assert "from public.agent_decisions d" in seen[1]
+    assert Decimal("0.2599") < Decimal("0.26")  # rounded 0.26 would be false-positive
+
+
+def test_failed_validation_runs_source_cannot_offer_queueable_recommendations() -> None:
+    report = build_agent_advisor_report(_evidence(
+        agents=[_seed_agent(reachability={
+            "classification": "reachable_but_currently_below_threshold",
+            "buy_reachable": True,
+        })],
+        risk_reasons=_hold_rows(300),
+        decision_stats=_decision_rows(decisions=300, max_score="0.20", p90="0.15"),
+        decision_scores=_buckets({"0.20": 300}),
+        settings={**ALL_FLAGS_ON, "advisor_validation_queue_enabled": True},
+        sections={
+            "outcomes": {"available": True},
+            "validation_runs": {"available": False, "error": "migration 076 missing"},
+        },
+    ))
+    assert report["agents"][0]["recommendations"] == []

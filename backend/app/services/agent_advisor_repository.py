@@ -629,8 +629,8 @@ class PostgresAgentAdvisorRepository:
             conn,
             """
             select
-              re.agent_id,
-              re.symbol,
+              d.agent_id,
+              d.symbol,
               d.genome_fingerprint,
               d.strategy_version_id,
               count(*)::int as decisions,
@@ -650,10 +650,9 @@ class PostgresAgentAdvisorRepository:
                 where d.strategy_snapshot->>'required_component_veto_applied'
                   = 'true'
               )::int as required_component_vetoes
-            from public.risk_evaluations re
-            join public.agent_decisions d on d.id = re.decision_id
-            where re.agent_id = any(%s::uuid[])
-              and re.created_at >= %s
+            from public.agent_decisions d
+            where d.agent_id = any(%s::uuid[])
+              and d.created_at >= %s
             group by 1, 2, 3, 4
             """,
             (agent_ids, since),
@@ -666,22 +665,21 @@ class PostgresAgentAdvisorRepository:
         agent_ids: list[Any],
         since: Any,
     ) -> list[dict[str, Any]]:
-        """Persisted strategy-score distribution, 0.01 wide, per strategy."""
+        """Lower-bound 0.01 score buckets: never round up across a threshold."""
         if not agent_ids:
             return []
         return await self._fetchall(
             conn,
             """
             select
-              re.agent_id,
+              d.agent_id,
               d.genome_fingerprint,
               d.strategy_version_id,
-              round(d.strategy_score::numeric, 2) as score,
+              floor(d.strategy_score::numeric * 100) / 100 as score,
               count(*)::int as n
-            from public.risk_evaluations re
-            join public.agent_decisions d on d.id = re.decision_id
-            where re.agent_id = any(%s::uuid[])
-              and re.created_at >= %s
+            from public.agent_decisions d
+            where d.agent_id = any(%s::uuid[])
+              and d.created_at >= %s
               and d.strategy_score is not null
             group by 1, 2, 3, 4
             """,
