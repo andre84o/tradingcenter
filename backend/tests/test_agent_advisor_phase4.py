@@ -561,7 +561,8 @@ def test_inconclusive_persisted_run_is_not_a_new_queueable_hypothesis() -> None:
                   "research_auto_parameter_evolution_enabled": True},
     )
     by_step = {step["step"]: step for step in process["steps"]}
-    assert by_step["historical_validation"]["status"] == "blocked"
-    assert by_step["historical_validation"]["reason"] == "inconclusive_retry_requires_new_hypothesis_identity"
-    assert process["blocking_reason"] == "inconclusive_retry_requires_new_hypothesis_identity"
+    assert by_step["historical_validation"]["status"] == "waiting"
+    assert by_step["historical_validation"]["reason"] == "inconclusive_retry_awaiting_new_historical_evidence"
+    assert process["blocking_reason"] is None
+    assert process["terminal"] is False
 

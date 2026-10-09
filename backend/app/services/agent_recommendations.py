@@ -197,6 +197,7 @@ def _prior_outcome(
             str(prior.get("evolution_run_id")) if prior.get("evolution_run_id") else None
         ),
         "candidate_id": str(prior.get("candidate_id")) if prior.get("candidate_id") else None,
+        "hypothesis_identity_fingerprint": prior.get("hypothesis_identity_fingerprint"),
         "updated_at": prior.get("updated_at"),
     }
     if outcome == "not_supported":
@@ -235,6 +236,8 @@ def _run_status(run: dict[str, Any] | None) -> dict[str, Any]:
         "candidate_status": candidate_status or None,
         "final_status": final_status or None,
         "created_by": run.get("created_by"),
+        "retry_attempt": int(run.get("retry_attempt") or 0),
+        "run_hypothesis_identity_fingerprint": run.get("hypothesis_identity_fingerprint"),
         "updated_at": run.get("updated_at"),
     }
 
@@ -544,12 +547,12 @@ def build_agent_recommendations(
 ) -> list[dict[str, Any]]:
     runs_by_identity: dict[str, dict[str, Any]] = {}
     for run in validation_runs or []:
-        identity = str(run.get("hypothesis_identity_fingerprint") or "")
+        identity = str(run.get("base_hypothesis_identity_fingerprint") or run.get("hypothesis_identity_fingerprint") or "")
         if identity and identity not in runs_by_identity:
             runs_by_identity[identity] = run
     outcomes_by_identity: dict[str, dict[str, Any]] = {}
     for row in hypothesis_outcomes or []:
-        identity = str(row.get("hypothesis_identity_fingerprint") or "")
+        identity = str(row.get("base_hypothesis_identity_fingerprint") or row.get("hypothesis_identity_fingerprint") or "")
         if identity and identity not in outcomes_by_identity:
             outcomes_by_identity[identity] = row
     queue_enabled = bool(settings.get("advisor_validation_queue_enabled"))

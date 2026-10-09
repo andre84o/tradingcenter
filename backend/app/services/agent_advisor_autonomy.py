@@ -27,12 +27,18 @@ from app.services.agent_advisor import build_agent_advisor_report
 from app.services.agent_advisor_queue import (
     AdvisorQueueBlocked,
     queue_recommendation_validation,
+    queue_inconclusive_advisor_retry,
 )
 from app.services.agent_inactivity_learning import (
     CLASS_INSUFFICIENT_EVIDENCE,
     HYPOTHESIS_PARAMETER,
 )
 from app.services.knowledge_bank import to_json_compatible
+from app.services.agent_advisor_retry import (
+    MAX_EXTENSION_DAYS,
+    MAX_RETRIES,
+    next_retry_window,
+)
 
 
 AUTONOMY_VERSION = "agent-advisor-autonomy-v1"
@@ -54,6 +60,92 @@ def _authority() -> dict[str, bool]:
 def _hand_off(status: str, reason: str | None = None, **extra: Any) -> dict[str, Any]:
     return to_json_compatible(
         {"status": status, "reason": reason, **extra, "authority": _authority()}
+    )
+
+
+async def _retry_after_inconclusive(
+    *,
+    recommendation: dict[str, Any], settings: Any,
+    advisor_repository: Any, candidate_repository: Any,
+    evolution_repository: Any, daily_budget_available: bool,
+) -> dict[str, Any]:
+    """Retry only with a demonstrably extended historical validation window.
+
+    This is never triggered by a new PAPER dataset alone. A previous
+    inconclusive candidate remains immutable and visible in the ledger.
+    """
+    validation = recommendation.get("validation") or {}
+    base = str(validation.get("hypothesis_identity_fingerprint") or "")
+    context = await advisor_repository.latest_advisor_retry_context(base_identity=base)
+    if not context or str(context.get("run_id") or "") != str(validation.get("run_id") or ""):
+        return _hand_off("blocked", "retry_run_provenance_mismatch")
+    if (
+        context.get("run_status") != "completed"
+        or context.get("candidate_status") != "rejected"
+        or context.get("classification") != "INCONCLUSIVE"
+        or context.get("decision") != "INSUFFICIENT_EVIDENCE"
+    ):
+        return _hand_off("existing", "retry_not_supported_for_latest_run")
+    attempt = int(context.get("attempt") or 0) + 1
+    if attempt > MAX_RETRIES:
+        return _hand_off("blocked", "inconclusive_retry_limit_reached")
+    plan = context.get("prior_plan")
+    if not isinstance(plan, dict) or not isinstance(plan.get("periods"), dict):
+        return _hand_off("blocked", "inconclusive_retry_prior_plan_missing")
+    try:
+        previous_end = datetime.fromisoformat(
+            str(plan["periods"]["holdout"]["evaluation_end"])
+        )
+        if previous_end.tzinfo is None:
+            previous_end = previous_end.replace(tzinfo=timezone.utc)
+        previous_end = previous_end.astimezone(timezone.utc)
+    except (ValueError, TypeError, KeyError):
+        return _hand_off("blocked", "inconclusive_retry_prior_end_invalid")
+    symbols = list(dict.fromkeys(settings.market_data_symbol_list))
+    if not symbols:
+        return _hand_off("blocked", "inconclusive_retry_symbols_missing")
+    # The archive is checked twice: first discover the possible extension,
+    # then count coverage inside the exact selected extension.
+    discovery = await advisor_repository.advisor_retry_candle_coverage(
+        symbols=symbols, previous_end=previous_end,
+        through=previous_end + timedelta(days=MAX_EXTENSION_DAYS),
+    )
+    proposed = next_retry_window(
+        prior_plan=plan, coverage=discovery, symbols=symbols,
+    )
+    if proposed is None:
+        return _hand_off(
+            "waiting_for_evidence", "inconclusive_retry_requires_90d_new_4h_history",
+            retry_attempt=attempt, previous_end=previous_end.date().isoformat(),
+        )
+    prior_day, new_day = proposed
+    exact = await advisor_repository.advisor_retry_candle_coverage(
+        symbols=symbols, previous_end=previous_end,
+        through=datetime.combine(new_day, datetime.min.time(), tzinfo=timezone.utc),
+    )
+    if next_retry_window(prior_plan=plan, coverage=exact, symbols=symbols) != proposed:
+        return _hand_off("waiting_for_evidence", "inconclusive_retry_incomplete_history")
+    if validation.get("blockers"):
+        return _hand_off("blocked", "inconclusive_retry_recommendation_blocked")
+    if not daily_budget_available:
+        return _hand_off("deferred", "daily_limit_reached")
+    try:
+        queued = await queue_inconclusive_advisor_retry(
+            recommendation=recommendation,
+            queue_enabled=bool(getattr(settings, "advisor_validation_queue_enabled", False)),
+            previous_run_id=str(context["run_id"]),
+            previous_end=prior_day, new_end=new_day, attempt=attempt,
+            candidate_repository=candidate_repository,
+            evolution_repository=evolution_repository,
+        )
+    except (AdvisorQueueBlocked, ValueError) as exc:
+        return _hand_off("blocked", f"inconclusive_retry_refused:{exc}")
+    return _hand_off(
+        queued.get("status") or "queued", "inconclusive_new_historical_evidence",
+        evolution_run_id=queued.get("evolution_run_id"),
+        candidate_id=queued.get("candidate_id"),
+        hypothesis_identity_fingerprint=queued.get("hypothesis_identity_fingerprint"),
+        retry_attempt=attempt, historical_end_date=new_day.isoformat(),
     )
 
 
@@ -163,6 +255,21 @@ async def run_advisor_autonomous_learning_once(
             validation = (recommendation or {}).get("validation") or {}
             if recommendation is None:
                 hand_off = _hand_off("blocked", "no_matching_recommendation_in_report")
+            elif (
+                validation.get("status") == "rejected"
+                and validation.get("candidate_status") == "rejected"
+                and (validation.get("follow_up") or {}).get("outcome") == "inconclusive"
+                and (validation.get("follow_up") or {}).get("stage") == "rejected"
+            ):
+                hand_off = await _retry_after_inconclusive(
+                    recommendation=recommendation,
+                    settings=settings, advisor_repository=advisor_repository,
+                    candidate_repository=candidate_repository,
+                    evolution_repository=evolution_repository,
+                    daily_budget_available=queued_today + queued_this_run < daily_limit,
+                )
+                if hand_off["status"] == "queued":
+                    queued_this_run += 1
             elif validation.get("status") not in {None, "not_queued"}:
                 hand_off = _hand_off(
                     "existing",

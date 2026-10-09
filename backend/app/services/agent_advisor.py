@@ -2661,7 +2661,7 @@ def _agent_process(
         (
             row for identity in identities
             for row in hypothesis_outcomes
-            if str(row.get("hypothesis_identity_fingerprint")) == identity
+            if str(row.get("base_hypothesis_identity_fingerprint") or row.get("hypothesis_identity_fingerprint")) == identity
         ),
         None,
     )

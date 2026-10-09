@@ -72,6 +72,7 @@ from app.services.seed_genome_capability import (
 from app.services.legacy_runtime_parent import (
     rebuild_parent_from_block,
 )
+from app.services.agent_advisor_retry import settings_for_retry_plan, RETRY_VERSION
 from app.services.strategy_baseline import get_strategy_baseline
 from app.services.strategy_parameter_registry import (
     AUTONOMOUS_FORBIDDEN_PARAMETERS,
@@ -505,16 +506,25 @@ def build_parameter_evolution_plan(
             "Parent genome was mutated while building children"
         )
 
-    symbols = list(dict.fromkeys(settings.market_data_symbol_list))
+    try:
+        plan_settings = settings_for_retry_plan(
+            block=block, settings=settings, lineage=lineage,
+            parent_fingerprint=parent_fingerprint,
+        )
+    except (ValueError, TypeError) as exc:
+        raise AutonomousParameterEvolutionBlocked(
+            f"Unverifiable advisor retry: {exc}"
+        ) from exc
+    symbols = list(dict.fromkeys(plan_settings.market_data_symbol_list))
     if not symbols:
         raise AutonomousParameterEvolutionBlocked(
             "Parameter evolution requires explicit symbols"
         )
-    periods = _periods(settings)
+    periods = _periods(plan_settings)
     protocols = {
         stage: {
             symbol: build_historical_validation_protocol(
-                settings=settings,
+                settings=plan_settings,
                 symbol=symbol,
                 evaluation_start=period["evaluation_start"],
                 evaluation_end=period["evaluation_end"],
@@ -561,6 +571,7 @@ def build_parameter_evolution_plan(
         ),
         "backtest_mode": BacktestMode.FAITHFUL.value,
         "selection_trial_count": len(variants),
+        **({"advisor_retry": deepcopy(block["retry"])} if block.get("retry") else {}),
         "one_parameter_per_child": True,
         "same_costs_data_protocol_for_parent_and_child": True,
         "purged_walk_forward_required": True,
