@@ -28,7 +28,10 @@ from app.services.agent_advisor_queue import (
     AdvisorQueueBlocked,
     queue_recommendation_validation,
 )
-from app.services.agent_inactivity_learning import HYPOTHESIS_PARAMETER
+from app.services.agent_inactivity_learning import (
+    CLASS_INSUFFICIENT_EVIDENCE,
+    HYPOTHESIS_PARAMETER,
+)
 from app.services.knowledge_bank import to_json_compatible
 
 
@@ -75,6 +78,7 @@ async def run_advisor_autonomous_learning_once(
         "hypotheses_queued": 0,
         "hypotheses_existing": 0,
         "hypotheses_blocked": 0,
+        "agents_waiting_for_evidence": 0,
         "errors": 0,
         "authority": _authority(),
     }
@@ -129,11 +133,28 @@ async def run_advisor_autonomous_learning_once(
         if not analysis:
             continue
         hypothesis = analysis.get("hypothesis") or {}
+        gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
-        if hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
+        if analysis.get("classification") == CLASS_INSUFFICIENT_EVIDENCE or (
+            hypothesis.get("kind") != HYPOTHESIS_PARAMETER and gaps
+        ):
+            # Register what is missing and keep collecting; the next cycle
+            # reassesses as soon as the dataset fingerprint changes.
+            hand_off = _hand_off(
+                "waiting_for_evidence",
+                ",".join(str(gap.get("code")) for gap in gaps) or "evidence_floor",
+                evidence_gaps=gaps,
+                reassessment=analysis.get("reassessment"),
+            )
+        elif hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
             hand_off = _hand_off("not_applicable", "no_parameter_hypothesis")
         elif hypothesis.get("blockers"):
-            hand_off = _hand_off("blocked", ",".join(hypothesis["blockers"]))
+            hand_off = _hand_off(
+                "waiting_for_evidence" if "insufficient_evidence_observation_only" in hypothesis["blockers"] else "blocked",
+                ",".join(hypothesis["blockers"]),
+                evidence_gaps=gaps or None,
+                reassessment=analysis.get("reassessment"),
+            )
         elif analysis.get("confidence") not in {"high", "medium"}:
             hand_off = _hand_off("blocked", "low_confidence")
         else:
@@ -184,6 +205,8 @@ async def run_advisor_autonomous_learning_once(
             result["hypotheses_existing"] += 1
         elif hand_off["status"] in {"blocked", "deferred"}:
             result["hypotheses_blocked"] += 1
+        elif hand_off["status"] == "waiting_for_evidence":
+            result["agents_waiting_for_evidence"] = int(result.get("agents_waiting_for_evidence") or 0) + 1
         try:
             saved, created = await advisor_repository.save_inactivity_analysis(
                 analysis=analysis,

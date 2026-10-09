@@ -69,6 +69,9 @@ from app.services.research_validation import (
 from app.services.seed_genome_capability import (
     SEED_GENOME_CAPABILITY_CONTRACTS,
 )
+from app.services.legacy_runtime_parent import (
+    rebuild_parent_from_block,
+)
 from app.services.strategy_baseline import get_strategy_baseline
 from app.services.strategy_parameter_registry import (
     AUTONOMOUS_FORBIDDEN_PARAMETERS,
@@ -354,11 +357,19 @@ def build_parameter_evolution_plan(
             "Candidate lineage does not match its frozen parent"
         )
 
-    baseline = get_strategy_baseline(lineage)
-    if baseline is None or baseline.source != "seed":
+    # The parent is either the seed baseline or a versioned legacy runtime
+    # parent. Both are rebuilt here from code constants (seed genome, legacy
+    # key list, documented runtime defaults) and must reproduce the frozen
+    # fingerprint; a parent that cannot be rebuilt is never replayed.
+    resolved = rebuild_parent_from_block(
+        lineage=lineage, parent_block=parent_block
+    )
+    if resolved.baseline is None or resolved.blockers:
         raise AutonomousParameterEvolutionBlocked(
-            "Parent is not a runtime-faithful seed baseline"
+            "Parent is not a runtime-faithful seed or legacy runtime baseline: "
+            + ", ".join(resolved.blockers or ("parent_unresolved",))
         )
+    baseline = resolved.baseline
     parent_genome = deepcopy(baseline.genome)
     parent_fingerprint = genome_fingerprint(parent_genome)
     if (
@@ -525,6 +536,7 @@ def build_parameter_evolution_plan(
             "genome": parent_genome,
             "genome_fingerprint": parent_fingerprint,
             "strategy_version": lineage,
+            **({"legacy": deepcopy(resolved.legacy)} if resolved.legacy else {}),
         },
         "mutation": sweep_metadata,
         "variants": [

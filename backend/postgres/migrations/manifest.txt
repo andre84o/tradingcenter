@@ -71,3 +71,4 @@
 077_champion_health_halt_reason.sql
 078_agent_advisor_ai_syntheses.sql
 079_agent_advisor_autonomous_learning.sql
+080_agent_advisor_learning_recovery.sql

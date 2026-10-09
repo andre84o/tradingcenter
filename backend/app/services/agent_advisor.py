@@ -32,12 +32,15 @@ from app.services.agent_inactivity_learning import (
     CLASS_INSUFFICIENT_EVIDENCE,
     CLASS_MISCALIBRATED_THRESHOLD,
     CLASS_STRUCTURAL,
+    CLASS_TECHNICAL_FAULT,
     CLASS_TRADING,
     analyze_agent_inactivity,
 )
+from app.services.agent_advisor_process import build_agent_process
 from app.services.agent_recommendations import build_agent_recommendations
 from app.services.agent_root_cause import analyze_agent_root_cause
 from app.services.legacy_genome import classify_parent_relation
+from app.services.legacy_runtime_parent import resolve_validation_parent
 from app.services.strategy_baseline import get_strategy_baseline
 from app.services.autonomous_strategy_evolution import EVIDENCE_FLOORS
 from app.services.knowledge_bank import (
@@ -2555,8 +2558,16 @@ def _genome_identity(agent: dict[str, Any]) -> dict[str, Any] | None:
             "identity_basis": "stored_genome_fingerprint",
         }
     relation = classify_parent_relation(agent_genome=genome, parent_genome=baseline.genome)
+    resolved = resolve_validation_parent(
+        lineage=str(agent.get("lineage") or ""), agent_genome=genome
+    )
     return {
         "version": relation["version"],
+        "validation_parent_kind": resolved.kind,
+        "validation_parent_genome_fingerprint": (
+            canonical_fingerprint(resolved.baseline.genome) if resolved.baseline else None
+        ),
+        "validation_parent_blockers": list(resolved.blockers),
         "relation": relation["relation"],
         "legacy": relation["legacy"],
         "missing_keys": relation["missing_keys"],
@@ -2625,6 +2636,44 @@ def _legacy_genome_findings(
     ]
 
 
+def _agent_process(
+    *,
+    root_cause: dict[str, Any] | None,
+    inactivity: dict[str, Any] | None,
+    recommendations: list[dict[str, Any]],
+    hypothesis_outcomes: list[dict[str, Any]],
+    settings: dict[str, Any],
+    diagnostics_ready: bool,
+) -> dict[str, Any] | None:
+    """Ordered process view: diagnosis → evidence → hypothesis → chain."""
+
+    if not diagnostics_ready and root_cause is None and inactivity is None:
+        return None
+    identities = [
+        str(rec.get("hypothesis_identity_fingerprint"))
+        for rec in recommendations
+        if rec.get("hypothesis_identity_fingerprint")
+    ]
+    inactivity_identity = (inactivity or {}).get("hypothesis_identity_fingerprint")
+    if inactivity_identity:
+        identities.insert(0, str(inactivity_identity))
+    outcome = next(
+        (
+            row for identity in identities
+            for row in hypothesis_outcomes
+            if str(row.get("hypothesis_identity_fingerprint")) == identity
+        ),
+        None,
+    )
+    return build_agent_process(
+        root_cause=root_cause,
+        inactivity=inactivity,
+        recommendations=recommendations,
+        hypothesis_outcome=outcome,
+        settings=settings,
+    )
+
+
 def _persisted_inactivity(
     persisted: dict[str, Any] | None,
     analysis: dict[str, Any],
@@ -2636,6 +2685,7 @@ def _persisted_inactivity(
         "current_dataset": persisted.get("dataset_fingerprint") == analysis.get("dataset_fingerprint"),
         "classification": persisted.get("classification"),
         "hand_off": persisted.get("hand_off") or {},
+        "evidence_gaps": list(persisted.get("evidence_gaps") or []),
         "observed_at": persisted.get("observed_at"),
     }
 
@@ -2645,12 +2695,29 @@ def _inactivity_findings(
     analysis: dict[str, Any],
 ) -> list[dict[str, Any]]:
     classification = str(analysis.get("classification") or "")
-    if classification in {CLASS_TRADING, CLASS_INSUFFICIENT_EVIDENCE}:
+    if classification == CLASS_TRADING:
         return []
     summary = analysis.get("summary") or {}
     hypothesis = analysis.get("hypothesis") or {}
-    severity = WARNING if classification in {CLASS_MISCALIBRATED_THRESHOLD, CLASS_STRUCTURAL} else INFO
-    if classification == CLASS_MISCALIBRATED_THRESHOLD:
+    gaps = list(analysis.get("evidence_gaps") or [])
+    severity = (
+        CRITICAL if classification == CLASS_TECHNICAL_FAULT
+        else WARNING if classification in {CLASS_MISCALIBRATED_THRESHOLD, CLASS_STRUCTURAL}
+        else INFO
+    )
+    if classification == CLASS_INSUFFICIENT_EVIDENCE:
+        action = _text(
+            "Ingen bedömning ännu. Systemet fortsätter samla beslut och omprövar automatiskt när underlaget förändras: "
+            + "; ".join(str((gap.get("text") or {}).get("sv") or gap.get("code")) for gap in gaps),
+            "No verdict yet. The system keeps collecting decisions and reassesses automatically when the dataset changes: "
+            + "; ".join(str((gap.get("text") or {}).get("en") or gap.get("code")) for gap in gaps),
+        )
+    elif classification == CLASS_TECHNICAL_FAULT:
+        action = _text(
+            str(((hypothesis.get("reason") or {}).get("sv")) or "Åtgärda det tekniska felet; analysen omprövas när beslut åter persisteras."),
+            str(((hypothesis.get("reason") or {}).get("en")) or "Fix the technical fault; the analysis reassesses once decisions are persisted again."),
+        )
+    elif classification == CLASS_MISCALIBRATED_THRESHOLD:
         action = _text(
             f"Hypotes {hypothesis.get('parameter')} {hypothesis.get('direction')} i parameterspåret"
             + (" är blockerad: " + ", ".join(hypothesis.get("blockers") or []) if hypothesis.get("blockers") else " kan köas (operatör eller ADVISOR_AUTO_HYPOTHESIS_ENABLED)."),
@@ -2685,6 +2752,8 @@ def _inactivity_findings(
                 "confidence": analysis.get("confidence"),
                 "summary": summary,
                 "hypothesis": hypothesis or None,
+                "evidence_gaps": gaps,
+                "reassessment": analysis.get("reassessment"),
             },
             strength=analysis.get("confidence"),
             hypothesis_family="inactivity_learning",
@@ -3073,12 +3142,19 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
                                          version_key="strategy_version_id")
         ]
+        excluded_inactivity_decisions = sum(
+            int(row.get("decisions") or 0)
+            for row in inactivity_rows.get(agent_id, [])
+            if not _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                             version_key="strategy_version_id")
+        )
         inactivity = (
             analyze_agent_inactivity(
                 agent=agent,
                 period_rows=agent_inactivity_rows,
                 root_cause=root_cause,
                 window_days=inactivity_window_days,
+                excluded_decisions=excluded_inactivity_decisions,
             )
             if inactivity_ready and inactivity_window_days > 0 and root_cause is not None else None
         )
@@ -3103,6 +3179,14 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             if root_cause is not None and outcomes_ready and (sections.get("validation_runs") or {}).get("available", True) else []
         )
         all_recommendations.extend(agent_recommendations)
+        process = _agent_process(
+            root_cause=root_cause,
+            inactivity=inactivity,
+            recommendations=agent_recommendations,
+            hypothesis_outcomes=hypothesis_outcomes,
+            settings=settings,
+            diagnostics_ready=diagnostics_ready,
+        )
         evidence_status = {
             "decisions_in_window": int(decisions.get("decisions") or 0),
             "closed_outcomes_in_window": profile["n"] if outcomes_ready else None,
@@ -3124,6 +3208,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "evidence_status": evidence_status,
                 "genome_identity": genome_identity,
                 "inactivity": inactivity,
+                "process": process,
                 "agent_id": agent_id,
                 "agent_number": agent.get("agent_number"),
                 "lineage": agent.get("lineage"),

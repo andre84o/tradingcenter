@@ -50,15 +50,10 @@ from app.services.autonomous_strategy_evolution import (
     genome_fingerprint,
     hypothesis_identity,
 )
-from app.services.legacy_genome import (
-    RELATION_EQUAL,
-    classify_parent_relation,
-    replay_faithfulness_blockers,
-)
+from app.services.legacy_runtime_parent import resolve_validation_parent
 from app.services.seed_genome_capability import (
     SEED_GENOME_CAPABILITY_CONTRACTS,
 )
-from app.services.strategy_baseline import get_strategy_baseline
 from app.services.strategy_parameter_registry import (
     AUTONOMOUS_FORBIDDEN_PARAMETERS,
     autonomous_sweep_policy,
@@ -144,42 +139,27 @@ def _values_equal(left: Any, right: Any) -> bool:
 def _seed_parent(
     agent: dict[str, Any],
     parameter: str | None = None,
-) -> tuple[Any, list[str], dict[str, Any] | None]:
-    """Resolve the frozen seed parent the parameter track would test.
+) -> tuple[Any, list[str], dict[str, Any] | None, dict[str, Any] | None]:
+    """Resolve the frozen parent the parameter track would test.
 
-    Returns ``(baseline, blockers, relation)``. ``relation`` is the legacy
-    genome comparability classification of the stored agent genome against
-    the seed parent. A legacy sizing difference blocks the current economic
-    replay runner even when the proposed parameter changes signal logic.
+    Returns ``(baseline, blockers, relation, parent_block)``. An agent equal
+    to its seed validates against the seed; a ``legacy_sizing_only`` agent
+    validates against the versioned legacy runtime parent (seed plus the
+    runtime defaults it actually runs with), so economic replay is faithful
+    without touching the stored genome; an explicitly mutated genome is
+    blocked.
     """
 
-    lineage = str(agent.get("lineage") or "").strip()
-    blockers: list[str] = []
-    try:
-        baseline = get_strategy_baseline(lineage)
-    except ValueError:
-        baseline = None
-        blockers.append("ambiguous_lineage_baseline")
-    if baseline is None:
-        return None, blockers or ["lineage_has_no_seed_baseline"], None
-    if baseline.source != "seed":
-        return baseline, ["parent_is_not_seed_baseline"], None
     genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
-    relation = classify_parent_relation(
-        agent_genome=genome,
-        parent_genome=baseline.genome,
+    resolved = resolve_validation_parent(
+        lineage=str(agent.get("lineage") or ""), agent_genome=genome
     )
-    if parameter is None:
-        if relation["relation"] != RELATION_EQUAL:
-            blockers.append(
-                "agent_genome_differs_from_seed_parent:"
-                + ",".join(relation["differing_keys"])
-            )
-    else:
-        blockers.extend(
-            replay_faithfulness_blockers(relation=relation, parameter=parameter)
-        )
-    return baseline, blockers, relation
+    return (
+        resolved.baseline,
+        list(resolved.blockers),
+        resolved.relation,
+        resolved.parent_block(),
+    )
 
 
 def _genome_identity(relation: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -270,7 +250,7 @@ def _parameter_validation(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return (validation block, proposed change block) for a parameter."""
 
-    baseline, blockers, relation = _seed_parent(agent, parameter)
+    baseline, blockers, relation, parent_block = _seed_parent(agent, parameter)
     genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
     current = _d(genome.get(parameter))
     if parameter in AUTONOMOUS_FORBIDDEN_PARAMETERS:
@@ -328,6 +308,7 @@ def _parameter_validation(
             and queue_enabled
         ),
         "genome_identity": _genome_identity(relation),
+        "parent": parent_block,
         "follow_up": prior,
     }
     change = {
@@ -354,7 +335,7 @@ def _categorical_validation(
     queue_enabled: bool,
     outcomes_by_identity: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    baseline, blockers, relation = _seed_parent(agent, "score_normalization_policy")
+    baseline, blockers, relation, parent_block = _seed_parent(agent, "score_normalization_policy")
     genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
     live = str(genome.get("score_normalization_policy") or SCORE_NORMALIZATION_LEGACY_V1)
     if live != SCORE_NORMALIZATION_LEGACY_V1:
@@ -391,6 +372,7 @@ def _categorical_validation(
             not blockers and status["status"] == STATUS_NOT_QUEUED and queue_enabled
         ),
         "genome_identity": _genome_identity(relation),
+        "parent": parent_block,
         "follow_up": prior,
     }
     change = {

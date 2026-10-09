@@ -210,6 +210,13 @@ def derive_hypothesis_outcome(
         elif status == "WAITING":
             stage, outcome = STAGE_BRIDGE_WAITING, OUTCOME_PENDING
             reason = str(bridge.get("reason") or bridge.get("first_failed_gate") or "bridge_waiting")
+            if reason == "evidence_policy_not_enough_evidence":
+                lesson = _lesson(
+                    "evidence_policy_waiting",
+                    "Evidence Policy har inte tillräckligt många oberoende replikationer ännu. Systemet väntar på fler analyser, ingen operatörsåtgärd krävs än.",
+                    "Evidence Policy does not yet have enough independent replications. The system waits for more analyses; no operator action is needed yet.",
+                    missing_evidence=["independent_replications"],
+                )
             age = _age(row.get("bridge_decided_at"), now)
             if age is not None and age > BRIDGE_WAITING_STALE_AFTER:
                 reason = f"bridge_waiting_stale:{reason}"
@@ -237,6 +244,20 @@ def derive_hypothesis_outcome(
         if candidate_status in {"validated", "challenger", "promoted"} or final == "validated":
             stage, outcome = STAGE_VALIDATED, OUTCOME_PENDING
             reason = "awaiting_challenger_bridge"
+        elif (
+            (candidate_status == "rejected" or final == "rejected")
+            and str(summary.get("classification") or "") == "INCONCLUSIVE"
+        ):
+            # Not enough holdout evidence is a gap to close, not a verdict.
+            stage, outcome = STAGE_REJECTED, OUTCOME_INCONCLUSIVE
+            reason = str(summary.get("decision") or "INSUFFICIENT_EVIDENCE").lower()
+            lesson = _lesson(
+                "validation_inconclusive",
+                f"{parameter} {direction} fick inget avgörande i walk-forward ({reason}): för få fönster eller affärer för att skilja barn från förälder. Hypotesen förkastas inte; den omprövas när mer historik eller fler symboler finns.",
+                f"{parameter} {direction} was inconclusive in walk-forward ({reason}): too few windows or trades to separate child from parent. The hypothesis is not refuted; it is reassessed when more history or symbols exist.",
+                parameter=parameter, direction=direction, reason=reason,
+                missing_evidence=["holdout_windows_or_trades"],
+            )
         elif candidate_status == "rejected" or final == "rejected":
             stage, outcome = STAGE_REJECTED, OUTCOME_NOT_SUPPORTED
             reason = str(summary.get("classification") or summary.get("decision") or summary.get("reason") or "rejected")
