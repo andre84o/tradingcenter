@@ -41,6 +41,11 @@ from app.domain.research import (
     ResearchExperimentType,
     ResearchExperimentWindowsResponse,
 )
+from app.services.agent_advisor import build_agent_advisor_report
+from app.services.agent_advisor_repository import (
+    AgentAdvisorRepositoryError,
+    PostgresAgentAdvisorRepository,
+)
 from app.services.agent_replay import (
     build_decision_timeline,
     build_episode_replay,
@@ -1048,6 +1053,56 @@ async def learning_analysis_provenance(
             detail="Learning analysis not found",
         )
     return result
+
+
+def _require_agent_advisor_repository():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Agent advisor requires PostgreSQL",
+        )
+    try:
+        return PostgresAgentAdvisorRepository(settings=settings)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent advisor database is unavailable",
+        ) from exc
+
+
+@protected_api.get("/advisor/report")
+async def agent_advisor_report(
+    decision_hours: int = 24,
+    outcome_days: int = 30,
+):
+    """Deterministic, read-only diagnosis of the PAPER colony."""
+
+    if not 1 <= decision_hours <= 168:
+        raise HTTPException(
+            status_code=400,
+            detail="decision_hours must be between 1 and 168",
+        )
+    if not 1 <= outcome_days <= 180:
+        raise HTTPException(
+            status_code=400,
+            detail="outcome_days must be between 1 and 180",
+        )
+    repository = _require_agent_advisor_repository()
+    try:
+        evidence = await repository.collect_evidence(
+            decision_hours=decision_hours,
+            outcome_days=outcome_days,
+        )
+    except AgentAdvisorRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent advisor unavailable",
+        ) from exc
+    return build_agent_advisor_report(evidence)
 
 
 @protected_api.get("/champion-health/current")

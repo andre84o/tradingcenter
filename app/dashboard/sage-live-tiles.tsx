@@ -195,7 +195,7 @@ const humanize = (s: string | null | undefined) => (s ? s.replace(/_/g, " ") : "
 const cache = new Map<string, { at: number; promise: Promise<unknown> }>();
 const TTL_MS = 15_000;
 
-async function apiGet<T>(apiUrl: string, path: string, token: string, force = false): Promise<T> {
+export async function apiGet<T>(apiUrl: string, path: string, token: string, force = false): Promise<T> {
   const key = `${apiUrl}${path}`;
   const hit = cache.get(key);
   if (!force && hit && Date.now() - hit.at < TTL_MS) return hit.promise as Promise<T>;
@@ -218,7 +218,7 @@ function useToken() {
 type Loadable<T> = { data: T | null; error: string | null; loading: boolean };
 
 /** Runs `load` on mount (and every `pollMs`), exposing loading/error state. */
-function useLoad<T>(
+export function useLoad<T>(
   deps: unknown[],
   load: (getToken: () => Promise<string>, force: boolean) => Promise<T>,
   pollMs?: number,

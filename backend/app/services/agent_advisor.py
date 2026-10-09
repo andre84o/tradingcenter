@@ -1,0 +1,2781 @@
+"""Agent Strategy Advisor v1: deterministic diagnosis of the PAPER colony.
+
+The advisor answers three operator questions from evidence that the system
+already persists:
+
+* is something broken in the flow that keeps agents from working?
+* why are agents not trading?
+* why are agents not profitable, and what should be tested next?
+
+Phase 1 is fully deterministic. No AI provider is called. Every finding
+cites the evidence it was derived from, and every strategy suggestion is a
+research proposal for the existing validation chain (Replay -> purged
+walk-forward -> PAPER Shadow -> Promotion Gate). The advisor never mutates
+genomes, Risk Guard, PAPER execution, Champion state or LIVE authority.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any, Iterable
+
+from app.services.autonomous_strategy_evolution import EVIDENCE_FLOORS
+from app.services.knowledge_bank import (
+    canonical_fingerprint,
+    to_json_compatible,
+)
+from app.services.loss_path_analyzer import estimate_break_even_mfe_pct
+from app.services.paper_agent_diagnostics import evidence_strength
+
+
+ADVISOR_VERSION = "agent-strategy-advisor-v1"
+
+CRITICAL = "critical"
+WARNING = "warning"
+INFO = "info"
+SEVERITY_ORDER = {CRITICAL: 0, WARNING: 1, INFO: 2}
+
+CATEGORY_FLOW = "flow"
+CATEGORY_NO_TRADES = "no_trades"
+CATEGORY_PROFITABILITY = "profitability"
+CATEGORY_LEARNING = "learning"
+CATEGORY_RESEARCH = "research"
+CATEGORY_ORDER = {
+    CATEGORY_FLOW: 0,
+    CATEGORY_NO_TRADES: 1,
+    CATEGORY_PROFITABILITY: 2,
+    CATEGORY_LEARNING: 3,
+    CATEGORY_RESEARCH: 4,
+}
+
+STATUS_CRITICAL = "CRITICAL"
+STATUS_ATTENTION = "ATTENTION"
+STATUS_INCOMPLETE = "INCOMPLETE"
+STATUS_OK = "OK"
+
+CORE_WORKER_UNITS = frozenset(
+    {
+        "tradingcenter-market-data.service",
+        "tradingcenter-quant.service",
+        "tradingcenter-intelligence.service",
+        "tradingcenter-colony.service",
+    }
+)
+
+VALIDATION_PATH = (
+    "replay_runtime_faithful",
+    "purged_walk_forward",
+    "regime_analysis",
+    "evidence_policy",
+    "paper_shadow",
+    "promotion_gate",
+)
+
+# Minimum closed outcomes before profitability rules are evaluated at all,
+# and before they may exceed INFO severity.
+MIN_OUTCOMES_FOR_RULES = 5
+MIN_OUTCOMES_FOR_WARNING = 10
+
+AUTHORITY: dict[str, Any] = {
+    "observational_only": True,
+    "ai_used": False,
+    "paper_execution_authority": False,
+    "live_execution_authority": False,
+    "risk_guard_mutation": False,
+    "genome_mutation": False,
+    "candidate_creation": False,
+    "promotion_authority": False,
+}
+
+LIMITATIONS: list[dict[str, str]] = [
+    {
+        "sv": (
+            "Alla slutsatser är deskriptiva samband från persisterad "
+            "PAPER-evidens, inte bevisad kausalitet."
+        ),
+        "en": (
+            "All conclusions are descriptive associations from persisted "
+            "PAPER evidence, not proven causality."
+        ),
+    },
+    {
+        "sv": (
+            "Strategiförslag är testhypoteser. De måste gå genom Replay, "
+            "purged walk-forward, PAPER Shadow och Promotion Gate innan "
+            "något ändras."
+        ),
+        "en": (
+            "Strategy suggestions are test hypotheses. They must pass "
+            "Replay, purged walk-forward, PAPER Shadow and Promotion Gate "
+            "before anything changes."
+        ),
+    },
+    {
+        "sv": (
+            "Rådgivaren har ingen exekveringsmakt och ändrar aldrig "
+            "genomer, Risk Guard, PAPER eller LIVE."
+        ),
+        "en": (
+            "The advisor has no execution authority and never changes "
+            "genomes, Risk Guard, PAPER or LIVE."
+        ),
+    },
+]
+
+
+def _text(sv: str, en: str) -> dict[str, str]:
+    return {"sv": sv, "en": en}
+
+
+def _d(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    if not parsed.is_finite():
+        return None
+    return parsed
+
+
+def _f(value: Any, digits: int = 4) -> float | None:
+    parsed = _d(value)
+    if parsed is None:
+        return None
+    return round(float(parsed), digits)
+
+
+def _fmt(value: Any, digits: int = 2) -> str:
+    parsed = _d(value)
+    if parsed is None:
+        return "?"
+    return f"{float(parsed):.{digits}f}"
+
+
+def _pct(numerator: int, denominator: int) -> float | None:
+    if denominator <= 0:
+        return None
+    return round(numerator * 100 / denominator, 1)
+
+
+def _agent_label(agent: dict[str, Any]) -> str:
+    number = agent.get("agent_number")
+    lineage = str(agent.get("lineage") or "agent")
+    if number is not None:
+        return f"#{number} {lineage}"
+    return lineage
+
+
+def _agent_scope(
+    agent: dict[str, Any],
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "type": "agent",
+        "agent_id": str(agent.get("id")),
+        "agent_number": agent.get("agent_number"),
+        "lineage": agent.get("lineage"),
+        "symbol": symbol,
+        "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+        "genome_fingerprint": agent.get("genome_fingerprint"),
+    }
+
+
+def _system_scope(**extra: Any) -> dict[str, Any]:
+    return {"type": "system", **extra}
+
+
+def _finding(
+    *,
+    code: str,
+    severity: str,
+    category: str,
+    scope: dict[str, Any],
+    title: dict[str, str],
+    detail: dict[str, str],
+    action: dict[str, str],
+    evidence: dict[str, Any] | None = None,
+    strength: str | None = None,
+    hypothesis_family: str | None = None,
+    requires_validation: bool = False,
+) -> dict[str, Any]:
+    scope_key = ":".join(
+        str(scope.get(key))
+        for key in (
+            "agent_id",
+            "lineage",
+            "symbol",
+            "unit",
+            "component",
+            "candidate_id",
+            "recommendation_key",
+            "strategy_version_id",
+            "genome_fingerprint",
+        )
+        if scope.get(key) is not None
+    )
+    return {
+        "id": f"{code}:{scope_key}" if scope_key else code,
+        "code": code,
+        "severity": severity,
+        "category": category,
+        "scope": scope,
+        "title": title,
+        "detail": detail,
+        "action": action,
+        "evidence": to_json_compatible(evidence or {}),
+        "evidence_strength": strength,
+        "hypothesis_family": hypothesis_family,
+        "validation_path": (
+            list(VALIDATION_PATH) if requires_validation else None
+        ),
+    }
+
+
+def _capped(severity: str, sample_size: int) -> str:
+    """Small samples may inform, never alarm."""
+
+    if sample_size < MIN_OUTCOMES_FOR_WARNING and severity != INFO:
+        return INFO
+    return severity
+
+
+# ---------------------------------------------------------------------------
+# Risk Guard reason guidance
+# ---------------------------------------------------------------------------
+
+RISK_REASON_GUIDANCE: dict[str, dict[str, dict[str, str]]] = {
+    "confidence_below_threshold": {
+        "why": _text(
+            "Signalens confidence ligger under genomets min_confidence.",
+            "Signal confidence is below the genome min_confidence.",
+        ),
+        "action": _text(
+            "Jämför min_confidence med entry_threshold. För BUY är "
+            "confidence lika med |score|, så min_confidence över "
+            "entry_threshold blockerar en del av alla köpsignaler. Testa "
+            "min_confidence via parameterspåret.",
+            "Compare min_confidence with entry_threshold. For BUY, "
+            "confidence equals |score|, so min_confidence above "
+            "entry_threshold blocks part of every buy signal. Test "
+            "min_confidence through the parameter track.",
+        ),
+    },
+    "trade_cooldown": {
+        "why": _text(
+            "Köpet kom inom genomets cooldown efter förra affären.",
+            "The buy arrived inside the genome cooldown after the last "
+            "trade.",
+        ),
+        "action": _text(
+            "Normalt skydd mot överhandel. Om det dominerar, granska om "
+            "signalen flimrar runt tröskeln snarare än att sänka "
+            "cooldown.",
+            "Normal over-trading protection. If it dominates, check "
+            "whether the signal flickers around the threshold rather "
+            "than lowering the cooldown.",
+        ),
+    },
+    "critic_entry_block": {
+        "why": _text(
+            "Claude Critic flaggade block_entry för symbolen.",
+            "The Claude Critic flagged block_entry for the symbol.",
+        ),
+        "action": _text(
+            "Critic körs bara när Quant och Macro är oense. Granska "
+            "critic-utfallen i AI-shadow-utvärderingen innan något "
+            "ändras.",
+            "The critic only runs when Quant and Macro disagree. Review "
+            "critic outcomes in the AI shadow evaluation before changing "
+            "anything.",
+        ),
+    },
+    "event_risk_guard": {
+        "why": _text(
+            "Händelserisken nådde genomets max_event_risk.",
+            "Event risk reached the genome max_event_risk.",
+        ),
+        "action": _text(
+            "Avsiktligt skydd vid kritiska Fed/SEC-händelser. Kontrollera "
+            "att nyhetsflödena är färska och inte fastnat på en gammal "
+            "händelse.",
+            "Intentional protection around critical Fed/SEC events. "
+            "Check that the event feeds are fresh and not stuck on an "
+            "old event.",
+        ),
+    },
+    "colony_daily_loss_guard": {
+        "why": _text(
+            "Kolonins dagliga förlustgräns är nådd.",
+            "The colony daily loss limit has been reached.",
+        ),
+        "action": _text(
+            "Inga nya köp förrän nästa UTC-dag. Granska vilka agenter "
+            "som orsakade dagens förlust.",
+            "No new entries until the next UTC day. Review which agents "
+            "caused today's loss.",
+        ),
+    },
+    "colony_total_exposure_guard": {
+        "why": _text(
+            "Kolonins totala exponering skulle överskrida gränsen.",
+            "Colony total exposure would exceed its limit.",
+        ),
+        "action": _text(
+            "Öppna positioner tar upp hela exponeringsutrymmet. "
+            "Kontrollera att positioner faktiskt stängs av SL/TP eller "
+            "max hold.",
+            "Open positions consume the whole exposure budget. Check "
+            "that positions actually close through SL/TP or max hold.",
+        ),
+    },
+    "insufficient_risk_capacity": {
+        "why": _text(
+            "Godkänd positionsstorlek blev under minsta notional.",
+            "The approved position size fell below the minimum "
+            "notional.",
+        ),
+        "action": _text(
+            "Agentens kapital eller riskbudget är för liten. Detta är "
+            "ofta ett tecken på att agenten redan förlorat mycket.",
+            "The agent capital or risk budget is too small. This often "
+            "means the agent has already lost a lot.",
+        ),
+    },
+    "risk_policy_below_min_notional": {
+        "why": _text(
+            "Recovery-policyns storlek blev under minsta notional.",
+            "The recovery policy size fell below the minimum notional.",
+        ),
+        "action": _text(
+            "PROBATION eller drawdown-tak krymper positionen under "
+            "minimum. Agenten kan inte samla återhämtningsevidens.",
+            "PROBATION or drawdown caps shrink the position below the "
+            "minimum. The agent cannot collect recovery evidence.",
+        ),
+    },
+    "critic_high_risk_below_min_notional": {
+        "why": _text(
+            "Critic-reducerad storlek blev under minsta notional.",
+            "The critic-reduced size fell below the minimum notional.",
+        ),
+        "action": _text(
+            "Kombinationen av critic high risk och litet kapital "
+            "blockerar köp helt.",
+            "The combination of critic high risk and small capital "
+            "blocks entries entirely.",
+        ),
+    },
+    "max_drawdown_guard": {
+        "why": _text(
+            "Agentens drawdown har nått genomets max_drawdown_pct "
+            "(legacy-riskpolicy).",
+            "The agent drawdown reached the genome max_drawdown_pct "
+            "(legacy risk policy).",
+        ),
+        "action": _text(
+            "Detta är ett flödeslås: en agent som inte får handla kan "
+            "aldrig återhämta sin drawdown. Den befintliga opt-in-paret "
+            "lifecycle-policy-v1 och risk-guard-recovery-v1 ersätter "
+            "låset med PROBATION och mindre positioner. Migrering kräver "
+            "ett separat beslut.",
+            "This is a flow lock: an agent that may not trade can never "
+            "recover its drawdown. The existing opt-in pair "
+            "lifecycle-policy-v1 and risk-guard-recovery-v1 replaces the "
+            "lock with PROBATION and smaller positions. Migration needs "
+            "a separate decision.",
+        ),
+    },
+    "lifecycle_no_new_entry": {
+        "why": _text(
+            "Agenten är RETIRED eller DEAD i lifecycle v1.",
+            "The agent is RETIRED or DEAD in lifecycle v1.",
+        ),
+        "action": _text(
+            "Förväntat beteende. Agenten bör ersättas av en ny linje "
+            "eller klon.",
+            "Expected behaviour. The agent should be replaced by a new "
+            "lineage or clone.",
+        ),
+    },
+    "execution_halted": {
+        "why": _text(
+            "Agenten har execution_halted satt.",
+            "The agent has execution_halted set.",
+        ),
+        "action": _text(
+            "Utred halt-orsaken innan haltet hävs.",
+            "Investigate the halt reason before clearing the halt.",
+        ),
+    },
+    "market_data_stale": {
+        "why": _text(
+            "Marknadsreferensen var för gammal vid beslutet.",
+            "The market reference was too old at decision time.",
+        ),
+        "action": _text(
+            "Kontrollera market-data- och realtime-execution-tjänsterna.",
+            "Check the market-data and realtime-execution services.",
+        ),
+    },
+    "market_data_freshness_unknown": {
+        "why": _text(
+            "Marknadsreferensens ålder var okänd vid beslutet.",
+            "The market reference age was unknown at decision time.",
+        ),
+        "action": _text(
+            "Kontrollera att marknadsobservationer persisteras.",
+            "Check that market observations are persisted.",
+        ),
+    },
+}
+
+_GENERIC_REASON = {
+    "why": _text(
+        "Risk Guard avslog köpet.",
+        "Risk Guard rejected the entry.",
+    ),
+    "action": _text(
+        "Granska risk_evaluations för beslutet i Decision Provenance.",
+        "Review risk_evaluations for the decision in Decision "
+        "Provenance.",
+    ),
+}
+
+
+def _reason_guidance(reason: str) -> dict[str, dict[str, str]]:
+    return RISK_REASON_GUIDANCE.get(reason, _GENERIC_REASON)
+
+
+# ---------------------------------------------------------------------------
+# Flow rules
+# ---------------------------------------------------------------------------
+
+
+def _section_findings(
+    sections: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    findings = []
+    for name, section in sorted(sections.items()):
+        if section.get("available", False):
+            continue
+        findings.append(
+            _finding(
+                code="advisor_evidence_unavailable",
+                severity=WARNING,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(component=name),
+                title=_text(
+                    f"Evidens saknas: {name}",
+                    f"Evidence unavailable: {name}",
+                ),
+                detail=_text(
+                    "Rådgivaren kunde inte läsa denna källa. Slutsatser "
+                    "som beror på den saknas i rapporten.",
+                    "The advisor could not read this source. Conclusions "
+                    "that depend on it are missing from the report.",
+                ),
+                action=_text(
+                    "Kontrollera databasen och tjänsten bakom källan.",
+                    "Check the database and the service behind the "
+                    "source.",
+                ),
+                evidence={"error": section.get("error")},
+            )
+        )
+    return findings
+
+
+def _worker_findings(
+    workers: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    if not workers:
+        return []
+    findings = []
+    observable = [
+        worker
+        for worker in workers
+        if worker.get("status") not in {"unknown", "unavailable"}
+    ]
+    if not observable:
+        findings.append(
+            _finding(
+                code="worker_health_unobservable",
+                severity=INFO,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(),
+                title=_text(
+                    "Workerstatus kan inte läsas härifrån",
+                    "Worker status is not observable from here",
+                ),
+                detail=_text(
+                    "API:t kan inte läsa systemd. Färskhetskontrollerna "
+                    "nedan är då den enda hälsosignalen.",
+                    "The API cannot read systemd. The freshness checks "
+                    "below are then the only health signal.",
+                ),
+                action=_text(
+                    "Kör API:t på samma VPS som workertjänsterna för "
+                    "full hälsobild.",
+                    "Run the API on the same VPS as the worker services "
+                    "for a full health picture.",
+                ),
+            )
+        )
+        return findings
+
+    for worker in observable:
+        status = str(worker.get("status") or "")
+        if status == "healthy":
+            continue
+        unit = str(worker.get("unit") or "")
+        core = unit in CORE_WORKER_UNITS
+        severity = (
+            CRITICAL
+            if status in {"failed", "degraded"} and core
+            else WARNING
+        )
+        findings.append(
+            _finding(
+                code="worker_unhealthy",
+                severity=severity,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(unit=unit),
+                title=_text(
+                    f"{unit} är {status}",
+                    f"{unit} is {status}",
+                ),
+                detail=_text(
+                    "En tjänst i handelskedjan körs inte normalt. Alla "
+                    "steg efter den stannar eller arbetar på gammal data.",
+                    "A service in the trading chain is not running "
+                    "normally. Every step after it stops or works on "
+                    "stale data.",
+                ),
+                action=_text(
+                    f"Kör 'journalctl -u {unit} -n 200' på VPS:en och "
+                    "åtgärda felet. Watchdogen startar om kärntjänster "
+                    "automatiskt men löser inte grundorsaken.",
+                    f"Run 'journalctl -u {unit} -n 200' on the VPS and "
+                    "fix the error. The watchdog restarts core services "
+                    "automatically but does not fix the root cause.",
+                ),
+                evidence={
+                    key: worker.get(key)
+                    for key in (
+                        "status",
+                        "active_state",
+                        "sub_state",
+                        "restart_count",
+                        "result",
+                        "exit_status",
+                    )
+                },
+            )
+        )
+    return findings
+
+
+_FRESHNESS_LABELS = {
+    "quant": _text("Quant-snapshots", "Quant snapshots"),
+    "intelligence": _text("Intelligence-körningar", "Intelligence runs"),
+    "colony_decisions": _text("Kolonibeslut", "Colony decisions"),
+}
+
+
+def _freshness_findings(
+    freshness: dict[str, dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    if not freshness:
+        return []
+    findings = []
+    for key, label in _FRESHNESS_LABELS.items():
+        row = freshness.get(key) or {}
+        status = str(row.get("status") or "")
+        if status in {"healthy", "observed", ""}:
+            continue
+        severity = CRITICAL if status == "stale" else WARNING
+        age = row.get("age_seconds")
+        if status == "unknown" or not isinstance(age, int):
+            title = _text(
+                f"Inga {label['sv'].lower()} hittades",
+                f"No {label['en'].lower()} were found",
+            )
+        else:
+            title = _text(
+                f"{label['sv']} är {status} ({age // 60} min gamla)",
+                f"{label['en']} are {status} ({age // 60} min old)",
+            )
+        findings.append(
+            _finding(
+                code="data_not_fresh",
+                severity=severity,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(component=key),
+                title=title,
+                detail=_text(
+                    "Agenterna fattar beslut på data som inte "
+                    "uppdateras. Risk Guard avslår då köp med "
+                    "market_data_stale eller så uteblir beslut helt.",
+                    "Agents decide on data that is not updating. Risk "
+                    "Guard then rejects entries with market_data_stale or "
+                    "decisions stop entirely.",
+                ),
+                action=_text(
+                    "Kontrollera tjänsten som producerar datan och dess "
+                    "beroenden (market-data → quant → intelligence → "
+                    "colony).",
+                    "Check the service producing this data and its "
+                    "dependencies (market-data → quant → intelligence → "
+                    "colony).",
+                ),
+                evidence=row,
+            )
+        )
+    return findings
+
+
+def _ai_budget_findings(
+    ai_budget: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if not ai_budget:
+        return []
+    findings = []
+    blocked = ai_budget.get("blocked_reason")
+    if blocked:
+        findings.append(
+            _finding(
+                code="ai_budget_blocked",
+                severity=CRITICAL,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(component="ai_budget"),
+                title=_text(
+                    "Global AI-budget är slut",
+                    "Global AI budget is exhausted",
+                ),
+                detail=_text(
+                    "När budgeten är blockerad pausas intelligence och "
+                    "alla agenter hålls i HOLD (ai_budget_paused).",
+                    "While the budget is blocked, intelligence pauses and "
+                    "every agent is held in HOLD (ai_budget_paused).",
+                ),
+                action=_text(
+                    "Höj AI_HOURLY/DAILY_SPEND_LIMIT_USD eller sänk "
+                    "kostnaden, till exempel via längre "
+                    "MACRO_ANALYSIS_CACHE_SECONDS.",
+                    "Raise AI_HOURLY/DAILY_SPEND_LIMIT_USD or lower cost, "
+                    "for example through a longer "
+                    "MACRO_ANALYSIS_CACHE_SECONDS.",
+                ),
+                evidence={"blocked_reason": blocked},
+            )
+        )
+    for provider in ai_budget.get("provider_hard_blocks") or []:
+        name = str(provider.get("provider") or "")
+        findings.append(
+            _finding(
+                code="ai_provider_budget_blocked",
+                severity=WARNING,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(component=f"ai_budget:{name}"),
+                title=_text(
+                    f"AI-budget för {name} är slut",
+                    f"AI budget for {name} is exhausted",
+                ),
+                detail=_text(
+                    "Rollerna hos denna leverantör faller tillbaka till "
+                    "neutral output. Komponenter som agenterna kräver kan "
+                    "då bli otillgängliga.",
+                    "This provider's roles fall back to neutral output. "
+                    "Components that agents require may then become "
+                    "unavailable.",
+                ),
+                action=_text(
+                    "Höj leverantörens hårda gräns eller acceptera att "
+                    "komponenten saknas tills nästa period.",
+                    "Raise the provider hard limit or accept the missing "
+                    "component until the next period.",
+                ),
+                evidence=provider,
+            )
+        )
+    return findings
+
+
+def _component_findings(
+    components: dict[str, dict[str, Any]] | None,
+    agents: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not components:
+        return []
+    findings = []
+    for role, component in sorted(components.items()):
+        availability = str(component.get("availability") or "")
+        if component.get("contribution_available") or (
+            availability == "neutral_reserve"
+        ):
+            continue
+        affected = [
+            agent
+            for agent in agents
+            if _d(((agent.get("genome") or {}).get("weights") or {}).get(role))
+            not in (None, Decimal("0"))
+        ]
+        blocked = [
+            agent
+            for agent in affected
+            if role
+            in (
+                (agent.get("reachability") or {}).get("blocking_components")
+                or []
+            )
+        ]
+        severity = CRITICAL if blocked else WARNING
+        reason = str(component.get("reason") or availability)
+        findings.append(
+            _finding(
+                code="component_unavailable",
+                severity=severity,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(component=role),
+                title=_text(
+                    f"Komponenten {role} bidrar inte till score",
+                    f"The {role} component does not contribute to score",
+                ),
+                detail=_text(
+                    f"Orsak: {reason}. {len(affected)} agenter har vikt "
+                    f"på {role}, och för {len(blocked)} av dem blockerar "
+                    "det köp helt.",
+                    f"Reason: {reason}. {len(affected)} agents weight "
+                    f"{role}, and for {len(blocked)} of them it blocks "
+                    "entries entirely.",
+                ),
+                action=_text(
+                    "Slå på komponenten (kill switch, API-nyckel, "
+                    "nyhetsflöden eller market-intel-snapshot) eller "
+                    "testa active-contributors-v2-normalisering för de "
+                    "berörda linjerna via det befintliga autonoma spåret.",
+                    "Enable the component (kill switch, API key, event "
+                    "feeds or market-intel snapshot) or test "
+                    "active-contributors-v2 normalization for the "
+                    "affected lineages through the existing autonomous "
+                    "track.",
+                ),
+                evidence={
+                    "availability": availability,
+                    "reason": reason,
+                    "affected_agents": [
+                        _agent_label(agent) for agent in affected
+                    ],
+                    "blocked_agents": [
+                        _agent_label(agent) for agent in blocked
+                    ],
+                },
+            )
+        )
+    return findings
+
+
+def _settings_findings(
+    settings: dict[str, Any],
+    learning_backlog: dict[str, Any] | None,
+    outcomes_total: int,
+) -> list[dict[str, Any]]:
+    findings = []
+    backlog = int((learning_backlog or {}).get("missing_outcomes") or 0)
+    if not settings.get("learning_enabled"):
+        findings.append(
+            _finding(
+                code="learning_worker_disabled",
+                severity=CRITICAL if backlog > 0 else WARNING,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="learning"),
+                title=_text(
+                    "Learning är avstängd",
+                    "Learning is disabled",
+                ),
+                detail=_text(
+                    "Utan learning-workern skapas inga "
+                    "trade_learning_outcomes. Då kan lifecycle v1 inte "
+                    "mäta edge, Learning Analyzer får ingen data och "
+                    f"ingen förbättring kan ske. {backlog} stängda "
+                    "affärer väntar på utfall.",
+                    "Without the learning worker no "
+                    "trade_learning_outcomes are created. Lifecycle v1 "
+                    "cannot measure edge, the Learning Analyzer gets no "
+                    f"data and no improvement can happen. {backlog} "
+                    "closed trades are waiting for outcomes.",
+                ),
+                action=_text(
+                    "Sätt LEARNING_ENABLED=true och starta "
+                    "tradingcenter-learning.service.",
+                    "Set LEARNING_ENABLED=true and start "
+                    "tradingcenter-learning.service.",
+                ),
+                evidence={"missing_outcomes": backlog},
+            )
+        )
+    elif backlog > 0:
+        oldest = (learning_backlog or {}).get("oldest_closed_at")
+        findings.append(
+            _finding(
+                code="learning_backlog",
+                severity=WARNING,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="learning"),
+                title=_text(
+                    f"{backlog} stängda affärer saknar utfall",
+                    f"{backlog} closed trades have no outcome",
+                ),
+                detail=_text(
+                    "Learning-workern är påslagen men har inte skapat "
+                    "trade_learning_outcomes för dessa positionsepisoder. "
+                    "Inlärning och lifecycle-evidens släpar.",
+                    "The learning worker is enabled but has not created "
+                    "trade_learning_outcomes for these position "
+                    "episodes. Learning and lifecycle evidence lag.",
+                ),
+                action=_text(
+                    "Kontrollera tradingcenter-learning.service-loggen "
+                    "för fel i episodrekonstruktionen.",
+                    "Check the tradingcenter-learning.service log for "
+                    "episode reconstruction errors.",
+                ),
+                evidence=learning_backlog,
+            )
+        )
+
+    chain = [
+        ("learning_auto_paper_analysis_enabled", "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED"),
+        ("learning_auto_strategy_evolution_enabled", "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED"),
+        ("research_isolated_runner_enabled", "RESEARCH_ISOLATED_RUNNER_ENABLED"),
+        ("research_auto_parameter_evolution_enabled", "RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED"),
+        ("research_auto_challenger_enabled", "RESEARCH_AUTO_CHALLENGER_ENABLED"),
+        ("paper_shadow_enabled", "PAPER_SHADOW_ENABLED"),
+        ("paper_promotion_gate_enabled", "PAPER_PROMOTION_GATE_ENABLED"),
+    ]
+    disabled = [env for key, env in chain if not settings.get(key)]
+    if disabled:
+        findings.append(
+            _finding(
+                code="improvement_loop_disabled",
+                severity=INFO,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="improvement_loop"),
+                title=_text(
+                    "Den autonoma förbättringsloopen är inte helt påslagen",
+                    "The autonomous improvement loop is not fully enabled",
+                ),
+                detail=_text(
+                    "Kedjan PAPER-utfall → analys → evolution → "
+                    "validering → challenger → shadow → promotion står "
+                    f"still vid: {', '.join(disabled)}. Agenternas "
+                    "strategier förbättras då bara genom manuella beslut.",
+                    "The chain PAPER outcome → analysis → evolution → "
+                    "validation → challenger → shadow → promotion stops "
+                    f"at: {', '.join(disabled)}. Agent strategies then "
+                    "improve only through manual decisions.",
+                ),
+                action=_text(
+                    "Flaggorna är avstängda som standard med avsikt. Slå "
+                    "på dem i kedjans ordning först när det finns minst "
+                    "30 PAPER-utfall per linje och symbol.",
+                    "The flags are off by default on purpose. Enable "
+                    "them in chain order only once there are at least 30 "
+                    "PAPER outcomes per lineage and symbol.",
+                ),
+                evidence={
+                    "disabled_flags": disabled,
+                    "closed_outcomes_in_window": outcomes_total,
+                },
+            )
+        )
+    return findings
+
+
+def _schema_findings(
+    schema_checks: dict[str, Any] | None,
+    settings: dict[str, Any],
+) -> list[dict[str, Any]]:
+    if not schema_checks:
+        return []
+    definition = schema_checks.get("agents_execution_halt_reason_check")
+    if not definition:
+        return []
+    if "CHAMPION_HEALTH_DEGRADED" in str(definition).upper():
+        return []
+    enabled = bool(settings.get("paper_champion_health_halt_enabled"))
+    return [
+        _finding(
+            code="halt_reason_constraint_mismatch",
+            severity=CRITICAL if enabled else WARNING,
+            category=CATEGORY_FLOW,
+            scope=_system_scope(component="champion_health_halt"),
+            title=_text(
+                "Champion-halt kan inte sparas i databasen",
+                "Champion halt cannot be stored in the database",
+            ),
+            detail=_text(
+                "champion-health-halt-v1 skriver execution_halt_reason "
+                "'CHAMPION_HEALTH_DEGRADED_V1:<fingerprint>', men "
+                "constrainten agents_execution_halt_reason_check tillåter "
+                "bara TECHNICAL_FAILURE, DATA_INTEGRITY_FAILURE och "
+                "MANUAL_SAFETY_STOP. Ett halt skulle avvisas med "
+                "check-violation och en degraderad champion fortsätter "
+                "handla.",
+                "champion-health-halt-v1 writes execution_halt_reason "
+                "'CHAMPION_HEALTH_DEGRADED_V1:<fingerprint>', but the "
+                "agents_execution_halt_reason_check constraint only "
+                "allows TECHNICAL_FAILURE, DATA_INTEGRITY_FAILURE and "
+                "MANUAL_SAFETY_STOP. A halt would fail with a check "
+                "violation and a degraded champion keeps trading.",
+            ),
+            action=_text(
+                "Lägg till en migration som tillåter prefixet "
+                "CHAMPION_HEALTH_DEGRADED_V1: i constrainten innan "
+                "PAPER_CHAMPION_HEALTH_HALT_ENABLED slås på.",
+                "Add a migration that allows the "
+                "CHAMPION_HEALTH_DEGRADED_V1: prefix in the constraint "
+                "before enabling PAPER_CHAMPION_HEALTH_HALT_ENABLED.",
+            ),
+            evidence={
+                "constraint_definition": definition,
+                "paper_champion_health_halt_enabled": enabled,
+            },
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Per-agent aggregation
+# ---------------------------------------------------------------------------
+
+
+
+def _matches_current_strategy(
+    agent: dict[str, Any], row: dict[str, Any], *,
+    genome_key: str, version_key: str,
+) -> bool:
+    """Use immutable Strategy Version first; genome hash for legacy only."""
+    version = agent.get("strategy_version_id")
+    observed = row.get(version_key)
+    if version is not None:
+        return str(observed or "") == str(version)
+    if observed is not None:
+        return False
+    genome = agent.get("genome_fingerprint")
+    return genome is None or row.get(genome_key) == genome
+
+
+def _execution_findings(
+    agent: dict[str, Any], rows: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str | None]:
+    missing = sum(int(r.get("missing_orders") or 0) for r in rows)
+    unfilled = sum(int(r.get("unfilled_orders") or 0) for r in rows)
+    terminal = sum(int(r.get("rejected_or_cancelled_orders") or 0) for r in rows)
+    filled = sum(int(r.get("decisions_with_fills") or 0) for r in rows)
+    evidence = {
+        "approved_buy_decisions": sum(int(r.get("approved_buy_decisions") or 0) for r in rows),
+        "decisions_with_orders": sum(int(r.get("decisions_with_orders") or 0) for r in rows),
+        "decisions_with_fills": filled,
+        "missing_orders_after_10m": missing,
+        "unfilled_orders_after_10m": unfilled,
+        "rejected_or_cancelled_orders_after_10m": terminal,
+        "grace_minutes": 10,
+        "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+        "genome_fingerprint": agent.get("genome_fingerprint"),
+    }
+    findings = []
+    label = _agent_label(agent)
+    if missing:
+        findings.append(_finding(
+            code="approved_buy_missing_order",
+            severity=CRITICAL if filled == 0 else WARNING,
+            category=CATEGORY_FLOW,
+            scope=_agent_scope(agent),
+            title=_text(f"{label}: {missing} godkända köp utan order",
+                        f"{label}: {missing} approved buys without orders"),
+            detail=_text(
+                "Risk Guard godkände köp, men ingen PAPER-köporder registrerades inom tio minuter.",
+                "Risk Guard approved entries, but no PAPER buy order was recorded within ten minutes.",
+            ),
+            action=_text(
+                "Spåra decision_id från Risk Guard till execution_orders och kontrollera colony/realtime-execution.",
+                "Trace decision_id from Risk Guard to execution_orders and inspect colony/realtime-execution.",
+            ),
+            evidence=evidence,
+        ))
+    if unfilled:
+        findings.append(_finding(
+            code="buy_order_without_fill",
+            severity=CRITICAL if filled == 0 else WARNING,
+            category=CATEGORY_FLOW,
+            scope=_agent_scope(agent),
+            title=_text(f"{label}: {unfilled} order utan fill",
+                        f"{label}: {unfilled} orders without fills"),
+            detail=_text(
+                f"Order finns men ingen BUY-fill efter tio minuter. {terminal} orderförsök är enbart avvisade eller annullerade.",
+                f"Orders exist but no BUY fill after ten minutes. {terminal} orders were only rejected or cancelled.",
+            ),
+            action=_text(
+                "Granska execution_order_events och execution_fills. Ändra inte Risk Guard för att kringgå problemet.",
+                "Review execution_order_events and execution_fills. Do not bypass Risk Guard.",
+            ),
+            evidence=evidence,
+        ))
+    primary = ("approved_buy_missing_order" if missing else
+               "buy_order_without_fill" if unfilled else None)
+    return findings, primary
+
+
+def _risk_profile(
+    rows: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    evaluations = 0
+    buy_requests = 0
+    approved_entries = 0
+    rejected: Counter[str] = Counter()
+    last_at: datetime | None = None
+    for row in rows:
+        count = int(row.get("n") or 0)
+        evaluations += count
+        row_last = row.get("last_at")
+        if isinstance(row_last, datetime) and (
+            last_at is None or row_last > last_at
+        ):
+            last_at = row_last
+        if str(row.get("requested_action") or "") != "buy":
+            continue
+        buy_requests += count
+        if row.get("approved"):
+            approved_entries += count
+        else:
+            rejected[str(row.get("reason") or "unknown")] += count
+    return {
+        "evaluations": evaluations,
+        "buy_requests": buy_requests,
+        "approved_entries": approved_entries,
+        "rejected_entry_reasons": dict(rejected.most_common()),
+        "last_evaluated_at": last_at,
+    }
+
+
+def _decision_profile(
+    rows: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    decisions = 0
+    buy_signals = 0
+    critic = 0
+    htf = 0
+    required = 0
+    max_score: Decimal | None = None
+    p90_values: list[Decimal] = []
+    for row in rows:
+        decisions += int(row.get("decisions") or 0)
+        buy_signals += int(row.get("buy_signals") or 0)
+        critic += int(row.get("critic_vetoes") or 0)
+        htf += int(row.get("higher_timeframe_vetoes") or 0)
+        required += int(row.get("required_component_vetoes") or 0)
+        row_max = _d(row.get("max_score"))
+        if row_max is not None and (max_score is None or row_max > max_score):
+            max_score = row_max
+        row_p90 = _d(row.get("p90_score"))
+        if row_p90 is not None:
+            p90_values.append(row_p90)
+    return {
+        "decisions": decisions,
+        "buy_signals": buy_signals,
+        "critic_vetoes": critic,
+        "higher_timeframe_vetoes": htf,
+        "required_component_vetoes": required,
+        "vetoed_buys": critic + htf + required,
+        "max_score": max_score,
+        "p90_score": max(p90_values) if p90_values else None,
+    }
+
+
+def _outcome_profile(
+    rows: list[dict[str, Any]],
+    *,
+    break_even_pct: Decimal,
+) -> dict[str, Any]:
+    n = len(rows)
+    wins = sum(1 for row in rows if row.get("outcome") == "win")
+    losses_rows = [row for row in rows if row.get("outcome") == "loss"]
+    net = sum((_d(row.get("net_trade_pnl_usd")) or Decimal("0") for row in rows), Decimal("0"))
+    friction = sum(
+        (
+            (_d(row.get("exchange_fee_usd")) or Decimal("0"))
+            + (_d(row.get("slippage_cost_usd")) or Decimal("0"))
+            for row in rows
+        ),
+        Decimal("0"),
+    )
+    returns = [
+        value
+        for row in rows
+        if (value := _d(row.get("net_return_pct"))) is not None
+    ]
+    excess = [
+        value
+        for row in rows
+        if (value := _d(row.get("excess_return_pct"))) is not None
+    ]
+    economic_values = [
+        value
+        for row in rows
+        if (value := _d(row.get("economic_pnl_after_entry_ai_cost_usd")))
+        is not None
+    ]
+    no_opportunity = 0
+    giveback = 0
+    for row in losses_rows:
+        mfe = _d(row.get("mfe_pct"))
+        if mfe is None:
+            continue
+        if mfe < break_even_pct:
+            no_opportunity += 1
+        else:
+            giveback += 1
+
+    by_exit: dict[str, dict[str, Any]] = {}
+    exit_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        exit_groups[str(row.get("exit_reason") or "unknown")].append(row)
+    for reason, group in sorted(exit_groups.items()):
+        group_returns = [
+            value
+            for row in group
+            if (value := _d(row.get("net_return_pct"))) is not None
+        ]
+        by_exit[reason] = {
+            "n": len(group),
+            "losses": sum(1 for row in group if row.get("outcome") == "loss"),
+            "mean_net_return_pct": (
+                sum(group_returns, Decimal("0")) / len(group_returns)
+                if group_returns
+                else None
+            ),
+        }
+
+    by_regime: dict[str, dict[str, Any]] = {}
+    regime_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        regime_groups[str(row.get("primary_regime") or "unknown")].append(row)
+    for regime, group in sorted(regime_groups.items()):
+        group_returns = [
+            value
+            for row in group
+            if (value := _d(row.get("net_return_pct"))) is not None
+        ]
+        by_regime[regime] = {
+            "n": len(group),
+            "losses": sum(1 for row in group if row.get("outcome") == "loss"),
+            "net_pnl_usd": sum(
+                (_d(row.get("net_trade_pnl_usd")) or Decimal("0") for row in group),
+                Decimal("0"),
+            ),
+            "mean_net_return_pct": (
+                sum(group_returns, Decimal("0")) / len(group_returns)
+                if group_returns
+                else None
+            ),
+        }
+
+    return {
+        "n": n,
+        "wins": wins,
+        "losses": len(losses_rows),
+        "win_rate_pct": _pct(wins, n),
+        "net_pnl_usd": net,
+        "friction_usd": friction,
+        "gross_pnl_before_friction_usd": net + friction,
+        "mean_net_return_pct": (
+            sum(returns, Decimal("0")) / len(returns) if returns else None
+        ),
+        "mean_excess_return_pct": (
+            sum(excess, Decimal("0")) / len(excess) if excess else None
+        ),
+        "excess_samples": len(excess),
+        "economic_pnl_after_ai_cost_usd": (
+            sum(economic_values, Decimal("0")) if economic_values else None
+        ),
+        "break_even_move_pct": break_even_pct,
+        "losses_without_opportunity": no_opportunity,
+        "losses_after_giveback": giveback,
+        "by_exit_reason": by_exit,
+        "by_regime": by_regime,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Per-agent rules
+# ---------------------------------------------------------------------------
+
+_REACHABILITY_SEVERITY = {
+    "technically_broken": CRITICAL,
+    "component_blocked": CRITICAL,
+    "mathematically_unreachable": CRITICAL,
+    "reachable_but_currently_below_threshold": WARNING,
+    "legitimately_hold": INFO,
+    "ready": INFO,
+}
+
+
+def _no_trade_findings(
+    agent: dict[str, Any],
+    risk: dict[str, Any],
+    decisions: dict[str, Any],
+    *,
+    decision_hours: int,
+    colony_fresh: bool,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Return findings and the agent's primary no-trade code."""
+
+    label = _agent_label(agent)
+    scope = _agent_scope(agent)
+    findings: list[dict[str, Any]] = []
+
+    if agent.get("execution_halted"):
+        reason = str(agent.get("execution_halt_reason") or "unknown")
+        findings.append(
+            _finding(
+                code="agent_execution_halted",
+                severity=CRITICAL,
+                category=CATEGORY_NO_TRADES,
+                scope=scope,
+                title=_text(
+                    f"{label} är haltad",
+                    f"{label} is halted",
+                ),
+                detail=_text(
+                    f"execution_halted är satt med orsak {reason}. "
+                    "Agenten får inte öppna nya positioner.",
+                    f"execution_halted is set with reason {reason}. The "
+                    "agent may not open new positions.",
+                ),
+                action=_text(
+                    "Utred orsaken och häv haltet manuellt först när den "
+                    "är åtgärdad.",
+                    "Investigate the reason and clear the halt manually "
+                    "only once it is fixed.",
+                ),
+                evidence={"execution_halt_reason": reason},
+            )
+        )
+        return findings, "agent_execution_halted"
+
+    lifecycle_state = str(agent.get("lifecycle_state") or "").upper()
+    if lifecycle_state in {"RETIRED", "DEAD"}:
+        return findings, None
+
+    if risk["evaluations"] == 0:
+        if not colony_fresh:
+            # The system-level freshness finding already explains this.
+            return findings, "colony_not_deciding"
+        findings.append(
+            _finding(
+                code="agent_not_evaluated",
+                severity=CRITICAL,
+                category=CATEGORY_NO_TRADES,
+                scope=scope,
+                title=_text(
+                    f"{label} har inte utvärderats på {decision_hours} h",
+                    f"{label} has not been evaluated in {decision_hours} h",
+                ),
+                detail=_text(
+                    "Kolonin fattar beslut men inte för denna agent. "
+                    "Agenten kan ha fallit ur listan över aktiva "
+                    "PAPER-agenter eller fastnat i en misslyckad cykel.",
+                    "The colony is deciding, but not for this agent. The "
+                    "agent may have dropped out of the active PAPER agent "
+                    "list or be stuck in a failed cycle.",
+                ),
+                action=_text(
+                    "Kontrollera agent_cycles för agenten och "
+                    "tradingcenter-colony.service-loggen.",
+                    "Check agent_cycles for the agent and the "
+                    "tradingcenter-colony.service log.",
+                ),
+                evidence={"status": agent.get("status")},
+            )
+        )
+        return findings, "agent_not_evaluated"
+
+    buy_requests = risk["buy_requests"]
+    approved = risk["approved_entries"]
+    rejected = risk["rejected_entry_reasons"]
+    if buy_requests > 0 and rejected:
+        top_reason, top_count = next(iter(rejected.items()))
+        guidance = _reason_guidance(top_reason)
+        rejected_total = sum(rejected.values())
+        if approved == 0:
+            severity = CRITICAL if top_reason == "max_drawdown_guard" else WARNING
+            code = "entries_blocked_by_risk_guard"
+            title = _text(
+                f"{label}: alla {buy_requests} köp avslogs av Risk Guard",
+                f"{label}: all {buy_requests} entries were rejected by "
+                "Risk Guard",
+            )
+        elif rejected_total * 2 >= buy_requests:
+            severity = INFO
+            code = "entries_partially_blocked"
+            title = _text(
+                f"{label}: {rejected_total} av {buy_requests} köp avslogs",
+                f"{label}: {rejected_total} of {buy_requests} entries "
+                "were rejected",
+            )
+        else:
+            severity = ""
+            code = ""
+            title = _text("", "")
+        min_confidence = _d(agent.get("min_confidence"))
+        entry_threshold = _d(agent.get("entry_threshold"))
+        mismatch = _text("", "")
+        if (
+            top_reason == "confidence_below_threshold"
+            and min_confidence is not None
+            and entry_threshold is not None
+            and min_confidence > entry_threshold
+        ):
+            mismatch = _text(
+                f" Genomet har min_confidence {_fmt(min_confidence, 3)} "
+                f"över entry_threshold {_fmt(entry_threshold, 3)}, så "
+                "varje köpsignal med score mellan dem avslås.",
+                f" The genome has min_confidence "
+                f"{_fmt(min_confidence, 3)} above entry_threshold "
+                f"{_fmt(entry_threshold, 3)}, so every buy signal scoring "
+                "between them is rejected.",
+            )
+        if code:
+            findings.append(
+                _finding(
+                    code=code,
+                    severity=severity,
+                    category=CATEGORY_NO_TRADES,
+                    scope=scope,
+                    title=title,
+                    detail=_text(
+                        f"Vanligaste orsak: {top_reason} ({top_count} "
+                        f"gånger). {guidance['why']['sv']}"
+                        f"{mismatch['sv']}",
+                        f"Most common reason: {top_reason} ({top_count} "
+                        f"times). {guidance['why']['en']}"
+                        f"{mismatch['en']}",
+                    ),
+                    action=guidance["action"],
+                    evidence={
+                        "buy_requests": buy_requests,
+                        "approved_entries": approved,
+                        "rejected_entry_reasons": rejected,
+                        "genome_min_confidence": agent.get("min_confidence"),
+                        "genome_entry_threshold": agent.get("entry_threshold"),
+                    },
+                )
+            )
+            if approved == 0:
+                return findings, code
+
+    if buy_requests > 0 or approved > 0:
+        return findings, None
+
+    # No buy request at all: explain through reachability and decisions.
+    reachability = agent.get("reachability") or {}
+    classification = reachability.get("classification")
+    threshold = _d(agent.get("entry_threshold"))
+    max_score = decisions.get("max_score")
+    vetoed = int(decisions.get("vetoed_buys") or 0)
+    evidence = {
+        "decisions": decisions.get("decisions"),
+        "max_score": max_score,
+        "p90_score": decisions.get("p90_score"),
+        "entry_threshold": threshold,
+        "critic_vetoes": decisions.get("critic_vetoes"),
+        "higher_timeframe_vetoes": decisions.get("higher_timeframe_vetoes"),
+        "required_component_vetoes": decisions.get("required_component_vetoes"),
+        "reachability_classification": classification,
+        "blocking_gate_by_symbol": reachability.get("blocking_gate_by_symbol"),
+        "max_reachable_buy_score": reachability.get("max_reachable_buy_score"),
+    }
+
+    if classification in {
+        "technically_broken",
+        "component_blocked",
+        "mathematically_unreachable",
+    }:
+        gates = reachability.get("blocking_gate_by_symbol") or {}
+        gate_text = ", ".join(
+            f"{symbol}: {gate}" for symbol, gate in sorted(gates.items())
+        ) or classification
+        if classification == "mathematically_unreachable":
+            detail = _text(
+                f"Med de komponenter som är tillgängliga kan score som "
+                f"mest bli {_fmt(reachability.get('max_reachable_buy_score'), 3)}, "
+                f"men tröskeln är {_fmt(threshold, 3)}. Agenten kan "
+                "aldrig köpa i nuvarande runtime.",
+                "With the available components the score can reach at "
+                f"most {_fmt(reachability.get('max_reachable_buy_score'), 3)}, "
+                f"but the threshold is {_fmt(threshold, 3)}. The agent "
+                "can never buy in the current runtime.",
+            )
+            action = _text(
+                "Slå på de saknade komponenterna eller testa "
+                "active-contributors-v2-normalisering som versionerat "
+                "barn via det autonoma parameterspåret.",
+                "Enable the missing components or test "
+                "active-contributors-v2 normalization as a versioned "
+                "child through the autonomous parameter track.",
+            )
+        else:
+            detail = _text(
+                f"Reachability-auditen klassar agenten som "
+                f"{classification} ({gate_text}). Köp är omöjliga tills "
+                "komponenten finns.",
+                "The reachability audit classifies the agent as "
+                f"{classification} ({gate_text}). Entries are impossible "
+                "until the component is available.",
+            )
+            action = _text(
+                "Åtgärda komponenten i flödet. Se komponentfyndet ovan "
+                "för orsaken.",
+                "Fix the component in the flow. See the component finding "
+                "above for the cause.",
+            )
+        findings.append(
+            _finding(
+                code="agent_structurally_cannot_buy",
+                severity=CRITICAL,
+                category=CATEGORY_NO_TRADES,
+                scope=scope,
+                title=_text(
+                    f"{label} kan inte köpa ({classification})",
+                    f"{label} cannot buy ({classification})",
+                ),
+                detail=detail,
+                action=action,
+                evidence=evidence,
+                requires_validation=(
+                    classification == "mathematically_unreachable"
+                ),
+            )
+        )
+        return findings, "agent_structurally_cannot_buy"
+
+    if vetoed > 0:
+        findings.append(
+            _finding(
+                code="buy_signals_vetoed",
+                severity=INFO,
+                category=CATEGORY_NO_TRADES,
+                scope=scope,
+                title=_text(
+                    f"{label}: {vetoed} köpsignaler stoppades av filter",
+                    f"{label}: {vetoed} buy signals were stopped by "
+                    "filters",
+                ),
+                detail=_text(
+                    f"Score passerade tröskeln men stoppades: critic "
+                    f"{decisions.get('critic_vetoes')}, högre tidsram "
+                    f"{decisions.get('higher_timeframe_vetoes')}, krävd "
+                    f"komponent {decisions.get('required_component_vetoes')}.",
+                    "The score crossed the threshold but was stopped: "
+                    f"critic {decisions.get('critic_vetoes')}, higher "
+                    f"timeframe {decisions.get('higher_timeframe_vetoes')}, "
+                    "required component "
+                    f"{decisions.get('required_component_vetoes')}.",
+                ),
+                action=_text(
+                    "Filtren är avsiktliga. Om det högre tidsramsfiltret "
+                    "dominerar under en lång uppgång, granska om "
+                    "allowed_biases är för strikt via ett forskningstest.",
+                    "The filters are intentional. If the higher timeframe "
+                    "filter dominates during a long uptrend, check "
+                    "whether allowed_biases is too strict through a "
+                    "research test.",
+                ),
+                evidence=evidence,
+                hypothesis_family="regime_filter",
+                requires_validation=True,
+            )
+        )
+        return findings, "buy_signals_vetoed"
+
+    if threshold is not None and max_score is not None and max_score < threshold:
+        gap = threshold - max_score
+        findings.append(
+            _finding(
+                code="score_never_reaches_threshold",
+                severity=WARNING,
+                category=CATEGORY_NO_TRADES,
+                scope=scope,
+                title=_text(
+                    f"{label}: score nådde aldrig tröskeln på "
+                    f"{decision_hours} h",
+                    f"{label}: score never reached the threshold in "
+                    f"{decision_hours} h",
+                ),
+                detail=_text(
+                    f"Högsta score var {_fmt(max_score, 3)} mot tröskeln "
+                    f"{_fmt(threshold, 3)} (gap {_fmt(gap, 3)}). 90:e "
+                    f"percentilen var {_fmt(decisions.get('p90_score'), 3)}. "
+                    "Agenten väntar på starkare signal.",
+                    f"The highest score was {_fmt(max_score, 3)} against "
+                    f"the threshold {_fmt(threshold, 3)} (gap "
+                    f"{_fmt(gap, 3)}). The 90th percentile was "
+                    f"{_fmt(decisions.get('p90_score'), 3)}. The agent is "
+                    "waiting for a stronger signal.",
+                ),
+                action=_text(
+                    "Att vänta kan vara rätt. Om det håller i sig över "
+                    "flera regimer, testa en lägre entry_threshold som "
+                    "barnkandidat i parameterspåret. Sänk den aldrig "
+                    "direkt i PAPER.",
+                    "Waiting may be correct. If it persists across "
+                    "regimes, test a lower entry_threshold as a child "
+                    "candidate in the parameter track. Never lower it "
+                    "directly in PAPER.",
+                ),
+                evidence=evidence,
+                hypothesis_family="entry_threshold_sensitivity",
+                requires_validation=True,
+            )
+        )
+        return findings, "score_never_reaches_threshold"
+
+    return findings, None
+
+
+def _profitability_findings(
+    agent: dict[str, Any],
+    profile: dict[str, Any],
+    *,
+    outcome_days: int,
+) -> tuple[list[dict[str, Any]], str | None]:
+    n = int(profile["n"])
+    if n < MIN_OUTCOMES_FOR_RULES:
+        return [], None
+
+    label = _agent_label(agent)
+    scope = _agent_scope(agent)
+    strength = evidence_strength(n)
+    findings: list[dict[str, Any]] = []
+    primary: str | None = None
+    net = profile["net_pnl_usd"]
+    gross = profile["gross_pnl_before_friction_usd"]
+    friction = profile["friction_usd"]
+    losses = int(profile["losses"])
+    break_even = profile["break_even_move_pct"]
+    base_evidence = {
+        "outcomes": n,
+        "wins": profile["wins"],
+        "losses": losses,
+        "win_rate_pct": profile["win_rate_pct"],
+        "net_pnl_usd": net,
+        "friction_usd": friction,
+        "gross_pnl_before_friction_usd": gross,
+        "mean_net_return_pct": profile["mean_net_return_pct"],
+        "break_even_move_pct": break_even,
+    }
+
+    if net < 0:
+        findings.append(
+            _finding(
+                code="agent_losing_money",
+                severity=_capped(WARNING, n),
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label} förlorar pengar ({_fmt(net)} USD på "
+                    f"{outcome_days} d)",
+                    f"{label} is losing money ({_fmt(net)} USD over "
+                    f"{outcome_days} d)",
+                ),
+                detail=_text(
+                    f"{n} stängda affärer, vinstandel "
+                    f"{profile['win_rate_pct']} %, snittavkastning "
+                    f"{_fmt(profile['mean_net_return_pct'], 3)} % per affär. "
+                    "Fynden nedan visar var förlusten uppstår.",
+                    f"{n} closed trades, win rate "
+                    f"{profile['win_rate_pct']} %, mean return "
+                    f"{_fmt(profile['mean_net_return_pct'], 3)} % per "
+                    "trade. The findings below show where the loss comes "
+                    "from.",
+                ),
+                action=_text(
+                    "Åtgärda den största orsaken först. Ändra en regel åt "
+                    "gången och validera den.",
+                    "Fix the largest cause first. Change one rule at a "
+                    "time and validate it.",
+                ),
+                evidence=base_evidence,
+                strength=strength,
+            )
+        )
+    elif n >= MIN_OUTCOMES_FOR_WARNING:
+        findings.append(
+            _finding(
+                code="agent_profitable",
+                severity=INFO,
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label} är lönsam ({_fmt(net)} USD på "
+                    f"{outcome_days} d)",
+                    f"{label} is profitable ({_fmt(net)} USD over "
+                    f"{outcome_days} d)",
+                ),
+                detail=_text(
+                    f"{n} stängda affärer, vinstandel "
+                    f"{profile['win_rate_pct']} %. Lönsamhet i ett fönster "
+                    "är inte bevis på edge.",
+                    f"{n} closed trades, win rate "
+                    f"{profile['win_rate_pct']} %. Profit in one window is "
+                    "not proof of edge.",
+                ),
+                action=_text(
+                    "Låt agenten samla mer evidens. Den är en kandidat "
+                    "som förälder för parameterspåret.",
+                    "Let the agent collect more evidence. It is a "
+                    "candidate parent for the parameter track.",
+                ),
+                evidence=base_evidence,
+                strength=strength,
+            )
+        )
+
+    if gross > 0 and net <= 0:
+        primary = "friction_destroys_edge"
+        findings.append(
+            _finding(
+                code="friction_destroys_edge",
+                severity=_capped(CRITICAL, n),
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label}: avgifter äter upp en positiv edge",
+                    f"{label}: costs eat a positive edge",
+                ),
+                detail=_text(
+                    f"Före avgifter och slippage {_fmt(gross)} USD, efter "
+                    f"{_fmt(net)} USD. Avgifter och slippage var "
+                    f"{_fmt(friction)} USD. Varje affär måste röra sig "
+                    f"minst {_fmt(break_even, 2)} % för att gå jämnt ut.",
+                    f"Before fees and slippage {_fmt(gross)} USD, after "
+                    f"{_fmt(net)} USD. Fees and slippage were "
+                    f"{_fmt(friction)} USD. Every trade must move at least "
+                    f"{_fmt(break_even, 2)} % to break even.",
+                ),
+                action=_text(
+                    "Testa economic-entry-gate-v1 (kräver uppsida över "
+                    "friktion plus marginal) eller färre affärer med "
+                    "större förväntad rörelse, till exempel högre "
+                    "tidsramsvikter. Gaten finns men är inte inkopplad i "
+                    "runtime.",
+                    "Test economic-entry-gate-v1 (requires upside above "
+                    "friction plus margin) or fewer trades with larger "
+                    "expected moves, for example higher timeframe weights. "
+                    "The gate exists but is not wired into runtime.",
+                ),
+                evidence=base_evidence,
+                strength=strength,
+                hypothesis_family="cost_aware_breakeven",
+                requires_validation=True,
+            )
+        )
+    elif net < 0 and friction > 0 and friction * 2 >= -net:
+        findings.append(
+            _finding(
+                code="high_friction_drag",
+                severity=_capped(WARNING, n),
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label}: avgifter står för minst halva förlusten",
+                    f"{label}: costs make up at least half the loss",
+                ),
+                detail=_text(
+                    f"Avgifter och slippage {_fmt(friction)} USD av en "
+                    f"nettoförlust på {_fmt(-net)} USD. Break-even-"
+                    f"rörelsen är {_fmt(break_even, 2)} %.",
+                    f"Fees and slippage {_fmt(friction)} USD of a net loss "
+                    f"of {_fmt(-net)} USD. The break-even move is "
+                    f"{_fmt(break_even, 2)} %.",
+                ),
+                action=_text(
+                    "Minska antalet affärer med liten förväntad rörelse. "
+                    "Testa economic-entry-gate-v1 i replay.",
+                    "Reduce trades with small expected moves. Test "
+                    "economic-entry-gate-v1 in replay.",
+                ),
+                evidence=base_evidence,
+                strength=strength,
+                hypothesis_family="cost_aware_breakeven",
+                requires_validation=True,
+            )
+        )
+
+    if losses >= MIN_OUTCOMES_FOR_RULES:
+        no_opportunity = int(profile["losses_without_opportunity"])
+        giveback = int(profile["losses_after_giveback"])
+        if no_opportunity * 2 >= losses:
+            primary = primary or "entries_without_opportunity"
+            findings.append(
+                _finding(
+                    code="entries_without_opportunity",
+                    severity=_capped(WARNING, n),
+                    category=CATEGORY_PROFITABILITY,
+                    scope=scope,
+                    title=_text(
+                        f"{label}: köpen får sällan medvind",
+                        f"{label}: entries rarely get follow-through",
+                    ),
+                    detail=_text(
+                        f"{no_opportunity} av {losses} förluster nådde "
+                        f"aldrig break-even ({_fmt(break_even, 2)} % "
+                        "MFE). Problemet ligger i entry, inte exit.",
+                        f"{no_opportunity} of {losses} losses never "
+                        f"reached break-even ({_fmt(break_even, 2)} % "
+                        "MFE). The problem is the entry, not the exit.",
+                    ),
+                    action=_text(
+                        "Kör entry failure analyzer för linjen och testa "
+                        "det vanligaste felet som ett enskilt "
+                        "entryfilter (till exempel resistance room, "
+                        "run-up eller multi-timeframe-bekräftelse).",
+                        "Run the entry failure analyzer for the lineage "
+                        "and test the most common failure as a single "
+                        "entry filter (for example resistance room, "
+                        "run-up or multi-timeframe confirmation).",
+                    ),
+                    evidence={
+                        **base_evidence,
+                        "losses_without_opportunity": no_opportunity,
+                    },
+                    strength=strength,
+                    hypothesis_family="entry_quality_filter",
+                    requires_validation=True,
+                )
+            )
+        if giveback * 10 >= losses * 3:
+            primary = primary or "profit_giveback"
+            findings.append(
+                _finding(
+                    code="profit_giveback",
+                    severity=_capped(WARNING, n),
+                    category=CATEGORY_PROFITABILITY,
+                    scope=scope,
+                    title=_text(
+                        f"{label}: vinster blir förluster",
+                        f"{label}: winners turn into losers",
+                    ),
+                    detail=_text(
+                        f"{giveback} av {losses} förluster var över "
+                        f"break-even ({_fmt(break_even, 2)} %) innan de "
+                        "stängdes med förlust. Exiten släpper tillbaka "
+                        "vinsten.",
+                        f"{giveback} of {losses} losses were above "
+                        f"break-even ({_fmt(break_even, 2)} %) before "
+                        "closing at a loss. The exit gives the profit "
+                        "back.",
+                    ),
+                    action=_text(
+                        "Testa profit lock eller trailing stop med andra "
+                        "parametrar än den frysta +1,0 %/0,5 %-hypotesen, "
+                        "som redan är testad utan nytta.",
+                        "Test a profit lock or trailing stop with "
+                        "parameters other than the frozen +1.0 %/0.5 % "
+                        "hypothesis, which was already tested without "
+                        "benefit.",
+                    ),
+                    evidence={
+                        **base_evidence,
+                        "losses_after_giveback": giveback,
+                    },
+                    strength=strength,
+                    hypothesis_family="profit_lock",
+                    requires_validation=True,
+                )
+            )
+
+        stop_losses = int(
+            (profile["by_exit_reason"].get("stop_loss_exit") or {}).get(
+                "losses"
+            )
+            or 0
+        )
+        if stop_losses * 10 >= losses * 6:
+            findings.append(
+                _finding(
+                    code="stop_loss_dominates",
+                    severity=INFO,
+                    category=CATEGORY_PROFITABILITY,
+                    scope=scope,
+                    title=_text(
+                        f"{label}: de flesta förluster är stop loss",
+                        f"{label}: most losses are stop losses",
+                    ),
+                    detail=_text(
+                        f"{stop_losses} av {losses} förluster stängdes av "
+                        f"stop loss (genomets stop_loss_pct "
+                        f"{_fmt(agent.get('stop_loss_pct'), 4)}).",
+                        f"{stop_losses} of {losses} losses closed by stop "
+                        "loss (genome stop_loss_pct "
+                        f"{_fmt(agent.get('stop_loss_pct'), 4)}).",
+                    ),
+                    action=_text(
+                        "Jämför stoppavståndet med typisk MAE och ATR. "
+                        "Testa stop_loss_pct som en enskild "
+                        "parameterändring.",
+                        "Compare the stop distance with typical MAE and "
+                        "ATR. Test stop_loss_pct as a single parameter "
+                        "change.",
+                    ),
+                    evidence={
+                        **base_evidence,
+                        "stop_loss_losses": stop_losses,
+                    },
+                    strength=strength,
+                    hypothesis_family="stop_loss_sensitivity",
+                    requires_validation=True,
+                )
+            )
+
+    max_hold = profile["by_exit_reason"].get("maximum_holding_time_exit") or {}
+    max_hold_return = _d(max_hold.get("mean_net_return_pct"))
+    if int(max_hold.get("n") or 0) >= 3 and max_hold_return is not None and max_hold_return < 0:
+        findings.append(
+            _finding(
+                code="max_hold_exits_losing",
+                severity=INFO,
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label}: tidsstopp stänger med förlust",
+                    f"{label}: time stops close at a loss",
+                ),
+                detail=_text(
+                    f"{max_hold.get('n')} affärer stängdes av max hold "
+                    f"med snitt {_fmt(max_hold_return, 3)} %. Positionen "
+                    "rör sig inte i förväntad riktning inom hålltiden.",
+                    f"{max_hold.get('n')} trades closed by max hold with "
+                    f"mean {_fmt(max_hold_return, 3)} %. The position does "
+                    "not move as expected within the holding time.",
+                ),
+                action=_text(
+                    "Testa tidigare signalexit eller kortare hålltid som "
+                    "forskningshypotes.",
+                    "Test an earlier signal exit or shorter holding time "
+                    "as a research hypothesis.",
+                ),
+                evidence={**base_evidence, "max_hold": max_hold},
+                strength=strength,
+                hypothesis_family="earlier_signal_exit",
+                requires_validation=True,
+            )
+        )
+
+    excess = profile["mean_excess_return_pct"]
+    if (
+        excess is not None
+        and excess < 0
+        and int(profile["excess_samples"]) >= MIN_OUTCOMES_FOR_WARNING
+    ):
+        findings.append(
+            _finding(
+                code="underperforms_holding",
+                severity=INFO,
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label}: sämre än att bara hålla marknaden",
+                    f"{label}: worse than simply holding the market",
+                ),
+                detail=_text(
+                    f"Snittlig överavkastning mot marknaden under samma "
+                    f"hålltid är {_fmt(excess, 3)} % per affär.",
+                    "Mean excess return against the market over the same "
+                    f"holding time is {_fmt(excess, 3)} % per trade.",
+                ),
+                action=_text(
+                    "Timing tillför inget värde i nuvarande form. "
+                    "Prioritera regimfilter och entrykvalitet.",
+                    "Timing adds no value in its current form. Prioritise "
+                    "regime filters and entry quality.",
+                ),
+                evidence={
+                    **base_evidence,
+                    "mean_excess_return_pct": excess,
+                    "excess_samples": profile["excess_samples"],
+                },
+                strength=strength,
+                hypothesis_family="regime_filter",
+                requires_validation=True,
+            )
+        )
+
+    regimes = profile["by_regime"]
+    worst_regime: tuple[str, dict[str, Any]] | None = None
+    for regime, stats in regimes.items():
+        if regime == "unknown" or int(stats["n"]) < MIN_OUTCOMES_FOR_RULES:
+            continue
+        mean = _d(stats.get("mean_net_return_pct"))
+        if mean is None or mean >= 0:
+            continue
+        if worst_regime is None or stats["net_pnl_usd"] < worst_regime[1]["net_pnl_usd"]:
+            worst_regime = (regime, stats)
+    if worst_regime is not None and net < 0:
+        regime, stats = worst_regime
+        others_net = net - stats["net_pnl_usd"]
+        others_n = n - int(stats["n"])
+        # A regime can only be "concentrated" against other observed regimes.
+        if others_n >= MIN_OUTCOMES_FOR_RULES and (
+            others_net >= 0 or stats["net_pnl_usd"] * 10 <= net * 6
+        ):
+            findings.append(
+                _finding(
+                    code="regime_concentrated_losses",
+                    severity=_capped(WARNING, int(stats["n"])),
+                    category=CATEGORY_PROFITABILITY,
+                    scope=scope,
+                    title=_text(
+                        f"{label}: förlusterna samlas i regimen {regime}",
+                        f"{label}: losses concentrate in the {regime} "
+                        "regime",
+                    ),
+                    detail=_text(
+                        f"{stats['n']} affärer i {regime} gav "
+                        f"{_fmt(stats['net_pnl_usd'])} USD, övriga "
+                        f"regimer {_fmt(others_net)} USD.",
+                        f"{stats['n']} trades in {regime} returned "
+                        f"{_fmt(stats['net_pnl_usd'])} USD, other regimes "
+                        f"{_fmt(others_net)} USD.",
+                    ),
+                    action=_text(
+                        f"Testa ett regimfilter som blockerar köp i "
+                        f"{regime} för denna linje.",
+                        f"Test a regime filter that blocks entries in "
+                        f"{regime} for this lineage.",
+                    ),
+                    evidence={
+                        **base_evidence,
+                        "regime": regime,
+                        "regime_stats": stats,
+                        "other_regimes_net_pnl_usd": others_net,
+                    },
+                    strength=evidence_strength(int(stats["n"])),
+                    hypothesis_family="regime_filter",
+                    requires_validation=True,
+                )
+            )
+
+    economic = profile["economic_pnl_after_ai_cost_usd"]
+    if net > 0 and economic is not None and economic < 0:
+        findings.append(
+            _finding(
+                code="ai_cost_exceeds_profit",
+                severity=_capped(WARNING, n),
+                category=CATEGORY_PROFITABILITY,
+                scope=scope,
+                title=_text(
+                    f"{label}: AI-kostnaden äter upp vinsten",
+                    f"{label}: AI cost eats the profit",
+                ),
+                detail=_text(
+                    f"Handelsvinst {_fmt(net)} USD men "
+                    f"{_fmt(economic)} USD efter entry-AI-kostnad.",
+                    f"Trading profit {_fmt(net)} USD but "
+                    f"{_fmt(economic)} USD after entry AI cost.",
+                ),
+                action=_text(
+                    "Minska AI-kostnaden per beslut (cache, färre "
+                    "critic-anrop) eller prioritera linjer som inte "
+                    "kräver Macro/News.",
+                    "Lower AI cost per decision (cache, fewer critic "
+                    "calls) or prioritise lineages that do not require "
+                    "Macro/News.",
+                ),
+                evidence={
+                    **base_evidence,
+                    "economic_pnl_after_ai_cost_usd": economic,
+                },
+                strength=strength,
+            )
+        )
+
+    # The umbrella finding is only the primary issue when no specific cause
+    # was identified.
+    if primary is None and net < 0:
+        primary = "agent_losing_money"
+    return findings, primary
+
+
+def _capital_findings(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    birth = _d(agent.get("birth_capital_usd"))
+    equity = _d(agent.get("net_equity_usd"))
+    peak = _d(agent.get("peak_net_equity_usd"))
+    if birth is None or equity is None or birth <= 0:
+        return []
+    lifecycle_state = str(agent.get("lifecycle_state") or "").upper()
+    change_pct = (equity - birth) / birth * 100
+    drawdown_pct = (
+        (peak - equity) / peak * 100
+        if peak is not None and peak > 0
+        else None
+    )
+    if lifecycle_state != "PROBATION" and change_pct > -10:
+        return []
+    label = _agent_label(agent)
+    return [
+        _finding(
+            code="agent_capital_eroding",
+            severity=WARNING,
+            category=CATEGORY_PROFITABILITY,
+            scope=_agent_scope(agent),
+            title=_text(
+                f"{label}: kapitalet har minskat {_fmt(-change_pct, 1)} %",
+                f"{label}: capital is down {_fmt(-change_pct, 1)} %",
+            ),
+            detail=_text(
+                f"Nettokapital {_fmt(equity)} USD mot startkapital "
+                f"{_fmt(birth)} USD, drawdown från topp "
+                f"{_fmt(drawdown_pct, 1)} %. Lifecycle-status "
+                f"{lifecycle_state or 'legacy'}.",
+                f"Net equity {_fmt(equity)} USD against birth capital "
+                f"{_fmt(birth)} USD, drawdown from peak "
+                f"{_fmt(drawdown_pct, 1)} %. Lifecycle state "
+                f"{lifecycle_state or 'legacy'}.",
+            ),
+            action=_text(
+                "Lifecycle avgör om agenten dör eller återhämtar sig. "
+                "Använd dess förlustfynd som underlag för nästa barn.",
+                "Lifecycle decides whether the agent dies or recovers. "
+                "Use its loss findings as input for the next child.",
+            ),
+            evidence={
+                "birth_capital_usd": birth,
+                "net_equity_usd": equity,
+                "peak_net_equity_usd": peak,
+                "change_pct": change_pct,
+                "drawdown_from_peak_pct": drawdown_pct,
+                "lifecycle_state": lifecycle_state or None,
+            },
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Learning and research rules
+# ---------------------------------------------------------------------------
+
+
+def _learning_findings(
+    *,
+    agents: list[dict[str, Any]],
+    outcomes: list[dict[str, Any]],
+    analyses: list[dict[str, Any]] | None,
+    settings: dict[str, Any],
+) -> list[dict[str, Any]]:
+    findings = []
+    # Window diagnostics, not the complete sample used by the evolution gate.
+    # Attribute each outcome to the active Strategy Version of that agent.
+    counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+    for agent in agents:
+        aid = str(agent.get("id"))
+        for row in outcomes:
+            if str(row.get("agent_id")) != aid:
+                continue
+            if not _matches_current_strategy(
+                agent, row, genome_key="entry_genome_fingerprint",
+                version_key="entry_strategy_version_id",
+            ):
+                continue
+            key = (aid, str(row.get("symbol") or ""))
+            counts[key]["total"] += 1
+            counts[key][str(row.get("outcome") or "")] += 1
+
+    analysed = {
+        (str(row.get("lineage") or ""), str(row.get("symbol") or ""))
+        for row in analyses or []
+    }
+    min_total = int(EVIDENCE_FLOORS["min_sample_size"])
+    min_wins = int(EVIDENCE_FLOORS["min_winner_samples"])
+    min_losses = int(EVIDENCE_FLOORS["min_loser_samples"])
+    for agent in agents:
+        lineage = str(agent.get("lineage") or "")
+        aid = str(agent.get("id"))
+        if not lineage:
+            continue
+        lineage_symbols = sorted({
+            symbol for agent_id, symbol in counts
+            if agent_id == aid
+        })
+        if not lineage_symbols:
+            findings.append(
+                _finding(
+                    code="no_learning_evidence",
+                    severity=INFO,
+                    category=CATEGORY_LEARNING,
+                    scope=_agent_scope(agent),
+                    title=_text(
+                        f"{lineage}: inga stängda affärer att lära av",
+                        f"{lineage}: no closed trades to learn from",
+                    ),
+                    detail=_text(
+                        "Linjen har inga trade_learning_outcomes i "
+                        "fönstret. Den kan inte förbättras automatiskt "
+                        "förrän den handlar.",
+                        "The lineage has no trade_learning_outcomes in "
+                        "the window. It cannot improve automatically until "
+                        "it trades.",
+                    ),
+                    action=_text(
+                        "Se fynden om varför linjens agenter inte handlar.",
+                        "See the findings on why the lineage's agents do "
+                        "not trade.",
+                    ),
+                )
+            )
+            continue
+        for symbol in lineage_symbols:
+            counter = counts[(aid, symbol)]
+            total = counter["total"]
+            wins = counter["win"]
+            losses = counter["loss"]
+            missing_total = max(0, min_total - total)
+            missing_wins = max(0, min_wins - wins)
+            missing_losses = max(0, min_losses - losses)
+            evidence = {
+                "outcomes": total,
+                "wins": wins,
+                "losses": losses,
+                "population": "current_strategy_closed_outcomes_in_window",
+                "floors": {
+                    "min_sample_size": min_total,
+                    "min_winner_samples": min_wins,
+                    "min_loser_samples": min_losses,
+                },
+            }
+            if missing_total or missing_wins or missing_losses:
+                findings.append(
+                    _finding(
+                        code="learning_evidence_below_floor",
+                        severity=INFO,
+                        category=CATEGORY_LEARNING,
+                        scope=_agent_scope(agent, symbol),
+                        title=_text(
+                            f"{lineage} {symbol}: {total} av {min_total} "
+                            "utfall för autonom forskning",
+                            f"{lineage} {symbol}: {total} of {min_total} "
+                            "outcomes for autonomous research",
+                        ),
+                        detail=_text(
+                            f"Det behövs {missing_total} fler utfall, "
+                            f"{missing_wins} fler vinster och "
+                            f"{missing_losses} fler förluster innan "
+                            "denna fönsterpopulation når provstorleksgolven.",
+                            f"{missing_total} more outcomes, "
+                            f"{missing_wins} more wins and "
+                            f"{missing_losses} more losses are needed "
+                            "for these window counts to reach the preliminary "
+                            "sample floors.",
+                        ),
+                        action=_text(
+                            "Detta är fönsterstatistik, inte en behörighetskontroll. Sänk inte "
+                            "golven, de skyddar mot överanpassning.",
+                            "This is window evidence, not an eligibility decision. Do not lower "
+                            "floors, they protect against overfitting.",
+                        ),
+                        evidence=evidence,
+                    )
+                )
+            elif (
+                settings.get("learning_enabled")
+                and settings.get("learning_auto_paper_analysis_enabled")
+                and (lineage, symbol) not in analysed
+            ):
+                findings.append(
+                    _finding(
+                        code="learning_analysis_missing",
+                        severity=WARNING,
+                        category=CATEGORY_LEARNING,
+                        scope=_agent_scope(agent, symbol),
+                        title=_text(
+                            f"{lineage} {symbol}: tillräcklig evidens men "
+                            "ingen analys",
+                            f"{lineage} {symbol}: enough evidence but no "
+                            "analysis",
+                        ),
+                        detail=_text(
+                            "Golven är uppnådda och automatisk analys är "
+                            "påslagen, men ingen Learning Analyzer-körning "
+                            "finns för linjen och symbolen.",
+                            "The floors are met and automatic analysis is "
+                            "enabled, but no Learning Analyzer run exists "
+                            "for the lineage and symbol.",
+                        ),
+                        action=_text(
+                            "Kontrollera learning-workerns logg för fel i "
+                            "run_auto_paper_learning_analyses.",
+                            "Check the learning worker log for errors in "
+                            "run_auto_paper_learning_analyses.",
+                        ),
+                        evidence=evidence,
+                    )
+                )
+    return findings
+
+
+def _champion_findings(
+    champion_health: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if not champion_health:
+        return []
+    status = str(champion_health.get("status") or "")
+    if status in {"", "HEALTHY"}:
+        return []
+    severity = {
+        "DEGRADED": WARNING,
+        "WATCH": INFO,
+        "INSUFFICIENT_EVIDENCE": INFO,
+        "NO_CHAMPION": INFO,
+    }.get(status, INFO)
+    reasons = list(champion_health.get("reasons") or [])
+    if status == "NO_CHAMPION":
+        detail = _text(
+            "Ingen strategi har passerat Promotion Gate. Alla agenter "
+            "kör evolution-genomer.",
+            "No strategy has passed the Promotion Gate. Every agent runs "
+            "evolution genomes.",
+        )
+        action = _text(
+            "Förväntat tills en challenger klarar PAPER Shadow.",
+            "Expected until a challenger passes PAPER Shadow.",
+        )
+    else:
+        detail = _text(
+            f"Champion health är {status}. Orsaker: "
+            f"{', '.join(str(item) for item in reasons) or 'inga'}.",
+            f"Champion health is {status}. Reasons: "
+            f"{', '.join(str(item) for item in reasons) or 'none'}.",
+        )
+        action = _text(
+            "Bevaka championen. Rollback kräver "
+            "PAPER_AUTOMATIC_ROLLBACK_ENABLED eller ett operatörsbeslut.",
+            "Watch the champion. Rollback requires "
+            "PAPER_AUTOMATIC_ROLLBACK_ENABLED or an operator decision.",
+        )
+    return [
+        _finding(
+            code="champion_health",
+            severity=severity,
+            category=CATEGORY_LEARNING,
+            scope=_system_scope(component="champion"),
+            title=_text(
+                f"Champion: {status}",
+                f"Champion: {status}",
+            ),
+            detail=detail,
+            action=action,
+            evidence={
+                "status": status,
+                "reasons": reasons,
+                "metrics": champion_health.get("metrics"),
+                "sample_size": champion_health.get("sample_size"),
+            },
+        )
+    ]
+
+
+def _pipeline_findings(
+    challenger_states: dict[str, int] | None,
+    promotion_decisions: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    findings = []
+    if challenger_states is not None and not challenger_states:
+        findings.append(
+            _finding(
+                code="no_challengers",
+                severity=INFO,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="challengers"),
+                title=_text(
+                    "Inga challengers i pipelinen",
+                    "No challengers in the pipeline",
+                ),
+                detail=_text(
+                    "Ingen strategi väntar på PAPER Shadow eller "
+                    "Promotion Gate. Det finns inget som kan ersätta "
+                    "dagens agenter.",
+                    "No strategy is waiting for PAPER Shadow or the "
+                    "Promotion Gate. Nothing can replace today's agents.",
+                ),
+                action=_text(
+                    "Mata pipelinen via Research Learning-källor eller "
+                    "det autonoma parameterspåret.",
+                    "Feed the pipeline through Research Learning sources "
+                    "or the autonomous parameter track.",
+                ),
+            )
+        )
+    rejected = Counter(
+        str(row.get("primary_reason_code") or row.get("reason_code") or "")
+        for row in promotion_decisions or []
+        if str(row.get("decision") or "") != "PROMOTED"
+    )
+    rejected.pop("", None)
+    if rejected:
+        top = ", ".join(f"{code} ({count})" for code, count in rejected.most_common(3))
+        findings.append(
+            _finding(
+                code="promotion_blockers",
+                severity=INFO,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="promotion_gate"),
+                title=_text(
+                    "Vanligaste orsaker till att challengers inte befordras",
+                    "Most common reasons challengers are not promoted",
+                ),
+                detail=_text(
+                    f"Senaste Promotion Gate-beslut: {top}.",
+                    f"Latest Promotion Gate decisions: {top}.",
+                ),
+                action=_text(
+                    "Förbättra den evidens som oftast saknas i stället "
+                    "för att sänka gatens trösklar.",
+                    "Improve the evidence that is most often missing "
+                    "instead of lowering the gate thresholds.",
+                ),
+                evidence={
+                    "challenger_states": challenger_states,
+                    "reason_counts": dict(rejected),
+                },
+            )
+        )
+    return findings
+
+
+def _research_findings(
+    recommendations: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    findings = []
+    for row in recommendations or []:
+        key = str(row.get("recommendation_key") or row.get("id") or "")
+        hypothesis = str(row.get("hypothesis") or "")
+        findings.append(
+            _finding(
+                code="research_recommendation",
+                severity=INFO,
+                category=CATEGORY_RESEARCH,
+                scope={
+                    "type": "candidate",
+                    "candidate_id": (
+                        str(row.get("candidate_id"))
+                        if row.get("candidate_id") is not None
+                        else None
+                    ),
+                    "candidate_title": row.get("candidate_title"),
+                    "recommendation_key": key,
+                },
+                title=_text(
+                    f"Föreslaget test: {hypothesis[:140]}",
+                    f"Suggested test: {hypothesis[:140]}",
+                ),
+                detail=_text(
+                    f"Från felanalysen av kandidaten "
+                    f"'{row.get('candidate_title')}'. Sambandsevidens "
+                    f"{row.get('association_evidence_strength')}, kausal "
+                    f"evidens {row.get('causal_evidence_strength')}, "
+                    f"testkostnad {row.get('estimated_test_cost')}.",
+                    "From the failure diagnosis of candidate "
+                    f"'{row.get('candidate_title')}'. Association "
+                    f"evidence {row.get('association_evidence_strength')}, "
+                    f"causal evidence {row.get('causal_evidence_strength')}, "
+                    f"test cost {row.get('estimated_test_cost')}.",
+                ),
+                action=_text(
+                    f"Kör testet som en enskild regeländring: "
+                    f"{row.get('test_design')}",
+                    "Run the test as a single rule change: "
+                    f"{row.get('test_design')}",
+                ),
+                evidence={
+                    "priority": row.get("priority"),
+                    "priority_score": row.get("priority_score"),
+                    "proposed_test": row.get("proposed_test"),
+                    "status": row.get("status"),
+                    "candidate_id": row.get("candidate_id"),
+                },
+                hypothesis_family="counterfactual_single_rule",
+                requires_validation=True,
+            )
+        )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+
+
+def _headline(
+    findings: list[dict[str, Any]],
+    status: str,
+) -> dict[str, str]:
+    counts = Counter(finding["severity"] for finding in findings)
+    if status == STATUS_OK:
+        return _text(
+            "Inga problem hittades i flödet eller agenterna.",
+            "No problems were found in the flow or the agents.",
+        )
+    top = findings[0] if findings else None
+    top_title = top["title"] if top else _text("", "")
+    if status == STATUS_CRITICAL:
+        return _text(
+            f"{counts[CRITICAL]} kritiska problem. Viktigast: "
+            f"{top_title['sv']}",
+            f"{counts[CRITICAL]} critical problems. Most important: "
+            f"{top_title['en']}",
+        )
+    if status == STATUS_INCOMPLETE:
+        return _text(
+            "Rapporten är ofullständig eftersom evidens saknas.",
+            "The report is incomplete because evidence is missing.",
+        )
+    return _text(
+        f"{counts[WARNING]} saker behöver åtgärdas. Viktigast: "
+        f"{top_title['sv']}",
+        f"{counts[WARNING]} things need attention. Most important: "
+        f"{top_title['en']}",
+    )
+
+
+def _sort_key(finding: dict[str, Any]) -> tuple[Any, ...]:
+    scope = finding.get("scope") or {}
+    return (
+        SEVERITY_ORDER.get(finding["severity"], 9),
+        CATEGORY_ORDER.get(finding["category"], 9),
+        scope.get("agent_number") is None,
+        scope.get("agent_number") or 0,
+        finding["id"],
+    )
+
+
+def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Turn collected evidence into a prioritised, cited advisor report."""
+
+    generated_at = evidence.get("generated_at")
+    window = evidence.get("window") or {}
+    decision_hours = int(window.get("decision_hours") or 24)
+    outcome_days = int(window.get("outcome_days") or 30)
+    settings = evidence.get("settings") or {}
+    sections = evidence.get("sections") or {}
+    agents = list(evidence.get("agents") or [])
+    outcomes = list(evidence.get("outcomes") or [])
+
+    break_even = estimate_break_even_mfe_pct(
+        fee_bps=Decimal(str(settings.get("paper_fee_bps") or "0")),
+        slippage_bps=Decimal(str(settings.get("paper_slippage_bps") or "0")),
+    )
+
+    findings: list[dict[str, Any]] = []
+    findings.extend(_section_findings(sections))
+    findings.extend(_worker_findings(evidence.get("workers")))
+    freshness = evidence.get("freshness") or {}
+    findings.extend(_freshness_findings(freshness))
+    findings.extend(_ai_budget_findings(evidence.get("ai_budget")))
+    findings.extend(_component_findings(evidence.get("components"), agents))
+    findings.extend(
+        _settings_findings(
+            settings,
+            evidence.get("learning_backlog"),
+            len(outcomes),
+        )
+    )
+    findings.extend(_schema_findings(evidence.get("schema_checks"), settings))
+
+    risk_ready = (sections.get("risk_evaluations") or {}).get("available", True)
+    execution_ready = (sections.get("executions") or {}).get("available", evidence.get("execution_path") is not None)
+    decisions_ready = (sections.get("decisions") or {}).get("available", True)
+    outcomes_ready = (sections.get("outcomes") or {}).get("available", True)
+
+    agents_section_available = (sections.get("agents") or {}).get(
+        "available",
+        True,
+    )
+    if agents_section_available and not agents:
+        findings.append(
+            _finding(
+                code="no_active_agents",
+                severity=CRITICAL,
+                category=CATEGORY_FLOW,
+                scope=_system_scope(component="colony"),
+                title=_text(
+                    "Det finns inga aktiva PAPER-agenter",
+                    "There are no active PAPER agents",
+                ),
+                detail=_text(
+                    "Kolonin har inga levande agenter att fatta beslut "
+                    "för. Ingen handel och ingen inlärning kan ske.",
+                    "The colony has no living agents to decide for. No "
+                    "trading and no learning can happen.",
+                ),
+                action=_text(
+                    "Kontrollera lifecycle-beslut (MARK_DEAD) och seeda "
+                    "nya agenter.",
+                    "Check lifecycle decisions (MARK_DEAD) and seed new "
+                    "agents.",
+                ),
+            )
+        )
+
+    colony_status = str(
+        (freshness.get("colony_decisions") or {}).get("status") or "healthy"
+    )
+    colony_fresh = colony_status in {"healthy", "delayed", "observed"}
+
+    risk_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("risk_reasons") or []:
+        risk_rows[str(row.get("agent_id"))].append(row)
+    decision_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("decision_stats") or []:
+        decision_rows[str(row.get("agent_id"))].append(row)
+    execution_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("execution_path") or []:
+        execution_rows[str(row.get("agent_id"))].append(row)
+    outcome_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in outcomes:
+        outcome_rows[str(row.get("agent_id"))].append(row)
+
+    agent_rows = []
+    for agent in agents:
+        agent_id = str(agent.get("id"))
+        # Do not attribute previous genome decisions or trade outcomes to
+        # the currently active strategy. Unknown historical identity is
+        # excluded rather than silently treated as a current result.
+        active_fp = agent.get("genome_fingerprint")
+        agent_risk_rows = risk_rows.get(agent_id, [])
+        agent_decision_rows = decision_rows.get(agent_id, [])
+        historical_outcomes = outcome_rows.get(agent_id, [])
+        agent_risk_rows = [
+            row for row in agent_risk_rows
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        agent_decision_rows = [
+            row for row in agent_decision_rows
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        current_execution_rows = [
+            row for row in execution_rows.get(agent_id, [])
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        current_outcomes = [
+            row for row in historical_outcomes
+            if _matches_current_strategy(agent, row,
+                                         genome_key="entry_genome_fingerprint",
+                                         version_key="entry_strategy_version_id")
+        ]
+        excluded_outcomes = len(historical_outcomes) - len(current_outcomes)
+        if outcomes_ready and excluded_outcomes:
+            findings.append(
+                _finding(
+                    code="historical_strategy_outcomes_excluded",
+                    severity=INFO,
+                    category=CATEGORY_PROFITABILITY,
+                    scope=_agent_scope(agent),
+                    title=_text(
+                        f"{_agent_label(agent)}: äldre strategiutfall exkluderade",
+                        f"{_agent_label(agent)}: older strategy outcomes excluded",
+                    ),
+                    detail=_text(
+                        f"{excluded_outcomes} affärer tillhör en annan eller okänd "
+                        "genomversion och ingår inte i nuvarande strategis P&L.",
+                        f"{excluded_outcomes} trades have a different or unknown "
+                        "genome identity and are not counted in current-strategy P&L.",
+                    ),
+                    action=_text(
+                        "Granska äldre utfall separat i Decision Provenance. "
+                        "Jämför inte olika strategiversioner som en enda population.",
+                        "Review older outcomes separately in Decision Provenance. "
+                        "Do not pool different strategy versions as one population.",
+                    ),
+                    evidence={
+                        "current_genome_fingerprint": active_fp,
+                        "current_strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+                        "excluded_outcomes": excluded_outcomes,
+                        "current_outcomes": len(current_outcomes),
+                    },
+                )
+            )
+        risk = _risk_profile(agent_risk_rows)
+        decisions = _decision_profile(agent_decision_rows)
+        profile = _outcome_profile(current_outcomes, break_even_pct=break_even)
+        trade_findings, trade_primary = (
+            _no_trade_findings(
+                agent,
+                risk,
+                decisions,
+                decision_hours=decision_hours,
+                colony_fresh=colony_fresh,
+            )
+            if risk_ready and decisions_ready else ([], None)
+        )
+        profit_findings, profit_primary = (
+            _profitability_findings(agent, profile, outcome_days=outcome_days)
+            if outcomes_ready else ([], None)
+        )
+        exec_findings, exec_primary = (
+            _execution_findings(agent, current_execution_rows)
+            if execution_ready else ([], None)
+        )
+        findings.extend(trade_findings)
+        findings.extend(exec_findings)
+        findings.extend(profit_findings)
+        findings.extend(_capital_findings(agent))
+        agent_rows.append(
+            {
+                "agent_id": agent_id,
+                "agent_number": agent.get("agent_number"),
+                "lineage": agent.get("lineage"),
+                "generation": agent.get("generation"),
+                "execution_role": agent.get("execution_role"),
+                "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
+                "genome_fingerprint": agent.get("genome_fingerprint"),
+                "lifecycle_state": agent.get("lifecycle_state"),
+                "execution_halted": bool(agent.get("execution_halted")),
+                "net_equity_usd": agent.get("net_equity_usd"),
+                "birth_capital_usd": agent.get("birth_capital_usd"),
+                "entry_threshold": agent.get("entry_threshold"),
+                "reachability_classification": (
+                    (agent.get("reachability") or {}).get("classification")
+                ),
+                "evaluations": risk["evaluations"] if risk_ready else None,
+                "buy_requests": risk["buy_requests"] if risk_ready else None,
+                "approved_entries": risk["approved_entries"] if risk_ready else None,
+                "submitted_buy_orders": sum(int(r.get("decisions_with_orders") or 0) for r in current_execution_rows) if execution_ready else None,
+                "filled_buy_decisions": sum(int(r.get("decisions_with_fills") or 0) for r in current_execution_rows) if execution_ready else None,
+                "top_rejection_reason": (
+                    next(iter(risk["rejected_entry_reasons"]), None)
+                    if risk_ready else None
+                ),
+                "max_score": decisions["max_score"],
+                "vetoed_buys": decisions["vetoed_buys"],
+                "outcomes": profile["n"] if outcomes_ready else None,
+                "excluded_historical_outcomes": excluded_outcomes,
+                "wins": profile["wins"] if outcomes_ready else None,
+                "losses": profile["losses"] if outcomes_ready else None,
+                "win_rate_pct": profile["win_rate_pct"] if outcomes_ready else None,
+                "net_pnl_usd": profile["net_pnl_usd"] if outcomes_ready else None,
+                "friction_usd": profile["friction_usd"] if outcomes_ready else None,
+                "mean_net_return_pct": profile["mean_net_return_pct"] if outcomes_ready else None,
+                "primary_issue": exec_primary or trade_primary or profit_primary,
+            }
+        )
+
+    if outcomes_ready:
+        findings.extend(
+            _learning_findings(
+                agents=agents,
+                outcomes=outcomes,
+                analyses=evidence.get("learning_analyses"),
+                settings=settings,
+            )
+        )
+    findings.extend(_champion_findings(evidence.get("champion_health")))
+    findings.extend(
+        _pipeline_findings(
+            evidence.get("challenger_states"),
+            evidence.get("promotion_decisions"),
+        )
+    )
+    findings.extend(_research_findings(evidence.get("research_recommendations")))
+
+    findings.sort(key=_sort_key)
+    counts = Counter(finding["severity"] for finding in findings)
+    incomplete = any(
+        not section.get("available", False) for section in sections.values()
+    )
+    if counts[CRITICAL]:
+        status = STATUS_CRITICAL
+    elif incomplete:
+        status = STATUS_INCOMPLETE
+    elif counts[WARNING]:
+        status = STATUS_ATTENTION
+    else:
+        status = STATUS_OK
+
+    fingerprint_source = {
+        key: value
+        for key, value in evidence.items()
+        if key != "generated_at"
+    }
+    # Sliding-window clock timestamps are not source evidence; otherwise
+    # identical data receives a different fingerprint on every poll.
+    fingerprint_source["window"] = {
+        key: value for key, value in window.items()
+        if key not in {"decision_since", "outcome_since"}
+    }
+
+    trading_agents = sum(1 for row in agent_rows if (row["approved_entries"] or 0) > 0)
+    profitable_agents = sum(
+        1
+        for row in agent_rows
+        if row["outcomes"] is not None and row["outcomes"] > 0
+        and (_d(row["net_pnl_usd"]) or Decimal("0")) > 0
+    )
+    total_net = sum(
+        (_d(row["net_pnl_usd"]) or Decimal("0") for row in agent_rows),
+        Decimal("0"),
+    )
+    total_friction = sum(
+        (_d(row["friction_usd"]) or Decimal("0") for row in agent_rows),
+        Decimal("0"),
+    )
+
+    return to_json_compatible(
+        {
+            "version": ADVISOR_VERSION,
+            "generated_at": generated_at,
+            "window": window,
+            "status": status,
+            "headline": _headline(findings, status),
+            "summary": {
+                "critical": counts[CRITICAL],
+                "warning": counts[WARNING],
+                "info": counts[INFO],
+                "agents_total": len(agent_rows),
+                "agents_with_entries": trading_agents if risk_ready else None,
+                "agents_profitable": profitable_agents,
+                "agents_with_buy_fills": sum(1 for row in agent_rows if (row["filled_buy_decisions"] or 0) > 0) if execution_ready else None,
+                "closed_outcomes": (
+                    sum(row["outcomes"] for row in agent_rows)
+                    if outcomes_ready else None
+                ),
+                "excluded_historical_outcomes": (
+                    sum(row["excluded_historical_outcomes"] for row in agent_rows)
+                    if outcomes_ready else None
+                ),
+                "net_pnl_usd": total_net if outcomes_ready else None,
+                "friction_usd": total_friction if outcomes_ready else None,
+                "break_even_move_pct": break_even,
+            },
+            "findings": findings,
+            "agents": agent_rows,
+            "evidence_sections": sections,
+            "evidence_fingerprint": canonical_fingerprint(fingerprint_source),
+            "authority": AUTHORITY,
+            "limitations": LIMITATIONS,
+        }
+    )
+
+
+__all__ = [
+    "ADVISOR_VERSION",
+    "AUTHORITY",
+    "build_agent_advisor_report",
+]

@@ -42,7 +42,7 @@ alter table public.closed_learning_evolution_runs
 -- Abort rather than silently removing enum values introduced by newer migrations.
 -- The PR branch can lag behind main; a hardcoded replacement allow-list must
 -- never discard a newer experiment or challenger source kind.
-do $
+do $evolution_constraint_guard$
 declare
   item record;
   definition text;
@@ -75,7 +75,7 @@ begin
         item.constraint_name, unexpected;
     end if;
   end loop;
-end $;
+end $evolution_constraint_guard$;
 
 -- One evolution run per autonomous candidate.
 create unique index if not exists

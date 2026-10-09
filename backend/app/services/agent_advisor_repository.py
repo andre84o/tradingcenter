@@ -1,0 +1,762 @@
+"""Read-only evidence collection for the Agent Strategy Advisor.
+
+Each evidence source is read independently. A failing source is recorded
+as unavailable so the report degrades to INCOMPLETE instead of silently
+presenting partial evidence as a clean bill of health.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from typing import Any, Awaitable, Callable
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+
+from app.ai.budget import AIBudgetGuard
+from app.config import Settings
+from app.services.knowledge_bank import canonical_fingerprint
+from app.services.champion_health_repository import (
+    PostgresChampionHealthRepository,
+)
+from app.services.clock import utc_now
+from app.services.component_reachability_audit import (
+    build_component_reachability_audit,
+)
+from app.services.monitoring import _freshness
+from app.services.repository_factory import create_intelligence_repository
+from app.services.strategy_registry import (
+    WEIGHTED_SIGNAL_V1,
+    get_strategy_definition,
+)
+from app.services.worker_health import (
+    configured_worker_units,
+    read_systemd_worker,
+)
+
+
+MAX_OUTCOME_ROWS = 5000
+MAX_AGENTS = 200
+RESEARCH_RECOMMENDATION_LIMIT = 5
+PROMOTION_DECISION_LIMIT = 20
+LEARNING_BACKLOG_GRACE = timedelta(hours=1)
+
+SETTINGS_FLAGS = (
+    "learning_enabled",
+    "learning_auto_paper_analysis_enabled",
+    "learning_auto_strategy_evolution_enabled",
+    "research_learning_enabled",
+    "research_isolated_runner_enabled",
+    "research_auto_parameter_evolution_enabled",
+    "research_auto_challenger_enabled",
+    "paper_shadow_enabled",
+    "paper_promotion_gate_enabled",
+    "paper_champion_activation_enabled",
+    "paper_champion_execution_enabled",
+    "paper_automatic_rollback_enabled",
+    "paper_champion_health_halt_enabled",
+    "paper_experiment_runtime_enabled",
+    "python_chief_trader_enabled",
+    "realtime_execution_enabled",
+    "market_event_feeds_enabled",
+    "market_intel_snapshot_enabled",
+    "deepseek_quant_enabled",
+    "claude_macro_enabled",
+    "claude_critic_enabled",
+    "openai_synthesis_enabled",
+)
+
+_REACHABILITY_KEYS = (
+    "classification",
+    "classification_by_symbol",
+    "blocking_gate_by_symbol",
+    "blocking_components",
+    "buy_reachable",
+    "reachability_status",
+    "max_reachable_buy_score",
+    "threshold_margin",
+)
+
+
+class AgentAdvisorRepositoryError(RuntimeError):
+    pass
+
+
+def _settings_snapshot(settings: Settings) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {
+        flag: bool(getattr(settings, flag, False))
+        for flag in SETTINGS_FLAGS
+    }
+    snapshot["paper_fee_bps"] = str(settings.paper_fee_bps)
+    snapshot["paper_slippage_bps"] = str(settings.paper_slippage_bps)
+    snapshot["execution_mode"] = str(
+        getattr(settings.execution_mode, "value", settings.execution_mode)
+    )
+    return snapshot
+
+
+def _agent_reachability(
+    *,
+    settings: Settings,
+    intelligence_run: dict[str, Any],
+    agent: dict[str, Any],
+) -> dict[str, Any] | None:
+    genome = agent.get("genome")
+    if not isinstance(genome, dict):
+        return None
+    try:
+        definition = get_strategy_definition(genome)
+    except Exception:
+        return None
+    if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
+        return None
+    try:
+        audit = build_component_reachability_audit(
+            settings=settings,
+            intelligence_run=intelligence_run,
+            genomes=[{**genome, "lineage": agent.get("lineage")}],
+        )
+    except Exception:
+        return None
+    rows = audit.get("genomes") or []
+    if not rows:
+        return None
+    return {key: rows[0].get(key) for key in _REACHABILITY_KEYS}
+
+
+class PostgresAgentAdvisorRepository:
+    def __init__(self, *, settings: Settings) -> None:
+        if not settings.database_url:
+            raise ValueError("DATABASE_URL is required for the advisor")
+        self.settings = settings
+        self.database_url = settings.database_url
+
+    async def _connect(self) -> AsyncConnection:
+        # Autocommit keeps every read independent, so one failing source
+        # cannot abort a shared transaction for the others.
+        return await AsyncConnection.connect(
+            self.database_url,
+            row_factory=dict_row,
+            autocommit=True,
+        )
+
+    async def collect_evidence(
+        self,
+        *,
+        decision_hours: int = 24,
+        outcome_days: int = 30,
+    ) -> dict[str, Any]:
+        if not 1 <= decision_hours <= 168:
+            raise ValueError("decision_hours must be between 1 and 168")
+        if not 1 <= outcome_days <= 180:
+            raise ValueError("outcome_days must be between 1 and 180")
+
+        settings = self.settings
+        now = utc_now()
+        decision_since = now - timedelta(hours=decision_hours)
+        outcome_since = now - timedelta(days=outcome_days)
+        sections: dict[str, dict[str, Any]] = {}
+        evidence: dict[str, Any] = {
+            "generated_at": now,
+            "window": {
+                "decision_hours": decision_hours,
+                "outcome_days": outcome_days,
+                "decision_since": decision_since,
+                "outcome_since": outcome_since,
+            },
+            "settings": _settings_snapshot(settings),
+            "sections": sections,
+        }
+
+        async def section(
+            name: str,
+            load: Callable[[], Awaitable[Any]],
+        ) -> Any:
+            try:
+                value = await load()
+            except Exception as exc:
+                sections[name] = {
+                    "available": False,
+                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                }
+                return None
+            sections[name] = {"available": True, "error": None}
+            return value
+
+        evidence["workers"] = await section("workers", self._workers)
+        evidence["ai_budget"] = await section("ai_budget", self._ai_budget)
+        intelligence_run = await section(
+            "intelligence",
+            self._latest_intelligence_run,
+        )
+        if intelligence_run is None and sections["intelligence"]["available"]:
+            sections["intelligence"] = {
+                "available": False,
+                "error": "no_completed_intelligence_run",
+            }
+
+        try:
+            conn = await self._connect()
+        except Exception as exc:
+            raise AgentAdvisorRepositoryError(
+                f"Advisor database unavailable: {type(exc).__name__}"
+            ) from exc
+        try:
+            agents = await section(
+                "agents",
+                lambda: self._agents(conn),
+            ) or []
+            for agent in agents:
+                genome = agent.get("genome")
+                agent["genome_fingerprint"] = (
+                    canonical_fingerprint(genome)
+                    if isinstance(genome, dict) and genome
+                    else None
+                )
+            agent_ids = [agent["id"] for agent in agents]
+
+            evidence["risk_reasons"] = await section(
+                "risk_evaluations",
+                lambda: self._risk_reasons(conn, agent_ids, decision_since),
+            )
+            evidence["decision_stats"] = await section(
+                "decisions",
+                lambda: self._decision_stats(conn, agent_ids, decision_since),
+            )
+            evidence["execution_path"] = await section(
+                "executions",
+                lambda: self._execution_path(conn, agent_ids, decision_since, now),
+            )
+            evidence["outcomes"] = await section(
+                "outcomes",
+                lambda: self._outcomes(conn, agent_ids, outcome_since),
+            ) or []
+            evidence["learning_backlog"] = await section(
+                "learning_backlog",
+                lambda: self._learning_backlog(conn, outcome_since, now),
+            )
+            evidence["learning_analyses"] = await section(
+                "learning_analyses",
+                lambda: self._learning_analyses(conn),
+            )
+            evidence["challenger_states"] = await section(
+                "challengers",
+                lambda: self._challenger_states(conn),
+            )
+            evidence["promotion_decisions"] = await section(
+                "promotion_gate",
+                lambda: self._promotion_decisions(conn),
+            )
+            evidence["research_recommendations"] = await section(
+                "research_recommendations",
+                lambda: self._research_recommendations(conn),
+            )
+            evidence["schema_checks"] = await section(
+                "schema_checks",
+                lambda: self._schema_checks(conn),
+            )
+            quant_at = await section(
+                "quant_freshness",
+                lambda: self._latest_quant_at(conn),
+            )
+            decision_at = await section(
+                "decision_freshness",
+                lambda: self._latest_decision_at(conn, agent_ids),
+            )
+        finally:
+            await conn.close()
+
+        evidence["champion_health"] = await section(
+            "champion_health",
+            PostgresChampionHealthRepository(
+                database_url=self.database_url
+            ).get_current_health,
+        )
+
+        components = None
+        if isinstance(intelligence_run, dict):
+            try:
+                components = build_component_reachability_audit(
+                    settings=settings,
+                    intelligence_run=intelligence_run,
+                    genomes=[],
+                ).get("components")
+            except Exception as exc:
+                sections["reachability"] = {
+                    "available": False,
+                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                }
+        for agent in agents:
+            genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
+            agent["entry_threshold"] = genome.get("entry_threshold")
+            agent["min_confidence"] = genome.get("min_confidence")
+            agent["stop_loss_pct"] = genome.get("stop_loss_pct")
+            agent["reachability"] = (
+                _agent_reachability(
+                    settings=settings,
+                    intelligence_run=intelligence_run,
+                    agent=agent,
+                )
+                if isinstance(intelligence_run, dict)
+                else None
+            )
+        evidence["agents"] = agents
+        evidence["components"] = components
+
+        freshness: dict[str, Any] = {}
+        if "quant_freshness" in sections and sections["quant_freshness"]["available"]:
+            freshness["quant"] = _freshness(
+                timestamp=quant_at,
+                now=now,
+                healthy_seconds=max(180, int(settings.quant_poll_seconds) * 3),
+            )
+        if isinstance(intelligence_run, dict):
+            freshness["intelligence"] = _freshness(
+                timestamp=intelligence_run.get("completed_at"),
+                now=now,
+                healthy_seconds=max(
+                    1800,
+                    int(settings.intelligence_poll_seconds) * 2,
+                ),
+            )
+        if agent_ids and sections.get("decision_freshness", {}).get("available"):
+            freshness["colony_decisions"] = _freshness(
+                timestamp=decision_at,
+                now=now,
+                healthy_seconds=max(
+                    1800,
+                    int(settings.intelligence_poll_seconds) * 2,
+                ),
+            )
+        evidence["freshness"] = freshness
+        return evidence
+
+    # -- non-database sources ------------------------------------------------
+
+    async def _workers(self) -> list[dict[str, Any]]:
+        units = configured_worker_units(self.settings)
+        return list(
+            await asyncio.gather(*(read_systemd_worker(unit) for unit in units))
+        )
+
+    async def _ai_budget(self) -> dict[str, Any]:
+        guard = AIBudgetGuard(self.settings)
+        budget = await guard.snapshot()
+        providers = await guard.provider_snapshots()
+        return {
+            "blocked_reason": budget.exceeded_reason(),
+            "provider_hard_blocks": [
+                {
+                    "provider": item.provider,
+                    "reason": item.hard_exceeded_reason(),
+                }
+                for item in providers
+                if item.hard_exceeded_reason()
+            ],
+        }
+
+    async def _latest_intelligence_run(self) -> dict[str, Any] | None:
+        repository = create_intelligence_repository(self.settings)
+        return await repository.get_latest_completed_run()
+
+    # -- database sources ----------------------------------------------------
+
+    async def _fetchall(
+        self,
+        conn: AsyncConnection,
+        query: str,
+        params: tuple[Any, ...] = (),
+    ) -> list[dict[str, Any]]:
+        async with conn.cursor() as cur:
+            await cur.execute(query, params)
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def _agents(self, conn: AsyncConnection) -> list[dict[str, Any]]:
+        return await self._fetchall(
+            conn,
+            """
+            select
+              a.id,
+              a.agent_number,
+              a.lineage,
+              a.generation,
+              a.status::text as status,
+              a.lifecycle_state,
+              a.execution_halted,
+              a.execution_halt_reason,
+              a.execution_role,
+              a.strategy_version_id,
+              a.birth_capital_usd,
+              a.net_equity_usd,
+              a.peak_net_equity_usd,
+              a.genome
+            from public.agents a
+            where a.execution_mode = 'paper'
+              and a.status <> 'dead'
+              and coalesce(a.lifecycle_state, 'ACTIVE') <> 'DEAD'
+            order by a.agent_number nulls last, a.born_at, a.id
+            limit %s
+            """,
+            (MAX_AGENTS,),
+        )
+
+    async def _risk_reasons(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            select
+              re.agent_id,
+              re.symbol,
+              re.requested_action::text as requested_action,
+              re.approved,
+              re.reason,
+              d.genome_fingerprint,
+              d.strategy_version_id,
+              count(*)::int as n,
+              max(re.created_at) as last_at
+            from public.risk_evaluations re
+            join public.agent_decisions d on d.id = re.decision_id
+            where re.agent_id = any(%s::uuid[])
+              and re.created_at >= %s
+            group by 1, 2, 3, 4, 5, 6, 7
+            """,
+            (agent_ids, since),
+        )
+
+    async def _decision_stats(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            select
+              re.agent_id,
+              re.symbol,
+              d.genome_fingerprint,
+              d.strategy_version_id,
+              count(*)::int as decisions,
+              count(*) filter (where d.action = 'buy')::int as buy_signals,
+              max(d.strategy_score) as max_score,
+              percentile_cont(0.9) within group (
+                order by d.strategy_score
+              ) as p90_score,
+              count(*) filter (
+                where d.strategy_snapshot->>'critic_veto_applied' = 'true'
+              )::int as critic_vetoes,
+              count(*) filter (
+                where d.strategy_snapshot->>'higher_timeframe_veto_applied'
+                  = 'true'
+              )::int as higher_timeframe_vetoes,
+              count(*) filter (
+                where d.strategy_snapshot->>'required_component_veto_applied'
+                  = 'true'
+              )::int as required_component_vetoes
+            from public.risk_evaluations re
+            join public.agent_decisions d on d.id = re.decision_id
+            where re.agent_id = any(%s::uuid[])
+              and re.created_at >= %s
+            group by 1, 2, 3, 4
+            """,
+            (agent_ids, since),
+        )
+
+
+    async def _execution_path(
+        self, conn: AsyncConnection, agent_ids: list[Any], since: Any, now: Any,
+    ) -> list[dict[str, Any]]:
+        """Read-only PAPER BUY approval -> order -> fill reconciliation."""
+        if not agent_ids:
+            return []
+        grace = now - timedelta(minutes=10)
+        return await self._fetchall(
+            conn,
+            """
+            with approvals as (
+              select re.decision_id, re.agent_id, re.created_at,
+                     d.genome_fingerprint, d.strategy_version_id
+              from public.risk_evaluations re
+              join public.agent_decisions d on d.id = re.decision_id
+              where re.agent_id = any(%s::uuid[])
+                and re.created_at >= %s
+                and re.requested_action = 'buy'
+                and re.approved = true
+                and re.approved_action = 'buy'
+            )
+            select
+              ap.agent_id, ap.genome_fingerprint, ap.strategy_version_id,
+              count(*)::int as approved_buy_decisions,
+              count(*) filter (where o.order_count > 0)::int as decisions_with_orders,
+              count(*) filter (where f.fill_count > 0)::int as decisions_with_fills,
+              count(*) filter (
+                where ap.created_at < %s and o.order_count = 0
+              )::int as missing_orders,
+              count(*) filter (
+                where ap.created_at < %s
+                  and o.order_count > 0 and f.fill_count = 0
+              )::int as unfilled_orders,
+              count(*) filter (
+                where ap.created_at < %s
+                  and o.order_count > 0 and f.fill_count = 0
+                  and o.terminal_count = o.order_count
+              )::int as rejected_or_cancelled_orders
+            from approvals ap
+            cross join lateral (
+              select count(*)::int as order_count,
+                     count(*) filter (
+                       where status in ('rejected', 'cancelled')
+                     )::int as terminal_count
+              from public.execution_orders
+              where decision_id = ap.decision_id
+                and agent_id = ap.agent_id
+                and side = 'buy' and execution_mode = 'paper'
+                and simulated = true
+            ) o
+            cross join lateral (
+              select count(*)::int as fill_count
+              from public.execution_fills ef
+              join public.execution_orders eo on eo.id = ef.order_id
+              where eo.decision_id = ap.decision_id
+                and eo.agent_id = ap.agent_id
+                and eo.side = 'buy' and eo.execution_mode = 'paper'
+                and eo.simulated = true and ef.side = 'buy'
+            ) f
+            group by ap.agent_id, ap.genome_fingerprint, ap.strategy_version_id
+            """,
+            (agent_ids, since, grace, grace, grace),
+        )
+
+    async def _outcomes(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            select
+              tlo.agent_id,
+              tlo.symbol,
+              tlo.closed_at,
+              tlo.entry_genome_fingerprint,
+              tlo.entry_strategy_version_id,
+              tlo.outcome,
+              tlo.net_trade_pnl_usd,
+              tlo.net_return_pct,
+              tlo.exchange_fee_usd,
+              tlo.slippage_cost_usd,
+              tlo.mfe_pct,
+              tlo.mae_pct,
+              tlo.exit_reason,
+              tlo.excess_return_pct,
+              tlo.economic_pnl_after_entry_ai_cost_usd,
+              tlo.entry_market_regime->>'primary_regime' as primary_regime
+            from public.trade_learning_outcomes tlo
+            where tlo.agent_id = any(%s::uuid[])
+              and tlo.closed_at >= %s
+            order by tlo.closed_at desc, tlo.id desc
+            limit %s
+            """,
+            (agent_ids, since, MAX_OUTCOME_ROWS),
+        )
+
+    async def _learning_backlog(
+        self,
+        conn: AsyncConnection,
+        since: Any,
+        now: Any,
+    ) -> dict[str, Any]:
+        rows = await self._fetchall(
+            conn,
+            """
+            select
+              count(*)::int as missing_outcomes,
+              min(pe.closed_at) as oldest_closed_at
+            from public.position_episodes pe
+            left join public.trade_learning_outcomes tlo
+              on tlo.position_episode_id = pe.id
+            where pe.closed_at is not null
+              and pe.closed_at >= %s
+              and pe.closed_at < %s
+              and tlo.id is null
+            """,
+            (since, now - LEARNING_BACKLOG_GRACE),
+        )
+        return rows[0] if rows else {"missing_outcomes": 0}
+
+    async def _learning_analyses(
+        self,
+        conn: AsyncConnection,
+    ) -> list[dict[str, Any]]:
+        return await self._fetchall(
+            conn,
+            """
+            select distinct on (lineage, symbol)
+              lineage,
+              symbol,
+              created_at,
+              sample_size,
+              evidence_quality,
+              analyzer_version
+            from public.learning_analysis_runs
+            where data_source = 'paper'
+              and analyzer_version like 'learning-analyzer%%'
+              and lineage is not null
+            order by lineage, symbol, created_at desc
+            """,
+        )
+
+    async def _challenger_states(
+        self,
+        conn: AsyncConnection,
+    ) -> dict[str, int]:
+        rows = await self._fetchall(
+            conn,
+            """
+            select latest.event_type, count(*)::int as n
+            from (
+              select distinct on (challenger_id)
+                challenger_id,
+                event_type
+              from public.challenger_events
+              order by challenger_id, created_at desc, id desc
+            ) latest
+            group by latest.event_type
+            """,
+        )
+        return {str(row["event_type"]): int(row["n"]) for row in rows}
+
+    async def _promotion_decisions(
+        self,
+        conn: AsyncConnection,
+    ) -> list[dict[str, Any]]:
+        return await self._fetchall(
+            conn,
+            """
+            select decision, reason_code, primary_reason_code, created_at
+            from public.promotion_gate_decisions
+            order by created_at desc, id desc
+            limit %s
+            """,
+            (PROMOTION_DECISION_LIMIT,),
+        )
+
+    async def _research_recommendations(
+        self,
+        conn: AsyncConnection,
+    ) -> list[dict[str, Any]]:
+        return await self._fetchall(
+            conn,
+            """
+            select
+              r.candidate_id,
+              c.title as candidate_title,
+              r.recommendation_key,
+              r.priority,
+              r.priority_score,
+              r.hypothesis,
+              r.proposed_test,
+              r.association_evidence_strength,
+              r.causal_evidence_strength,
+              r.estimated_test_cost,
+              r.test_design,
+              r.status,
+              r.created_at
+            from public.research_counterfactual_recommendations r
+            join public.strategy_candidates c on c.id = r.candidate_id
+            where r.status in (
+              'proposed',
+              'walk_forward_required',
+              'candidate_eligible'
+            )
+            order by r.priority_score desc, r.created_at desc
+            limit %s
+            """,
+            (RESEARCH_RECOMMENDATION_LIMIT,),
+        )
+
+    async def _schema_checks(
+        self,
+        conn: AsyncConnection,
+    ) -> dict[str, Any]:
+        rows = await self._fetchall(
+            conn,
+            """
+            select pg_get_constraintdef(c.oid) as definition
+            from pg_constraint c
+            join pg_class t on t.oid = c.conrelid
+            join pg_namespace n on n.oid = t.relnamespace
+            where n.nspname = 'public'
+              and t.relname = 'agents'
+              and c.conname = 'agents_execution_halt_reason_check'
+            """,
+        )
+        return {
+            "agents_execution_halt_reason_check": (
+                rows[0]["definition"] if rows else None
+            )
+        }
+
+    async def _latest_quant_at(self, conn: AsyncConnection) -> Any:
+        settings = self.settings
+        rows = await self._fetchall(
+            conn,
+            """
+            select max(latest.calculated_at) as last_at
+            from unnest(%s::text[]) as s(symbol)
+            cross join lateral (
+              select q.calculated_at
+              from public.quant_snapshots q
+              where q.exchange = %s
+                and q.symbol = s.symbol
+                and q.interval_minutes = %s
+              order by q.calculated_at desc
+              limit 1
+            ) latest
+            """,
+            (
+                settings.market_data_symbol_list,
+                settings.market_data_provider.lower(),
+                min(settings.quant_timeframe_list),
+            ),
+        )
+        return rows[0]["last_at"] if rows else None
+
+    async def _latest_decision_at(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+    ) -> Any:
+        if not agent_ids:
+            return None
+        rows = await self._fetchall(
+            conn,
+            """
+            select max(created_at) as last_at
+            from public.risk_evaluations
+            where agent_id = any(%s::uuid[])
+            """,
+            (agent_ids,),
+        )
+        return rows[0]["last_at"] if rows else None
+
+
+__all__ = [
+    "AgentAdvisorRepositoryError",
+    "PostgresAgentAdvisorRepository",
+]
