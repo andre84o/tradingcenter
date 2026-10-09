@@ -46,6 +46,9 @@ from app.services.worker_health import (
 
 MAX_OUTCOME_ROWS = 5000
 MAX_AGENTS = 200
+DEFAULT_INACTIVITY_WINDOW_DAYS = 90
+MAX_INACTIVITY_WINDOW_DAYS = 120
+HYPOTHESIS_OUTCOME_LIMIT = 300
 RESEARCH_RECOMMENDATION_LIMIT = 5
 PROMOTION_DECISION_LIMIT = 20
 LEARNING_BACKLOG_GRACE = timedelta(hours=1)
@@ -53,6 +56,8 @@ LEARNING_BACKLOG_GRACE = timedelta(hours=1)
 SETTINGS_FLAGS = (
     "advisor_ai_enabled",
     "advisor_validation_queue_enabled",
+    "advisor_auto_hypothesis_enabled",
+    "advisor_followup_enabled",
     "learning_enabled",
     "learning_auto_paper_analysis_enabled",
     "learning_auto_strategy_evolution_enabled",
@@ -204,16 +209,27 @@ class PostgresAgentAdvisorRepository:
         *,
         decision_hours: int = 24,
         outcome_days: int = 30,
+        inactivity_window_days: int | None = None,
     ) -> dict[str, Any]:
         if not 1 <= decision_hours <= 168:
             raise ValueError("decision_hours must be between 1 and 168")
         if not 1 <= outcome_days <= 180:
             raise ValueError("outcome_days must be between 1 and 180")
+        if inactivity_window_days is None:
+            inactivity_window_days = int(
+                getattr(self.settings, "advisor_inactivity_window_days", DEFAULT_INACTIVITY_WINDOW_DAYS)
+                or DEFAULT_INACTIVITY_WINDOW_DAYS
+            )
+        if not 14 <= inactivity_window_days <= MAX_INACTIVITY_WINDOW_DAYS:
+            raise ValueError(
+                f"inactivity_window_days must be between 14 and {MAX_INACTIVITY_WINDOW_DAYS}"
+            )
 
         settings = self.settings
         now = utc_now()
         decision_since = now - timedelta(hours=decision_hours)
         outcome_since = now - timedelta(days=outcome_days)
+        inactivity_since = now - timedelta(days=inactivity_window_days)
         sections: dict[str, dict[str, Any]] = {}
         evidence: dict[str, Any] = {
             "generated_at": now,
@@ -222,6 +238,8 @@ class PostgresAgentAdvisorRepository:
                 "outcome_days": outcome_days,
                 "decision_since": decision_since,
                 "outcome_since": outcome_since,
+                "inactivity_window_days": inactivity_window_days,
+                "inactivity_since": inactivity_since,
             },
             "settings": _settings_snapshot(settings),
             "sections": sections,
@@ -293,6 +311,18 @@ class PostgresAgentAdvisorRepository:
             evidence["validation_runs"] = await section(
                 "validation_runs",
                 lambda: self._validation_runs(conn),
+            )
+            evidence["hypothesis_outcomes"] = await section(
+                "hypothesis_outcomes",
+                lambda: self._hypothesis_outcomes(conn),
+            )
+            evidence["inactivity_periods"] = await section(
+                "inactivity_periods",
+                lambda: self._inactivity_periods(conn, agent_ids, inactivity_since),
+            )
+            evidence["inactivity_analyses"] = await section(
+                "inactivity_analyses",
+                lambda: self._latest_inactivity_analyses(conn),
             )
             evidence["outcomes"] = await section(
                 "outcomes",
@@ -732,6 +762,406 @@ class PostgresAgentAdvisorRepository:
             limit 300
             """,
         )
+
+    async def _hypothesis_outcomes(
+        self,
+        conn: AsyncConnection,
+    ) -> list[dict[str, Any]]:
+        """Follow-up ledger rows, newest first."""
+        return await self._fetchall(
+            conn,
+            """
+            select
+              hypothesis_identity_fingerprint,
+              evolution_run_id,
+              candidate_id,
+              lineage,
+              parameter,
+              direction,
+              created_by,
+              stage,
+              outcome,
+              reason_code,
+              lesson,
+              stage_history,
+              first_observed_at,
+              updated_at
+            from public.agent_advisor_hypothesis_outcomes
+            order by updated_at desc, hypothesis_identity_fingerprint
+            limit %s
+            """,
+            (HYPOTHESIS_OUTCOME_LIMIT,),
+        )
+
+    async def _inactivity_periods(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        """Decisions and BUY risk verdicts per agent, ISO week and regime.
+
+        The regime is the deterministic point-in-time regime persisted in
+        each decision's strategy snapshot. Near misses use the agent's own
+        entry_threshold (runtime default 0.35 when a legacy genome lacks it).
+        Rows carry the strategy identity so the report can exclude older
+        genomes exactly as it does for the 24-hour window.
+        """
+        if not agent_ids:
+            return []
+        decisions = await self._fetchall(
+            conn,
+            """
+            select
+              d.agent_id,
+              date_trunc('week', d.created_at) as period_start,
+              coalesce(
+                d.strategy_snapshot->'deterministic_market_regime'->>'primary_regime',
+                d.strategy_snapshot->'deterministic_market_regime'->>'regime',
+                'unknown'
+              ) as regime,
+              d.genome_fingerprint,
+              d.strategy_version_id,
+              count(*)::int as decisions,
+              count(*) filter (where d.action = 'buy')::int as buy_signals,
+              max(d.strategy_score) as max_score,
+              percentile_cont(0.9) within group (order by d.strategy_score) as p90_score,
+              count(*) filter (
+                where d.strategy_score is not null
+                  and d.strategy_score < coalesce((a.genome->>'entry_threshold')::numeric, 0.35)
+                  and d.strategy_score >= coalesce((a.genome->>'entry_threshold')::numeric, 0.35) - 0.05
+              )::int as near_misses,
+              count(*) filter (
+                where d.strategy_snapshot->>'higher_timeframe_veto_applied' = 'true'
+              )::int as higher_timeframe_vetoes,
+              count(*) filter (
+                where d.strategy_snapshot->>'critic_veto_applied' = 'true'
+              )::int as critic_vetoes,
+              count(*) filter (
+                where d.strategy_snapshot->>'required_component_veto_applied' = 'true'
+              )::int as required_component_vetoes
+            from public.agent_decisions d
+            join public.agents a on a.id = d.agent_id
+            where d.agent_id = any(%s::uuid[])
+              and d.created_at >= %s
+            group by 1, 2, 3, 4, 5
+            """,
+            (agent_ids, since),
+        )
+        risk = await self._fetchall(
+            conn,
+            """
+            select
+              re.agent_id,
+              date_trunc('week', re.created_at) as period_start,
+              coalesce(
+                d.strategy_snapshot->'deterministic_market_regime'->>'primary_regime',
+                d.strategy_snapshot->'deterministic_market_regime'->>'regime',
+                'unknown'
+              ) as regime,
+              d.genome_fingerprint,
+              d.strategy_version_id,
+              count(*) filter (where re.approved)::int as approved_entries,
+              count(*) filter (where not re.approved)::int as rejected_entries,
+              count(*) filter (
+                where not re.approved and re.reason = 'confidence_below_threshold'
+              )::int as rejected_confidence_below_threshold
+            from public.risk_evaluations re
+            join public.agent_decisions d on d.id = re.decision_id
+            where re.agent_id = any(%s::uuid[])
+              and re.created_at >= %s
+              and re.requested_action = 'buy'
+            group by 1, 2, 3, 4, 5
+            """,
+            (agent_ids, since),
+        )
+        return [*decisions, *risk]
+
+    async def _latest_inactivity_analyses(
+        self,
+        conn: AsyncConnection,
+    ) -> list[dict[str, Any]]:
+        """Latest persisted inactivity analysis per agent (hand-off state)."""
+        return await self._fetchall(
+            conn,
+            """
+            select distinct on (agent_id)
+              id,
+              agent_id,
+              lineage,
+              analysis_version,
+              window_days,
+              dataset_fingerprint,
+              classification,
+              confidence,
+              hypothesis_identity_fingerprint,
+              hand_off,
+              observed_at,
+              created_at,
+              updated_at
+            from public.agent_advisor_inactivity_analyses
+            order by agent_id, updated_at desc, id desc
+            """,
+        )
+
+    # -- phase 3 persistence (learning worker) -------------------------------
+
+    async def latest_inactivity_analysis_at(self) -> Any:
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select max(observed_at) as observed_at "
+                    "from public.agent_advisor_inactivity_analyses"
+                )
+                row = await cur.fetchone()
+        finally:
+            await conn.close()
+        return row["observed_at"] if row else None
+
+    async def count_advisor_hypotheses_queued_since(self, *, since: Any) -> int:
+        """Persisted daily safety budget for advisor validation requests."""
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select count(*)::int as n
+                    from public.closed_learning_evolution_runs r
+                    join public.strategy_candidates c on c.id = r.source_candidate_id
+                    where r.evolution_track = 'parameter_genome'
+                      and r.created_at >= %s
+                      and c.evidence->'provenance'->>'created_by'
+                          = 'agent-strategy-advisor-v2'
+                    """,
+                    (since,),
+                )
+                row = await cur.fetchone()
+            return int((row or {}).get("n") or 0)
+        finally:
+            await conn.close()
+
+    async def save_inactivity_analysis(
+        self,
+        *,
+        analysis: dict[str, Any],
+        hand_off: dict[str, Any],
+        observed_at: Any,
+    ) -> tuple[dict[str, Any], bool]:
+        """Persist one analysis; identical datasets update hand-off only."""
+        payload = to_json_compatible(analysis)
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.agent_advisor_inactivity_analyses (
+                      agent_id, lineage, analysis_version, window_days,
+                      dataset_fingerprint, classification, confidence,
+                      summary, periods, hypothesis,
+                      hypothesis_identity_fingerprint, hand_off, observed_at
+                    )
+                    values (
+                      %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    )
+                    on conflict (agent_id, analysis_version, dataset_fingerprint)
+                    do update set
+                      hand_off = excluded.hand_off,
+                      observed_at = excluded.observed_at,
+                      updated_at = now()
+                    returning id, (xmax = 0) as created
+                    """,
+                    (
+                        payload["agent_id"],
+                        payload.get("lineage"),
+                        payload["version"],
+                        int(payload["window_days"]),
+                        payload["dataset_fingerprint"],
+                        payload["classification"],
+                        payload["confidence"],
+                        Jsonb({"summary": payload.get("summary"), "explanation": payload.get("explanation"), "regimes": payload.get("regimes")}),
+                        Jsonb(payload.get("periods") or []),
+                        Jsonb(payload.get("hypothesis") or {}),
+                        payload.get("hypothesis_identity_fingerprint"),
+                        Jsonb(to_json_compatible(hand_off)),
+                        observed_at,
+                    ),
+                )
+                row = await cur.fetchone()
+        finally:
+            await conn.close()
+        return dict(row), bool(row["created"])
+
+    async def followup_chain_rows(self) -> list[dict[str, Any]]:
+        """Every advisor-created hypothesis with its full persisted chain."""
+        conn = await self._connect()
+        try:
+            return await self._fetchall(
+                conn,
+                """
+                select
+                  r.id as run_id,
+                  r.hypothesis_identity_fingerprint,
+                  r.status as run_status,
+                  r.stage,
+                  r.error_metadata,
+                  r.artifacts->'autonomous_bridge' as bridge,
+                  (r.artifacts->'autonomous_bridge'->>'decided_at')::timestamptz as bridge_decided_at,
+                  r.created_at as run_created_at,
+                  r.updated_at as run_updated_at,
+                  c.id as candidate_id,
+                  c.lineage,
+                  c.status as candidate_status,
+                  c.validation_summary,
+                  c.hypothesis->'autonomous_evolution'->>'parameter' as parameter,
+                  c.hypothesis->'autonomous_evolution'->>'direction' as direction,
+                  c.evidence->'provenance'->>'created_by' as created_by,
+                  ch.id as challenger_id,
+                  ce.event_type as challenger_event,
+                  ce.reason_code as challenger_reason_code,
+                  se.event_type as shadow_event,
+                  pg.decision as promotion_decision,
+                  coalesce(pg.primary_reason_code, pg.reason_code) as promotion_reason_code,
+                  hist.action as champion_action,
+                  hist.reason_code as champion_reason_code
+                from public.closed_learning_evolution_runs r
+                join public.strategy_candidates c on c.id = r.source_candidate_id
+                left join lateral (
+                  select id from public.challengers
+                  where source_candidate_id = c.id
+                  order by created_at desc limit 1
+                ) ch on true
+                left join lateral (
+                  select event_type, reason_code from public.challenger_events
+                  where challenger_id = ch.id
+                  order by created_at desc, id desc limit 1
+                ) ce on true
+                left join lateral (
+                  select e.event_type from public.paper_shadow_runs s
+                  join public.paper_shadow_events e on e.paper_shadow_run_id = s.id
+                  where s.challenger_id = ch.id
+                  order by e.created_at desc, e.id desc limit 1
+                ) se on true
+                left join lateral (
+                  select decision, reason_code, primary_reason_code
+                  from public.promotion_gate_decisions
+                  where challenger_id = ch.id
+                  order by created_at desc, id desc limit 1
+                ) pg on true
+                left join lateral (
+                  select action, reason_code from public.champion_history
+                  where challenger_id = ch.id
+                  order by created_at desc, id desc limit 1
+                ) hist on true
+                where r.evolution_track = 'parameter_genome'
+                  and c.evidence->'provenance'->>'created_by' like 'agent-strategy-advisor%%'
+                order by r.created_at desc, r.id desc
+                limit %s
+                """,
+                (HYPOTHESIS_OUTCOME_LIMIT,),
+            )
+        finally:
+            await conn.close()
+
+    async def champion_health(self) -> dict[str, Any] | None:
+        return await PostgresChampionHealthRepository(
+            database_url=self.database_url
+        ).get_current_health()
+
+    async def upsert_hypothesis_outcome(
+        self,
+        *,
+        hypothesis_identity_fingerprint: str,
+        evolution_run_id: Any,
+        candidate_id: Any,
+        lineage: str | None,
+        parameter: str | None,
+        direction: str | None,
+        created_by: str | None,
+        stage: str,
+        outcome: str,
+        reason_code: str | None,
+        lesson: dict[str, Any] | None,
+        observed_at: Any,
+    ) -> dict[str, Any]:
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.agent_advisor_hypothesis_outcomes (
+                      hypothesis_identity_fingerprint, evolution_run_id,
+                      candidate_id, lineage, parameter, direction, created_by,
+                      stage, outcome, reason_code, lesson, stage_history,
+                      first_observed_at, updated_at
+                    )
+                    values (
+                      %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                      jsonb_build_array(jsonb_build_object(
+                        'stage', %s::text, 'outcome', %s::text,
+                        'reason_code', %s::text, 'at', %s::timestamptz
+                      )),
+                      %s, %s
+                    )
+                    on conflict (hypothesis_identity_fingerprint) do update set
+                      evolution_run_id = excluded.evolution_run_id,
+                      candidate_id = excluded.candidate_id,
+                      lineage = excluded.lineage,
+                      parameter = excluded.parameter,
+                      direction = excluded.direction,
+                      created_by = excluded.created_by,
+                      stage = excluded.stage,
+                      outcome = excluded.outcome,
+                      reason_code = excluded.reason_code,
+                      lesson = excluded.lesson,
+                      stage_history = case
+                        when agent_advisor_hypothesis_outcomes.stage is distinct from excluded.stage
+                          or agent_advisor_hypothesis_outcomes.outcome is distinct from excluded.outcome
+                          or agent_advisor_hypothesis_outcomes.reason_code is distinct from excluded.reason_code
+                        then agent_advisor_hypothesis_outcomes.stage_history || excluded.stage_history
+                        else agent_advisor_hypothesis_outcomes.stage_history
+                      end,
+                      updated_at = excluded.updated_at
+                    returning *
+                    """,
+                    (
+                        hypothesis_identity_fingerprint,
+                        evolution_run_id,
+                        candidate_id,
+                        lineage,
+                        parameter,
+                        direction,
+                        created_by,
+                        stage,
+                        outcome,
+                        reason_code,
+                        Jsonb(to_json_compatible(lesson or {})),
+                        stage,
+                        outcome,
+                        reason_code,
+                        observed_at,
+                        observed_at,
+                        observed_at,
+                    ),
+                )
+                row = await cur.fetchone()
+        finally:
+            await conn.close()
+        return dict(row)
+
+    async def list_hypothesis_outcomes(self) -> list[dict[str, Any]]:
+        conn = await self._connect()
+        try:
+            return await self._hypothesis_outcomes(conn)
+        finally:
+            await conn.close()
+
+    async def list_inactivity_analyses(self) -> list[dict[str, Any]]:
+        conn = await self._connect()
+        try:
+            return await self._latest_inactivity_analyses(conn)
+        finally:
+            await conn.close()
 
     async def _execution_path(
         self, conn: AsyncConnection, agent_ids: list[Any], since: Any, now: Any,

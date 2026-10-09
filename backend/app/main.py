@@ -1275,6 +1275,34 @@ async def agent_advisor_queue_validation(
         ) from exc
 
 
+@protected_api.get("/advisor/hypotheses")
+async def agent_advisor_hypotheses():
+    """Follow-up ledger and latest inactivity analyses (phase 3), read-only."""
+
+    settings = get_settings()
+    repository = _require_agent_advisor_repository()
+    try:
+        outcomes = await repository.list_hypothesis_outcomes()
+        analyses = await repository.list_inactivity_analyses()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent advisor unavailable",
+        ) from exc
+    return {
+        "hypothesis_outcomes": outcomes,
+        "inactivity_analyses": analyses,
+        "autonomy": {
+            "advisor_auto_hypothesis_enabled": bool(settings.advisor_auto_hypothesis_enabled),
+            "advisor_followup_enabled": bool(settings.advisor_followup_enabled),
+            "advisor_validation_queue_enabled": bool(settings.advisor_validation_queue_enabled),
+            "advisor_auto_hypothesis_interval_hours": int(settings.advisor_auto_hypothesis_interval_hours),
+            "advisor_auto_hypothesis_daily_limit": int(settings.advisor_auto_hypothesis_daily_limit),
+            "advisor_inactivity_window_days": int(settings.advisor_inactivity_window_days),
+        },
+    }
+
+
 @protected_api.get("/champion-health/current")
 async def champion_health_current():
     repository = _require_champion_health_repository()

@@ -107,7 +107,77 @@ type Recommendation = {
     blockers: string[];
     queueable: boolean;
     queue_enabled: boolean;
+    genome_identity?: GenomeIdentity | null;
+    follow_up?: HypothesisFollowUp | null;
   };
+};
+
+type GenomeIdentity = {
+  relation: string | null;
+  legacy: boolean;
+  missing_keys: string[];
+  filled_runtime_defaults: Record<string, string>;
+  identity_basis: string | null;
+};
+
+type HypothesisFollowUp = {
+  stage: string | null;
+  outcome: string | null;
+  reason_code: string | null;
+  lesson: { code?: string; text?: LocalText } | null;
+  evolution_run_id?: string | null;
+  candidate_id?: string | null;
+  updated_at?: string | null;
+};
+
+type InactivityAnalysis = {
+  version: string;
+  window_days: number;
+  classification: string;
+  confidence: string;
+  explanation: LocalText;
+  summary: {
+    decisions: number;
+    periods_qualified: number;
+    periods_with_near_misses: number;
+    regimes_seen: string[];
+    regimes_with_near_misses: string[];
+    max_score: number | string | null;
+    gap_to_threshold: number | string | null;
+  };
+  hypothesis: {
+    kind: string;
+    parameter: string | null;
+    direction: string | null;
+    evidence_tier: string;
+    blockers: string[];
+    eligible_for_autonomous_validation: boolean;
+  } | null;
+  persisted: { hand_off: { status?: string; reason?: string | null; evolution_run_id?: string | null }; observed_at: string | null; current_dataset: boolean } | null;
+};
+
+type HypothesisOutcome = {
+  hypothesis_identity_fingerprint: string;
+  lineage: string | null;
+  parameter: string | null;
+  direction: string | null;
+  stage: string;
+  outcome: string;
+  reason_code: string | null;
+  lesson: { code?: string; text?: LocalText } | null;
+  updated_at: string | null;
+};
+
+type AutonomyStatus = {
+  auto_hypothesis_enabled: boolean;
+  followup_enabled: boolean;
+  validation_queue_enabled: boolean;
+  research_auto_parameter_evolution_enabled: boolean;
+  hypotheses_tracked: number;
+  stages: Record<string, number>;
+  outcomes: Record<string, number>;
+  inactivity_classifications: Record<string, number>;
+  ai_calls: boolean;
 };
 
 type AdvisorAgentRow = {
@@ -128,6 +198,8 @@ type AdvisorAgentRow = {
   primary_issue: string | null;
   root_cause: RootCause | null;
   recommendations: Recommendation[];
+  genome_identity?: GenomeIdentity | null;
+  inactivity?: InactivityAnalysis | null;
   evidence_status: {
     decisions_in_window: number;
     closed_outcomes_in_window: number | null;
@@ -173,6 +245,8 @@ export type AdvisorReport = {
   findings: AdvisorFinding[];
   agents: AdvisorAgentRow[];
   recommendations: Recommendation[];
+  hypothesis_outcomes?: HypothesisOutcome[];
+  autonomy?: AutonomyStatus | null;
   ai_synthesis: AiSynthesis | null;
   evidence_fingerprint: string;
   limitations: LocalText[];
@@ -204,6 +278,20 @@ const ROOT_CAUSE_TONE: Record<string, ChipTone> = {
   mathematically_unreachable: "neg",
   technically_broken: "neg",
   execution_halted: "neg",
+};
+const INACTIVITY_TONE: Record<string, ChipTone> = {
+  legitimate_waiting: "neutral",
+  miscalibrated_threshold: "warn",
+  structural: "neg",
+  trading: "pos",
+  insufficient_evidence: "neutral",
+};
+const OUTCOME_TONE: Record<string, ChipTone> = {
+  pending: "neutral",
+  supported: "pos",
+  not_supported: "neg",
+  inconclusive: "warn",
+  blocked: "warn",
 };
 const VALIDATION_TONE: Record<string, ChipTone> = {
   not_queued: "neutral",
@@ -395,6 +483,18 @@ function RecommendationCard({
             <p className="mt-1 text-slate-500">{t.blockers}: {validation.blockers.map(humanize).join("; ")}</p>
           )}
           {validation.run_id && <p className="text-slate-500">run {validation.run_id.slice(0, 8)}</p>}
+          {validation.follow_up && (
+            <p className="mt-1 text-slate-600">
+              {t.followUp}: <Chip tone={OUTCOME_TONE[validation.follow_up.outcome ?? ""] ?? "neutral"}>{label(t.followUpStages, validation.follow_up.stage)} · {label(t.outcomes, validation.follow_up.outcome)}</Chip>
+              {validation.follow_up.reason_code ? ` ${humanize(validation.follow_up.reason_code)}` : ""}
+              {validation.follow_up.lesson?.text ? ` — ${validation.follow_up.lesson.text[lang] || validation.follow_up.lesson.text.en}` : ""}
+            </p>
+          )}
+          {validation.genome_identity?.legacy && (
+            <p className="text-slate-500">
+              {t.legacyGenome}: {validation.genome_identity.missing_keys.join(", ")} → {Object.entries(validation.genome_identity.filled_runtime_defaults).map(([k, v]) => `${k}=${v}`).join(", ")}
+            </p>
+          )}
           <p className="text-slate-400">{validation.path.map(humanize).join(" → ")}</p>
         </div>
       </div>
@@ -438,6 +538,12 @@ function AgentCard({
           )}
           {cause && <Chip>{t.confidence}: {label(t.confidenceLabels, cause.confidence)}</Chip>}
           {insufficient && <Chip tone="warn">{t.insufficientEvidence}</Chip>}
+          {row.genome_identity?.legacy && <Chip tone="warn">{t.legacyGenome}</Chip>}
+          {row.inactivity && !["trading", "insufficient_evidence"].includes(row.inactivity.classification) && (
+            <Chip tone={INACTIVITY_TONE[row.inactivity.classification] ?? "neutral"}>
+              {row.inactivity.window_days}{t.days}: {label(t.inactivity, row.inactivity.classification)}
+            </Chip>
+          )}
         </>
       }
       right={
@@ -490,6 +596,32 @@ function AgentCard({
               k={t.v2UnlocksBuy}
               v={normalization.v2_unlocks_buy ? "✓" : normalization.v2_blocked_by_required_gate ? `✗ (${normalization.required_component_gate_under_v2.missing_required_components.join(", ")})` : "—"}
             />
+          </div>
+        )}
+        {row.inactivity && row.inactivity.classification !== "trading" && (
+          <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: SAGE.BORDER }}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Label>{t.inactivityTitle} · {row.inactivity.window_days}{t.days}</Label>
+              <Chip tone={INACTIVITY_TONE[row.inactivity.classification] ?? "neutral"}>{label(t.inactivity, row.inactivity.classification)}</Chip>
+              <Chip>{t.confidence}: {label(t.confidenceLabels, row.inactivity.confidence)}</Chip>
+            </div>
+            <p className="mt-1 text-slate-700">{row.inactivity.explanation[lang] || row.inactivity.explanation.en}</p>
+            <p className="mt-1 text-slate-500">
+              {row.inactivity.summary.decisions} {t.decisionsInWindow} · {row.inactivity.summary.periods_with_near_misses}/{row.inactivity.summary.periods_qualified} {t.weeksNearMiss} · {t.regimes}: {row.inactivity.summary.regimes_with_near_misses.join(", ") || "—"} / {row.inactivity.summary.regimes_seen.join(", ") || "—"}
+            </p>
+            {row.inactivity.hypothesis && (
+              <p className="mt-1 text-slate-600">
+                {t.inactivityHypothesis}: {humanize(row.inactivity.hypothesis.kind)} {row.inactivity.hypothesis.parameter ?? ""} {row.inactivity.hypothesis.direction ? `(${humanize(row.inactivity.hypothesis.direction)})` : ""} · {t.evidenceTier}: {label(t.tiers, row.inactivity.hypothesis.evidence_tier)}
+                {row.inactivity.hypothesis.blockers.length > 0 ? ` · ${t.blockers}: ${row.inactivity.hypothesis.blockers.map(humanize).join("; ")}` : ` · ${t.autonomyEligible}`}
+              </p>
+            )}
+            {row.inactivity.persisted && (
+              <p className="mt-1 text-slate-500">
+                {t.handOff}: {humanize(row.inactivity.persisted.hand_off.status)}{row.inactivity.persisted.hand_off.reason ? ` (${humanize(row.inactivity.persisted.hand_off.reason)})` : ""}
+                {row.inactivity.persisted.hand_off.evolution_run_id ? ` · run ${row.inactivity.persisted.hand_off.evolution_run_id.slice(0, 8)}` : ""}
+                {!row.inactivity.persisted.current_dataset ? ` · ${t.handOffStale}` : ""}
+              </p>
+            )}
           </div>
         )}
         <div>
@@ -744,6 +876,32 @@ export function StrategyAdvisorView({
               ))}
             </div>
           </div>
+
+          {report.autonomy && (
+            <div className="mt-4 rounded-xl p-3 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Label>{t.autonomyTitle}</Label>
+                <Chip tone={report.autonomy.auto_hypothesis_enabled ? "pos" : "neutral"}>{t.autoHypothesis}: {report.autonomy.auto_hypothesis_enabled ? t.on : t.off}</Chip>
+                <Chip tone={report.autonomy.followup_enabled ? "pos" : "neutral"}>{t.followUp}: {report.autonomy.followup_enabled ? t.on : t.off}</Chip>
+                <Chip tone={report.autonomy.validation_queue_enabled ? "pos" : "neutral"}>{t.queue}: {report.autonomy.validation_queue_enabled ? t.on : t.off}</Chip>
+                <Chip tone={report.autonomy.research_auto_parameter_evolution_enabled ? "pos" : "warn"}>{t.runner}: {report.autonomy.research_auto_parameter_evolution_enabled ? t.on : t.off}</Chip>
+                <Chip>{t.hypothesesTracked}: {report.autonomy.hypotheses_tracked}</Chip>
+              </div>
+              <p className="mt-1 text-slate-500">{t.autonomySubtitle}</p>
+              {(report.hypothesis_outcomes ?? []).length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {(report.hypothesis_outcomes ?? []).slice(0, 20).map((item) => (
+                    <div key={item.hypothesis_identity_fingerprint} className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-700">{item.lineage ?? "—"} · {item.parameter ?? "—"} {item.direction ? `(${humanize(item.direction)})` : ""}</span>
+                      <Chip tone={OUTCOME_TONE[item.outcome] ?? "neutral"}>{label(t.followUpStages, item.stage)} · {label(t.outcomes, item.outcome)}</Chip>
+                      {item.reason_code && <span className="text-slate-500">{humanize(item.reason_code)}</span>}
+                      {item.lesson?.text && <span className="text-slate-500">— {item.lesson.text[lang] || item.lesson.text.en}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mt-4 flex flex-wrap gap-1.5" role="tablist">
             {(["all", ...CATEGORIES] as const).map((key) => {
