@@ -490,7 +490,17 @@ class PostgresAgentAdvisorRepository:
                 )
                 values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 on conflict (synthesis_version, semantic_fingerprint)
-                do update set validation = excluded.validation
+                do update set
+                  advisor_version = excluded.advisor_version,
+                  report_fingerprint = excluded.report_fingerprint,
+                  provider = excluded.provider,
+                  model = excluded.model,
+                  input_tokens = excluded.input_tokens,
+                  output_tokens = excluded.output_tokens,
+                  estimated_cost_usd = excluded.estimated_cost_usd,
+                  synthesis = excluded.synthesis,
+                  validation = excluded.validation,
+                  created_at = now()
                 returning id, advisor_version, synthesis_version,
                           semantic_fingerprint, report_fingerprint, provider,
                           model, input_tokens, output_tokens,

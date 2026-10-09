@@ -1,4 +1,7 @@
 import asyncio
+import copy
+import os
+from uuid import uuid4
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -556,6 +559,30 @@ def test_semantic_fingerprint_ignores_counters_but_tracks_state() -> None:
     assert semantic_fingerprint(halted) != semantic_fingerprint(first)
 
 
+def test_semantic_fingerprint_tracks_changed_blockers_and_outcomes() -> None:
+    base = build_agent_advisor_report(_evidence(risk_reasons=_hold_rows(300)))
+    one = copy.deepcopy(base)
+    one["agents"][0]["root_cause"] = {
+        "classification": "missing_ai_component", "confidence": "high",
+        "blockers": ["required_component:macro"],
+        "normalization": {"live_policy": "legacy-retained-v1"},
+    }
+    two = copy.deepcopy(one)
+    two["agents"][0]["root_cause"]["blockers"] = ["required_component:news"]
+    assert semantic_fingerprint(one) != semantic_fingerprint(two)
+    newer = copy.deepcopy(one)
+    newer["agents"][0]["outcomes"] = 12
+    newer["agents"][0]["net_pnl_usd"] = "-45.22"
+    assert semantic_fingerprint(one) != semantic_fingerprint(newer)
+    v1 = copy.deepcopy(one)
+    v1["agents"][0]["recommendations"] = [
+        {"id": "rec-1", "validation": {"status": "blocked", "blockers": ["missing_macro"]}}
+    ]
+    v2 = copy.deepcopy(v1)
+    v2["agents"][0]["recommendations"][0]["validation"]["blockers"] = ["missing_news"]
+    assert semantic_fingerprint(v1) != semantic_fingerprint(v2)
+
+
 def test_validate_synthesis_drops_unknown_ids_and_requires_headline() -> None:
     rec = _queueable_recommendation()
     report = build_agent_advisor_report(_evidence(
@@ -888,3 +915,52 @@ def test_parameter_observation_disables_queue_button_at_source() -> None:
     assert recommendation["insufficient_evidence"] is True
     assert recommendation["validation"]["queueable"] is False
     assert "insufficient_evidence_observation_only" in recommendation["validation"]["blockers"]
+
+
+def test_ai_synthesis_refresh_updates_cached_row_in_isolated_postgres() -> None:
+    import pytest
+    from psycopg import AsyncConnection
+
+    from app.services.agent_advisor_repository import PostgresAgentAdvisorRepository
+
+    dsn = os.getenv("TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("requires migrated isolated TEST_DATABASE_URL")
+    fp = uuid4().hex
+
+    async def check() -> None:
+        repo = object.__new__(PostgresAgentAdvisorRepository)
+        repo.database_url = dsn
+        provider = ProviderResult(
+            role="advisor", provider="anthropic", model="claude-opus-5-5",
+            text="{}", input_tokens=20, output_tokens=30,
+            cached_tokens=0, search_queries=0, source_urls=[],
+            estimated_cost_usd=Decimal("0.001"), finish_reason="end_turn",
+        )
+        try:
+            first = await repo.save_ai_synthesis(
+                advisor_version="advisor-v2", synthesis_version=SYNTHESIS_VERSION,
+                semantic_fingerprint=fp, report_fingerprint="before",
+                result=provider, synthesis={"headline": "before"},
+                validation={"accepted": 1},
+            )
+            refreshed = await repo.save_ai_synthesis(
+                advisor_version="advisor-v2", synthesis_version=SYNTHESIS_VERSION,
+                semantic_fingerprint=fp, report_fingerprint="after",
+                result=provider, synthesis={"headline": "after"},
+                validation={"accepted": 2},
+            )
+            readback = await repo.get_ai_synthesis(semantic_fingerprint=fp)
+            assert first["id"] == refreshed["id"]
+            assert refreshed["synthesis"]["headline"] == "after"
+            assert readback["report_fingerprint"] == "after"
+            assert readback["validation"]["accepted"] == 2
+        finally:
+            async with await AsyncConnection.connect(dsn, autocommit=True) as conn:
+                await conn.execute(
+                    "delete from public.agent_advisor_ai_syntheses "
+                    "where semantic_fingerprint = %s",
+                    (fp,),
+                )
+
+    asyncio.run(check())

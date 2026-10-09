@@ -13,6 +13,7 @@ because results are cached by a semantic fingerprint of the report.
 from __future__ import annotations
 
 from decimal import Decimal
+from math import isfinite
 from typing import Any
 
 from app.ai.providers import ProviderResult
@@ -20,7 +21,7 @@ from app.services.intelligence import parse_json_object
 from app.services.knowledge_bank import canonical_fingerprint, to_json_compatible
 
 
-SYNTHESIS_VERSION = "agent-advisor-ai-synthesis-v1"
+SYNTHESIS_VERSION = "agent-advisor-ai-synthesis-v2"
 AI_ROLE = "advisor"
 AI_USAGE_PURPOSE = "agent_advisor:synthesis"
 MAX_TEXT_CHARS = 1200
@@ -63,14 +64,21 @@ class AdvisorSynthesisError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
+def _material_number(value: Any) -> float | None:
+    """Ignore insignificant precision without masking new trade outcomes."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return round(number, 2) if isfinite(number) else None
+
+
 def semantic_fingerprint(report: dict[str, Any]) -> str:
-    """Fingerprint of what the synthesis would be asked to explain.
+    """Stable across routine HOLD polls; invalidated by material new evidence.
 
-    Minute-level counters are excluded on purpose: the same findings with
-    the same severities, tiers, root causes and recommendation states must
-    reuse the cached synthesis.
+    Blockers, safety-gate states, closed-trade economics and proposal details
+    must change the key even if the diagnosis has the same classification.
     """
-
     findings = sorted(
         (
             str(finding.get("id")),
@@ -79,31 +87,50 @@ def semantic_fingerprint(report: dict[str, Any]) -> str:
         )
         for finding in report.get("findings") or []
     )
-    agents = sorted(
-        (
-            str(agent.get("agent_id")),
-            str(((agent.get("root_cause") or {}).get("classification"))),
-            str(((agent.get("root_cause") or {}).get("confidence"))),
-            tuple(
-                sorted(
-                    (
-                        str(rec.get("id")),
-                        str(rec.get("evidence_tier")),
-                        str((rec.get("validation") or {}).get("status")),
-                    )
-                    for rec in agent.get("recommendations") or []
-                )
-            ),
+    agents = []
+    for agent in report.get("agents") or []:
+        root = agent.get("root_cause") or {}
+        normalization = root.get("normalization") or {}
+        gate = normalization.get("required_component_gate_under_v2") or {}
+        recs = sorted(
+            (
+                str(rec.get("id")),
+                str(rec.get("evidence_tier")),
+                str((rec.get("validation") or {}).get("status")),
+                tuple(sorted(str(value) for value in
+                             ((rec.get("validation") or {}).get("blockers") or []))),
+                tuple(str(value) for value in
+                      ((rec.get("proposed_change") or {}).get("candidate_values") or [])),
+            )
+            for rec in agent.get("recommendations") or []
         )
-        for agent in report.get("agents") or []
-    )
+        agents.append(
+            (
+                str(agent.get("agent_id")),
+                str(root.get("classification")),
+                str(root.get("confidence")),
+                tuple(sorted(str(value) for value in root.get("blockers") or [])),
+                str(normalization.get("live_policy")),
+                str(gate.get("passed")),
+                tuple(sorted(str(value) for value in
+                             gate.get("missing_required_components") or [])),
+                agent.get("outcomes"),
+                agent.get("buy_requests"),
+                agent.get("approved_entries"),
+                _material_number(agent.get("net_pnl_usd")),
+                _material_number(agent.get("friction_usd")),
+                _material_number(agent.get("win_rate_pct")),
+                _material_number(agent.get("max_score")),
+                tuple(recs),
+            )
+        )
     return canonical_fingerprint(
         {
             "synthesis_version": SYNTHESIS_VERSION,
             "advisor_version": report.get("version"),
             "status": report.get("status"),
             "findings": findings,
-            "agents": agents,
+            "agents": sorted(agents),
         }
     )
 
@@ -199,7 +226,9 @@ def build_synthesis_prompt(report: dict[str, Any]) -> str:
         + json.dumps(to_json_compatible(payload), ensure_ascii=False, separators=(",", ":"))
         + "\n\nTask: explain, per agent, why it does not trade or does not make "
         "money in plain language, and rank ALL recommendation ids from most to "
-        "least worth testing first, with a one-sentence reason each. Prefer "
+        "least worth testing first, with a one-sentence reason each. Avoid "
+        "quoting volatile evaluation/HOLD counts because the analysis is "
+        "cached while routine decisions continue. Prefer "
         "recommendations whose evidence_tier is statistically_supported or "
         "deterministic and whose validation has no blockers. Be explicit when "
         "evidence is insufficient. Write every text in both Swedish (sv) and "
