@@ -28,8 +28,17 @@ from app.services.agent_advisor_statistics import (
     mean_test,
     proportion_test,
 )
+from app.services.agent_inactivity_learning import (
+    CLASS_INSUFFICIENT_EVIDENCE,
+    CLASS_MISCALIBRATED_THRESHOLD,
+    CLASS_STRUCTURAL,
+    CLASS_TRADING,
+    analyze_agent_inactivity,
+)
 from app.services.agent_recommendations import build_agent_recommendations
 from app.services.agent_root_cause import analyze_agent_root_cause
+from app.services.legacy_genome import classify_parent_relation
+from app.services.strategy_baseline import get_strategy_baseline
 from app.services.autonomous_strategy_evolution import EVIDENCE_FLOORS
 from app.services.knowledge_bank import (
     canonical_fingerprint,
@@ -2526,6 +2535,253 @@ def _research_findings(
 # ---------------------------------------------------------------------------
 
 
+def _genome_identity(agent: dict[str, Any]) -> dict[str, Any] | None:
+    """Stored-vs-effective genome comparability against the seed parent."""
+
+    genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
+    if not genome:
+        return None
+    try:
+        baseline = get_strategy_baseline(str(agent.get("lineage") or ""))
+    except ValueError:
+        baseline = None
+    if baseline is None:
+        return {
+            "relation": None,
+            "legacy": False,
+            "missing_keys": [],
+            "filled_runtime_defaults": {},
+            "parent_source": None,
+            "identity_basis": "stored_genome_fingerprint",
+        }
+    relation = classify_parent_relation(agent_genome=genome, parent_genome=baseline.genome)
+    return {
+        "version": relation["version"],
+        "relation": relation["relation"],
+        "legacy": relation["legacy"],
+        "missing_keys": relation["missing_keys"],
+        "filled_runtime_defaults": relation["filled_runtime_defaults"],
+        "differing_signal_keys": relation["differing_signal_keys"],
+        "differing_sizing_keys": relation["differing_sizing_keys"],
+        "effective_vs_parent": relation["effective_vs_parent"],
+        "stored_genome_fingerprint": relation["stored_genome_fingerprint"],
+        "effective_genome_fingerprint": relation["effective_genome_fingerprint"],
+        "parent_genome_fingerprint": relation["parent_genome_fingerprint"],
+        "parent_source": baseline.source,
+        "identity_basis": relation["identity_basis"],
+        "genome_mutation": False,
+    }
+
+
+def _legacy_genome_findings(
+    agent: dict[str, Any],
+    identity: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if not identity or not identity.get("legacy"):
+        return []
+    missing = list(identity.get("missing_keys") or [])
+    defaults = identity.get("filled_runtime_defaults") or {}
+    sizing_only = identity.get("relation") == "legacy_sizing_only"
+    return [
+        _finding(
+            code="legacy_genome_runtime_defaults",
+            severity=INFO,
+            category=CATEGORY_LEARNING,
+            scope=_agent_scope(agent),
+            title=_text(
+                f"{_agent_label(agent)}: äldre genom utan {', '.join(missing)}",
+                f"{_agent_label(agent)}: legacy genome without {', '.join(missing)}",
+            ),
+            detail=_text(
+                "Nycklarna saknas i det lagrade genomet; runtime använder fasta standardvärden "
+                f"({', '.join(f'{k}={v}' for k, v in defaults.items())}). Det lagrade genomet och dess fingerprint "
+                "är fortfarande agentens identitet och ändras inte. "
+                + ("Signalnycklarna är identiska med seed-föräldern, så signalhypoteser kan valideras; "
+                   "sizing-hypoteser blockeras eftersom utfallen inte vore replay-trogna."
+                   if sizing_only else
+                   "Genomet skiljer sig även i signalnycklar, så ingen hypotes kan valideras mot seed-föräldern."),
+                "The keys are absent from the stored genome; runtime applies fixed defaults "
+                f"({', '.join(f'{k}={v}' for k, v in defaults.items())}). The stored genome and its fingerprint "
+                "remain the agent's identity and are not changed. "
+                + ("Signal keys equal the seed parent, so signal hypotheses can be validated; "
+                   "sizing hypotheses are blocked because outcomes would not be replay faithful."
+                   if sizing_only else
+                   "The genome also differs in signal keys, so no hypothesis can be validated against the seed parent."),
+            ),
+            action=_text(
+                "Ingen åtgärd krävs. Vill du testa sizing-hypoteser för agenten krävs ett versionerat barn med explicita värden, aldrig en tyst normalisering.",
+                "No action required. To test sizing hypotheses for this agent, create a versioned child with explicit values, never a silent normalization.",
+            ),
+            evidence={
+                "missing_keys": missing,
+                "filled_runtime_defaults": defaults,
+                "relation": identity.get("relation"),
+                "stored_genome_fingerprint": identity.get("stored_genome_fingerprint"),
+                "effective_genome_fingerprint": identity.get("effective_genome_fingerprint"),
+            },
+        )
+    ]
+
+
+def _persisted_inactivity(
+    persisted: dict[str, Any] | None,
+    analysis: dict[str, Any],
+) -> dict[str, Any] | None:
+    if not persisted:
+        return None
+    return {
+        "dataset_fingerprint": persisted.get("dataset_fingerprint"),
+        "current_dataset": persisted.get("dataset_fingerprint") == analysis.get("dataset_fingerprint"),
+        "classification": persisted.get("classification"),
+        "hand_off": persisted.get("hand_off") or {},
+        "observed_at": persisted.get("observed_at"),
+    }
+
+
+def _inactivity_findings(
+    agent: dict[str, Any],
+    analysis: dict[str, Any],
+) -> list[dict[str, Any]]:
+    classification = str(analysis.get("classification") or "")
+    if classification in {CLASS_TRADING, CLASS_INSUFFICIENT_EVIDENCE}:
+        return []
+    summary = analysis.get("summary") or {}
+    hypothesis = analysis.get("hypothesis") or {}
+    severity = WARNING if classification in {CLASS_MISCALIBRATED_THRESHOLD, CLASS_STRUCTURAL} else INFO
+    if classification == CLASS_MISCALIBRATED_THRESHOLD:
+        action = _text(
+            f"Hypotes {hypothesis.get('parameter')} {hypothesis.get('direction')} i parameterspåret"
+            + (" är blockerad: " + ", ".join(hypothesis.get("blockers") or []) if hypothesis.get("blockers") else " kan köas (operatör eller ADVISOR_AUTO_HYPOTHESIS_ENABLED)."),
+            f"Hypothesis {hypothesis.get('parameter')} {hypothesis.get('direction')} in the parameter track"
+            + (" is blocked: " + ", ".join(hypothesis.get("blockers") or []) if hypothesis.get("blockers") else " can be queued (operator or ADVISOR_AUTO_HYPOTHESIS_ENABLED)."),
+        )
+    elif classification == CLASS_STRUCTURAL:
+        action = _text(
+            "Ingen parameterhypotes: åtgärda den strukturella orsaken i flödet eller forskningsspåret.",
+            "No parameter hypothesis: fix the structural cause in the flow or the research track.",
+        )
+    else:
+        action = _text(
+            "Ingen ändring. Agenten väntar på sin regim; följ upp när nästan-träffar sprider sig över fler veckor och regimer.",
+            "No change. The agent waits for its regime; revisit when near misses spread over more weeks and regimes.",
+        )
+    explanation = analysis.get("explanation") or {}
+    return [
+        _finding(
+            code=f"inactivity_{classification}",
+            severity=severity,
+            category=CATEGORY_NO_TRADES,
+            scope=_agent_scope(agent),
+            title=_text(
+                f"{_agent_label(agent)}: {summary.get('window_days')} dagar utan köp – {classification}",
+                f"{_agent_label(agent)}: {summary.get('window_days')} days without entries – {classification}",
+            ),
+            detail=_text(str(explanation.get("sv") or ""), str(explanation.get("en") or "")),
+            action=action,
+            evidence={
+                "classification": classification,
+                "confidence": analysis.get("confidence"),
+                "summary": summary,
+                "hypothesis": hypothesis or None,
+            },
+            strength=analysis.get("confidence"),
+            hypothesis_family="inactivity_learning",
+            requires_validation=bool(hypothesis.get("kind") == "parameter"),
+        )
+    ]
+
+
+def _hypothesis_followup_findings(
+    outcomes: list[dict[str, Any]] | None,
+    validation_runs: list[dict[str, Any]] | None,
+    settings: dict[str, Any],
+) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    queued_advisor_runs = [
+        run for run in validation_runs or []
+        if str(run.get("run_status") or "") == "queued"
+        and str(run.get("created_by") or "").startswith("agent-strategy-advisor")
+    ]
+    if queued_advisor_runs and not settings.get("research_auto_parameter_evolution_enabled"):
+        findings.append(
+            _finding(
+                code="advisor_runs_queued_runner_disabled",
+                severity=WARNING,
+                category=CATEGORY_LEARNING,
+                scope=_system_scope(component="research_runner"),
+                title=_text(
+                    f"{len(queued_advisor_runs)} köade advisor-hypoteser utan aktiv runner",
+                    f"{len(queued_advisor_runs)} queued advisor hypotheses without an active runner",
+                ),
+                detail=_text(
+                    "Parameterspårets körningar ligger i kön men RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED är av, så ingen validering startar.",
+                    "Parameter-track runs are queued but RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED is off, so no validation starts.",
+                ),
+                action=_text(
+                    "Slå på RESEARCH_ISOLATED_RUNNER_ENABLED och RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED på runnern när kostnaden är accepterad, eller låt kön vänta.",
+                    "Enable RESEARCH_ISOLATED_RUNNER_ENABLED and RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED on the runner once the cost is accepted, or leave the queue waiting.",
+                ),
+                evidence={"queued_run_ids": [str(run.get("run_id")) for run in queued_advisor_runs[:10]]},
+            )
+        )
+    for row in outcomes or []:
+        reason = str(row.get("reason_code") or "")
+        if row.get("stage") == "bridge_waiting" and reason.startswith("bridge_waiting_stale"):
+            findings.append(
+                _finding(
+                    code="hypothesis_bridge_waiting_stale",
+                    severity=WARNING,
+                    category=CATEGORY_LEARNING,
+                    scope=_system_scope(
+                        lineage=row.get("lineage"),
+                        candidate_id=str(row.get("candidate_id")) if row.get("candidate_id") else None,
+                    ),
+                    title=_text(
+                        f"Hypotes {row.get('parameter')} {row.get('direction')} ({row.get('lineage')}) väntar i challenger-bron",
+                        f"Hypothesis {row.get('parameter')} {row.get('direction')} ({row.get('lineage')}) is waiting in the challenger bridge",
+                    ),
+                    detail=_text(
+                        f"Validerad hypotes har väntat på {reason.split(':', 1)[-1]} längre än 14 dagar. Kedjan löser inte detta själv.",
+                        f"The validated hypothesis has waited on {reason.split(':', 1)[-1]} for more than 14 days. The chain does not resolve this by itself.",
+                    ),
+                    action=_text(
+                        "Operatörsbeslut: komplettera evidensen eller arkivera kandidaten.",
+                        "Operator decision: complete the evidence or archive the candidate.",
+                    ),
+                    evidence={"hypothesis_identity_fingerprint": row.get("hypothesis_identity_fingerprint"), "lesson": row.get("lesson")},
+                )
+            )
+    return findings
+
+
+def _autonomy_status(
+    settings: dict[str, Any],
+    outcomes: list[dict[str, Any]],
+    agent_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    stages = Counter(str(row.get("stage") or "") for row in outcomes)
+    results = Counter(str(row.get("outcome") or "") for row in outcomes)
+    classifications = Counter(
+        str((row.get("inactivity") or {}).get("classification") or "")
+        for row in agent_rows
+        if row.get("inactivity")
+    )
+    return {
+        "auto_hypothesis_enabled": bool(settings.get("advisor_auto_hypothesis_enabled")),
+        "followup_enabled": bool(settings.get("advisor_followup_enabled")),
+        "validation_queue_enabled": bool(settings.get("advisor_validation_queue_enabled")),
+        "research_auto_parameter_evolution_enabled": bool(
+            settings.get("research_auto_parameter_evolution_enabled")
+        ),
+        "hypotheses_tracked": len(outcomes),
+        "stages": dict(stages),
+        "outcomes": dict(results),
+        "inactivity_classifications": dict(classifications),
+        "ai_calls": False,
+        "authority": AUTHORITY,
+    }
+
+
 def _headline(
     findings: list[dict[str, Any]],
     status: str,
@@ -2665,6 +2921,16 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     bucket_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in evidence.get("decision_scores") or []:
         bucket_rows[str(row.get("agent_id"))].append(row)
+    inactivity_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("inactivity_periods") or []:
+        inactivity_rows[str(row.get("agent_id"))].append(row)
+    inactivity_ready = (sections.get("inactivity_periods") or {}).get("available", False)
+    inactivity_window_days = int(window.get("inactivity_window_days") or 0)
+    persisted_inactivity: dict[str, dict[str, Any]] = {
+        str(row.get("agent_id")): row
+        for row in evidence.get("inactivity_analyses") or []
+    }
+    hypothesis_outcomes = list(evidence.get("hypothesis_outcomes") or [])
 
     agent_rows = []
     all_recommendations: list[dict[str, Any]] = []
@@ -2798,6 +3064,27 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                     evidence=(root_cause.get("normalization") or {}).get("safety_check") or {},
                 )
             )
+        genome_identity = _genome_identity(agent)
+        findings.extend(_legacy_genome_findings(agent, genome_identity))
+        agent_inactivity_rows = [
+            row for row in inactivity_rows.get(agent_id, [])
+            if _matches_current_strategy(agent, row, genome_key="genome_fingerprint",
+                                         version_key="strategy_version_id")
+        ]
+        inactivity = (
+            analyze_agent_inactivity(
+                agent=agent,
+                period_rows=agent_inactivity_rows,
+                root_cause=root_cause,
+                window_days=inactivity_window_days,
+            )
+            if inactivity_ready and inactivity_window_days > 0 and root_cause is not None else None
+        )
+        if inactivity is not None:
+            inactivity["persisted"] = _persisted_inactivity(
+                persisted_inactivity.get(agent_id), inactivity
+            )
+            findings.extend(_inactivity_findings(agent, inactivity))
         agent_recommendations = (
             build_agent_recommendations(
                 agent=agent,
@@ -2808,6 +3095,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 validation_runs=evidence.get("validation_runs"),
                 settings=settings,
                 components=evidence.get("components"),
+                hypothesis_outcomes=hypothesis_outcomes,
+                inactivity=inactivity,
             )
             if root_cause is not None and outcomes_ready and (sections.get("validation_runs") or {}).get("available", True) else []
         )
@@ -2831,6 +3120,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "root_cause": root_cause,
                 "recommendations": agent_recommendations,
                 "evidence_status": evidence_status,
+                "genome_identity": genome_identity,
+                "inactivity": inactivity,
                 "agent_id": agent_id,
                 "agent_number": agent.get("agent_number"),
                 "lineage": agent.get("lineage"),
@@ -2886,6 +3177,13 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         )
     )
     findings.extend(_research_findings(evidence.get("research_recommendations")))
+    findings.extend(
+        _hypothesis_followup_findings(
+            hypothesis_outcomes if (sections.get("hypothesis_outcomes") or {}).get("available") else None,
+            evidence.get("validation_runs") if (sections.get("validation_runs") or {}).get("available") else None,
+            settings,
+        )
+    )
 
     findings.sort(key=_sort_key)
     counts = Counter(finding["severity"] for finding in findings)
@@ -2959,6 +3257,8 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             "findings": findings,
             "agents": agent_rows,
             "recommendations": all_recommendations,
+            "hypothesis_outcomes": hypothesis_outcomes,
+            "autonomy": _autonomy_status(settings, hypothesis_outcomes, agent_rows),
             "ai_synthesis": evidence.get("ai_synthesis"),
             "evidence_sections": sections,
             "evidence_fingerprint": canonical_fingerprint(fingerprint_source),

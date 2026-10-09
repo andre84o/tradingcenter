@@ -50,6 +50,11 @@ from app.services.autonomous_strategy_evolution import (
     genome_fingerprint,
     hypothesis_identity,
 )
+from app.services.legacy_genome import (
+    RELATION_EQUAL,
+    classify_parent_relation,
+    replay_faithfulness_blockers,
+)
 from app.services.seed_genome_capability import (
     SEED_GENOME_CAPABILITY_CONTRACTS,
 )
@@ -136,8 +141,20 @@ def _values_equal(left: Any, right: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _seed_parent(agent: dict[str, Any]) -> tuple[Any, list[str]]:
-    """Resolve the frozen seed parent the parameter track would test."""
+def _seed_parent(
+    agent: dict[str, Any],
+    parameter: str | None = None,
+) -> tuple[Any, list[str], dict[str, Any] | None]:
+    """Resolve the frozen seed parent the parameter track would test.
+
+    Returns ``(baseline, blockers, relation)``. ``relation`` is the legacy
+    genome comparability classification of the stored agent genome against
+    the seed parent. When ``parameter`` is given the blockers are
+    domain-aware: a legacy agent that only lacks sizing keys may still test
+    a signal hypothesis against its seed parent, because the signal path
+    never reads sizing keys, while a sizing hypothesis is blocked since the
+    realised outcomes would not be replay-faithful.
+    """
 
     lineage = str(agent.get("lineage") or "").strip()
     blockers: list[str] = []
@@ -147,20 +164,70 @@ def _seed_parent(agent: dict[str, Any]) -> tuple[Any, list[str]]:
         baseline = None
         blockers.append("ambiguous_lineage_baseline")
     if baseline is None:
-        return None, blockers or ["lineage_has_no_seed_baseline"]
+        return None, blockers or ["lineage_has_no_seed_baseline"], None
     if baseline.source != "seed":
-        return baseline, ["parent_is_not_seed_baseline"]
+        return baseline, ["parent_is_not_seed_baseline"], None
     genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
-    differing = sorted(
-        key
-        for key, value in baseline.genome.items()
-        if key != "lineage" and not _values_equal(genome.get(key), value)
+    relation = classify_parent_relation(
+        agent_genome=genome,
+        parent_genome=baseline.genome,
     )
-    if differing:
-        blockers.append(
-            "agent_genome_differs_from_seed_parent:" + ",".join(differing)
+    if parameter is None:
+        if relation["relation"] != RELATION_EQUAL:
+            blockers.append(
+                "agent_genome_differs_from_seed_parent:"
+                + ",".join(relation["differing_keys"])
+            )
+    else:
+        blockers.extend(
+            replay_faithfulness_blockers(relation=relation, parameter=parameter)
         )
-    return baseline, blockers
+    return baseline, blockers, relation
+
+
+def _genome_identity(relation: dict[str, Any] | None) -> dict[str, Any] | None:
+    if relation is None:
+        return None
+    return {
+        "relation": relation.get("relation"),
+        "legacy": bool(relation.get("legacy")),
+        "missing_keys": list(relation.get("missing_keys") or []),
+        "filled_runtime_defaults": dict(relation.get("filled_runtime_defaults") or {}),
+        "signal_equivalent_to_parent": bool(relation.get("signal_equivalent_to_parent")),
+        "sizing_equivalent_to_parent": bool(relation.get("sizing_equivalent_to_parent")),
+        "identity_basis": relation.get("identity_basis"),
+    }
+
+
+def _prior_outcome(
+    identity: str | None,
+    outcomes_by_identity: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Consult the follow-up ledger for a hypothesis already tried."""
+
+    if not identity:
+        return None, []
+    prior = outcomes_by_identity.get(identity)
+    if prior is None:
+        return None, []
+    outcome = str(prior.get("outcome") or "")
+    summary = {
+        "stage": prior.get("stage"),
+        "outcome": outcome or None,
+        "reason_code": prior.get("reason_code"),
+        "lesson": prior.get("lesson"),
+        "evolution_run_id": (
+            str(prior.get("evolution_run_id")) if prior.get("evolution_run_id") else None
+        ),
+        "candidate_id": str(prior.get("candidate_id")) if prior.get("candidate_id") else None,
+        "updated_at": prior.get("updated_at"),
+    }
+    if outcome == "not_supported":
+        return summary, [
+            "hypothesis_previously_not_supported:"
+            + str(prior.get("reason_code") or prior.get("stage") or "unknown")
+        ]
+    return summary, []
 
 
 def _run_status(run: dict[str, Any] | None) -> dict[str, Any]:
@@ -202,10 +269,11 @@ def _parameter_validation(
     direction: str,
     runs_by_identity: dict[str, dict[str, Any]],
     queue_enabled: bool,
+    outcomes_by_identity: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return (validation block, proposed change block) for a parameter."""
 
-    baseline, blockers = _seed_parent(agent)
+    baseline, blockers, relation = _seed_parent(agent, parameter)
     genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
     current = _d(genome.get(parameter))
     if parameter in AUTONOMOUS_FORBIDDEN_PARAMETERS:
@@ -247,6 +315,8 @@ def _parameter_validation(
         )
         linked = runs_by_identity.get(identity)
     status = _run_status(linked)
+    prior, prior_blockers = _prior_outcome(identity, outcomes_by_identity or {})
+    blockers.extend(prior_blockers)
     validation = {
         "mechanism": MECHANISM_PARAMETER_TRACK,
         "path": list(PARAMETER_TRACK_PATH),
@@ -260,6 +330,8 @@ def _parameter_validation(
             and status["status"] == STATUS_NOT_QUEUED
             and queue_enabled
         ),
+        "genome_identity": _genome_identity(relation),
+        "follow_up": prior,
     }
     change = {
         "kind": "numeric_parameter",
@@ -283,8 +355,9 @@ def _categorical_validation(
     agent: dict[str, Any],
     runs_by_identity: dict[str, dict[str, Any]],
     queue_enabled: bool,
+    outcomes_by_identity: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    baseline, blockers = _seed_parent(agent)
+    baseline, blockers, relation = _seed_parent(agent, "score_normalization_policy")
     genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
     live = str(genome.get("score_normalization_policy") or SCORE_NORMALIZATION_LEGACY_V1)
     if live != SCORE_NORMALIZATION_LEGACY_V1:
@@ -307,6 +380,8 @@ def _categorical_validation(
         )
         linked = runs_by_identity.get(identity)
     status = _run_status(linked)
+    prior, prior_blockers = _prior_outcome(identity, outcomes_by_identity or {})
+    blockers.extend(prior_blockers)
     validation = {
         "mechanism": MECHANISM_PARAMETER_TRACK,
         "path": list(PARAMETER_TRACK_PATH),
@@ -318,6 +393,8 @@ def _categorical_validation(
         "queueable": (
             not blockers and status["status"] == STATUS_NOT_QUEUED and queue_enabled
         ),
+        "genome_identity": _genome_identity(relation),
+        "follow_up": prior,
     }
     change = {
         "kind": "categorical_score_normalization",
@@ -432,6 +509,47 @@ def _effect(kind: str, estimate: Any, unit: str, basis: dict[str, str]) -> dict[
     return {"kind": kind, "estimate": estimate, "unit": unit, "basis": basis}
 
 
+_TIER_RANK = {
+    TIER_OBSERVATION: 0,
+    TIER_INDICATIVE: 1,
+    TIER_SUPPORTED: 2,
+    TIER_DETERMINISTIC: 3,
+}
+
+
+def _strongest_tier(*tiers: str | None) -> str:
+    known = [tier for tier in tiers if tier in _TIER_RANK]
+    return max(known, key=_TIER_RANK.__getitem__) if known else TIER_OBSERVATION
+
+
+def _multi_period_hypothesis(inactivity: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The inactivity analysis' parameter hypothesis, if it proposed one."""
+
+    if not inactivity:
+        return None
+    hypothesis = inactivity.get("hypothesis") or {}
+    if hypothesis.get("kind") != "parameter":
+        return None
+    return hypothesis
+
+
+def _multi_period_evidence(inactivity: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not inactivity:
+        return None
+    summary = inactivity.get("summary") or {}
+    return {
+        "version": inactivity.get("version"),
+        "classification": inactivity.get("classification"),
+        "confidence": inactivity.get("confidence"),
+        "window_days": inactivity.get("window_days"),
+        "periods_qualified": summary.get("periods_qualified"),
+        "periods_with_near_misses": summary.get("periods_with_near_misses"),
+        "regimes_with_near_misses": summary.get("regimes_with_near_misses"),
+        "near_miss_share": summary.get("near_miss_share"),
+        "dataset_fingerprint": inactivity.get("dataset_fingerprint"),
+    }
+
+
 def build_agent_recommendations(
     *,
     agent: dict[str, Any],
@@ -442,12 +560,19 @@ def build_agent_recommendations(
     validation_runs: list[dict[str, Any]] | None,
     settings: dict[str, Any],
     components: dict[str, dict[str, Any]] | None,
+    hypothesis_outcomes: list[dict[str, Any]] | None = None,
+    inactivity: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     runs_by_identity: dict[str, dict[str, Any]] = {}
     for run in validation_runs or []:
         identity = str(run.get("hypothesis_identity_fingerprint") or "")
         if identity and identity not in runs_by_identity:
             runs_by_identity[identity] = run
+    outcomes_by_identity: dict[str, dict[str, Any]] = {}
+    for row in hypothesis_outcomes or []:
+        identity = str(row.get("hypothesis_identity_fingerprint") or "")
+        if identity and identity not in outcomes_by_identity:
+            outcomes_by_identity[identity] = row
     queue_enabled = bool(settings.get("advisor_validation_queue_enabled"))
     findings_by_code = {finding["code"]: finding for finding in profit_findings}
     recommendations: list[dict[str, Any]] = []
@@ -475,6 +600,7 @@ def build_agent_recommendations(
                 direction="decrease",
                 runs_by_identity=runs_by_identity,
                 queue_enabled=queue_enabled,
+                outcomes_by_identity=outcomes_by_identity,
             )
             add(
                 code="align_min_confidence_with_entry_threshold",
@@ -572,6 +698,7 @@ def build_agent_recommendations(
         if normalization.get("v2_unlocks_buy"):
             validation, change = _categorical_validation(
                 agent=agent, runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+                outcomes_by_identity=outcomes_by_identity,
             )
             add(
                 code="test_active_contributors_v2_normalization",
@@ -621,15 +748,22 @@ def build_agent_recommendations(
                 validation=_operator_validation(["operator_config"]),
             )
 
+    multi_period = _multi_period_hypothesis(inactivity)
     if cause == WEAK_SIGNAL and str(root_cause.get("confidence")) in {"medium", "high"}:
         validation, change = _parameter_validation(
             agent=agent, parameter="entry_threshold", direction="decrease",
             runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
         )
         crossing = {
             value: decisions_crossing(buckets, Decimal(value))
             for value in change.get("candidate_values") or []
         }
+        window_tier = TIER_INDICATIVE if int(threshold.get("decisions") or 0) >= 200 else TIER_OBSERVATION
+        period_tier = (
+            str(multi_period.get("evidence_tier") or TIER_OBSERVATION)
+            if multi_period and multi_period.get("parameter") == "entry_threshold" else TIER_OBSERVATION
+        )
         add(
             code="test_lower_entry_threshold",
             root_cause_code=cause,
@@ -644,8 +778,12 @@ def build_agent_recommendations(
                 f"{threshold.get('decisions')} decisions, with {threshold.get('near_misses_within_0_05')} near misses. "
                 "The signal is weak but reachable, so a bounded reduction is a legitimate hypothesis.",
             ),
-            evidence={"threshold_analysis": threshold, "decisions_crossing_by_candidate_value": crossing},
-            evidence_tier=TIER_INDICATIVE if int(threshold.get("decisions") or 0) >= 200 else TIER_OBSERVATION,
+            evidence={
+                "threshold_analysis": threshold,
+                "decisions_crossing_by_candidate_value": crossing,
+                "multi_period": _multi_period_evidence(inactivity) if period_tier != TIER_OBSERVATION else None,
+            },
+            evidence_tier=_strongest_tier(window_tier, period_tier),
             expected_effect=_effect(
                 "additional_buy_signals", crossing, "decisions_in_window_by_value",
                 _text("Antal persisterade beslut vars score hade passerat respektive kandidatvärde. Proxy för aktivitet, inte avkastning.",
@@ -655,6 +793,52 @@ def build_agent_recommendations(
                                      _text("Fler signaler kan vara fler dåliga affärer; bara purged walk-forward avgör.",
                                            "More signals may be more bad trades; only purged walk-forward decides."),
                                      _text("Fönstret kan vara en ovanligt lugn period.", "The window may be an unusually quiet period.")),
+            proposed_change=change,
+            validation=validation,
+        )
+
+    if (
+        multi_period
+        and multi_period.get("parameter") in {"entry_threshold", "min_confidence"}
+        and not any(
+            item.get("hypothesis_identity_fingerprint")
+            and item.get("hypothesis_identity_fingerprint") == multi_period.get("hypothesis_identity_fingerprint")
+            for item in recommendations
+        )
+    ):
+        parameter = str(multi_period["parameter"])
+        validation, change = _parameter_validation(
+            agent=agent, parameter=parameter, direction=str(multi_period.get("direction") or "decrease"),
+            runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
+        )
+        summary = (inactivity or {}).get("summary") or {}
+        add(
+            code=f"multi_period_{parameter}_{multi_period.get('direction')}",
+            root_cause_code=cause or None,
+            domain=DOMAIN_SIGNAL if parameter == "entry_threshold" else DOMAIN_RISK,
+            title=_text(
+                f"Flerperiodsanalys: testa lägre {parameter} i parameterspåret",
+                f"Multi-period analysis: test a lower {parameter} in the parameter track",
+            ),
+            rationale=_text(
+                str(((inactivity or {}).get("explanation") or {}).get("sv") or ""),
+                str(((inactivity or {}).get("explanation") or {}).get("en") or ""),
+            ),
+            evidence={"multi_period": _multi_period_evidence(inactivity)},
+            evidence_tier=str(multi_period.get("evidence_tier") or TIER_OBSERVATION),
+            expected_effect=_effect(
+                "periods_with_near_misses",
+                summary.get("periods_with_near_misses"),
+                "weeks_in_window",
+                _text("Veckor där signalen låg inom 0.05 av tröskeln utan att korsa. Proxy för aktivitet, inte avkastning.",
+                      "Weeks in which the signal came within 0.05 of the threshold without crossing. A proxy for activity, not return."),
+            ),
+            uncertainty=_uncertainty(
+                "high" if str(multi_period.get("evidence_tier")) == TIER_OBSERVATION else "medium",
+                _text("Fler signaler kan vara fler dåliga affärer; bara purged walk-forward avgör.",
+                      "More signals may be more bad trades; only purged walk-forward decides."),
+            ),
             proposed_change=change,
             validation=validation,
         )
@@ -742,6 +926,7 @@ def build_agent_recommendations(
         validation, change = _parameter_validation(
             agent=agent, parameter="entry_threshold", direction="increase",
             runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
         )
         add(
             code="test_stricter_entry_threshold",
@@ -773,6 +958,7 @@ def build_agent_recommendations(
         validation, change = _parameter_validation(
             agent=agent, parameter="take_profit_rr", direction="decrease",
             runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
         )
         add(
             code="test_lower_take_profit_rr",
@@ -810,6 +996,7 @@ def build_agent_recommendations(
             validation, change = _parameter_validation(
                 agent=agent, parameter="stop_loss_pct", direction="increase",
                 runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
             )
             add(
                 code="test_wider_stop_loss",
@@ -838,6 +1025,7 @@ def build_agent_recommendations(
         validation, change = _parameter_validation(
             agent=agent, parameter="exit_threshold", direction="decrease",
             runs_by_identity=runs_by_identity, queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
         )
         add(
             code="test_earlier_signal_exit",

@@ -58,6 +58,16 @@ class Settings(BaseSettings):
     # to the existing research validation chain (never to PAPER/LIVE).
     advisor_ai_enabled: bool = False
     advisor_validation_queue_enabled: bool = False
+    # Phase 3 autonomous learning integration. Both default off. The
+    # autonomous hand-off needs the operator queue flag (same path, same
+    # safety checks) and runs in the learning worker at most once per
+    # interval, queueing at most the daily limit; it never calls an AI
+    # provider. Follow-up only derives a ledger from persisted chain state.
+    advisor_auto_hypothesis_enabled: bool = False
+    advisor_auto_hypothesis_interval_hours: int = 24
+    advisor_auto_hypothesis_daily_limit: int = 1
+    advisor_inactivity_window_days: int = 90
+    advisor_followup_enabled: bool = False
 
     bea_api_key: str = ""
     bls_api_key: str = ""
@@ -788,6 +798,34 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED requires "
                 "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true"
+            )
+        if self.advisor_auto_hypothesis_enabled and not self.learning_enabled:
+            raise ValueError(
+                "ADVISOR_AUTO_HYPOTHESIS_ENABLED requires LEARNING_ENABLED=true"
+            )
+        if (
+            self.advisor_auto_hypothesis_enabled
+            and not self.advisor_validation_queue_enabled
+        ):
+            raise ValueError(
+                "ADVISOR_AUTO_HYPOTHESIS_ENABLED requires "
+                "ADVISOR_VALIDATION_QUEUE_ENABLED=true"
+            )
+        if self.advisor_followup_enabled and not self.learning_enabled:
+            raise ValueError(
+                "ADVISOR_FOLLOWUP_ENABLED requires LEARNING_ENABLED=true"
+            )
+        if self.advisor_auto_hypothesis_interval_hours < 1:
+            raise ValueError(
+                "ADVISOR_AUTO_HYPOTHESIS_INTERVAL_HOURS must be at least 1"
+            )
+        if not 0 <= self.advisor_auto_hypothesis_daily_limit <= 5:
+            raise ValueError(
+                "ADVISOR_AUTO_HYPOTHESIS_DAILY_LIMIT must be between 0 and 5"
+            )
+        if not 14 <= self.advisor_inactivity_window_days <= 120:
+            raise ValueError(
+                "ADVISOR_INACTIVITY_WINDOW_DAYS must be between 14 and 120"
             )
         if (
             self.research_auto_parameter_evolution_enabled

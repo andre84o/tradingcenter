@@ -8,12 +8,16 @@ MIGRATIONS_DIR="$APP_DIR/backend/postgres/migrations"
 MANIFEST="$MIGRATIONS_DIR/manifest.txt"
 MODE="verify"
 DATABASE_URL_OVERRIDE=""
+EXPLICIT_FILES=()
+ACKNOWLEDGE_LEGACY_LEDGER=0
 
 usage() {
   cat <<'EOF'
 Usage:
   deploy/apply-postgres-migrations.sh --verify-only
   deploy/apply-postgres-migrations.sh --apply [--database-url URL]
+  deploy/apply-postgres-migrations.sh --apply-explicit FILE [FILE ...] \
+      --acknowledge-legacy-ledger [--database-url URL]
 
 --verify-only validates that manifest.txt contains every SQL migration exactly
 once, in the frozen order. It never connects to PostgreSQL.
@@ -21,6 +25,15 @@ once, in the frozen order. It never connects to PostgreSQL.
 --apply is intended for a fresh database or a database previously initialized
 by this runner. It refuses a non-empty legacy database that has no migration
 ledger, because silently baselining historical migrations is not auditable.
+It also refuses a ledger with a gap (an unrecorded manifest entry older than a
+recorded one), because it would otherwise re-run every unrecorded historical
+migration against production.
+
+--apply-explicit applies ONLY the named manifest files, in manifest order, and
+records a ledger row for exactly those files. It never records, infers or
+re-runs any other migration. On a legacy database whose ledger does not cover
+the older manifest entries you must pass --acknowledge-legacy-ledger, after a
+backup and a read-only evidence review (docs/migration-ledger-legacy.md).
 EOF
 }
 
@@ -32,6 +45,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --apply)
       MODE="apply"
+      shift
+      ;;
+    --apply-explicit)
+      MODE="explicit"
+      shift
+      while [[ $# -gt 0 && "$1" != --* ]]; do
+        EXPLICIT_FILES+=("$1")
+        shift
+      done
+      ;;
+    --acknowledge-legacy-ledger)
+      ACKNOWLEDGE_LEGACY_LEDGER=1
       shift
       ;;
     --database-url)
@@ -88,6 +113,26 @@ echo "[migrations] manifest_ok count=${#manifest_entries[@]}"
 echo "[migrations] duplicate_numeric_prefixes=${duplicate_prefixes:-none}"
 echo "[migrations] identity=full_filename"
 
+if [[ "$MODE" == "explicit" ]]; then
+  if [[ "${#EXPLICIT_FILES[@]}" -eq 0 ]]; then
+    echo "--apply-explicit requires at least one manifest filename" >&2
+    exit 2
+  fi
+  for requested in "${EXPLICIT_FILES[@]}"; do
+    found=0
+    for entry in "${manifest_entries[@]}"; do
+      if [[ "$entry" == "$requested" ]]; then
+        found=1
+        break
+      fi
+    done
+    if [[ "$found" -ne 1 ]]; then
+      echo "[migrations] refusing: $requested is not a manifest entry" >&2
+      exit 1
+    fi
+  done
+fi
+
 if [[ "$MODE" == "verify" ]]; then
   exit 0
 fi
@@ -142,17 +187,79 @@ public_table_count="$(
   "
 )"
 
-if [[ "$ledger_count" == "0" && "$public_table_count" != "0" ]]; then
+if [[ "$MODE" == "apply" && "$ledger_count" == "0" && "$public_table_count" != "0" ]]; then
   cat >&2 <<EOF
 [migrations] refusing legacy non-empty database without migration ledger.
 [migrations] public_tables=$public_table_count
 [migrations] This runner never guesses which historical migrations were applied.
 [migrations] Use --verify-only on an existing legacy VPS; use --apply on a fresh DB.
+[migrations] Pending files can be applied one by one with --apply-explicit.
 EOF
   exit 1
 fi
 
-for migration in "${manifest_entries[@]}"; do
+# A ledger gap means an unrecorded manifest entry precedes a recorded one.
+# Full --apply would then re-run every unrecorded historical migration, which
+# is exactly the silent baselining this runner refuses. Detecting the gap
+# needs the recorded filenames, never a guess about what was applied.
+recorded_filenames="$(
+  psql "$DATABASE_URL" -Atqc "
+    select filename
+    from public.tradingcenter_schema_migrations
+    order by filename;
+  "
+)"
+ledger_gap=0
+last_recorded_index=-1
+for index in "${!manifest_entries[@]}"; do
+  if grep -qxF "${manifest_entries[$index]}" <<<"$recorded_filenames"; then
+    last_recorded_index="$index"
+  fi
+done
+for index in "${!manifest_entries[@]}"; do
+  if [[ "$index" -lt "$last_recorded_index" ]] && ! grep -qxF "${manifest_entries[$index]}" <<<"$recorded_filenames"; then
+    ledger_gap=1
+    break
+  fi
+done
+legacy_ledger=0
+if [[ "$ledger_gap" -eq 1 || ( "$ledger_count" == "0" && "$public_table_count" != "0" ) ]]; then
+  legacy_ledger=1
+fi
+
+if [[ "$MODE" == "apply" && "$ledger_gap" -eq 1 ]]; then
+  cat >&2 <<EOF
+[migrations] refusing ledger gap: an unrecorded manifest entry is older than a recorded one.
+[migrations] Full --apply would re-run unrecorded historical migrations against this database.
+[migrations] Apply pending files explicitly with --apply-explicit, or complete a reviewed baseline.
+EOF
+  exit 1
+fi
+
+if [[ "$MODE" == "explicit" && "$legacy_ledger" -eq 1 && "$ACKNOWLEDGE_LEGACY_LEDGER" -ne 1 ]]; then
+  cat >&2 <<EOF
+[migrations] refusing --apply-explicit on a legacy ledger without --acknowledge-legacy-ledger.
+[migrations] ledger_rows=$ledger_count public_tables=$public_table_count ledger_gap=$ledger_gap
+[migrations] Take a backup and complete the read-only evidence review first
+[migrations] (docs/migration-ledger-legacy.md), then re-run with the acknowledgement.
+EOF
+  exit 1
+fi
+
+selected_entries=("${manifest_entries[@]}")
+if [[ "$MODE" == "explicit" ]]; then
+  selected_entries=()
+  for entry in "${manifest_entries[@]}"; do
+    for requested in "${EXPLICIT_FILES[@]}"; do
+      if [[ "$entry" == "$requested" ]]; then
+        selected_entries+=("$entry")
+      fi
+    done
+  done
+  echo "[migrations] explicit mode: files=${#selected_entries[@]} legacy_ledger=$legacy_ledger ledger_gap=$ledger_gap"
+fi
+
+for migration in "${selected_entries[@]}"; do
   path="$MIGRATIONS_DIR/$migration"
   checksum="$(sha256sum "$path" | awk '{print $1}')"
 
@@ -224,6 +331,24 @@ applied="$(
     where status = 'applied';
   "
 )"
+
+if [[ "$MODE" == "explicit" ]]; then
+  # Explicit mode records only what it applied. The ledger stays partial on
+  # purpose until a reviewed baseline exists, so the full-count check does
+  # not apply; the operator is told exactly what remains unrecorded.
+  unrecorded=0
+  for entry in "${manifest_entries[@]}"; do
+    if ! grep -qxF "$entry" <<<"$(
+      psql "$DATABASE_URL" -Atqc "select filename from public.tradingcenter_schema_migrations where status = 'applied';"
+    )"; then
+      unrecorded=$((unrecorded + 1))
+    fi
+  done
+  echo "[migrations] explicit complete applied_rows=$applied unrecorded_manifest_entries=$unrecorded"
+  echo "[migrations] no historical migration was recorded or re-run by this mode"
+  exit 0
+fi
+
 echo "[migrations] complete applied=$applied expected=${#manifest_entries[@]}"
 
 if [[ "$applied" != "${#manifest_entries[@]}" ]]; then

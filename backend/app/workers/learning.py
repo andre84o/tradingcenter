@@ -57,6 +57,15 @@ from app.services.closed_learning_evolution_repository import (
 from app.services.strategy_candidate_repository import (
     PostgresStrategyCandidateRepository,
 )
+from app.services.agent_advisor_autonomy import (
+    run_advisor_autonomous_learning_once,
+)
+from app.services.agent_advisor_followup import (
+    run_advisor_followup_once,
+)
+from app.services.agent_advisor_repository import (
+    PostgresAgentAdvisorRepository,
+)
 
 
 def _auto_strategy_evolution_enabled(settings: object) -> bool:
@@ -112,6 +121,11 @@ async def run_learning_cycle() -> dict[str, int]:
             "auto_strategy_evolution_queued": 0,
             "auto_strategy_evolution_skipped": 0,
             "auto_strategy_evolution_errors": 0,
+            "advisor_followup_rows": 0,
+            "advisor_followup_errors": 0,
+            "advisor_auto_hypotheses_queued": 0,
+            "advisor_auto_hypotheses_blocked": 0,
+            "advisor_auto_errors": 0,
         }
 
     auto_strategy_evolution = _auto_strategy_evolution_enabled(settings)
@@ -541,6 +555,67 @@ async def run_learning_cycle() -> dict[str, int]:
             flush=True,
         )
 
+    advisor_followup_rows = 0
+    advisor_followup_errors = 0
+    advisor_auto_hypotheses_queued = 0
+    advisor_auto_hypotheses_blocked = 0
+    advisor_auto_errors = 0
+    # Strategy Advisor phase 3. Both jobs are default off. Follow-up only
+    # derives the hypothesis outcome ledger from persisted chain state; the
+    # autonomous hand-off queues at most the configured daily limit through
+    # the same operator queue path and never calls an AI provider.
+    if getattr(settings, "advisor_followup_enabled", False) or getattr(
+        settings, "advisor_auto_hypothesis_enabled", False
+    ):
+        try:
+            advisor_repository = PostgresAgentAdvisorRepository(
+                settings=settings
+            )
+            if getattr(settings, "advisor_followup_enabled", False):
+                followup = await run_advisor_followup_once(
+                    repository=advisor_repository,
+                    now=datetime.now(timezone.utc),
+                )
+                advisor_followup_rows = int(followup.get("updated") or 0)
+                advisor_followup_errors = int(followup.get("errors") or 0)
+            if getattr(settings, "advisor_auto_hypothesis_enabled", False):
+                autonomy = await run_advisor_autonomous_learning_once(
+                    settings=settings,
+                    advisor_repository=advisor_repository,
+                    candidate_repository=PostgresStrategyCandidateRepository(
+                        database_url=settings.database_url
+                    ),
+                    evolution_repository=(
+                        PostgresClosedLearningEvolutionRepository(
+                            database_url=settings.database_url
+                        )
+                    ),
+                    now=datetime.now(timezone.utc),
+                )
+                advisor_auto_hypotheses_queued = int(
+                    autonomy.get("hypotheses_queued") or 0
+                )
+                advisor_auto_hypotheses_blocked = int(
+                    autonomy.get("hypotheses_blocked") or 0
+                )
+                advisor_auto_errors = int(autonomy.get("errors") or 0)
+                if autonomy.get("status") == "ran":
+                    print(
+                        "[learning] advisor_autonomy "
+                        f"queued={advisor_auto_hypotheses_queued} "
+                        f"existing={autonomy.get('hypotheses_existing')} "
+                        f"blocked={advisor_auto_hypotheses_blocked} "
+                        f"analyses_persisted={autonomy.get('analyses_persisted')}",
+                        flush=True,
+                    )
+        except Exception as exc:
+            advisor_auto_errors += 1
+            print(
+                "[learning] advisor_phase3_error="
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
+
     return {
         "forward_labels": forward_labels,
         "ai_shadow_outcomes": ai_shadow_outcomes,
@@ -580,6 +655,11 @@ async def run_learning_cycle() -> dict[str, int]:
         "paper_knowledge_closed_loop_errors": (
             paper_knowledge_closed_loop_errors
         ),
+        "advisor_followup_rows": advisor_followup_rows,
+        "advisor_followup_errors": advisor_followup_errors,
+        "advisor_auto_hypotheses_queued": advisor_auto_hypotheses_queued,
+        "advisor_auto_hypotheses_blocked": advisor_auto_hypotheses_blocked,
+        "advisor_auto_errors": advisor_auto_errors,
     }
 
 
@@ -592,6 +672,10 @@ async def run_forever() -> None:
         f"{settings.learning_auto_paper_analysis_enabled} "
         "auto_strategy_evolution="
         f"{_auto_strategy_evolution_enabled(settings)} "
+        "advisor_followup="
+        f"{getattr(settings, 'advisor_followup_enabled', False)} "
+        "advisor_auto_hypothesis="
+        f"{getattr(settings, 'advisor_auto_hypothesis_enabled', False)} "
         f"horizons={settings.learning_horizon_list} "
         f"poll_seconds={settings.learning_poll_seconds}",
         flush=True,
@@ -640,7 +724,17 @@ async def run_forever() -> None:
                     "paper_knowledge_errors="
                     f"{result['paper_knowledge_errors']} "
                     "paper_knowledge_closed_loop_errors="
-                    f"{result['paper_knowledge_closed_loop_errors']}",
+                    f"{result['paper_knowledge_closed_loop_errors']} "
+                    "advisor_followup_rows="
+                    f"{result['advisor_followup_rows']} "
+                    "advisor_followup_errors="
+                    f"{result['advisor_followup_errors']} "
+                    "advisor_auto_hypotheses_queued="
+                    f"{result['advisor_auto_hypotheses_queued']} "
+                    "advisor_auto_hypotheses_blocked="
+                    f"{result['advisor_auto_hypotheses_blocked']} "
+                    "advisor_auto_errors="
+                    f"{result['advisor_auto_errors']}",
                     flush=True,
                 )
         except LearningRepositoryError as exc:
@@ -709,7 +803,11 @@ def main() -> None:
             "paper_knowledge_errors="
             f"{result['paper_knowledge_errors']} "
             "paper_knowledge_closed_loop_errors="
-            f"{result['paper_knowledge_closed_loop_errors']}",
+            f"{result['paper_knowledge_closed_loop_errors']} "
+            "advisor_followup_rows="
+            f"{result['advisor_followup_rows']} "
+            "advisor_auto_hypotheses_queued="
+            f"{result['advisor_auto_hypotheses_queued']}",
             flush=True,
         )
         return
