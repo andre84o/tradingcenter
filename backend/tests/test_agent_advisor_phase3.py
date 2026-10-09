@@ -140,6 +140,16 @@ def test_seed_genomes_are_equal_to_themselves_and_legacy_genomes_are_classified(
     assert relation["relation"] == RELATION_MUTATED
     assert "cooldown_minutes" in relation["differing_sizing_keys"]
 
+    extra = {k: v for k, v in SEED.items() if k != "lineage"}
+    extra["unregistered_runtime_rule"] = {"entry_enabled": False}
+    relation = classify_parent_relation(agent_genome=extra, parent_genome=SEED)
+    assert relation["relation"] == RELATION_MUTATED
+    assert relation["extra_keys"] == ["unregistered_runtime_rule"]
+    assert relation["signal_equivalent_to_parent"] is False
+    assert replay_faithfulness_blockers(
+        relation=relation, parameter="entry_threshold"
+    ) == ["agent_genome_differs_from_seed_parent:unregistered_runtime_rule"]
+
 
 def test_legacy_sizing_blocks_all_economic_replay_until_versioned_parent() -> None:
     legacy = {k: v for k, v in SEED.items() if k not in {"lineage", "entry_cash_pct"}}
@@ -444,7 +454,14 @@ def test_followup_stages_follow_the_persisted_chain() -> None:
                       challenger_event="rejected", challenger_reason_code="shadow_underperformance",
                       promotion_decision="REJECTED", promotion_reason_code="shadow_underperformance")
     assert (rejected_gate["stage"], rejected_gate["outcome"]) == ("promotion_rejected", OUTCOME_NOT_SUPPORTED)
-    assert rejected_gate["lesson"]["code"] == "shadow_did_not_beat_champion"
+    assert rejected_gate["lesson"]["code"] == "promotion_gate_economic_rejection"
+    policy_gate = d(
+        run_status="completed", candidate_status="challenger", challenger_id=uuid4(),
+        promotion_decision="REJECTED", promotion_reason_code="policy_precondition_failed",
+    )
+    assert (policy_gate["stage"], policy_gate["outcome"]) == ("promotion_rejected", OUTCOME_BLOCKED)
+    assert policy_gate["terminal"] is False
+    assert policy_gate["lesson"]["code"] == "promotion_gate_policy_blocked"
     deferred = d(run_status="completed", candidate_status="challenger", challenger_id=uuid4(), promotion_decision="DEFERRED")
     assert deferred["stage"] == "promotion_deferred"
     promoted = d(run_status="completed", candidate_status="promoted", challenger_id=uuid4(), challenger_event="promoted",
@@ -588,7 +605,11 @@ def _autonomy_evidence(agents, **overrides):
         validation_runs=[],
         inactivity_periods=rows,
         window={"decision_hours": 168, "outcome_days": 30, "inactivity_window_days": 90},
-        sections={"agents": {"available": True}, "outcomes": {"available": True}, "inactivity_periods": {"available": True}},
+        sections={
+            "agents": {"available": True}, "outcomes": {"available": True},
+            "inactivity_periods": {"available": True}, "validation_runs": {"available": True},
+            "hypothesis_outcomes": {"available": True},
+        },
         settings={**ALL_FLAGS_ON, "advisor_validation_queue_enabled": True},
     )
     evidence.update(overrides)
@@ -661,6 +682,23 @@ def test_multi_regime_query_fallback_and_online_migration_policy() -> None:
     assert source.count("d.strategy_snapshot->'deterministic_market_regime'->>'regime'") >= 2
     migration = (BACKEND / "postgres/migrations/079_agent_advisor_autonomous_learning.sql").read_text()
     assert "create index if not exists agent_decisions_agent_created_idx" not in migration.lower()
+
+
+def test_autonomy_fails_closed_if_essential_evidence_source_fails() -> None:
+    agent = _seed_agent(reachability=WEAK)
+    evidence = _autonomy_evidence([agent])
+    evidence["sections"]["hypothesis_outcomes"] = {"available": False, "error": "database unavailable"}
+    repo = _AdvisorRepository(evidence)
+    candidates, evolution = _CandidateRepository(), _EvolutionRepository()
+    result = asyncio.run(run_advisor_autonomous_learning_once(
+        settings=_Settings(), advisor_repository=repo,
+        candidate_repository=candidates, evolution_repository=evolution, now=NOW,
+    ))
+    assert result["status"] == "blocked_evidence_unavailable"
+    assert result["missing_sources"] == ["hypothesis_outcomes"]
+    assert result["hypotheses_queued"] == 0
+    assert repo.saved == [] and not candidates.created and not evolution.queued
+    assert repo.count_calls == []
 
 
 def test_autonomy_blocks_legacy_sizing_and_prior_not_supported() -> None:

@@ -95,6 +95,18 @@ async def run_advisor_autonomous_learning_once(
         outcome_days=AUTONOMY_OUTCOME_DAYS,
         inactivity_window_days=window_days,
     )
+    # Read-only reports may degrade gracefully; automatic queueing must not.
+    required_sources = ("agents", "inactivity_periods", "validation_runs", "hypothesis_outcomes")
+    sections = evidence.get("sections") or {}
+    unavailable = [
+        name for name in required_sources
+        if not (sections.get(name) or {}).get("available", False)
+    ]
+    if unavailable:
+        result["status"] = "blocked_evidence_unavailable"
+        result["missing_sources"] = unavailable
+        result["errors"] = len(unavailable)
+        return result
     report = build_agent_advisor_report(evidence)
     recommendations_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     for item in report.get("recommendations") or []:

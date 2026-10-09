@@ -155,10 +155,11 @@ def classify_parent_relation(
     parent = {key: value for key, value in (parent_genome or {}).items() if key != "lineage"}
     effective, filled = effective_runtime_genome(stored)
     missing_keys = sorted(key for key in parent if key not in stored or stored.get(key) is None)
+    # Fail closed on runtime strategy keys absent from the frozen seed.
+    extra_keys = sorted(key for key in stored if key not in parent and key != "lineage")
     differing = sorted(
-        key
-        for key, value in parent.items()
-        if not values_equal(stored.get(key), value)
+        {key for key, value in parent.items() if not values_equal(stored.get(key), value)}
+        | set(extra_keys)
     )
     differing_signal = [key for key in differing if key in SIGNAL_KEYS]
     differing_sizing = [key for key in differing if key in SIZING_KEYS]
@@ -183,12 +184,13 @@ def classify_parent_relation(
         "relation": relation,
         "legacy": bool(missing_keys),
         "missing_keys": missing_keys,
+        "extra_keys": extra_keys,
         "filled_runtime_defaults": {key: filled[key] for key in missing_keys if key in filled},
         "differing_keys": differing,
         "differing_signal_keys": differing_signal,
         "differing_sizing_keys": differing_sizing,
-        "signal_equivalent_to_parent": not differing_signal,
-        "sizing_equivalent_to_parent": not differing_sizing,
+        "signal_equivalent_to_parent": not differing_signal and not extra_keys,
+        "sizing_equivalent_to_parent": not differing_sizing and not extra_keys,
         "effective_vs_parent": effective_vs_parent,
         "stored_genome_fingerprint": canonical_fingerprint(stored) if stored else None,
         "effective_genome_fingerprint": canonical_fingerprint(effective) if stored else None,

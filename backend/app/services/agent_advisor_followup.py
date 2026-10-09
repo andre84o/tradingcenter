@@ -47,6 +47,18 @@ OUTCOME_INCONCLUSIVE = "inconclusive"
 OUTCOME_BLOCKED = "blocked"
 
 TERMINAL_OUTCOMES = frozenset({OUTCOME_SUPPORTED, OUTCOME_NOT_SUPPORTED})
+ECONOMIC_REJECTION_CODES = frozenset({
+    "shadow_underperformance",
+    "negative_economic_evidence",
+    "benchmark_underperformance",
+    "excessive_drawdown",
+    "poor_window_consistency",
+    "historical_validation_failed",
+    "non_positive_challenger_quality",
+    "challenger_positive_rate_below_floor",
+    "mean_action_quality_not_superior",
+    "positive_action_rate_not_superior",
+})
 # A bridge WAITING decision older than this is reported as stale so an
 # operator sees that the chain stopped without a terminal verdict.
 BRIDGE_WAITING_STALE_AFTER = timedelta(days=14)
@@ -134,14 +146,26 @@ def derive_hypothesis_outcome(
             parameter=parameter, direction=direction,
         )
     elif promotion == "REJECTED":
-        stage, outcome = STAGE_PROMOTION_REJECTED, OUTCOME_NOT_SUPPORTED
         reason = str(row.get("promotion_reason_code") or "promotion_rejected")
-        lesson = _lesson(
-            "shadow_did_not_beat_champion",
-            f"{parameter} {direction} vann historiskt men inte i PAPER Shadow mot Champion ({reason}). Historisk edge överlevde inte live-friktion/regim; pröva inte samma riktning igen utan ny evidens.",
-            f"{parameter} {direction} won historically but not in PAPER Shadow against the Champion ({reason}). The historical edge did not survive live friction/regime; do not retry the same direction without new evidence.",
-            parameter=parameter, direction=direction, reason=reason,
-        )
+        stage = STAGE_PROMOTION_REJECTED
+        # Promotion Gate may reject for policy/operational reasons; only
+        # known economic verdicts count as negative strategy evidence.
+        if reason in ECONOMIC_REJECTION_CODES:
+            outcome = OUTCOME_NOT_SUPPORTED
+            lesson = _lesson(
+                "promotion_gate_economic_rejection",
+                f"{parameter} {direction} klarade inte Promotion Gates ekonomiska krav ({reason}). Ny evidens krävs innan samma hypotes omprövas.",
+                f"{parameter} {direction} did not pass Promotion Gate's economic criteria ({reason}). New evidence is required before reconsidering this hypothesis.",
+                parameter=parameter, direction=direction, reason=reason,
+            )
+        else:
+            outcome = OUTCOME_BLOCKED
+            lesson = _lesson(
+                "promotion_gate_policy_blocked",
+                f"{parameter} {direction} stoppades av Promotion Gate ({reason}). Detta är inte bevis för negativ avkastning.",
+                f"{parameter} {direction} was blocked by Promotion Gate ({reason}). This is not evidence of negative returns.",
+                parameter=parameter, direction=direction, reason=reason,
+            )
     elif promotion == "INVALIDATED":
         stage, outcome = STAGE_PROMOTION_INVALIDATED, OUTCOME_INCONCLUSIVE
         reason = str(row.get("promotion_reason_code") or "promotion_invalidated")
