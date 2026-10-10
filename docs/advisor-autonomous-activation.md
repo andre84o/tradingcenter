@@ -249,3 +249,27 @@ relaxes a loss/research/economic floor, edits application code, or grants
 PAPER/LIVE execution authority. A newly closed trade naturally changes the
 dataset fingerprint and triggers another Learning analysis; quota-deferred
 cohort admissions are retried without re-running full historical replay.
+
+
+### Verified historical entry-genome read-through
+
+When mixed PAPER research is blocked because some completed episodes have
+`entry_genome={}`, Learning now reads the original `entry_decision_ids`
+from those outcomes, then verifies each linked historical
+`agent_decisions.strategy_snapshot.agent_genome`. Every linked entry decision
+must exist, belong to the same agent and symbol, represent a BUY before the
+close, and agree on the **full canonical genome fingerprint**. Previously
+recorded outcome and decision fingerprints, when available, must also agree.
+
+Only when **all** required identities agree does Learning insert a copied
+genome into its *in-memory research observation*. It does **not** write
+`trade_learning_outcomes`, `agent_decisions`, or `agents`, and never
+reconstructs from the current agent, an approximate seed, a later decision,
+or win/loss labels. Missing or conflicting original snapshots fail closed.
+
+The parent-cohort gate remains unchanged except that a fully verified
+historical read-through can reanalyze an entire now-consistent cohort. A
+distinct immutable Learning dataset fingerprint/run records the recovered
+research evidence; the normal 15-trade minimum and all downstream research
+budget, holdout and economic constraints remain unchanged. This feature
+does not guarantee that older lost provenance can be reconstructed.
