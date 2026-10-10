@@ -600,6 +600,11 @@ def build_parameter_evolution_plan(
             raise AutonomousParameterEvolutionBlocked(
                 "loss_only_no_in_bounds_observed_direction_variant"
             )
+        sweep_metadata = {
+            **sweep_metadata,
+            "values": [item["value"] for item in variants],
+            "budget_selection_rule": "first_in_bounds_observed_direction_variant",
+        }
     symbols = list(dict.fromkeys(plan_settings.market_data_symbol_list))
     if not symbols:
         raise AutonomousParameterEvolutionBlocked(
