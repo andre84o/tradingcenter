@@ -142,6 +142,7 @@ def test_enabled_flag_queues_rule_and_parameter_evolution(monkeypatch) -> None:
 
 
 def test_auto_analysis_backfills_reused_runs_once_for_evolution(monkeypatch) -> None:
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
     hook_calls: list[dict] = []
 
     class _Repository:
