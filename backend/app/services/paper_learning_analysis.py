@@ -185,6 +185,12 @@ async def run_auto_paper_learning_analyses(
                         evolution_queued += 1
                     else:
                         evolution_skipped += 1
+                        if evolution.get("status") == "quota_blocked":
+                            # Quota is temporary; do not suppress the existing
+                            # dataset's attempt for the worker's lifetime.
+                            _REUSED_EVOLUTION_ATTEMPTS.discard(
+                                (lineage, symbol, dataset_fingerprint)
+                            )
                     print(
                         "[learning] auto_strategy_evolution "
                         f"status={evolution.get('status')} "
@@ -193,6 +199,7 @@ async def run_auto_paper_learning_analyses(
                         f"parameter={evolution.get('parameter')} "
                         f"direction={evolution.get('direction')} "
                         f"loss_only_reasons={','.join(evolution.get('loss_only_reasons') or []) or '-'} "
+                        f"quota_reason={evolution.get('reason') if evolution.get('status') == 'quota_blocked' else '-'} "
                         "live_authority=false execution_authority=false",
                         flush=True,
                     )

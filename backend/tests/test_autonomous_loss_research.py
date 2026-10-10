@@ -270,3 +270,40 @@ def test_single_identity_reuses_persisted_research_after_first_queue():
     assert first["status"] == "queued"
     assert second["status"] == "duplicate_hypothesis"
     assert created == 1  # no new historical job on identical evidence
+
+
+def test_research_admission_quota_defers_candidate_without_enqueuing():
+    sample = _loss_sample()
+    run_id = uuid4()
+
+    class Evolution:
+        async def get_parameter_hypothesis_run(self, **kwargs):
+            return None
+
+        async def enqueue_parameter_run(self, **kwargs):
+            assert kwargs["loss_only_admission"] is True
+            return {
+                "quota_blocked": True,
+                "reason": "loss_research_24h_budget_exhausted",
+            }
+
+    class Candidates:
+        async def create_post_trade_candidate(self, **kwargs):
+            return {
+                "id": kwargs["candidate_id"],
+                "hypothesis": kwargs["hypothesis"],
+            }, True
+
+    response = asyncio.run(process_analysis_for_strategy_evolution(
+        analysis=_analysis(),
+        analysis_run_id=run_id,
+        observations=sample,
+        dataset_fingerprint="quota-sample",
+        candidate_repository=Candidates(),
+        evolution_repository=Evolution(),
+        loss_only_enabled=True,
+    ))
+    assert response["status"] == "quota_blocked"
+    assert response["reason"] == "loss_research_24h_budget_exhausted"
+    assert response["execution_authority"] is False
+    assert response["live_authority"] is False

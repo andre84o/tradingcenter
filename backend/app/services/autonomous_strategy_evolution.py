@@ -1217,12 +1217,28 @@ async def process_analysis_for_strategy_evolution(
             "candidate_id": str(row["id"]),
         }
 
+    evidence = candidate["hypothesis"]["autonomous_evolution"].get("evidence") or {}
+    loss_only = evidence.get("research_trigger") in {
+        "loss_only_cost_aware_entry_quality_v1",
+        "loss_only_cost_aware_profit_giveback_v1",
+    }
     queued = await evolution_repository.enqueue_parameter_run(
         source_candidate_id=UUID(str(row["id"])),
         trigger_fingerprint=candidate["trigger_fingerprint"],
         synthesis_fingerprint=candidate["synthesis_fingerprint"],
         hypothesis_identity_fingerprint=identity,
+        **({"loss_only_admission": True} if loss_only else {}),
     )
+    if queued.get("quota_blocked"):
+        # Keep the idempotently persisted draft. The Learning worker retries
+        # only this admission, rather than re-running historical experiments.
+        return {
+            "status": "quota_blocked",
+            "reason": str(queued.get("reason") or "loss_research_capacity_exceeded"),
+            "candidate_id": str(row["id"]),
+            "live_authority": False,
+            "execution_authority": False,
+        }
     if queued.get("reused") and str(
         queued.get("source_candidate_id") or ""
     ) != str(row["id"]):

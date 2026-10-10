@@ -216,6 +216,55 @@ def test_auto_analysis_backfills_reused_runs_once_for_evolution(monkeypatch) -> 
     assert len(hook_calls) == 2
 
 
+def test_quota_blocked_reused_analysis_is_retried_when_slot_opens(monkeypatch) -> None:
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+    calls = []
+
+    class Repository:
+        def __init__(self):
+            self.id = uuid4()
+
+        async def get_paper_analysis_targets(self):
+            return [{"lineage": "momentum-day", "symbol": "ETH/USD"}]
+
+        async def get_paper_observations(self, **kwargs):
+            return [{"id": "loss-1", "closed_at": "2026-01-01"}]
+
+        async def get_paper_analysis_run_by_dataset(self, **kwargs):
+            return str(self.id)
+
+    async def hook(**kwargs):
+        calls.append(kwargs)
+        return (
+            {"status": "quota_blocked", "reason": "loss_research_24h_budget_exhausted"}
+            if len(calls) == 1 else {"status": "queued"}
+        )
+
+    monkeypatch.setattr(
+        paper_analysis,
+        "analyze_learning_observations",
+        lambda observations, **kwargs: {"data_source": "paper"},
+    )
+    repo = Repository()
+    first = asyncio.run(paper_analysis.run_auto_paper_learning_analyses(
+        repository=repo, strategy_evolution=hook,
+        backfill_reused_enabled=True,
+    ))
+    second = asyncio.run(paper_analysis.run_auto_paper_learning_analyses(
+        repository=repo, strategy_evolution=hook,
+        backfill_reused_enabled=True,
+    ))
+    third = asyncio.run(paper_analysis.run_auto_paper_learning_analyses(
+        repository=repo, strategy_evolution=hook,
+        backfill_reused_enabled=True,
+    ))
+    assert first["evolution_skipped"] == 1
+    assert second["evolution_queued"] == 1
+    assert third["evolution_queued"] == 0
+    assert len(calls) == 2
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+
+
 def test_new_flags_default_off_and_require_parent_flags() -> None:
     settings = Settings()
     assert settings.learning_auto_strategy_evolution_enabled is False
