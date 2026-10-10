@@ -222,3 +222,30 @@ This is a queue/admission cap, **not** a guarantee of short wall time, small
 storage, or zero computational cost. Check worker capacity and bounded
 data coverage before enabling the loss-only flag. No risk limits, PAPER
 execution privileges or LIVE permissions change.
+
+
+### Autonomous PAPER parent-cohort self-diagnosis and safe recovery
+
+When a running Learning Worker sees `paper_genome_parent_mismatch` for
+loss-only research, it now inventories every persisted `entry_genome` in
+the target lineage/symbol and groups observations using the **full frozen
+genome fingerprint**. It logs each cohort's sample count, parent relation
+and mismatching strategy keys without needing an operator to extract rows
+by hand.
+
+Only a unique cohort that (a) faithfully resolves to the seed or the
+versioned legacy runtime parent and (b) has the unchanged minimum number
+of samples may be automatically recovered. If successful, the **entire**
+matching cohort, without selection by performance, is reanalyzed, saved
+under its own immutable analysis run and dataset fingerprint, and passed to
+the **existing** bounded research queue/evidence gates. The full mixed
+descriptive analysis remains untouched.
+
+If there are missing stored entry genomes, multiple independently eligible
+parents, an unsupported mutated parent, or fewer than the existing 15
+observations in each valid cohort, the system fails closed and logs a
+structured reason. It never fills missing evidence, changes an agent genome,
+relaxes a loss/research/economic floor, edits application code, or grants
+PAPER/LIVE execution authority. A newly closed trade naturally changes the
+dataset fingerprint and triggers another Learning analysis; quota-deferred
+cohort admissions are retried without re-running full historical replay.

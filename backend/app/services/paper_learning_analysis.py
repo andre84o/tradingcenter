@@ -13,6 +13,9 @@ from app.services.learning_analyzer import (
     FEATURE_REGISTRY_VERSION,
     analyze_learning_observations,
 )
+from app.services.paper_parent_cohort_recovery import (
+    plan_paper_parent_cohort_recovery,
+)
 
 
 AUTO_PAPER_ANALYSIS_VERSION = "paper-auto-analysis-v1"
@@ -53,6 +56,107 @@ def paper_analysis_dataset_fingerprint(
         default=_json_default,
     )
     return sha256(payload.encode("utf-8")).hexdigest()
+
+
+async def _auto_recover_parent_mismatch(
+    *,
+    repository: Any,
+    strategy_evolution: StrategyEvolutionHook,
+    lineage: str,
+    symbol: str,
+    observations: list[dict[str, Any]],
+    parent_analysis_run_id: str,
+    parent_dataset_fingerprint: str,
+) -> dict[str, Any]:
+    """Recover only one provenance-faithful cohort; never filter by outcome."""
+    plan = plan_paper_parent_cohort_recovery(
+        lineage=lineage, observations=observations,
+    )
+    cohort_summary = [
+        {
+            "fingerprint": str(cohort["genome_fingerprint"])[:12],
+            "count": cohort["count"],
+            "status": cohort["status"],
+            "relation": cohort["relation"],
+            "different_keys": cohort["differing_keys"],
+        }
+        for cohort in plan["cohorts"]
+    ]
+    if plan["status"] != "recoverable":
+        print(
+            "[learning] parent_cohort_recovery "
+            f"lineage={lineage} symbol={symbol} status=blocked "
+            f"reason={plan['reason']} missing={plan['missing_genomes']} "
+            f"cohorts={json.dumps(cohort_summary, sort_keys=True)} "
+            "execution_authority=false",
+            flush=True,
+        )
+        return {"status": "blocked", "reason": plan["reason"]}
+
+    cohort = plan["selected_observations"]
+    fingerprint = paper_analysis_dataset_fingerprint(cohort)
+    recovered_analysis_run_id = (
+        await repository.get_paper_analysis_run_by_dataset(
+            lineage=lineage,
+            symbol=symbol,
+            analyzer_version=ANALYZER_VERSION,
+            analysis_policy_version=ANALYSIS_POLICY_VERSION,
+            feature_registry_version=FEATURE_REGISTRY_VERSION,
+            dataset_fingerprint=fingerprint,
+        )
+    )
+    if recovered_analysis_run_id is None:
+        child_analysis = analyze_learning_observations(
+            cohort, data_source="paper", lineage=lineage, symbol=symbol,
+        )
+        child_analysis["runtime_automation"] = {
+            "version": AUTO_PAPER_ANALYSIS_VERSION,
+            "trigger": "parent_cohort_self_recovery",
+            "parent_analysis_run_id": str(parent_analysis_run_id),
+            "parent_dataset_fingerprint": parent_dataset_fingerprint,
+            "cohort_fingerprint": plan["selected_fingerprint"],
+            "full_cohort_retained": True,
+            "selection_by_outcome": False,
+            "execution_authority": False,
+            "live_authority": False,
+        }
+        recovered_analysis_run_id, _ = await repository.save_analysis_run_with_status(
+            result=child_analysis,
+            dataset_fingerprint=fingerprint,
+            config_snapshot={
+                "trigger": "parent_cohort_self_recovery",
+                "parent_analysis_run_id": str(parent_analysis_run_id),
+                "parent_dataset_fingerprint": parent_dataset_fingerprint,
+                "cohort_fingerprint": plan["selected_fingerprint"],
+                "cohort_count": len(cohort),
+                "input_observations": plan["input_observations"],
+                "other_cohorts": cohort_summary,
+                "paper_mutation_allowed": False,
+                "live_authority": False,
+            },
+        )
+    else:
+        child_analysis = analyze_learning_observations(
+            cohort, data_source="paper", lineage=lineage, symbol=symbol,
+        )
+
+    recovery = await strategy_evolution(
+        analysis=child_analysis,
+        analysis_run_id=UUID(str(recovered_analysis_run_id)),
+        observations=cohort,
+        dataset_fingerprint=fingerprint,
+    )
+    print(
+        "[learning] parent_cohort_recovery "
+        f"lineage={lineage} symbol={symbol} status={recovery.get('status')} "
+        f"reason={recovery.get('reason') or '-'} "
+        f"cohort_trades={len(cohort)} original_trades={len(observations)} "
+        f"cohort_fingerprint={str(plan['selected_fingerprint'])[:12]} "
+        f"cohorts={json.dumps(cohort_summary, sort_keys=True)} "
+        "execution_authority=false live_authority=false",
+        flush=True,
+    )
+    return recovery
 
 
 async def run_auto_paper_learning_analyses(
@@ -186,11 +290,39 @@ async def run_auto_paper_learning_analyses(
                     else:
                         evolution_skipped += 1
                         if evolution.get("status") == "quota_blocked":
-                            # Quota is temporary; do not suppress the existing
-                            # dataset's attempt for the worker's lifetime.
+                            # Temporary capacity limit: retry admission.
                             _REUSED_EVOLUTION_ATTEMPTS.discard(
                                 (lineage, symbol, dataset_fingerprint)
                             )
+                        if (
+                            evolution.get("status") == "skipped"
+                            and "paper_genome_parent_mismatch"
+                            in (evolution.get("loss_only_reasons") or [])
+                        ):
+                            try:
+                                recovery = await _auto_recover_parent_mismatch(
+                                    repository=repository,
+                                    strategy_evolution=strategy_evolution,
+                                    lineage=lineage,
+                                    symbol=symbol,
+                                    observations=observations,
+                                    parent_analysis_run_id=str(run_id),
+                                    parent_dataset_fingerprint=dataset_fingerprint,
+                                )
+                                if recovery.get("status") in {"queued", "existing"}:
+                                    evolution_queued += 1
+                                elif recovery.get("status") == "quota_blocked":
+                                    _REUSED_EVOLUTION_ATTEMPTS.discard(
+                                        (lineage, symbol, dataset_fingerprint)
+                                    )
+                            except Exception as recovery_error:
+                                evolution_errors += 1
+                                print(
+                                    "[learning] parent_cohort_recovery_error="
+                                    f"{type(recovery_error).__name__}: {recovery_error} "
+                                    f"lineage={lineage} symbol={symbol}",
+                                    flush=True,
+                                )
                     print(
                         "[learning] auto_strategy_evolution "
                         f"status={evolution.get('status')} "
