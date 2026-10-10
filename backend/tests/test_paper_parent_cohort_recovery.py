@@ -391,9 +391,10 @@ def test_learning_worker_queues_prospective_verified_cohort(monkeypatch):
                     "decision_symbol": row["symbol"],
                     "decision_action": "buy",
                     "decision_at": row["opened_at"],
-                    "decision_strategy_snapshot": {
-                        "agent_genome": deepcopy(genome),
-                    },
+                    "decision_strategy_snapshot": (
+                        {"agent_genome": deepcopy(genome)}
+                        if row["entry_genome"] else {}
+                    ),
                     "decision_genome_fingerprint": canonical_fingerprint(genome),
                     "decision_strategy_version_id": None,
                 }]
