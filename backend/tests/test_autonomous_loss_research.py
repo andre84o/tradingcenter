@@ -1,0 +1,184 @@
+"""Regression: PAPER zero-winner loss streaks can create research only.
+
+No real historical replay, broker execution, or live authority is used.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+from uuid import uuid4
+
+from app.services.autonomous_strategy_evolution import (
+    EVIDENCE_FLOORS,
+    build_loss_only_parameter_candidate,
+    process_analysis_for_strategy_evolution,
+)
+from app.services.strategy_baseline import get_strategy_baseline
+
+
+def _loss_sample(*, lineage="momentum-day", symbol="BTC/USD", count=23):
+    baseline = get_strategy_baseline(lineage)
+    return [
+        {
+            "id": f"loss-{index}",
+            "lineage": lineage,
+            "symbol": symbol,
+            "outcome": "loss",
+            "net_return_pct": "-0.50",
+            "economic_return_pct": "-0.70",
+            "mfe_pct": "0.10",
+            "total_friction_pct": "0.32",
+            "entry_strategy_score": str(0.5 + index / 100),
+            "entry_genome": deepcopy(baseline.genome),
+            "entry_strategy_snapshot": {},
+        }
+        for index in range(count)
+    ]
+
+
+def _analysis(*, count=23, symbol="BTC/USD"):
+    return {
+        "data_source": "paper",
+        "lineage": "momentum-day",
+        "symbol": symbol,
+        "sample_size": count,
+        "winner_count": 0,
+        "loser_count": count,
+        "evidence_quality": "insufficient",
+        "strategy_version": "momentum-day",
+        "analyzer_version": "learning-analyzer-v1.3",
+    }
+
+
+def test_zero_winner_cost_aware_loss_streak_produces_research_candidate():
+    assert EVIDENCE_FLOORS["min_winner_samples"] == 10  # unchanged
+    rows = _loss_sample()
+    candidate = build_loss_only_parameter_candidate(
+        analysis=_analysis(),
+        analysis_run_id=uuid4(),
+        observations=rows,
+        dataset_fingerprint="test-losses-23",
+    )
+    assert candidate["status"] == "candidate"
+    hypothesis = candidate["candidate"]["hypothesis"]["autonomous_evolution"]
+    assert hypothesis["parameter"] == "entry_threshold"
+    assert hypothesis["direction"] == "increase"  # research fewer bad entries
+    assert hypothesis["evidence"]["winner_count"] == 0
+    assert hypothesis["evidence"]["no_opportunity_count"] == 23
+    assert hypothesis["selection"]["no_trade_comparator_required"] is True
+    assert candidate["candidate"]["evidence"]["data_source"] == "paper"
+
+
+def test_loss_research_never_pools_symbols_for_statistical_evidence():
+    rows = _loss_sample(count=23)
+    rows[0]["symbol"] = "ETH/USD"
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows
+    )
+    assert result["status"] == "skipped"
+    assert "single_symbol_lineage_required" in result["reasons"]
+
+
+def test_eth_17_losses_are_eligible_independently_when_path_is_complete():
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(count=17, symbol="ETH/USD"),
+        analysis_run_id=uuid4(),
+        observations=_loss_sample(count=17, symbol="ETH/USD"),
+    )
+    assert result["status"] == "candidate"
+
+
+def test_unattributed_loss_streak_cannot_queue_research():
+    rows = _loss_sample()
+    for row in rows[2:]:
+        row["total_friction_pct"] = None
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows
+    )
+    assert result["status"] == "skipped"
+    assert "insufficient_cost_aware_path_coverage" in result["reasons"]
+
+
+def test_winners_or_unknown_outcomes_do_not_use_loss_only_shortcut():
+    rows = _loss_sample()
+    rows[0]["outcome"] = "win"
+    result = build_loss_only_parameter_candidate(
+        analysis={**_analysis(), "winner_count": 1},
+        analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "skipped"
+    assert "loss_only_requires_zero_winners" in result["reasons"]
+
+
+def test_all_losses_without_cost_adjusted_no_opportunity_do_not_qualify():
+    rows = _loss_sample()
+    for row in rows:
+        row["mfe_pct"] = "1.00"
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "skipped"
+    assert "losses_not_demonstrably_without_opportunity" in result["reasons"]
+
+
+def test_too_few_losing_trades_fail_closed():
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(count=9),
+        analysis_run_id=uuid4(),
+        observations=_loss_sample(count=9),
+    )
+    assert result["status"] == "skipped"
+    assert "insufficient_loss_only_samples" in result["reasons"]
+
+
+def test_single_identity_reuses_persisted_research_after_first_queue():
+    rows = _loss_sample()
+    run_id = uuid4()
+
+    class EvolutionRepo:
+        def __init__(self):
+            self.queued = None
+
+        async def get_parameter_hypothesis_run(self, *, hypothesis_identity_fingerprint):
+            if self.queued and self.queued["identity"] == hypothesis_identity_fingerprint:
+                return {"id": self.queued["id"], "status": "completed"}
+            return None
+
+        async def enqueue_parameter_run(self, **kwargs):
+            self.queued = {
+                "id": uuid4(),
+                "identity": kwargs["hypothesis_identity_fingerprint"],
+            }
+            return {
+                "id": self.queued["id"],
+                "reused": False,
+            }
+
+    class Candidates:
+        def __init__(self):
+            self.created = 0
+
+        async def create_post_trade_candidate(self, **kwargs):
+            self.created += 1
+            return {
+                "id": kwargs["candidate_id"],
+                "hypothesis": kwargs["hypothesis"],
+            }, True
+
+    async def run():
+        candidate_repo = Candidates()
+        evolution_repo = EvolutionRepo()
+        inputs = dict(
+            analysis=_analysis(), analysis_run_id=run_id, observations=rows,
+            dataset_fingerprint="same-evidence",
+            candidate_repository=candidate_repo, evolution_repository=evolution_repo,
+        )
+        first = await process_analysis_for_strategy_evolution(**inputs)
+        second = await process_analysis_for_strategy_evolution(**inputs)
+        return first, second, candidate_repo.created
+
+    first, second, created = asyncio.run(run())
+    assert first["status"] == "queued"
+    assert second["status"] == "duplicate_hypothesis"
+    assert created == 1  # no new historical job on identical evidence
