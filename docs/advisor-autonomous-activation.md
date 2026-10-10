@@ -126,7 +126,8 @@ Other failure families still require their own validated research mechanism.
 
 The normal positive-outcome feature pathway remains unchanged. A PAPER analysis
 that was saved while evolution was off is offered once per learning worker
-lifetime when evolution is later enabled, using the **same immutable run ID**.
+lifetime **only after explicitly setting**
+`LEARNING_AUTO_LOSS_RESEARCH_ENABLED=true`, using the **same immutable run ID**.
 Both the candidate and the evolution-run repositories preserve the durable
 parent + parameter + direction deduplication, including previously rejected
 research; merely growing the old dataset cannot rerun an identical historical
