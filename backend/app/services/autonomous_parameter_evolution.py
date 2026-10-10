@@ -1083,7 +1083,10 @@ def compare_holdout(
         # parent is not a proven trading edge. The no-trade alternative has
         # zero net return and must be beaten on each separate symbol.
         no_trade_beaten = True
-        if plan.get("research_trigger") == "loss_only_cost_aware_entry_quality_v1":
+        if plan.get("research_trigger") in {
+            "loss_only_cost_aware_entry_quality_v1",
+            "loss_only_cost_aware_profit_giveback_v1",
+        }:
             try:
                 no_trade_beaten = all(
                     Decimal(str(

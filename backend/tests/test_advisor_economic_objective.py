@@ -257,6 +257,30 @@ def test_higher_return_with_disproportionate_drawdown_is_not_an_improvement() ->
     assert economic_risk_check(parent, missing)["reason"] == "risk_metrics_missing"
 
 
+def test_loss_only_exit_holdout_must_also_beat_no_trade() -> None:
+    plan = {
+        "symbols": ["ETH/USD"],
+        "plan_fingerprint": "x" * 64,
+        "research_trigger": "loss_only_cost_aware_profit_giveback_v1",
+        "variants": [{
+            "variant_key": "child", "genome_fingerprint": "g" * 64,
+            "strategy_version": "momentum-day-exit-child",
+            "mutation": {"parameter": "take_profit_rr"},
+        }],
+    }
+    parent = _result(["-2.0"] * 6)
+    child = _result(["-0.1"] * 6)
+    stage = {"ETH/USD": {BASELINE_VARIANT_KEY: parent, "child": child}}
+    comparison = compare_holdout(
+        plan=plan,
+        selection={"selected_variant_key": "child", "selection_trial_count": 1},
+        discovery=stage, holdout=stage,
+        settings=Settings(_env_file=None),
+    )
+    assert comparison["classification"] == "FAILED_SUCCESS_CRITERIA"
+    assert comparison["decision"] == "LOSS_ONLY_CHILD_NOT_PROFITABLE_VS_NO_TRADE"
+
+
 def test_loss_only_holdout_must_beat_no_trade_on_each_symbol() -> None:
     plan = {
         "symbols": ["BTC/USD"],
