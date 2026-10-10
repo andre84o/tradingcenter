@@ -800,6 +800,14 @@ class Settings(BaseSettings):
                 "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED requires "
                 "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true"
             )
+        if (
+            self.learning_auto_loss_research_enabled
+            and not self.learning_auto_strategy_evolution_enabled
+        ):
+            raise ValueError(
+                "LEARNING_AUTO_LOSS_RESEARCH_ENABLED requires "
+                "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED=true"
+            )
         if self.advisor_auto_hypothesis_enabled and not self.learning_enabled:
             raise ValueError(
                 "ADVISOR_AUTO_HYPOTHESIS_ENABLED requires LEARNING_ENABLED=true"
