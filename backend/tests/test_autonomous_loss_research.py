@@ -155,6 +155,12 @@ def test_forty_all_losing_trades_need_no_artificial_winners():
     assert block["evidence_floors"]["trigger"]["no_winner_loser_inference"] is True
     assert block["evidence"]["closed_losses"] == 40
 
+def test_loss_only_research_is_opt_in_by_default():
+    from app.config import Settings
+
+    assert Settings(_env_file=None).learning_auto_loss_research_enabled is False
+
+
 def test_single_identity_reuses_persisted_research_after_first_queue():
     rows = _loss_sample()
     run_id = uuid4()
@@ -196,6 +202,7 @@ def test_single_identity_reuses_persisted_research_after_first_queue():
             analysis=_analysis(), analysis_run_id=run_id, observations=rows,
             dataset_fingerprint="same-evidence",
             candidate_repository=candidate_repo, evolution_repository=evolution_repo,
+            loss_only_enabled=True,
         )
         first = await process_analysis_for_strategy_evolution(**inputs)
         second = await process_analysis_for_strategy_evolution(**inputs)
