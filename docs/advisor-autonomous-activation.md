@@ -141,13 +141,28 @@ research; merely growing the old dataset cannot rerun an identical historical
 hypothesis.
 
 **Resource safety:** `LEARNING_AUTO_LOSS_RESEARCH_ENABLED` defaults to
-`false`, even if general strategy evolution is on. This is deliberate:
-the repository default research-validation window is 2019-01-01 through
-2026-07-01, and turning on the loss-only flag can queue a substantial
-historical parameter sweep. Before enabling it, separately approve a
-bounded validation window, budget and unattended-run policy. An enabled
-flag does not bypass Evidence Policy, purged discovery/holdout walk-forward,
-per-symbol regime checks, minimum trade counts or the Promotion Gate.
+`false`, even if general strategy evolution is on. The ordinary research
+window remains 2019-01-01 through 2026-07-01 and retains its own worker
+settings. With the new loss-only feature explicitly enabled, only loss-only
+parameter plans use a **separate fixed, auditable budget**: one numeric
+variant in the observed direction, one walk-forward worker, and a trailing
+bounded date range ending at `RESEARCH_VALIDATION_END_DATE`. Each of its
+two independent halves still includes the original 365-day training span,
+four 90-day tests and additional embargo/boundary margin (derived from the
+configured evidence floors). The normal two-symbol comparison is retained
+so the originating BTC or ETH symbol cannot be cherry-picked. If the
+configured data range is too short, the plan fails closed rather than
+reducing minimum windows. Unrelated research experiments are not changed.
+
+**Activation caution:** The minimum untouched discovery+holdout evidence still
+needs roughly four years of history even with this resource budget. Turning
+on the flag can enqueue long-running historical experiments. First verify
+historical data coverage, active runner backlog, disk/CPU and the expected
+job cost. The existing experiment fingerprints prevent re-running an identical
+completed protocol, but a changed protocol is new research rather than
+automatically reused evidence. The flag does not bypass Evidence Policy,
+purged discovery/holdout, per-symbol regime checks, minimum trade counts
+or Promotion Gate.
 For this loss-only trigger, the holdout additionally requires positive
 net average return for **every** symbol versus no trade (0%) instead of
 accepting a child merely because it loses less than its parent.

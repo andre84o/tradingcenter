@@ -102,6 +102,65 @@ PARAMETER_VALIDATION_VERSION = "autonomous-parameter-evolution-v1"
 EXPERIMENT_TYPE = "autonomous_parameter_evolution"
 BASELINE_VARIANT_KEY = "parent"
 VALUE_QUANTUM = Decimal("0.000001")
+LOSS_ONLY_RESEARCH_TRIGGERS = frozenset({
+    "loss_only_cost_aware_entry_quality_v1",
+    "loss_only_cost_aware_profit_giveback_v1",
+})
+LOSS_ONLY_MAX_VARIANTS = 1
+LOSS_ONLY_MAX_WORKERS = 1
+LOSS_ONLY_MARGIN_DAYS_PER_HALF = 14
+
+
+def _bounded_loss_only_settings(
+    settings: Settings, block: dict[str, Any],
+) -> tuple[Settings, dict[str, Any] | None]:
+    evidence = block.get("evidence")
+    trigger = evidence.get("research_trigger") if isinstance(evidence, dict) else None
+    if trigger not in LOSS_ONLY_RESEARCH_TRIGGERS:
+        return settings, None
+    if not settings.learning_auto_loss_research_enabled:
+        raise AutonomousParameterEvolutionBlocked("loss_only_research_disabled")
+    if block.get("retry"):
+        raise AutonomousParameterEvolutionBlocked("loss_only_advisor_retry_not_supported")
+
+    # Keep the standard evidence windows and all challenger floors. Trim only
+    # unused years, add room for embargo and boundary effects in each half.
+    required = (
+        int(settings.research_walk_forward_train_days)
+        + int(settings.research_walk_forward_test_days)
+        * int(settings.research_challenger_min_windows)
+    )
+    stage_days = (
+        required
+        + int(settings.research_walk_forward_embargo_days)
+        * int(settings.research_challenger_min_windows)
+        + LOSS_ONLY_MARGIN_DAYS_PER_HALF
+    )
+    end = _utc_day(settings.research_validation_end_date)
+    configured_start = _utc_day(settings.research_validation_start_date)
+    start = max(configured_start, end - timedelta(days=2 * stage_days))
+    if start >= end or (end - start).days < 2 * required:
+        raise AutonomousParameterEvolutionBlocked(
+            "loss_only_bounded_window_cannot_meet_unchanged_evidence_floors"
+        )
+    bounded = settings.model_copy(update={
+        "research_validation_start_date": start.date().isoformat(),
+        "research_validation_end_date": end.date().isoformat(),
+        "research_walk_forward_workers": min(
+            int(settings.research_walk_forward_workers), LOSS_ONLY_MAX_WORKERS
+        ),
+    })
+    return bounded, {
+        "version": "bounded-loss-only-research-v1",
+        "start": start.date().isoformat(),
+        "end": end.date().isoformat(),
+        "max_variants": LOSS_ONLY_MAX_VARIANTS,
+        "max_walk_forward_workers": LOSS_ONLY_MAX_WORKERS,
+        "discovery_and_holdout_required": True,
+        "same_minimum_windows": int(settings.research_challenger_min_windows),
+        "same_minimum_trades": int(settings.research_challenger_min_trades),
+        "does_not_weaken_evidence_floors": True,
+    }
 
 
 class AutonomousParameterEvolutionBlocked(ClosedLearningEvolutionBlocked):
@@ -521,6 +580,31 @@ def build_parameter_evolution_plan(
         raise AutonomousParameterEvolutionBlocked(
             f"Unverifiable advisor retry: {exc}"
         ) from exc
+    plan_settings, loss_only_budget = _bounded_loss_only_settings(
+        plan_settings, block,
+    )
+    if loss_only_budget is not None:
+        # The existing hypothesis identity covers the whole lineage, so keep
+        # cross-symbol confirmation. Do not cherry-pick the triggering symbol.
+        observed_direction = str(block.get("direction") or "")
+        parent_value = _decimal(_get_path(parent_genome, parameter))
+        variants = [
+            item for item in variants
+            if (
+                _decimal(item["value"]) > parent_value
+                if observed_direction == "increase"
+                else _decimal(item["value"]) < parent_value
+            )
+        ][:LOSS_ONLY_MAX_VARIANTS]
+        if not variants:
+            raise AutonomousParameterEvolutionBlocked(
+                "loss_only_no_in_bounds_observed_direction_variant"
+            )
+        sweep_metadata = {
+            **sweep_metadata,
+            "values": [item["value"] for item in variants],
+            "budget_selection_rule": "first_in_bounds_observed_direction_variant",
+        }
     symbols = list(dict.fromkeys(plan_settings.market_data_symbol_list))
     if not symbols:
         raise AutonomousParameterEvolutionBlocked(
@@ -555,6 +639,7 @@ def build_parameter_evolution_plan(
             **({"legacy": deepcopy(resolved.legacy)} if resolved.legacy else {}),
         },
         "mutation": sweep_metadata,
+        **({"research_budget": loss_only_budget} if loss_only_budget else {}),
         **(
             {"research_trigger": block["evidence"]["research_trigger"]}
             if isinstance(block.get("evidence"), dict)
@@ -724,7 +809,10 @@ async def _run_experiment(
         "backtest_mode": BacktestMode.FAITHFUL,
         "workers": max(
             1,
-            min(int(settings.research_walk_forward_workers), 3),
+            min(
+                int(settings.research_walk_forward_workers),
+                LOSS_ONLY_MAX_WORKERS if plan.get("research_budget") else 3,
+            ),
         ),
         "selection_trial_count": int(selection_trial_count),
     }
