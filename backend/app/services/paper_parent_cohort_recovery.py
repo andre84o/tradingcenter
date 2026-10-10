@@ -27,6 +27,7 @@ def plan_paper_parent_cohort_recovery(
     lineage: str,
     observations: list[dict[str, Any]],
     min_cohort_samples: int = MIN_COHORT_SAMPLES,
+    allow_fully_verified_rehydration: bool = False,
 ) -> dict[str, Any]:
     """Find a unique, sufficiently sized faithful parent cohort, if any.
 
@@ -90,8 +91,9 @@ def plan_paper_parent_cohort_recovery(
         reason = "no_faithful_cohort_with_required_samples"
     elif len(eligible) != 1:
         reason = "multiple_faithful_cohorts_require_separate_validation"
-    elif len(eligible[0][1]) == len(observations):
-        # The entire sample is one cohort. Splitting cannot fix that cause.
+    elif len(eligible[0][1]) == len(observations) and not allow_fully_verified_rehydration:
+        # The entire sample is one cohort. Only explicit successful repair of
+        # original entry-decision provenance justifies reanalyzing it.
         reason = "no_parent_separation_needed"
     else:
         reason = None
