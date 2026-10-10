@@ -194,3 +194,31 @@ research experiments are unchanged. This preflight is not a claim that OHLC
 prices, structure-cache coverage, or per-window results are automatically
 correct. Those remain governed by the existing replay integrity/structure
 checks. There is no data repair or interpolation.
+
+
+### Persisted loss-only research admission budget
+
+The Learning worker does not queue unrestricted loss research after opt-in.
+A dedicated, PostgreSQL-transactional advisory lock serializes admission
+across workers and restarts. A new loss-only entry/exit hypothesis is admitted
+only when there is **no queued/running parameter-genome research** and
+**fewer than one loss-only parameter-genome runs created in the last 24 hours**.
+This is a sliding UTC-independent 24-hour interval, not a worker-local timer.
+Only the two allow-listed loss-only trigger identities use this quota;
+standard parameter hypotheses and rule-knowledge tracks retain their
+existing behavior. Reusing an identical previously enqueued hypothesis is
+not a new admission. The check runs inside the same transaction as inserting
+the evolution run.
+
+When a quota is exhausted, the candidate remains an immutable, deduplicated
+`draft`, the reason is logged as `quota_blocked`, and an existing-paper
+analysis may retry admission in later Learning cycles. It does **not**
+re-run backtests or create extra candidates. The default activation flag
+remains OFF.
+
+**Capacity limitation:** One admitted run can still entail discovery and
+holdout experiments across BTC and ETH, and historical data integrity checks.
+This is a queue/admission cap, **not** a guarantee of short wall time, small
+storage, or zero computational cost. Check worker capacity and bounded
+data coverage before enabling the loss-only flag. No risk limits, PAPER
+execution privileges or LIVE permissions change.
