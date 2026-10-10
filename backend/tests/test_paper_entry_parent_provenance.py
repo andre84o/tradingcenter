@@ -145,10 +145,12 @@ def test_seventeen_legacy_episodes_can_regain_provenance_without_mutating_databa
     assert all(not row["entry_genome"] for row in original_missing)
     plan = plan_paper_parent_cohort_recovery(
         lineage="momentum-day", observations=hydrated,
+        allow_fully_verified_rehydration=report["verified"] > 0,
     )
     # The whole now-consistent 17-trade sample is accepted by existing
     # parent checks, so normal research must run on this rehydrated dataset.
-    assert plan["reason"] == "no_parent_separation_needed"
+    assert plan["status"] == "recoverable"
+    assert len(plan["selected_observations"]) == 17
     assert plan["cohorts"][0]["status"] == "faithful_enough_samples"
 
 
