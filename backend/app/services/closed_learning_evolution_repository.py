@@ -22,6 +22,13 @@ EVOLUTION_TRACKS = (
     EVOLUTION_TRACK_RULE,
     EVOLUTION_TRACK_PARAMETER,
 )
+LOSS_ONLY_RESEARCH_TRIGGERS = (
+    "loss_only_cost_aware_entry_quality_v1",
+    "loss_only_cost_aware_profit_giveback_v1",
+)
+# Admission limits are persisted in the runs table, not a worker-local cache.
+LOSS_ONLY_MAX_RUNS_PER_24H = 1
+LOSS_ONLY_MAX_PENDING_PARAMETER_RUNS = 1
 
 
 class PostgresClosedLearningEvolutionRepository:
@@ -124,6 +131,7 @@ class PostgresClosedLearningEvolutionRepository:
         trigger_fingerprint: str,
         synthesis_fingerprint: str,
         hypothesis_identity_fingerprint: str,
+        loss_only_admission: bool = False,
     ) -> dict[str, Any]:
         """Queue one autonomous parameter-genome evolution run.
 
@@ -136,6 +144,14 @@ class PostgresClosedLearningEvolutionRepository:
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
+                    if loss_only_admission:
+                        # Serialize admission across all loss-only hypotheses.
+                        # The existing per-identity advisory lock prevents
+                        # duplicates; this lock additionally bounds throughput.
+                        await cur.execute(
+                            "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                            ("closed-learning-loss-research-admission-v1",),
+                        )
                     await cur.execute(
                         """
                         select pg_advisory_xact_lock(
@@ -171,6 +187,66 @@ class PostgresClosedLearningEvolutionRepository:
                         result = dict(existing)
                         result["reused"] = True
                         return result
+
+                    if loss_only_admission:
+                        await cur.execute(
+                            """
+                            select
+                              hypothesis->'autonomous_evolution'->'evidence'
+                                ->>'research_trigger' as trigger
+                            from public.strategy_candidates
+                            where id = %s
+                            """,
+                            (source_candidate_id,),
+                        )
+                        candidate = await cur.fetchone()
+                        if (
+                            candidate is None
+                            or candidate["trigger"] not in LOSS_ONLY_RESEARCH_TRIGGERS
+                        ):
+                            raise ClosedLearningEvolutionRepositoryError(
+                                "Loss-only admission requires a verified loss research trigger"
+                            )
+                        await cur.execute(
+                            """
+                            select
+                              count(*) filter (
+                                where r.status in ('queued', 'running', 'claimed')
+                              )::integer as pending_parameter_runs,
+                              count(*) filter (
+                                where r.created_at >= now() - interval '24 hours'
+                                  and c.hypothesis->'autonomous_evolution'
+                                    ->'evidence'->>'research_trigger' = any(%s)
+                              )::integer as recent_loss_only_runs
+                            from public.closed_learning_evolution_runs r
+                            left join public.strategy_candidates c
+                              on c.id = r.source_candidate_id
+                            where r.evolution_track = 'parameter_genome'
+                            """,
+                            (list(LOSS_ONLY_RESEARCH_TRIGGERS),),
+                        )
+                        quota = await cur.fetchone()
+                        if quota is None:
+                            raise ClosedLearningEvolutionRepositoryError(
+                                "Missing loss-only admission counter"
+                            )
+                        pending = int(quota["pending_parameter_runs"])
+                        recent = int(quota["recent_loss_only_runs"])
+                        if (
+                            pending >= LOSS_ONLY_MAX_PENDING_PARAMETER_RUNS
+                            or recent >= LOSS_ONLY_MAX_RUNS_PER_24H
+                        ):
+                            return {
+                                "reused": False,
+                                "quota_blocked": True,
+                                "reason": (
+                                    "parameter_research_already_pending"
+                                    if pending >= LOSS_ONLY_MAX_PENDING_PARAMETER_RUNS
+                                    else "loss_research_24h_budget_exhausted"
+                                ),
+                                "pending_parameter_runs": pending,
+                                "recent_loss_only_runs": recent,
+                            }
 
                     await cur.execute(
                         """
