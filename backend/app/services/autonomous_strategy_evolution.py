@@ -379,6 +379,7 @@ def _candidate_payload(
     created_by: str = AUTONOMOUS_EVOLUTION_VERSION,
     source_reference: dict[str, Any] | None = None,
     parent_legacy: dict[str, Any] | None = None,
+    trigger_evidence_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parent_genome = deepcopy(baseline.genome)
     parent_fingerprint = genome_fingerprint(parent_genome)
@@ -416,7 +417,7 @@ def _candidate_payload(
         "evidence": evidence,
         "selection": selection,
         "evidence_floors": {
-            "trigger": EVIDENCE_FLOORS,
+            "trigger": trigger_evidence_policy if trigger_evidence_policy is not None else EVIDENCE_FLOORS,
             "normalization": NORMALIZATION_FLOORS,
         },
         "source_analysis_run_id": source_run_id,
@@ -926,6 +927,134 @@ def build_score_normalization_candidate(
     return {"status": "candidate", "candidate": payload}
 
 
+# Separate research trigger: winner/loser feature correlations cannot be
+# estimated when every completed PAPER trade is a loss. This does NOT relax
+# EVIDENCE_FLOORS used by the normal Learning Analyzer parameter policy.
+LOSS_ONLY_MIN_TRADES = 15
+LOSS_ONLY_MIN_ATTRIBUTION_PCT = Decimal("80")
+LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT = Decimal("70")
+
+
+def build_loss_only_parameter_candidate(
+    *,
+    analysis: dict[str, Any],
+    analysis_run_id: UUID,
+    observations: list[dict[str, Any]],
+    dataset_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Research a stricter entry gate from independently recorded loss paths.
+
+    A loss streak proves only that existing entries lose, not that a higher
+    threshold will win. We require cost-aware MFE evidence per symbol and
+    send the hypothesis through the full untouched historical validation.
+    """
+    reasons: list[str] = []
+    n = len(observations)
+    lineage = str(analysis.get("lineage") or "")
+    symbol = str(analysis.get("symbol") or "")
+    if analysis.get("data_source") != "paper":
+        reasons.append("paper_data_source_required")
+    if not symbol or not lineage or any(
+        str(item.get("symbol") or symbol) != symbol
+        or str(item.get("lineage") or lineage) != lineage
+        for item in observations
+    ):
+        reasons.append("single_symbol_lineage_required")
+    if n < LOSS_ONLY_MIN_TRADES:
+        reasons.append("insufficient_loss_only_samples")
+    if int(analysis.get("winner_count") or 0) != 0 or any(
+        str(item.get("outcome") or "").lower() != "loss"
+        for item in observations
+    ):
+        reasons.append("loss_only_requires_zero_winners")
+    qualified = []
+    for item in observations:
+        # Missing or inferred intratrade paths are not evidence of a
+        # tradable opportunity; never infer MFE completeness from a number.
+        if item.get("path_data_available") is not True:
+            continue
+        try:
+            mfe = Decimal(str(item.get("mfe_pct")))
+            cost = Decimal(str(item.get("total_friction_pct")))
+            economic_return = Decimal(str(item.get("economic_return_pct")))
+            score = Decimal(str(item.get("entry_strategy_score")))
+        except (TypeError, ValueError, InvalidOperation):
+            continue
+        if all(v.is_finite() for v in (mfe, cost, economic_return, score)) and (
+            mfe >= 0 and cost >= 0 and economic_return < 0 and score >= 0
+        ):
+            qualified.append((mfe, cost, score))
+    coverage = Decimal(len(qualified)) * 100 / Decimal(n) if n else Decimal(0)
+    if coverage < LOSS_ONLY_MIN_ATTRIBUTION_PCT:
+        reasons.append("insufficient_cost_aware_path_coverage")
+    no_opportunity = sum(mfe <= cost for mfe, cost, _ in qualified)
+    no_opportunity_pct = (
+        Decimal(no_opportunity) * 100 / Decimal(n) if n else Decimal(0)
+    )
+    if no_opportunity_pct < LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT:
+        reasons.append("losses_not_demonstrably_without_opportunity")
+    if len({score for _, _, score in qualified}) < 2:
+        reasons.append("entry_score_variation_missing")
+    baseline, parent_blocks = _resolve_parent(lineage)
+    reasons.extend(parent_blocks)
+    if baseline is None or reasons:
+        return {"status": "skipped", "reasons": sorted(set(reasons))}
+    baseline, consistency, parent_legacy = resolve_paper_evidence_parent(
+        lineage=lineage, seed=baseline, observations=observations,
+    )
+    if baseline is None:
+        return {
+            "status": "skipped",
+            "reasons": ["paper_genome_parent_mismatch"],
+            "paper_parent_consistency": consistency,
+        }
+    if autonomous_sweep_policy("entry_threshold") is None:
+        return {"status": "skipped", "reasons": ["entry_threshold_sweep_unavailable"]}
+
+    payload = _candidate_payload(
+        analysis=analysis,
+        analysis_run_id=analysis_run_id,
+        dataset_fingerprint=dataset_fingerprint,
+        baseline=baseline,
+        mutation_kind=MUTATION_KIND_NUMERIC,
+        parameter="entry_threshold",
+        direction="increase",
+        evidence={
+            "feature": None,
+            "research_trigger": "loss_only_cost_aware_entry_quality_v1",
+            "symbol": symbol,
+            "closed_losses": n,
+            "winner_count": 0,
+            "cost_aware_path_count": len(qualified),
+            "coverage_pct": str(coverage),
+            "no_opportunity_count": no_opportunity,
+            "no_opportunity_pct": str(no_opportunity_pct),
+            "limits": {
+                "min_trades": LOSS_ONLY_MIN_TRADES,
+                "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
+                "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
+            },
+            "not_proven": True,
+        },
+        selection={
+            "selection_rule": "loss_only_hypothesis_research_not_winner_loser_correlation",
+            "selection_trial_count": 1,
+            "no_trade_comparator_required": True,
+            "no_evidence_of_profitable_strategy_yet": True,
+        },
+        consistency=consistency,
+        parent_legacy=parent_legacy,
+        trigger_evidence_policy={
+            "version": "loss-only-cost-aware-entry-quality-v1",
+            "min_trades_per_symbol": LOSS_ONLY_MIN_TRADES,
+            "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
+            "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
+            "no_winner_loser_inference": True,
+        },
+    )
+    return {"status": "candidate", "candidate": payload}
+
+
 async def process_analysis_for_strategy_evolution(
     *,
     analysis: dict[str, Any],
@@ -934,6 +1063,7 @@ async def process_analysis_for_strategy_evolution(
     dataset_fingerprint: str | None,
     candidate_repository: Any,
     evolution_repository: Any,
+    loss_only_enabled: bool = False,
 ) -> dict[str, Any]:
     """Create at most one candidate + queued evolution run, idempotently."""
 
@@ -951,11 +1081,23 @@ async def process_analysis_for_strategy_evolution(
             observations=observations,
             dataset_fingerprint=dataset_fingerprint,
         )
+    normalization_reasons = list(built.get("reasons") or [])
+    if built["status"] != "candidate" and loss_only_enabled:
+        built = build_loss_only_parameter_candidate(
+            analysis=analysis,
+            analysis_run_id=analysis_run_id,
+            observations=observations,
+            dataset_fingerprint=dataset_fingerprint,
+        )
     if built["status"] != "candidate":
         return {
             "status": "skipped",
             "numeric_reasons": numeric_reasons,
-            "normalization_reasons": list(built.get("reasons") or []),
+            "normalization_reasons": normalization_reasons,
+            "loss_only_reasons": (
+                list(built.get("reasons") or [])
+                if loss_only_enabled else ["automatic_loss_research_disabled"]
+            ),
         }
 
     candidate = built["candidate"]
@@ -1067,6 +1209,7 @@ __all__ = [
     "NORMALIZATION_FLOORS",
     "build_advisor_parameter_candidate",
     "build_numeric_parameter_candidate",
+    "build_loss_only_parameter_candidate",
     "build_score_normalization_candidate",
     "evaluate_paper_parent_consistency",
     "evaluate_parameter_finding",

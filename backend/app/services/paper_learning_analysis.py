@@ -19,6 +19,12 @@ AUTO_PAPER_ANALYSIS_VERSION = "paper-auto-analysis-v1"
 
 StrategyEvolutionHook = Callable[..., Awaitable[dict[str, Any]]]
 
+# Bounded per-worker backfill guard. A previously descriptive-only analysis
+# is offered to evolution once when the flag is enabled. Persistence-level
+# deduplication remains in the existing candidate and evolution repositories.
+_REUSED_EVOLUTION_ATTEMPTS: set[tuple[str, str, str]] = set()
+_REUSED_EVOLUTION_CACHE_LIMIT = 1024
+
 
 def _json_default(value: Any) -> str:
     if isinstance(value, (datetime, date)):
@@ -53,14 +59,14 @@ async def run_auto_paper_learning_analyses(
     *,
     repository: Any,
     strategy_evolution: StrategyEvolutionHook | None = None,
+    backfill_reused_enabled: bool = False,
 ) -> dict[str, int]:
-    """Persist descriptive PAPER analyses; optionally hand new runs onward.
+    """Persist descriptive PAPER analyses and hand eligible evidence onward.
 
-    Without ``strategy_evolution`` (LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED
-    off) this path stays purely descriptive. With it, each *newly created*
-    analysis run is offered once to the Autonomous Strategy Evolution policy,
-    which may create at most one research candidate and queue it. The
-    analysis itself still grants no PAPER, Risk Guard or LIVE authority.
+    Previously descriptive analyses are offered once per worker lifetime
+    ONLY when explicit reused backfill is enabled; immutable run IDs are
+    reused, not replaced. Candidate/evolution repositories enforce dedup.
+    No PAPER, Risk Guard or LIVE execution authority is granted.
     """
 
     created = 0
@@ -104,7 +110,14 @@ async def run_auto_paper_learning_analyses(
             )
             if existing_run_id is not None:
                 reused += 1
-                continue
+                if strategy_evolution is None or not backfill_reused_enabled:
+                    continue
+                key = (lineage, symbol, dataset_fingerprint)
+                if key in _REUSED_EVOLUTION_ATTEMPTS:
+                    continue
+                if len(_REUSED_EVOLUTION_ATTEMPTS) >= _REUSED_EVOLUTION_CACHE_LIMIT:
+                    _REUSED_EVOLUTION_ATTEMPTS.clear()
+                _REUSED_EVOLUTION_ATTEMPTS.add(key)
 
             result = analyze_learning_observations(
                 observations,
@@ -128,31 +141,37 @@ async def run_auto_paper_learning_analyses(
                 "live_authority": False,
             }
 
-            run_id, was_created = await repository.save_analysis_run_with_status(
-                result=result,
-                dataset_fingerprint=dataset_fingerprint,
-                config_snapshot={
-                    "automation_version": AUTO_PAPER_ANALYSIS_VERSION,
-                    "trigger": "learning_worker",
-                    "dataset_fingerprint": dataset_fingerprint,
-                    "candidate_creation": (
-                        "autonomous_strategy_evolution_v1"
-                        if evolution_enabled
-                        else "disabled"
-                    ),
-                    "historical_validation": (
-                        "isolated_research_runner_queue"
-                        if evolution_enabled
-                        else "disabled"
-                    ),
-                    "execution_authority": "none",
-                },
-            )
-            if was_created:
-                created += 1
+            if existing_run_id is not None:
+                run_id = existing_run_id
             else:
-                reused += 1
-                continue
+                run_id, was_created = await repository.save_analysis_run_with_status(
+                    result=result,
+                    dataset_fingerprint=dataset_fingerprint,
+                    config_snapshot={
+                        "automation_version": AUTO_PAPER_ANALYSIS_VERSION,
+                        "trigger": "learning_worker",
+                        "dataset_fingerprint": dataset_fingerprint,
+                        "candidate_creation": (
+                            "autonomous_strategy_evolution_v1"
+                            if evolution_enabled
+                            else "disabled"
+                        ),
+                        "historical_validation": (
+                            "isolated_research_runner_queue"
+                            if evolution_enabled
+                            else "disabled"
+                        ),
+                        "execution_authority": "none",
+                    },
+                )
+                if was_created:
+                    created += 1
+                else:
+                    reused += 1
+                    if strategy_evolution is None:
+                        continue
+                    key = (lineage, symbol, dataset_fingerprint)
+                    _REUSED_EVOLUTION_ATTEMPTS.add(key)
 
             if strategy_evolution is not None:
                 try:
@@ -173,6 +192,7 @@ async def run_auto_paper_learning_analyses(
                         f"analysis_run_id={run_id} "
                         f"parameter={evolution.get('parameter')} "
                         f"direction={evolution.get('direction')} "
+                        f"loss_only_reasons={','.join(evolution.get('loss_only_reasons') or []) or '-'} "
                         "live_authority=false execution_authority=false",
                         flush=True,
                     )

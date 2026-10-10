@@ -91,6 +91,9 @@ def _build_strategy_evolution_hook(settings: object):
         return await process_analysis_for_strategy_evolution(
             candidate_repository=candidate_repository,
             evolution_repository=evolution_repository,
+            loss_only_enabled=bool(
+                getattr(settings, "learning_auto_loss_research_enabled", False)
+            ),
             **kwargs,
         )
 
@@ -285,6 +288,9 @@ async def run_learning_cycle() -> dict[str, int]:
             if auto_strategy_evolution:
                 analysis_kwargs["strategy_evolution"] = (
                     _build_strategy_evolution_hook(settings)
+                )
+                analysis_kwargs["backfill_reused_enabled"] = bool(
+                    getattr(settings, "learning_auto_loss_research_enabled", False)
                 )
             analysis_result = await run_auto_paper_learning_analyses(
                 **analysis_kwargs
@@ -665,6 +671,8 @@ async def run_forever() -> None:
         f"{settings.learning_auto_paper_analysis_enabled} "
         "auto_strategy_evolution="
         f"{_auto_strategy_evolution_enabled(settings)} "
+        "auto_loss_research="
+        f"{getattr(settings, 'learning_auto_loss_research_enabled', False)} "
         "advisor_followup="
         f"{getattr(settings, 'advisor_followup_enabled', False)} "
         "advisor_auto_hypothesis="

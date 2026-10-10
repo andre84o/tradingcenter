@@ -257,6 +257,45 @@ def test_higher_return_with_disproportionate_drawdown_is_not_an_improvement() ->
     assert economic_risk_check(parent, missing)["reason"] == "risk_metrics_missing"
 
 
+def test_loss_only_holdout_must_beat_no_trade_on_each_symbol() -> None:
+    plan = {
+        "symbols": ["BTC/USD"],
+        "plan_fingerprint": "l" * 64,
+        "research_trigger": "loss_only_cost_aware_entry_quality_v1",
+        "variants": [{
+            "variant_key": "child",
+            "genome_fingerprint": "g" * 64,
+            "strategy_version": "momentum-day-child",
+            "mutation": {"parameter": "entry_threshold"},
+        }],
+    }
+    parent = _result(["-2.0"] * 6)
+    smaller_loss = _result(["-0.3"] * 6)
+    stage = {"BTC/USD": {
+        BASELINE_VARIANT_KEY: parent,
+        "child": smaller_loss,
+    }}
+    negative = compare_holdout(
+        plan=plan,
+        selection={"selected_variant_key": "child", "selection_trial_count": 1},
+        discovery=stage,
+        holdout=stage,
+        settings=Settings(_env_file=None),
+    )
+    assert negative["classification"] == "FAILED_SUCCESS_CRITERIA"
+    assert negative["decision"] == "LOSS_ONLY_CHILD_NOT_PROFITABLE_VS_NO_TRADE"
+
+    stage["BTC/USD"]["child"] = _result(["0.7"] * 6)
+    positive = compare_holdout(
+        plan=plan,
+        selection={"selected_variant_key": "child", "selection_trial_count": 1},
+        discovery=stage,
+        holdout=stage,
+        settings=Settings(_env_file=None),
+    )
+    assert positive["classification"] == "SUCCESS"
+
+
 def test_follow_up_records_whether_net_profit_and_risk_improved() -> None:
     parent = _result(["0.5", "0.6", "0.4", "0.5", "0.7", "0.6"], drawdown="4")
     riskier = _result(["0.7", "0.8", "0.6", "0.7", "0.9", "0.8"], drawdown="15")

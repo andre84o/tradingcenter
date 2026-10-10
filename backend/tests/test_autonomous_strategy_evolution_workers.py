@@ -141,12 +141,14 @@ def test_enabled_flag_queues_rule_and_parameter_evolution(monkeypatch) -> None:
     assert result["auto_strategy_evolution_queued"] == 1
 
 
-def test_auto_analysis_offers_only_new_runs_to_evolution(monkeypatch) -> None:
+def test_auto_analysis_backfills_reused_runs_once_for_evolution(monkeypatch) -> None:
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
     hook_calls: list[dict] = []
 
     class _Repository:
         def __init__(self, created: bool) -> None:
             self.created = created
+            self.existing_id = uuid4()
 
         async def get_paper_analysis_targets(self):
             return [{"lineage": "momentum-day", "symbol": "BTC/USD"}]
@@ -155,7 +157,7 @@ def test_auto_analysis_offers_only_new_runs_to_evolution(monkeypatch) -> None:
             return [{"id": "1", "closed_at": "2026-01-01"}]
 
         async def get_paper_analysis_run_by_dataset(self, **kwargs):
-            return None if self.created else "existing"
+            return None if self.created else str(self.existing_id)
 
         async def save_analysis_run_with_status(self, **kwargs):
             return str(uuid4()), True
@@ -179,14 +181,39 @@ def test_auto_analysis_offers_only_new_runs_to_evolution(monkeypatch) -> None:
     assert len(hook_calls) == 1
     assert hook_calls[0]["observations"]
 
-    reused = asyncio.run(
+    repository = _Repository(created=False)
+    before = asyncio.run(
         paper_analysis.run_auto_paper_learning_analyses(
-            repository=_Repository(created=False),
+            repository=repository,
             strategy_evolution=hook,
         )
     )
-    assert reused["reused"] == 1
+    assert before["reused"] == 1
+    assert before["evolution_queued"] == 0
     assert len(hook_calls) == 1
+
+    reused = asyncio.run(
+        paper_analysis.run_auto_paper_learning_analyses(
+            repository=repository,
+            strategy_evolution=hook,
+            backfill_reused_enabled=True,
+        )
+    )
+    assert reused["reused"] == 1
+    assert reused["evolution_queued"] == 1
+    assert len(hook_calls) == 2
+    assert hook_calls[1]["analysis_run_id"] == repository.existing_id
+
+    again = asyncio.run(
+        paper_analysis.run_auto_paper_learning_analyses(
+            repository=repository,
+            strategy_evolution=hook,
+            backfill_reused_enabled=True,
+        )
+    )
+    assert again["reused"] == 1
+    assert again["evolution_queued"] == 0
+    assert len(hook_calls) == 2
 
 
 def test_new_flags_default_off_and_require_parent_flags() -> None:

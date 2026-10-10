@@ -555,6 +555,12 @@ def build_parameter_evolution_plan(
             **({"legacy": deepcopy(resolved.legacy)} if resolved.legacy else {}),
         },
         "mutation": sweep_metadata,
+        **(
+            {"research_trigger": block["evidence"]["research_trigger"]}
+            if isinstance(block.get("evidence"), dict)
+            and block["evidence"].get("research_trigger")
+            else {}
+        ),
         "variants": [
             {
                 key: deepcopy(item[key])
@@ -1073,12 +1079,32 @@ def compare_holdout(
         every_symbol_positive = bool(per_symbol) and all(
             bool(item.get("positive")) for item in per_symbol.values()
         )
+        # For all-loser triggers, a child that merely loses less than its
+        # parent is not a proven trading edge. The no-trade alternative has
+        # zero net return and must be beaten on each separate symbol.
+        no_trade_beaten = True
+        if plan.get("research_trigger") == "loss_only_cost_aware_entry_quality_v1":
+            try:
+                no_trade_beaten = all(
+                    Decimal(str(
+                        holdout[symbol][key]["summary"]["strategy"]["mean_return_pct"]
+                    )).is_finite()
+                    and Decimal(str(
+                        holdout[symbol][key]["summary"]["strategy"]["mean_return_pct"]
+                    )) > 0
+                    for symbol in plan["symbols"]
+                )
+            except (KeyError, TypeError, ValueError, InvalidOperation):
+                no_trade_beaten = False
         if integrity or risk_missing:
             classification = "INCONCLUSIVE"
             decision = "RESEARCH_REVIEW_REQUIRED"
         elif not adequate:
             classification = "INCONCLUSIVE"
             decision = "INSUFFICIENT_EVIDENCE"
+        elif not no_trade_beaten:
+            classification = "FAILED_SUCCESS_CRITERIA"
+            decision = "LOSS_ONLY_CHILD_NOT_PROFITABLE_VS_NO_TRADE"
         elif eligibility.get("eligible") is True and every_symbol_positive and risk_ok:
             classification = "SUCCESS"
             decision = "CHILD_CONFIRMED_ON_HOLDOUT_AGAINST_PARENT"
