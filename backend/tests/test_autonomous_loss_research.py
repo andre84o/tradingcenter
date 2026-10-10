@@ -28,6 +28,7 @@ def _loss_sample(*, lineage="momentum-day", symbol="BTC/USD", count=23):
             "net_return_pct": "-0.50",
             "economic_return_pct": "-0.70",
             "mfe_pct": "0.10",
+            "path_data_available": True,
             "total_friction_pct": "0.32",
             "entry_strategy_score": str(0.5 + index / 100),
             "entry_genome": deepcopy(baseline.genome),
@@ -131,6 +132,28 @@ def test_too_few_losing_trades_fail_closed():
     assert result["status"] == "skipped"
     assert "insufficient_loss_only_samples" in result["reasons"]
 
+
+
+def test_incomplete_price_path_is_not_treated_as_loss_evidence():
+    rows = _loss_sample()
+    for row in rows:
+        row["path_data_available"] = False
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "skipped"
+    assert "insufficient_cost_aware_path_coverage" in result["reasons"]
+
+
+def test_forty_all_losing_trades_need_no_artificial_winners():
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(count=40), analysis_run_id=uuid4(),
+        observations=_loss_sample(count=40),
+    )
+    assert result["status"] == "candidate"
+    block = result["candidate"]["hypothesis"]["autonomous_evolution"]
+    assert block["evidence_floors"]["trigger"]["no_winner_loser_inference"] is True
+    assert block["evidence"]["closed_losses"] == 40
 
 def test_single_identity_reuses_persisted_research_after_first_queue():
     rows = _loss_sample()
