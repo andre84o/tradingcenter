@@ -231,3 +231,103 @@ def test_ordinary_insufficient_samples_are_not_force_repaired(monkeypatch):
     assert len(saves) == 1
     assert result["evolution_skipped"] == 1
     assert result["evolution_queued"] == 0
+
+
+def test_prospective_parent_epoch_blocks_old_verified_suffix_and_retries(monkeypatch):
+    """A convenient historic suffix is not an independently frozen epoch."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.paper_learning_analysis import (
+        _plan_prospective_parent_recovery,
+    )
+    from app.services.knowledge_bank import canonical_fingerprint
+
+    epoch = datetime(2026, 10, 10, 12, tzinfo=timezone.utc)
+    genome = _loss_sample(count=1)[0]["entry_genome"]
+    rows = []
+    for index in range(7 + 15):
+        row = _loss_sample(count=1)[0]
+        row["id"] = f"prospective-{index}"
+        row["agent_id"] = "test-agent"
+        row["opened_at"] = epoch + timedelta(minutes=index - 7)
+        row["closed_at"] = row["opened_at"] + timedelta(minutes=1)
+        row["entry_decision_ids"] = [f"decision-{index}"]
+        row["entry_genome_fingerprint"] = canonical_fingerprint(genome)
+        row["entry_genome"] = {} if index < 7 else deepcopy(genome)
+        rows.append(row)
+
+    class Repo:
+        def __init__(self, closed):
+            self.closed = closed
+
+        async def get_or_create_paper_parent_epoch(self, **kwargs):
+            return epoch
+
+        async def get_paper_parent_epoch_coverage(self, **kwargs):
+            return {
+                "closed_episodes": self.closed,
+                "missing_outcomes": 0,
+                "mismatched_outcomes": 0,
+                "buy_missing_provenance": 0,
+                "unlinked_fills": 0,
+            }
+
+        async def get_paper_entry_decision_provenance(self, *, outcome_ids):
+            return {
+                str(row["id"]): [{
+                    "expected_decision_id": row["entry_decision_ids"][0],
+                    "decision_id": row["entry_decision_ids"][0],
+                    "decision_agent_id": row["agent_id"],
+                    "decision_symbol": row["symbol"],
+                    "decision_action": "buy",
+                    "decision_at": row["opened_at"],
+                    "decision_strategy_snapshot": {"agent_genome": deepcopy(genome)},
+                    "decision_genome_fingerprint": canonical_fingerprint(genome),
+                    "decision_strategy_version_id": None,
+                }]
+                for row in rows if row["id"] in outcome_ids
+            }
+
+    good, audit = asyncio.run(_plan_prospective_parent_recovery(
+        repository=Repo(15), lineage="momentum-day",
+        symbol="BTC/USD", observations=rows,
+    ))
+    assert good["status"] == "recoverable"
+    assert len(good["selected_observations"]) == 15
+    assert audit["older_outcomes_retained"] == 7
+
+    insufficient, _ = asyncio.run(_plan_prospective_parent_recovery(
+        repository=Repo(14), lineage="momentum-day",
+        symbol="BTC/USD", observations=rows[:-1],
+    ))
+    assert insufficient["status"] == "blocked"
+    assert insufficient["reason"] == "no_faithful_cohort_with_required_samples"
+
+    untracked, _ = asyncio.run(_plan_prospective_parent_recovery(
+        repository=Repo(16), lineage="momentum-day",
+        symbol="BTC/USD", observations=rows,
+    ))
+    assert untracked["reason"] == "prospective_episode_count_mismatch"
+
+    class Incomplete(Repo):
+        async def get_paper_parent_epoch_coverage(self, **kwargs):
+            return {
+                **(await super().get_paper_parent_epoch_coverage(**kwargs)),
+                "buy_missing_provenance": 1,
+            }
+
+    blocked, _ = asyncio.run(_plan_prospective_parent_recovery(
+        repository=Incomplete(15), lineage="momentum-day",
+        symbol="BTC/USD", observations=rows,
+    ))
+    assert blocked["reason"] == "prospective_execution_provenance_incomplete"
+
+
+def test_prospective_parent_epoch_policy_schema_is_immutable():
+    from pathlib import Path
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "postgres/migrations/082_paper_learning_parent_epochs.sql"
+    ).read_text()
+    assert "primary key (lineage, symbol)" in source
+    assert "before update or delete" in source
+    assert "started_at timestamptz not null default now()" in source

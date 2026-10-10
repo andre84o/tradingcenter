@@ -24,6 +24,7 @@ from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
 from app.services.lifecycle_v2 import LifecycleEvaluation
+from app.services.knowledge_bank import canonical_fingerprint
 
 
 def _json(value: Any) -> Jsonb:
@@ -2405,6 +2406,26 @@ class PostgresColonyRepository(_PostgresBase):
         genome_fingerprint = str(
             identity.get("genome_fingerprint") or ""
         ).strip() or None
+        # Real Colony runtime decisions carry this stable context key.
+        # Low-level synthetic/test decisions may not have a runtime identity.
+        if (
+            action == TradeAction.BUY
+            and isinstance(strategy_snapshot, dict)
+            and "runtime_decision_context" in strategy_snapshot
+        ):
+            entry_genome = (
+                strategy_snapshot.get("agent_genome")
+                if isinstance(strategy_snapshot, dict)
+                else None
+            )
+            if (
+                not isinstance(entry_genome, dict)
+                or not entry_genome
+                or genome_fingerprint != canonical_fingerprint(entry_genome)
+            ):
+                raise ColonyRepositoryError(
+                    "BUY decision requires frozen matching genome provenance"
+                )
         raw_market_observation_id = (
             market_snapshot.get("market_observation_id")
             if isinstance(market_snapshot, dict)

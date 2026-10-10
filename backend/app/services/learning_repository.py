@@ -470,14 +470,16 @@ class PostgresLearningRepository:
                             outcome = excluded.outcome,
                             entry_market_regime =
                                 excluded.entry_market_regime,
+                            -- Original entry identity is immutable; later
+                            -- recomputation may refresh economics, not provenance.
                             entry_strategy_snapshot =
-                                excluded.entry_strategy_snapshot,
+                                public.trade_learning_outcomes.entry_strategy_snapshot,
                             entry_genome =
-                                excluded.entry_genome,
+                                public.trade_learning_outcomes.entry_genome,
                             entry_strategy_version_id =
-                                excluded.entry_strategy_version_id,
+                                public.trade_learning_outcomes.entry_strategy_version_id,
                             entry_genome_fingerprint =
-                                excluded.entry_genome_fingerprint,
+                                public.trade_learning_outcomes.entry_genome_fingerprint,
                             exit_reason =
                                 excluded.exit_reason,
                             entry_ai_cost_usd =

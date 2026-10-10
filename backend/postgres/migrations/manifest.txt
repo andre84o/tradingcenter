@@ -73,3 +73,4 @@
 079_agent_advisor_autonomous_learning.sql
 080_agent_advisor_learning_recovery.sql
 081_agent_advisor_autonomy_runs.sql
+082_paper_learning_parent_epochs.sql

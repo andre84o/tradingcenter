@@ -18,7 +18,9 @@ from app.services.paper_parent_cohort_recovery import (
 )
 from app.services.paper_entry_parent_provenance import (
     hydrate_missing_entry_genomes,
+    recover_entry_genome_from_decisions,
 )
+from app.services.knowledge_bank import canonical_fingerprint
 
 
 AUTO_PAPER_ANALYSIS_VERSION = "paper-auto-analysis-v1"
@@ -61,6 +63,116 @@ def paper_analysis_dataset_fingerprint(
     return sha256(payload.encode("utf-8")).hexdigest()
 
 
+
+async def _plan_prospective_parent_recovery(
+    *, repository: Any, lineage: str, symbol: str,
+    observations: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Research-only. Enrol from a DB-frozen timestamp, never from PnL."""
+    def blocked(reason: str) -> dict[str, Any]:
+        return {
+            "status": "blocked", "reason": reason,
+            "selected_observations": [], "cohorts": [],
+            "missing_genomes": 0,
+        }
+
+    if not all(hasattr(repository, method) for method in (
+        "get_or_create_paper_parent_epoch",
+        "get_paper_parent_epoch_coverage",
+        "get_paper_entry_decision_provenance",
+    )):
+        return blocked("prospective_epoch_repository_unavailable"), {}
+
+    epoch = await repository.get_or_create_paper_parent_epoch(
+        lineage=lineage, symbol=symbol,
+    )
+    if not isinstance(epoch, datetime) or epoch.tzinfo is None:
+        return blocked("prospective_epoch_timestamp_unavailable"), {}
+
+    prospective: list[dict[str, Any]] = []
+    for row in observations:
+        started = row.get("opened_at")
+        if isinstance(started, str):
+            try:
+                started = datetime.fromisoformat(started)
+            except ValueError:
+                started = None
+        if (
+            isinstance(started, datetime)
+            and started.tzinfo is not None
+            and started >= epoch
+        ):
+            prospective.append(row)
+
+    coverage = await repository.get_paper_parent_epoch_coverage(
+        lineage=lineage, symbol=symbol, started_at=epoch,
+    )
+    audit = {
+        "epoch_started_at": epoch.isoformat(),
+        "prospective_outcomes": len(prospective),
+        "older_outcomes_retained": len(observations) - len(prospective),
+        **coverage,
+    }
+    if coverage.get("missing_outcomes") or coverage.get("mismatched_outcomes"):
+        return blocked("prospective_episode_coverage_incomplete"), audit
+    if coverage.get("unlinked_fills") or coverage.get("buy_missing_provenance"):
+        return blocked("prospective_execution_provenance_incomplete"), audit
+    if int(coverage.get("closed_episodes") or 0) != len(prospective):
+        return blocked("prospective_episode_count_mismatch"), audit
+    if not prospective:
+        return blocked("waiting_for_prospective_trades"), audit
+
+    linked = await repository.get_paper_entry_decision_provenance(
+        outcome_ids=[row["id"] for row in prospective],
+    )
+    for row in prospective:
+        original_decisions = linked.get(str(row["id"]), [])
+        for decision in original_decisions:
+            snapshot = decision.get("decision_strategy_snapshot") or {}
+            overlay = (
+                snapshot.get("paper_experiment_runtime")
+                if isinstance(snapshot, dict)
+                else None
+            )
+            if isinstance(overlay, dict) and (
+                overlay.get("applied_assignments")
+                or (
+                    overlay.get("base_genome_fingerprint")
+                    and overlay.get("effective_risk_genome_fingerprint")
+                    and overlay["base_genome_fingerprint"]
+                        != overlay["effective_risk_genome_fingerprint"]
+                )
+            ):
+                return blocked("prospective_risk_overlay_not_replay_faithful"), audit
+        genome = row.get("entry_genome")
+        if not isinstance(genome, dict) or not genome:
+            return blocked("prospective_entry_genome_missing"), audit
+        probe = {**row, "entry_genome": {}}
+        verdict = recover_entry_genome_from_decisions(
+            observation=probe,
+            decision_rows=linked.get(str(row["id"]), []),
+        )
+        if (
+            verdict["status"] != "verified"
+            or verdict["fingerprint"] != canonical_fingerprint(genome)
+        ):
+            return blocked("prospective_original_decision_mismatch"), audit
+        expected_version = str(row.get("entry_strategy_version_id") or "")
+        source_versions = {
+            str(decision.get("decision_strategy_version_id") or "")
+            for decision in linked.get(str(row["id"]), [])
+        }
+        if source_versions != {expected_version}:
+            return blocked("prospective_strategy_version_mismatch"), audit
+
+    plan = plan_paper_parent_cohort_recovery(
+        lineage=lineage,
+        observations=prospective,
+        allow_fully_verified_rehydration=True,
+    )
+    return plan, audit
+
+
 async def _auto_recover_parent_mismatch(
     *,
     repository: Any,
@@ -81,6 +193,31 @@ async def _auto_recover_parent_mismatch(
         observations=recovered_observations,
         allow_fully_verified_rehydration=provenance["verified"] > 0,
     )
+    prospective_audit: dict[str, Any] = {}
+    if (
+        plan["status"] != "recoverable"
+        and plan["reason"] == "missing_trade_parent_provenance"
+    ):
+        prospective_plan, prospective_audit = (
+            await _plan_prospective_parent_recovery(
+                repository=repository,
+                lineage=lineage,
+                symbol=symbol,
+                observations=recovered_observations,
+            )
+        )
+        print(
+            "[learning] prospective_parent_epoch "
+            f"lineage={lineage} symbol={symbol} "
+            f"status={prospective_plan['status']} "
+            f"reason={prospective_plan['reason']} "
+            f"audit={json.dumps(prospective_audit, sort_keys=True)} "
+            "execution_authority=false",
+            flush=True,
+        )
+        if prospective_plan["status"] == "recoverable":
+            plan = prospective_plan
+
     cohort_summary = [
         {
             "fingerprint": str(cohort["genome_fingerprint"])[:12],
@@ -126,6 +263,7 @@ async def _auto_recover_parent_mismatch(
             "parent_dataset_fingerprint": parent_dataset_fingerprint,
             "cohort_fingerprint": plan["selected_fingerprint"],
             "full_cohort_retained": True,
+            "prospective_parent_epoch": prospective_audit,
             "selection_by_outcome": False,
             "execution_authority": False,
             "live_authority": False,
@@ -140,6 +278,7 @@ async def _auto_recover_parent_mismatch(
                 "cohort_fingerprint": plan["selected_fingerprint"],
                 "cohort_count": len(cohort),
                 "input_observations": plan["input_observations"],
+                "prospective_parent_epoch": prospective_audit,
                 "other_cohorts": cohort_summary,
                 "paper_mutation_allowed": False,
                 "live_authority": False,

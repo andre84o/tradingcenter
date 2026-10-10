@@ -328,6 +328,127 @@ class PostgresLearningAnalysisRepository:
                 f"PAPER entry-decision provenance read failed: {exc}"
             ) from exc
 
+
+    async def get_or_create_paper_parent_epoch(
+        self, *, lineage: str, symbol: str,
+    ) -> datetime:
+        """Freeze the prospective start BEFORE admitting any new cohort."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.paper_learning_parent_epochs
+                            (lineage, symbol)
+                        values (%s, %s)
+                        on conflict (lineage, symbol) do nothing
+                        """,
+                        (lineage, symbol),
+                    )
+                    await cur.execute(
+                        """
+                        select started_at
+                          from public.paper_learning_parent_epochs
+                         where lineage = %s and symbol = %s
+                        """,
+                        (lineage, symbol),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise LearningAnalysisRepositoryError(
+                            "Prospective epoch was not persisted"
+                        )
+                    return row["started_at"]
+        except LearningAnalysisRepositoryError:
+            raise
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Prospective PAPER epoch read failed: {exc}"
+            ) from exc
+
+    async def get_paper_parent_epoch_coverage(
+        self, *, lineage: str, symbol: str, started_at: datetime,
+    ) -> dict[str, int]:
+        """Cross-check closed episodes, BUY decisions and paper fills.
+
+        Independent of learning outcomes and their win/loss labels.
+        Missing links fail closed instead of silently reducing the cohort.
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            count(*)::integer as closed_episodes,
+                            count(*) filter (
+                                where t.id is null
+                            )::integer as missing_outcomes,
+                            count(*) filter (
+                                where t.id is not null and (
+                                    t.agent_id is distinct from pe.agent_id
+                                    or t.symbol is distinct from pe.symbol
+                                )
+                            )::integer as mismatched_outcomes
+                        from public.position_episodes pe
+                        join public.agents a on a.id = pe.agent_id
+                        left join public.trade_learning_outcomes t
+                            on t.position_episode_id = pe.id
+                        where a.lineage = %s and pe.symbol = %s
+                          and pe.opened_at >= %s
+                          and pe.closed_at is not null
+                        """,
+                        (lineage, symbol, started_at),
+                    )
+                    episode = dict(await cur.fetchone())
+                    await cur.execute(
+                        """
+                        select count(*) filter (
+                            where coalesce(
+                                d.strategy_snapshot->'agent_genome',
+                                '{}'::jsonb
+                            ) = '{}'::jsonb
+                            or nullif(d.genome_fingerprint, '') is null
+                        )::integer as buy_missing_provenance
+                        from public.agent_decisions d
+                        join public.agents a on a.id = d.agent_id
+                        where a.lineage = %s and d.symbol = %s
+                          and d.created_at >= %s
+                          and d.action::text = 'buy'
+                        """,
+                        (lineage, symbol, started_at),
+                    )
+                    decisions = dict(await cur.fetchone())
+                    await cur.execute(
+                        """
+                        select count(*)::integer as unlinked_fills
+                        from public.trades tr
+                        join public.agents a on a.id = tr.agent_id
+                        where a.lineage = %s and tr.symbol = %s
+                          and tr.created_at >= %s
+                          and tr.execution_mode::text = 'paper'
+                          and tr.simulated = true
+                          and (
+                              tr.position_episode_id is null
+                              or not exists (
+                                  select 1 from public.position_episodes pe
+                                   where pe.id = tr.position_episode_id
+                                     and pe.agent_id = tr.agent_id
+                                     and pe.symbol = tr.symbol
+                              )
+                          )
+                        """,
+                        (lineage, symbol, started_at),
+                    )
+                    fills = dict(await cur.fetchone())
+                    return {k: int(v or 0) for k, v in {
+                        **episode, **decisions, **fills,
+                    }.items()}
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Prospective PAPER coverage audit failed: {exc}"
+            ) from exc
+
     async def get_paper_analysis_run_by_dataset(
         self,
         *,

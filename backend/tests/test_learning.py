@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
+from app.services.knowledge_bank import canonical_fingerprint
 from app.services.learning import (
     build_trade_learning_outcome,
     compute_forward_outcome,
@@ -276,7 +277,10 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
         {
             "id": entry_decision_id,
             "strategy_version_id": "11111111-1111-4111-8111-111111111111",
-            "genome_fingerprint": "a" * 64,
+            "genome_fingerprint": canonical_fingerprint({
+                "lineage": "momentum-day",
+                "entry_threshold": 0.26,
+            }),
             "strategy_snapshot": {
                 "deterministic_market_regime": {
                     "primary_regime": "trend_up",
@@ -324,7 +328,10 @@ def test_trade_learning_record_keeps_entry_context_and_ai_cost() -> None:
     ] == "trend_up"
     assert outcome["entry_genome"]["lineage"] == "momentum-day"
     assert outcome["entry_strategy_version_id"] == "11111111-1111-4111-8111-111111111111"
-    assert outcome["entry_genome_fingerprint"] == "a" * 64
+    assert outcome["entry_genome_fingerprint"] == canonical_fingerprint({
+        "lineage": "momentum-day",
+        "entry_threshold": 0.26,
+    })
     assert outcome["exit_reason"] == "take_profit_exit"
     assert outcome["entry_ai_cost_usd"] == "0.10000000"
     assert outcome[
@@ -459,3 +466,41 @@ def test_trade_learning_rejects_mixed_entry_strategy_identity() -> None:
         assert "multiple Strategy Versions" in str(exc)
     else:
         raise AssertionError("mixed entry strategy identity must fail closed")
+
+def test_incomplete_entry_provenance_cannot_become_learning_parent() -> None:
+    start = datetime(2026, 10, 10, 12, tzinfo=timezone.utc)
+    entry_id = str(uuid4())
+    episode = {
+        "agent_id": str(uuid4()),
+        "symbol": "BTC/USD",
+        "closing_trade_id": str(uuid4()),
+        "entry_trade_ids": [str(uuid4())],
+        "exit_trade_ids": [str(uuid4())],
+        "entry_decision_ids": [entry_id, str(uuid4())],
+        "exit_decision_ids": [],
+        "opened_at": start.isoformat(),
+        "closed_at": (start + timedelta(minutes=10)).isoformat(),
+        "holding_minutes": 10,
+        "quantity_bought": "2",
+        "quantity_sold": "2",
+        "average_entry_price_usd": "100",
+        "average_exit_price_usd": "99",
+        "entry_cash_out_usd": "200",
+        "exit_cash_in_usd": "198",
+        "net_trade_pnl_usd": "-2",
+        "exchange_fee_usd": "0",
+        "slippage_cost_usd": "0",
+    }
+    genome = {"lineage": "momentum-day"}
+    observation = build_trade_learning_outcome(
+        episode=episode,
+        decisions=[{
+            "id": entry_id,
+            "strategy_snapshot": {"agent_genome": genome},
+            "genome_fingerprint": canonical_fingerprint(genome),
+        }],
+        path_candles=[],
+    )
+    assert observation["entry_genome"] == {}
+    assert observation["entry_genome_fingerprint"] is None
+    assert observation["entry_strategy_version_id"] is None

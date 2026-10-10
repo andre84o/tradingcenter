@@ -661,6 +661,34 @@ def build_trade_learning_outcome(
             else None
         )
     )
+    expected_ids = [str(v) for v in episode.get("entry_decision_ids") or []]
+    stored_genomes = [
+        (item.get("strategy_snapshot") or {}).get("agent_genome")
+        if isinstance(item.get("strategy_snapshot"), dict)
+        else None
+        for item in entry_decisions
+    ]
+    same_original_parent = (
+        bool(expected_ids)
+        and len(expected_ids) == len(set(expected_ids))
+        and len(entry_decisions) == len(expected_ids)
+        and all(isinstance(g, dict) and g for g in stored_genomes)
+        and len({canonical_fingerprint(g) for g in stored_genomes}) == 1
+        and (
+            not genome_fingerprints
+            or genome_fingerprints == {
+                canonical_fingerprint(stored_genomes[0])
+            }
+        )
+        and len({
+            str(item.get("strategy_version_id") or "")
+            for item in entry_decisions
+        }) == 1
+    )
+    if not same_original_parent:
+        agent_genome = {}
+        entry_genome_fingerprint = None
+        entry_strategy_version_id = None
 
     opened_at = _time(episode["opened_at"])
     closed_at = _time(episode["closed_at"])
