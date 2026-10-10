@@ -118,11 +118,18 @@ outcomes **per lineage and symbol**, not pooled across BTC and ETH. At least
 15 closed losses with zero winners, 80% complete intratrade path and cost
 attribution (including entry AI cost), 70% losses whose MFE did not clear
 friction, varying entry scores and a matching persisted entry genome are
-required. If supported, it proposes only a bounded `entry_threshold=increase`
-parameter sweep through the existing isolated historical validator; it does
-not claim to have found a profitable entry or mutate any running genome.
+required. A zero-opportunity-dominated loss sample proposes a bounded
+`entry_threshold=increase` sweep. If the no-opportunity case is not supported,
+a separate giveback hypothesis can propose `take_profit_rr=decrease`, but
+only when at least 70% of recorded losers reached the minimum plausible
+reduced take-profit target under the canonical sweep policy, had MFE above
+friction, and did not already exit via take profit. **MFE alone does not
+establish event ordering or fillability**: a faithful candle replay must
+confirm the exit counterfactual. Neither mechanism claims to have found a
+profitable strategy or mutates any running genome.
 Missing inputs are reported in Learning logs as `loss_only_reasons`.
-Other failure families still require their own validated research mechanism.
+Other failure families, including explicit market-regime veto policies, still
+require their own validated research mechanism.
 
 The normal positive-outcome feature pathway remains unchanged. A PAPER analysis
 that was saved while evolution was off is offered once per learning worker
