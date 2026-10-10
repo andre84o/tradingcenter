@@ -9,7 +9,10 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from app.services.autonomous_strategy_evolution import (\n    LOSS_ONLY_MIN_TRADES,\n    resolve_paper_evidence_parent,\n)
+from app.services.autonomous_strategy_evolution import (
+    LOSS_ONLY_MIN_TRADES,
+    resolve_paper_evidence_parent,
+)
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.legacy_genome import classify_parent_relation
 from app.services.strategy_baseline import get_strategy_baseline
