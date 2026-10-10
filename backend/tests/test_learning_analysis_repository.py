@@ -245,3 +245,58 @@ async def _exercise_paper_analysis_dataset_identity() -> None:
         await cleanup.commit()
     finally:
         await cleanup.close()
+
+
+def test_prospective_parent_epoch_database_is_immutable() -> None:
+    """Runs only with TEST_DATABASE_URL, never against PAPER production."""
+    asyncio.run(_exercise_prospective_parent_epoch())
+
+
+async def _exercise_prospective_parent_epoch() -> None:
+    assert DATABASE_URL is not None
+    repo = PostgresLearningAnalysisRepository(database_url=DATABASE_URL)
+    lineage = f"ci-prospective-{uuid4().hex}"
+    symbol = "BTC/USD"
+
+    first = await repo.get_or_create_paper_parent_epoch(
+        lineage=lineage, symbol=symbol,
+    )
+    second = await repo.get_or_create_paper_parent_epoch(
+        lineage=lineage, symbol=symbol,
+    )
+    assert first == second
+    assert first.tzinfo is not None
+
+    coverage = await repo.get_paper_parent_epoch_coverage(
+        lineage=lineage, symbol=symbol, started_at=first,
+    )
+    assert coverage == {
+        "closed_episodes": 0,
+        "missing_outcomes": 0,
+        "mismatched_outcomes": 0,
+        "buy_missing_provenance": 0,
+        "unlinked_fills": 0,
+    }
+
+    # A persisted start cannot be revised in either direction to
+    # include/exclude trades after seeing their outcomes.
+    conn = await AsyncConnection.connect(DATABASE_URL)
+    try:
+        with pytest.raises(Exception):
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.paper_learning_parent_epochs
+                       set started_at = started_at - interval '1 day'
+                     where lineage = %s and symbol = %s
+                    """,
+                    (lineage, symbol),
+                )
+            await conn.commit()
+    finally:
+        await conn.rollback()
+        await conn.close()
+
+    assert await repo.get_or_create_paper_parent_epoch(
+        lineage=lineage, symbol=symbol,
+    ) == first
