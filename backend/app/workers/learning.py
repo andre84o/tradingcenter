@@ -289,6 +289,9 @@ async def run_learning_cycle() -> dict[str, int]:
                 analysis_kwargs["strategy_evolution"] = (
                     _build_strategy_evolution_hook(settings)
                 )
+                analysis_kwargs["backfill_reused_enabled"] = bool(
+                    getattr(settings, "learning_auto_loss_research_enabled", False)
+                )
             analysis_result = await run_auto_paper_learning_analyses(
                 **analysis_kwargs
             )
