@@ -140,3 +140,67 @@ def test_non_loss_research_does_not_run_expensive_audit():
         plan={"symbols": ["BTC/USD"]}, database_url="",
     ))
     assert result["status"] == "not_applicable"
+
+
+def test_research_runner_blocks_before_any_expensive_experiment(monkeypatch):
+    import app.services.autonomous_parameter_evolution as evolution
+    from app.services.autonomous_parameter_evolution import (
+        AutonomousParameterEvolutionBlocked, run_parameter_evolution,
+    )
+    from tests.test_bounded_loss_research_budget import _candidate, _settings
+
+    candidate = _candidate()
+    run = {
+        "id": uuid4(),
+        "source_candidate_id": candidate["id"],
+        "hypothesis_identity_fingerprint":
+            candidate["hypothesis"]["autonomous_evolution"][
+                "hypothesis_identity_fingerprint"
+            ],
+    }
+
+    class Candidates:
+        async def get_candidate(self, *, candidate_id):
+            assert candidate_id == candidate["id"]
+            return candidate
+
+        async def update_candidate_status(self, **kwargs):
+            raise AssertionError("candidate must not change if data fail audit")
+
+    class Evolution:
+        def __init__(self):
+            self.stages = []
+
+        async def save_artifact(self, **kwargs):
+            self.stages.append((kwargs["stage"], kwargs["artifact"]))
+
+    async def fail_audit(**kwargs):
+        return {
+            "status": "blocked",
+            "blockers": ["ETH/USD:trade_count_mismatches:3"],
+        }
+
+    async def no_replay(**kwargs):
+        raise AssertionError("historical replay must not start")
+
+    monkeypatch.setattr(evolution, "run_loss_history_preflight", fail_audit)
+    repo = Evolution()
+
+    async def run_once():
+        return await run_parameter_evolution(
+            evolution_run=run, settings=_settings(), worker_id="test-worker",
+            evolution_repository=repo, candidate_repository=Candidates(),
+            research_results_repository=object(), learning_repository=object(),
+            evidence_repository=object(), executor=no_replay,
+        )
+
+    import pytest
+    with pytest.raises(
+        AutonomousParameterEvolutionBlocked,
+        match="loss_only_historical_integrity_blocked",
+    ):
+        asyncio.run(run_once())
+    assert [stage for stage, _ in repo.stages] == [
+        "p1_plan", "p1_historical_integrity",
+    ]
+    assert repo.stages[-1][1]["status"] == "blocked"
