@@ -191,6 +191,7 @@ async def run_auto_paper_learning_analyses(
                         f"analysis_run_id={run_id} "
                         f"parameter={evolution.get('parameter')} "
                         f"direction={evolution.get('direction')} "
+                        f"loss_only_reasons={','.join(evolution.get('loss_only_reasons') or []) or '-'} "
                         "live_authority=false execution_authority=false",
                         flush=True,
                     )
