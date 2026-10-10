@@ -1063,6 +1063,7 @@ async def process_analysis_for_strategy_evolution(
     dataset_fingerprint: str | None,
     candidate_repository: Any,
     evolution_repository: Any,
+    loss_only_enabled: bool = False,
 ) -> dict[str, Any]:
     """Create at most one candidate + queued evolution run, idempotently."""
 
@@ -1081,7 +1082,7 @@ async def process_analysis_for_strategy_evolution(
             dataset_fingerprint=dataset_fingerprint,
         )
     normalization_reasons = list(built.get("reasons") or [])
-    if built["status"] != "candidate":
+    if built["status"] != "candidate" and loss_only_enabled:
         built = build_loss_only_parameter_candidate(
             analysis=analysis,
             analysis_run_id=analysis_run_id,
@@ -1093,7 +1094,10 @@ async def process_analysis_for_strategy_evolution(
             "status": "skipped",
             "numeric_reasons": numeric_reasons,
             "normalization_reasons": normalization_reasons,
-            "loss_only_reasons": list(built.get("reasons") or []),
+            "loss_only_reasons": (
+                list(built.get("reasons") or [])
+                if loss_only_enabled else ["automatic_loss_research_disabled"]
+            ),
         }
 
     candidate = built["candidate"]
