@@ -16,6 +16,9 @@ from app.services.learning_analyzer import (
 from app.services.paper_parent_cohort_recovery import (
     plan_paper_parent_cohort_recovery,
 )
+from app.services.paper_entry_parent_provenance import (
+    hydrate_missing_entry_genomes,
+)
 
 
 AUTO_PAPER_ANALYSIS_VERSION = "paper-auto-analysis-v1"
@@ -69,8 +72,14 @@ async def _auto_recover_parent_mismatch(
     parent_dataset_fingerprint: str,
 ) -> dict[str, Any]:
     """Recover only one provenance-faithful cohort; never filter by outcome."""
+    recovered_observations, provenance = await hydrate_missing_entry_genomes(
+        repository=repository,
+        observations=observations,
+    )
     plan = plan_paper_parent_cohort_recovery(
-        lineage=lineage, observations=observations,
+        lineage=lineage,
+        observations=recovered_observations,
+        allow_fully_verified_rehydration=provenance["verified"] > 0,
     )
     cohort_summary = [
         {
@@ -86,7 +95,8 @@ async def _auto_recover_parent_mismatch(
         print(
             "[learning] parent_cohort_recovery "
             f"lineage={lineage} symbol={symbol} status=blocked "
-            f"reason={plan['reason']} missing={plan['missing_genomes']} "
+            f"reason={plan['reason']} missing={plan['missing_genomes']} "f"verified_from_decisions={provenance['verified']} "
+            f"provenance_blockers={json.dumps(provenance['blocked_reasons'], sort_keys=True)} "
             f"cohorts={json.dumps(cohort_summary, sort_keys=True)} "
             "execution_authority=false",
             flush=True,
@@ -150,7 +160,8 @@ async def _auto_recover_parent_mismatch(
         "[learning] parent_cohort_recovery "
         f"lineage={lineage} symbol={symbol} status={recovery.get('status')} "
         f"reason={recovery.get('reason') or '-'} "
-        f"cohort_trades={len(cohort)} original_trades={len(observations)} "
+        f"cohort_trades={len(cohort)} original_trades={len(observations)} "f"verified_from_decisions={provenance['verified']} "
+        f"provenance_blockers={json.dumps(provenance['blocked_reasons'], sort_keys=True)} "
         f"cohort_fingerprint={str(plan['selected_fingerprint'])[:12]} "
         f"cohorts={json.dumps(cohort_summary, sort_keys=True)} "
         "execution_authority=false live_authority=false",
