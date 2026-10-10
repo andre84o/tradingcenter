@@ -106,3 +106,47 @@ champion slots so a proven child replaces its own parent agent; forward PAPER
 economic evidence (fills, costs, PnL, drawdown) in shadow; health and halt for
 each evolution agent; and a reviewed policy for which approvals may be
 automated. None of this is implemented here.
+
+## Zero-winner losing-agent research (issue #284, initial safe path)
+
+The existing PAPER Learning Analyzer compares winners with losers and intentionally
+requires 30 closed outcomes, including 10 winners and 10 losers. **Do not
+reduce those floors.** Without winners it cannot establish a feature direction.
+
+A separate cost-aware loss-only *research trigger* now evaluates closed PAPER
+outcomes **per lineage and symbol**, not pooled across BTC and ETH. At least
+15 closed losses with zero winners, 80% complete intratrade path and cost
+attribution (including entry AI cost), 70% losses whose MFE did not clear
+friction, varying entry scores and a matching persisted entry genome are
+required. If supported, it proposes only a bounded `entry_threshold=increase`
+parameter sweep through the existing isolated historical validator; it does
+not claim to have found a profitable entry or mutate any running genome.
+Missing inputs are reported in Learning logs as `loss_only_reasons`.
+Other failure families still require their own validated research mechanism.
+
+The normal positive-outcome feature pathway remains unchanged. A PAPER analysis
+that was saved while evolution was off is offered once per learning worker
+lifetime when evolution is later enabled, using the **same immutable run ID**.
+Both the candidate and the evolution-run repositories preserve the durable
+parent + parameter + direction deduplication, including previously rejected
+research; merely growing the old dataset cannot rerun an identical historical
+hypothesis.
+
+**Resource safety:** `LEARNING_AUTO_LOSS_RESEARCH_ENABLED` defaults to
+`false`, even if general strategy evolution is on. This is deliberate:
+the repository default research-validation window is 2019-01-01 through
+2026-07-01, and turning on the loss-only flag can queue a substantial
+historical parameter sweep. Before enabling it, separately approve a
+bounded validation window, budget and unattended-run policy. An enabled
+flag does not bypass Evidence Policy, purged discovery/holdout walk-forward,
+per-symbol regime checks, minimum trade counts or the Promotion Gate.
+For this loss-only trigger, the holdout additionally requires positive
+net average return for **every** symbol versus no trade (0%) instead of
+accepting a child merely because it loses less than its parent.
+
+`PAPER_CHAMPION_EXECUTION_ENABLED` stays off and LIVE stays locked. PAPER
+Shadow still does not calculate full after-cost realized PnL; real economic
+shadow calibration and automated regime/exit-rule research remain separate
+work. Until those capabilities exist, no claim of proven automatic profit
+or per-agent autonomous promotion is justified.
+
