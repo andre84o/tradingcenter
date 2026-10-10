@@ -182,10 +182,21 @@ def test_auto_analysis_backfills_reused_runs_once_for_evolution(monkeypatch) -> 
     assert hook_calls[0]["observations"]
 
     repository = _Repository(created=False)
+    before = asyncio.run(
+        paper_analysis.run_auto_paper_learning_analyses(
+            repository=repository,
+            strategy_evolution=hook,
+        )
+    )
+    assert before["reused"] == 1
+    assert before["evolution_queued"] == 0
+    assert len(hook_calls) == 1
+
     reused = asyncio.run(
         paper_analysis.run_auto_paper_learning_analyses(
             repository=repository,
             strategy_evolution=hook,
+            backfill_reused_enabled=True,
         )
     )
     assert reused["reused"] == 1
@@ -197,6 +208,7 @@ def test_auto_analysis_backfills_reused_runs_once_for_evolution(monkeypatch) -> 
         paper_analysis.run_auto_paper_learning_analyses(
             repository=repository,
             strategy_evolution=hook,
+            backfill_reused_enabled=True,
         )
     )
     assert again["reused"] == 1
