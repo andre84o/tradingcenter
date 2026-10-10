@@ -933,6 +933,7 @@ def build_score_normalization_candidate(
 LOSS_ONLY_MIN_TRADES = 15
 LOSS_ONLY_MIN_ATTRIBUTION_PCT = Decimal("80")
 LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT = Decimal("70")
+LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT = Decimal("70")
 
 
 def build_loss_only_parameter_candidate(
@@ -942,11 +943,11 @@ def build_loss_only_parameter_candidate(
     observations: list[dict[str, Any]],
     dataset_fingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Research a stricter entry gate from independently recorded loss paths.
+    """Propose one falsifiable loss-only entry *or exit* research hypothesis.
 
-    A loss streak proves only that existing entries lose, not that a higher
-    threshold will win. We require cost-aware MFE evidence per symbol and
-    send the hypothesis through the full untouched historical validation.
+    MFE after entry is descriptive and cannot establish whether a lower
+    take-profit would fill before a stop. Historical candle replay, then
+    purged holdout and net-profit gates, must establish that independently.
     """
     reasons: list[str] = []
     n = len(observations)
@@ -967,34 +968,40 @@ def build_loss_only_parameter_candidate(
         for item in observations
     ):
         reasons.append("loss_only_requires_zero_winners")
-    qualified = []
+
+    # One row per observed episode; no synthetic win labels, pooled markets,
+    # incomplete price paths or optimistic attribution of missing AI costs.
+    qualified: list[tuple[Decimal, Decimal, Decimal | None, str]] = []
     for item in observations:
-        # Missing or inferred intratrade paths are not evidence of a
-        # tradable opportunity; never infer MFE completeness from a number.
         if item.get("path_data_available") is not True:
             continue
         try:
             mfe = Decimal(str(item.get("mfe_pct")))
             cost = Decimal(str(item.get("total_friction_pct")))
             economic_return = Decimal(str(item.get("economic_return_pct")))
-            score = Decimal(str(item.get("entry_strategy_score")))
         except (TypeError, ValueError, InvalidOperation):
             continue
-        if all(v.is_finite() for v in (mfe, cost, economic_return, score)) and (
-            mfe >= 0 and cost >= 0 and economic_return < 0 and score >= 0
+        try:
+            score = Decimal(str(item.get("entry_strategy_score")))
+        except (TypeError, ValueError, InvalidOperation):
+            score = None
+        if (
+            all(v.is_finite() for v in (mfe, cost, economic_return))
+            and (score is None or score.is_finite())
+            and mfe >= 0 and cost >= 0 and economic_return < 0
         ):
-            qualified.append((mfe, cost, score))
+            qualified.append((mfe, cost, score, str(item.get("exit_reason") or "")))
+
     coverage = Decimal(len(qualified)) * 100 / Decimal(n) if n else Decimal(0)
     if coverage < LOSS_ONLY_MIN_ATTRIBUTION_PCT:
         reasons.append("insufficient_cost_aware_path_coverage")
-    no_opportunity = sum(mfe <= cost for mfe, cost, _ in qualified)
-    no_opportunity_pct = (
-        Decimal(no_opportunity) * 100 / Decimal(n) if n else Decimal(0)
+    no_opportunity = sum(mfe <= cost for mfe, cost, _, _ in qualified)
+    no_opportunity_pct = Decimal(no_opportunity) * 100 / Decimal(n) if n else Decimal(0)
+    scores = {score for _, _, score, _ in qualified if score is not None and score >= 0}
+    entry_supported = (
+        no_opportunity_pct >= LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT
+        and len(scores) >= 2
     )
-    if no_opportunity_pct < LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT:
-        reasons.append("losses_not_demonstrably_without_opportunity")
-    if len({score for _, _, score in qualified}) < 2:
-        reasons.append("entry_score_variation_missing")
     baseline, parent_blocks = _resolve_parent(lineage)
     reasons.extend(parent_blocks)
     if baseline is None or reasons:
@@ -1008,8 +1015,63 @@ def build_loss_only_parameter_candidate(
             "reasons": ["paper_genome_parent_mismatch"],
             "paper_parent_consistency": consistency,
         }
-    if autonomous_sweep_policy("entry_threshold") is None:
-        return {"status": "skipped", "reasons": ["entry_threshold_sweep_unavailable"]}
+
+    giveback_count = 0
+    possible_target_pct: Decimal | None = None
+    exit_policy = autonomous_sweep_policy("take_profit_rr")
+    try:
+        stop_pct = Decimal(str(baseline.genome.get("stop_loss_pct"))) * 100
+        rr = Decimal(str(baseline.genome.get("take_profit_rr")))
+        if exit_policy is None:
+            raise ValueError("exit_sweep_unavailable")
+        step = (
+            Decimal(str(exit_policy["step_size"]))
+            if exit_policy.get("step_size") is not None
+            else rr * Decimal(str(exit_policy["step_fraction"]))
+        )
+        min_rr = max(
+            Decimal(str(exit_policy["hard_min"])),
+            rr - step * int(exit_policy["observed_direction_steps"]),
+        )
+        if not 0 < min_rr < rr or stop_pct <= 0:
+            raise ValueError("exit_sweep_has_no_lower_target")
+        possible_target_pct = stop_pct * min_rr
+        giveback_count = sum(
+            mfe >= possible_target_pct
+            and mfe > cost
+            and reason not in {"take_profit_exit", "", "unknown"}
+            for mfe, cost, _, reason in qualified
+        )
+    except (ValueError, InvalidOperation, TypeError, KeyError):
+        possible_target_pct = None
+
+    giveback_pct = Decimal(giveback_count) * 100 / Decimal(n) if n else Decimal(0)
+    exit_supported = (
+        possible_target_pct is not None
+        and giveback_pct >= LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT
+    )
+    if entry_supported:
+        parameter = "entry_threshold"
+        direction = "increase"
+        trigger = "loss_only_cost_aware_entry_quality_v1"
+        family = "no_opportunity_loss"
+    elif exit_supported:
+        parameter = "take_profit_rr"
+        direction = "decrease"
+        trigger = "loss_only_cost_aware_profit_giveback_v1"
+        family = "profit_giveback_loss"
+    else:
+        if no_opportunity_pct < LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT:
+            reasons.append("losses_not_demonstrably_without_opportunity")
+        if len(scores) < 2:
+            reasons.append("entry_score_variation_missing")
+        if possible_target_pct is None:
+            reasons.append("profit_giveback_exit_sweep_unavailable")
+        elif giveback_pct < LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT:
+            reasons.append("insufficient_reachable_profit_givebacks")
+        return {"status": "skipped", "reasons": sorted(set(reasons))}
+    if autonomous_sweep_policy(parameter) is None:
+        return {"status": "skipped", "reasons": ["loss_only_parameter_sweep_unavailable"]}
 
     payload = _candidate_payload(
         analysis=analysis,
@@ -1017,11 +1079,12 @@ def build_loss_only_parameter_candidate(
         dataset_fingerprint=dataset_fingerprint,
         baseline=baseline,
         mutation_kind=MUTATION_KIND_NUMERIC,
-        parameter="entry_threshold",
-        direction="increase",
+        parameter=parameter,
+        direction=direction,
         evidence={
             "feature": None,
-            "research_trigger": "loss_only_cost_aware_entry_quality_v1",
+            "research_trigger": trigger,
+            "loss_failure_family": family,
             "symbol": symbol,
             "closed_losses": n,
             "winner_count": 0,
@@ -1029,15 +1092,21 @@ def build_loss_only_parameter_candidate(
             "coverage_pct": str(coverage),
             "no_opportunity_count": no_opportunity,
             "no_opportunity_pct": str(no_opportunity_pct),
+            "possible_reduced_take_profit_target_pct": (
+                str(possible_target_pct) if possible_target_pct is not None else None
+            ),
+            "reachable_profit_giveback_count": giveback_count,
+            "reachable_profit_giveback_pct": str(giveback_pct),
             "limits": {
                 "min_trades": LOSS_ONLY_MIN_TRADES,
                 "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
                 "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
+                "min_profit_giveback_pct": str(LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT),
             },
             "not_proven": True,
         },
         selection={
-            "selection_rule": "loss_only_hypothesis_research_not_winner_loser_correlation",
+            "selection_rule": "loss_only_hypothesis_not_winner_loser_correlation",
             "selection_trial_count": 1,
             "no_trade_comparator_required": True,
             "no_evidence_of_profitable_strategy_yet": True,
@@ -1045,10 +1114,11 @@ def build_loss_only_parameter_candidate(
         consistency=consistency,
         parent_legacy=parent_legacy,
         trigger_evidence_policy={
-            "version": "loss-only-cost-aware-entry-quality-v1",
+            "version": trigger,
             "min_trades_per_symbol": LOSS_ONLY_MIN_TRADES,
             "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
             "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
+            "min_profit_giveback_pct": str(LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT),
             "no_winner_loser_inference": True,
         },
     )
