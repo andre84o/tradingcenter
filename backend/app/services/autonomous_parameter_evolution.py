@@ -62,6 +62,7 @@ from app.services.historical_validation_adapter import (
     run_historical_validation_adapter,
 )
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.loss_research_history_preflight import run_loss_history_preflight
 from app.services.research_validation import (
     challenger_eligibility,
     compact_walk_forward_summary,
@@ -1414,6 +1415,27 @@ async def run_parameter_evolution(
         artifact=plan,
         lease_minutes=lease_minutes,
     )
+    if plan.get("research_budget"):
+        # Read-only, fail-closed audit before running any costly discovery or
+        # holdout replay. Natural missing no-trade 1m rows are permitted only
+        # when conservation against Kraken 5m is independently established.
+        integrity = await run_loss_history_preflight(
+            plan=plan,
+            database_url=settings.database_url,
+        )
+        await evolution_repository.save_artifact(
+            run_id=run_id,
+            worker_id=worker_id,
+            stage="p1_historical_integrity",
+            artifact_key="p1_historical_integrity",
+            artifact=integrity,
+            lease_minutes=lease_minutes,
+        )
+        if integrity["status"] != "ready":
+            raise AutonomousParameterEvolutionBlocked(
+                "loss_only_historical_integrity_blocked: "
+                + ", ".join(integrity.get("blockers") or ["unknown"])
+            )
     if str(candidate.get("status") or "") == "draft":
         await candidate_repository.update_candidate_status(
             candidate_id=UUID(str(candidate["id"])),

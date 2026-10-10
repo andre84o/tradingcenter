@@ -173,3 +173,24 @@ shadow calibration and automated regime/exit-rule research remain separate
 work. Until those capabilities exist, no claim of proven automatic profit
 or per-agent autonomous promotion is justified.
 
+
+### Automatic 1m/5m historical data preflight
+
+Before a `loss-only` research runner launches any discovery/holdout
+experiment, it now executes a **read-only, fail-closed candle-integrity audit**
+across the frozen validation dates and both BTC/USD and ETH/USD. For every
+recorded Kraken 5m bucket it aggregates actual persisted 1m `trade_count`
+and `volume_base`, checks that the corresponding 5m values match (volume
+tolerance `1e-8`), and ensures no 1m bucket exists without a 5m counterpart.
+**Missing 1m rows by themselves are not errors:** Kraken OHLCVT data omits
+minutes with no trades. This deliberately checks volume/trade conservation
+rather than requiring exactly 1440 rows per UTC day.
+
+The audit has a 120-second PostgreSQL statement timeout per symbol; timeout,
+read failures, absent data, or any reconciliation mismatch block the research
+job **before** any replay and are persisted under the
+`p1_historical_integrity` evolution artifact for investigation. Regular
+research experiments are unchanged. This preflight is not a claim that OHLC
+prices, structure-cache coverage, or per-window results are automatically
+correct. Those remain governed by the existing replay integrity/structure
+checks. There is no data repair or interpolation.
