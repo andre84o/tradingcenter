@@ -9,14 +9,14 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from app.services.autonomous_strategy_evolution import resolve_paper_evidence_parent
+from app.services.autonomous_strategy_evolution import (\n    LOSS_ONLY_MIN_TRADES,\n    resolve_paper_evidence_parent,\n)
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.legacy_genome import classify_parent_relation
 from app.services.strategy_baseline import get_strategy_baseline
 
 
 RECOVERY_VERSION = "paper-parent-cohort-recovery-v1"
-MIN_COHORT_SAMPLES = 15
+MIN_COHORT_SAMPLES = LOSS_ONLY_MIN_TRADES
 
 
 def plan_paper_parent_cohort_recovery(
