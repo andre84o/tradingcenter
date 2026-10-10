@@ -77,7 +77,9 @@ async def _auto_recover_parent_mismatch(
         observations=observations,
     )
     plan = plan_paper_parent_cohort_recovery(
-        lineage=lineage, observations=recovered_observations,
+        lineage=lineage,
+        observations=recovered_observations,
+        allow_fully_verified_rehydration=provenance["verified"] > 0,
     )
     cohort_summary = [
         {
