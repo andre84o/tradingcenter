@@ -59,12 +59,13 @@ async def run_auto_paper_learning_analyses(
     *,
     repository: Any,
     strategy_evolution: StrategyEvolutionHook | None = None,
+    backfill_reused_enabled: bool = False,
 ) -> dict[str, int]:
     """Persist descriptive PAPER analyses and hand eligible evidence onward.
 
-    Analyses created while evolution was disabled are offered once per worker
-    lifetime when evolution is enabled; immutable run IDs are reused, not
-    replaced. The candidate/evolution repositories enforce durable dedup.
+    Previously descriptive analyses are offered once per worker lifetime
+    ONLY when explicit reused backfill is enabled; immutable run IDs are
+    reused, not replaced. Candidate/evolution repositories enforce dedup.
     No PAPER, Risk Guard or LIVE execution authority is granted.
     """
 
@@ -109,7 +110,7 @@ async def run_auto_paper_learning_analyses(
             )
             if existing_run_id is not None:
                 reused += 1
-                if strategy_evolution is None:
+                if strategy_evolution is None or not backfill_reused_enabled:
                     continue
                 key = (lineage, symbol, dataset_fingerprint)
                 if key in _REUSED_EVOLUTION_ATTEMPTS:
