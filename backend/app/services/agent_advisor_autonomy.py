@@ -31,6 +31,9 @@ from app.services.agent_advisor_queue import (
 )
 from app.services.agent_inactivity_learning import (
     CLASS_INSUFFICIENT_EVIDENCE,
+    CLASS_STRUCTURAL,
+    CLASS_TECHNICAL_FAULT,
+    CLASS_TRADING,
     HYPOTHESIS_PARAMETER,
 )
 from app.services.knowledge_bank import to_json_compatible
@@ -45,9 +48,30 @@ from app.services.agent_advisor_retry import (
 )
 
 
-AUTONOMY_VERSION = "agent-advisor-autonomy-v1"
+AUTONOMY_VERSION = "agent-advisor-autonomy-v2"
 AUTONOMY_DECISION_HOURS = 168
 AUTONOMY_OUTCOME_DAYS = 30
+# A blocked cycle (evidence source down, run failed) is retried sooner than
+# a completed one, but never on every 5-minute learning poll: each attempt
+# reads 90 days of decisions.
+BLOCKED_RETRY_AFTER = timedelta(hours=1)
+# Never pile hypotheses up behind an idle or disabled research runner: at
+# most this many advisor runs may wait unclaimed before new hand-offs defer.
+MAX_ADVISOR_RUNS_AWAITING_RUNNER = 1
+SETTINGS_RECORDED = (
+    "learning_enabled",
+    "advisor_validation_queue_enabled",
+    "advisor_auto_hypothesis_enabled",
+    "advisor_followup_enabled",
+    "advisor_auto_hypothesis_daily_limit",
+    "advisor_auto_hypothesis_interval_hours",
+    "advisor_inactivity_window_days",
+    "research_isolated_runner_enabled",
+    "research_auto_parameter_evolution_enabled",
+    "research_auto_challenger_enabled",
+    "learning_auto_paper_analysis_enabled",
+    "learning_auto_strategy_evolution_enabled",
+)
 
 
 def _authority() -> dict[str, bool]:
@@ -73,6 +97,7 @@ async def _retry_after_inconclusive(
     settings: Any, advisor_repository: Any,
     candidate_repository: Any, evolution_repository: Any,
     daily_budget_available: bool,
+    budget_reason: str = "daily_limit_reached",
 ) -> dict[str, Any]:
     """Resubmit only after an independently evidenced new historical window.
 
@@ -175,7 +200,7 @@ async def _retry_after_inconclusive(
     if validation.get("blockers"):
         return _hand_off("blocked", "inconclusive_retry_recommendation_blocked")
     if not daily_budget_available:
-        return _hand_off("deferred", "daily_limit_reached")
+        return _hand_off("deferred", budget_reason)
     try:
         queued = await queue_inconclusive_advisor_retry(
             recommendation=recommendation,
@@ -223,15 +248,128 @@ async def run_advisor_autonomous_learning_once(
     }
     if not enabled:
         return result
+
+    # Interval/backoff guard on the persisted heartbeat of the last cycle,
+    # whatever its outcome; falls back to the last persisted analysis on a
+    # database without the run log.
+    last_run: dict[str, Any] | None = None
+    try:
+        last_run = await advisor_repository.latest_autonomy_run()
+    except Exception:
+        last_run = None
+    if last_run is not None and last_run.get("observed_at") is not None:
+        wait = (
+            timedelta(hours=interval_hours)
+            if last_run.get("status") == "ran"
+            else min(BLOCKED_RETRY_AFTER, timedelta(hours=interval_hours))
+        )
+        if now - last_run["observed_at"] < wait:
+            result["status"] = "skipped_interval"
+            result["last_status"] = last_run.get("status")
+            result["next_run_after"] = last_run["observed_at"] + wait
+            return result
+    elif last_run is None:
+        last_run_at = await advisor_repository.latest_inactivity_analysis_at()
+        if last_run_at is not None and now - last_run_at < timedelta(hours=interval_hours):
+            result["status"] = "skipped_interval"
+            result["next_run_after"] = last_run_at + timedelta(hours=interval_hours)
+            return result
+
+    try:
+        cycle = await _run_cycle(
+            settings=settings,
+            advisor_repository=advisor_repository,
+            candidate_repository=candidate_repository,
+            evolution_repository=evolution_repository,
+            now=now,
+            result=result,
+            queue_enabled=queue_enabled,
+            daily_limit=daily_limit,
+            window_days=window_days,
+        )
+    except Exception as exc:
+        result["status"] = "failed"
+        result["errors"] = int(result.get("errors") or 0) + 1
+        result["error"] = f"{type(exc).__name__}: {str(exc)[:500]}"
+        cycle = {"agents": []}
+    await _record_run(advisor_repository, result=result, agents=cycle.get("agents") or [], settings=settings, now=now)
+    return result
+
+
+async def _record_run(
+    advisor_repository: Any,
+    *,
+    result: dict[str, Any],
+    agents: list[dict[str, Any]],
+    settings: Any,
+    now: datetime,
+) -> None:
+    """Persist the cycle heartbeat and log it, so no status is silent."""
+
+    counts = {
+        key: result.get(key)
+        for key in (
+            "analyses_persisted", "analyses_reused", "hypotheses_queued",
+            "hypotheses_existing", "hypotheses_blocked",
+            "agents_waiting_for_evidence", "agents_not_analysed",
+            "advisor_runs_awaiting_runner", "errors",
+        )
+    }
+    run = {
+        "version": AUTONOMY_VERSION,
+        "status": result["status"],
+        "counts": counts,
+        "missing_sources": result.get("missing_sources") or [],
+        "agents": agents,
+        "settings": {key: getattr(settings, key, None) for key in SETTINGS_RECORDED},
+        "error": result.get("error"),
+        "observed_at": now,
+    }
+    try:
+        await advisor_repository.save_autonomy_run(run=run)
+    except Exception as exc:
+        result["errors"] = int(result.get("errors") or 0) + 1
+        result["run_log_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+    print(
+        "[learning] advisor_autonomy "
+        f"status={result['status']} "
+        f"queued={result.get('hypotheses_queued')} "
+        f"existing={result.get('hypotheses_existing')} "
+        f"blocked={result.get('hypotheses_blocked')} "
+        f"waiting_for_evidence={result.get('agents_waiting_for_evidence')} "
+        f"not_analysed={result.get('agents_not_analysed')} "
+        f"awaiting_runner={result.get('advisor_runs_awaiting_runner')} "
+        f"missing_sources={','.join(result.get('missing_sources') or []) or '-'} "
+        f"error={result.get('error') or result.get('run_log_error') or '-'} "
+        "execution_authority=false live_authority=false",
+        flush=True,
+    )
+
+
+def _not_analysed_reason(row: dict[str, Any]) -> str:
+    if row.get("root_cause") is None:
+        if row.get("reachability_classification") is None:
+            return "root_cause_unavailable_no_reachability_audit"
+        return "root_cause_unavailable"
+    return "inactivity_analysis_unavailable"
+
+
+async def _run_cycle(
+    *,
+    settings: Any,
+    advisor_repository: Any,
+    candidate_repository: Any,
+    evolution_repository: Any,
+    now: datetime,
+    result: dict[str, Any],
+    queue_enabled: bool,
+    daily_limit: int,
+    window_days: int,
+) -> dict[str, Any]:
+    agents_log: list[dict[str, Any]] = []
     if not queue_enabled:
         result["status"] = "blocked_queue_disabled"
-        return result
-
-    last_run_at = await advisor_repository.latest_inactivity_analysis_at()
-    if last_run_at is not None and now - last_run_at < timedelta(hours=interval_hours):
-        result["status"] = "skipped_interval"
-        result["next_run_after"] = last_run_at + timedelta(hours=interval_hours)
-        return result
+        return {"agents": agents_log}
 
     evidence = await advisor_repository.collect_evidence(
         decision_hours=AUTONOMY_DECISION_HOURS,
@@ -249,7 +387,7 @@ async def run_advisor_autonomous_learning_once(
         result["status"] = "blocked_evidence_unavailable"
         result["missing_sources"] = unavailable
         result["errors"] = len(unavailable)
-        return result
+        return {"agents": agents_log}
     report = build_agent_advisor_report(evidence)
     recommendations_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     for item in report.get("recommendations") or []:
@@ -265,16 +403,68 @@ async def run_advisor_autonomous_learning_once(
     queued_today = await advisor_repository.count_advisor_hypotheses_queued_since(
         since=utc_day_start
     )
+    awaiting_runner = await advisor_repository.count_advisor_runs_awaiting_runner()
+    result["advisor_runs_awaiting_runner"] = awaiting_runner
+    result["agents_not_analysed"] = 0
     queued_this_run = 0
     result["status"] = "ran"
-    for row in report.get("agents") or []:
+
+    def budget() -> tuple[bool, str]:
+        if queued_today + queued_this_run >= daily_limit:
+            return False, "daily_limit_reached"
+        if awaiting_runner + queued_this_run >= MAX_ADVISOR_RUNS_AWAITING_RUNNER:
+            # The previous hand-off has not been claimed by the research
+            # runner yet (runner disabled, busy or down). Queueing more would
+            # only pile up work nobody executes.
+            return False, "research_runner_backlog"
+        return True, ""
+
+    def economic_priority(row: dict[str, Any]) -> float:
+        rationale = ((row.get("inactivity") or {}).get("hypothesis") or {}).get("economic_rationale") or {}
+        try:
+            return float(rationale.get("priority_score") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    # The daily slot goes to the hypothesis with the largest expected net
+    # value, not to the lowest agent number. Ties keep report order.
+    ranked_rows = sorted(report.get("agents") or [], key=lambda row: -economic_priority(row))
+    for row in ranked_rows:
         analysis = row.get("inactivity")
+        agent_entry = {
+            "agent_id": row.get("agent_id"),
+            "agent_number": row.get("agent_number"),
+            "lineage": row.get("lineage"),
+            "root_cause": (row.get("root_cause") or {}).get("classification"),
+        }
         if not analysis:
+            result["agents_not_analysed"] += 1
+            agents_log.append({**agent_entry, "analysed": False, "reason": _not_analysed_reason(row)})
             continue
         hypothesis = analysis.get("hypothesis") or {}
         gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
-        if analysis.get("classification") == CLASS_INSUFFICIENT_EVIDENCE or (
+        if analysis.get("classification") == CLASS_TRADING:
+            # Trading agents are improved through the Learning Analyzer track
+            # (LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED) on closed outcomes,
+            # with its own evidence floors; the advisor does not duplicate it.
+            hand_off = _hand_off(
+                "not_applicable", "trading_agent_uses_learning_analyzer_track",
+                analyzer_track_enabled=bool(
+                    getattr(settings, "learning_auto_paper_analysis_enabled", False)
+                    and getattr(settings, "learning_auto_strategy_evolution_enabled", False)
+                ),
+            )
+        elif analysis.get("classification") in {CLASS_TECHNICAL_FAULT, CLASS_STRUCTURAL}:
+            # A broken flow or an unreachable signal is not "waiting": more
+            # decisions cannot fix it, so name the blocker instead of hiding
+            # it behind evidence gaps.
+            hand_off = _hand_off(
+                "blocked",
+                ",".join(hypothesis.get("blockers") or []) or str(analysis.get("classification")),
+                classification=analysis.get("classification"),
+            )
+        elif analysis.get("classification") == CLASS_INSUFFICIENT_EVIDENCE or (
             hypothesis.get("kind") != HYPOTHESIS_PARAMETER and gaps
         ):
             # Register what is missing and keep collecting; the next cycle
@@ -287,12 +477,29 @@ async def run_advisor_autonomous_learning_once(
             )
         elif hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
             hand_off = _hand_off("not_applicable", "no_parameter_hypothesis")
-        elif hypothesis.get("blockers"):
+        elif any(
+            str(blocker).startswith("no_economic_case:missed_trades_unprofitable")
+            for blocker in hypothesis.get("blockers") or []
+        ):
+            # The trades a lower threshold would add lose money after costs:
+            # not trading is the economically correct decision.
             hand_off = _hand_off(
-                "waiting_for_evidence" if "insufficient_evidence_observation_only" in hypothesis["blockers"] else "blocked",
+                "not_applicable", "abstaining_is_economically_correct",
+                economic_rationale=hypothesis.get("economic_rationale"),
+            )
+        elif hypothesis.get("blockers"):
+            waiting = any(
+                blocker == "insufficient_evidence_observation_only"
+                or str(blocker).startswith("no_economic_case:missed_trades_not_shown_profitable")
+                or str(blocker).startswith("no_economic_case:observation_only")
+                for blocker in hypothesis["blockers"]
+            )
+            hand_off = _hand_off(
+                "waiting_for_evidence" if waiting else "blocked",
                 ",".join(hypothesis["blockers"]),
                 evidence_gaps=gaps or None,
                 reassessment=analysis.get("reassessment"),
+                economic_rationale=hypothesis.get("economic_rationale"),
             )
         elif analysis.get("confidence") not in {"high", "medium"}:
             hand_off = _hand_off("blocked", "low_confidence")
@@ -308,12 +515,14 @@ async def run_advisor_autonomous_learning_once(
                 and (validation.get("follow_up") or {}).get("outcome") == "inconclusive"
                 and (validation.get("follow_up") or {}).get("stage") == "rejected"
             ):
+                available, budget_reason = budget()
                 hand_off = await _retry_after_inconclusive(
                     recommendation=recommendation, prior=validation.get("follow_up") or {},
                     settings=settings, advisor_repository=advisor_repository,
                     candidate_repository=candidate_repository,
                     evolution_repository=evolution_repository,
-                    daily_budget_available=queued_today + queued_this_run < daily_limit,
+                    daily_budget_available=available,
+                    budget_reason=budget_reason or "daily_limit_reached",
                 )
                 if hand_off["status"] == "queued":
                     queued_this_run += 1
@@ -331,8 +540,8 @@ async def run_advisor_autonomous_learning_once(
                     ",".join(validation.get("blockers") or []) or "not_queueable",
                     recommendation_id=recommendation.get("id"),
                 )
-            elif queued_today + queued_this_run >= daily_limit:
-                hand_off = _hand_off("deferred", "daily_limit_reached", recommendation_id=recommendation.get("id"))
+            elif not budget()[0]:
+                hand_off = _hand_off("deferred", budget()[1], recommendation_id=recommendation.get("id"))
             else:
                 try:
                     queued = await queue_recommendation_validation(
@@ -361,6 +570,17 @@ async def run_advisor_autonomous_learning_once(
             result["hypotheses_blocked"] += 1
         elif hand_off["status"] == "waiting_for_evidence":
             result["agents_waiting_for_evidence"] = int(result.get("agents_waiting_for_evidence") or 0) + 1
+        agents_log.append({
+            **agent_entry,
+            "analysed": True,
+            "economic_problem": ((row.get("economics") or {}).get("problem")),
+            "economic_priority": economic_priority(row),
+            "classification": analysis.get("classification"),
+            "confidence": analysis.get("confidence"),
+            "dataset_fingerprint": analysis.get("dataset_fingerprint"),
+            "hand_off_status": hand_off.get("status"),
+            "reason": hand_off.get("reason"),
+        })
         try:
             saved, created = await advisor_repository.save_inactivity_analysis(
                 analysis=analysis,
@@ -378,10 +598,18 @@ async def run_advisor_autonomous_learning_once(
                 f"{type(exc).__name__}: {exc} agent={row.get('agent_id')}",
                 flush=True,
             )
-    return result
+    if result["errors"]:
+        # A partially persisted cycle is not healthy. Keep the agent-level
+        # audit in the heartbeat and use the one-hour failed-cycle backoff,
+        # rather than silently delaying the retry for a full daily interval.
+        result["status"] = "failed"
+        result["error"] = f"{result['errors']} agent_analysis_persistence_errors"
+    return {"agents": agents_log}
 
 
 __all__ = [
+    "BLOCKED_RETRY_AFTER",
+    "MAX_ADVISOR_RUNS_AWAITING_RUNNER",
     "AUTONOMY_DECISION_HOURS",
     "AUTONOMY_OUTCOME_DAYS",
     "AUTONOMY_VERSION",

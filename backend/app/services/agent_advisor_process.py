@@ -109,8 +109,13 @@ def build_agent_process(
     recommendations: list[dict[str, Any]],
     hypothesis_outcome: dict[str, Any] | None,
     settings: dict[str, Any],
+    analyzer_track: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     steps: list[dict[str, Any]] = []
+    challenger_enabled = bool(settings.get("research_auto_challenger_enabled"))
+    shadow_enabled = bool(settings.get("paper_shadow_enabled"))
+    gate_enabled = bool(settings.get("paper_promotion_gate_enabled"))
+    hand_off: dict[str, Any] = {}
     auto_enabled = bool(settings.get("advisor_auto_hypothesis_enabled"))
     queue_enabled = bool(settings.get("advisor_validation_queue_enabled"))
     runner_enabled = bool(settings.get("research_auto_parameter_evolution_enabled"))
@@ -165,59 +170,107 @@ def build_agent_process(
         steps.append(_step(STEP_EVIDENCE, STATUS_DONE, "evidence_floor_met", None,
                            remaining_gaps=hand_off_gaps))
 
-    # 4. hypothesis
-    parameter_recs = [
-        rec for rec in recommendations
-        if (rec.get("validation") or {}).get("mechanism") == "autonomous_parameter_track"
-    ]
+    # 4-5. A trading agent is improved by the Learning Analyzer track on its
+    # closed PAPER outcomes; the advisor shows that track instead of a
+    # profitability proposal that no automatic job would ever queue.
+    analyzer_mode = classification == CLASS_TRADING and analyzer_track is not None
     primary = None
-    identity = hypothesis.get("hypothesis_identity_fingerprint")
-    if identity:
-        primary = next((rec for rec in parameter_recs if rec.get("hypothesis_identity_fingerprint") == identity), None)
-    if primary is None and parameter_recs:
-        primary = parameter_recs[0]
-    if classification in {CLASS_STRUCTURAL, CLASS_TECHNICAL_FAULT} and hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
-        steps.append(_step(STEP_HYPOTHESIS, STATUS_BLOCKED, ",".join(hypothesis.get("blockers") or []) or classification,
-                           hypothesis.get("reason")))
-    elif hypothesis.get("kind") == HYPOTHESIS_PARAMETER or primary is not None:
-        source = hypothesis if hypothesis.get("kind") == HYPOTHESIS_PARAMETER else (primary or {}).get("proposed_change") or {}
-        parent = ((primary or {}).get("validation") or {}).get("parent") or hypothesis.get("parent")
-        steps.append(_step(STEP_HYPOTHESIS, STATUS_DONE, f"{source.get('parameter')}:{source.get('direction')}", None,
-                           parameter=source.get("parameter"), direction=source.get("direction"),
-                           evidence_tier=hypothesis.get("evidence_tier") or (primary or {}).get("evidence_tier"),
-                           parent_kind=parent.get("kind") if isinstance(parent, dict) else None))
-    elif classification == CLASS_LEGITIMATE_WAITING:
-        steps.append(_step(STEP_HYPOTHESIS, STATUS_NOT_APPLICABLE, "legitimate_waiting",
-                           _text("Ingen hypotes: agenten väntar på sin regim.", "No hypothesis: the agent waits for its regime.")))
+    if analyzer_mode:
+        track = analyzer_track or {}
+        run = track.get("run")
+        hand_off = {}
+        if run:
+            validation = dict(track.get("validation") or {})
+            v_status = str(validation.get("status") or "queued")
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_DONE,
+                               f"learning_analyzer:{run.get('parameter')}:{run.get('direction')}", None,
+                               parameter=run.get("parameter"), direction=run.get("direction"),
+                               track="learning_analyzer", parent_kind=track.get("parent_kind")))
+            steps.append(_step(STEP_HAND_OFF, STATUS_DONE, v_status, None,
+                               run_id=validation.get("run_id"), candidate_id=validation.get("candidate_id")))
+        else:
+            validation = {}
+            v_status = "not_queued"
+            if not track.get("enabled"):
+                steps.append(_step(STEP_HYPOTHESIS, STATUS_BLOCKED, "learning_auto_strategy_evolution_disabled",
+                                   _text("Handlande agenter förbättras via Learning Analyzer-spåret, som är avstängt (LEARNING_AUTO_PAPER_ANALYSIS_ENABLED + LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED).",
+                                         "Trading agents are improved through the Learning Analyzer track, which is disabled (LEARNING_AUTO_PAPER_ANALYSIS_ENABLED + LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED).")))
+            else:
+                steps.append(_step(STEP_HYPOTHESIS, STATUS_WAITING, "learning_analyzer_evidence_floor",
+                                   _text("Learning Analyzer bildar en hypotes först när stängda affärer når evidensgolven (urval, vinnare, förlorare, effekt, rank-IC).",
+                                         "The Learning Analyzer forms a hypothesis only once closed trades meet its evidence floors (sample, winners, losers, effect, rank IC)."),
+                                   closed_outcomes_in_window=track.get("closed_outcomes_in_window"),
+                                   min_sample_size=track.get("min_sample_size"),
+                                   min_winner_samples=track.get("min_winner_samples"),
+                                   min_loser_samples=track.get("min_loser_samples")))
+            steps.append(_step(STEP_HAND_OFF, STATUS_NOT_STARTED, None))
     else:
-        steps.append(_step(STEP_HYPOTHESIS, STATUS_NOT_STARTED, None))
+        # 4. hypothesis
+        parameter_recs = [
+            rec for rec in recommendations
+            if (rec.get("validation") or {}).get("mechanism") == "autonomous_parameter_track"
+        ]
+        primary = None
+        identity = hypothesis.get("hypothesis_identity_fingerprint")
+        if identity:
+            primary = next((rec for rec in parameter_recs if rec.get("hypothesis_identity_fingerprint") == identity), None)
+        if primary is None and parameter_recs:
+            primary = parameter_recs[0]
+        if classification in {CLASS_STRUCTURAL, CLASS_TECHNICAL_FAULT} and hypothesis.get("kind") != HYPOTHESIS_PARAMETER:
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_BLOCKED, ",".join(hypothesis.get("blockers") or []) or classification,
+                               hypothesis.get("reason")))
+        elif ((hypothesis.get("economic_rationale") or {}).get("abstain_is_correct")):
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_NOT_APPLICABLE, "abstaining_is_economically_correct",
+                               _text("De affärer en lägre tröskel skulle släppa igenom hade förlorat pengar efter kostnader. Att inte handla är rätt.",
+                                     "The trades a lower threshold would admit would have lost money after costs. Not trading is correct."),
+                               economic_rationale=hypothesis.get("economic_rationale")))
+        elif hypothesis.get("kind") == HYPOTHESIS_PARAMETER and any(
+            str(blocker).startswith("no_economic_case:") for blocker in hypothesis.get("blockers") or []
+        ):
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_WAITING,
+                               ",".join(b for b in hypothesis.get("blockers") or [] if str(b).startswith("no_economic_case:")),
+                               _text("Hypotesen saknar ännu ett belagt ekonomiskt syfte; systemet samlar framåtutfall.",
+                                     "The hypothesis has no established economic purpose yet; the system is collecting forward outcomes."),
+                               economic_rationale=hypothesis.get("economic_rationale")))
+        elif hypothesis.get("kind") == HYPOTHESIS_PARAMETER or primary is not None:
+            source = hypothesis if hypothesis.get("kind") == HYPOTHESIS_PARAMETER else (primary or {}).get("proposed_change") or {}
+            parent = ((primary or {}).get("validation") or {}).get("parent") or hypothesis.get("parent")
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_DONE, f"{source.get('parameter')}:{source.get('direction')}", None,
+                               parameter=source.get("parameter"), direction=source.get("direction"),
+                               evidence_tier=hypothesis.get("evidence_tier") or (primary or {}).get("evidence_tier"),
+                               parent_kind=parent.get("kind") if isinstance(parent, dict) else None))
+        elif classification == CLASS_LEGITIMATE_WAITING:
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_NOT_APPLICABLE, "legitimate_waiting",
+                               _text("Ingen hypotes: agenten väntar på sin regim.", "No hypothesis: the agent waits for its regime.")))
+        else:
+            steps.append(_step(STEP_HYPOTHESIS, STATUS_NOT_STARTED, None))
 
-    # 5. hand-off
-    validation = (primary or {}).get("validation") or {}
-    v_status = str(validation.get("status") or "not_queued")
-    blockers = list(validation.get("blockers") or [])
-    persisted = (inactivity or {}).get("persisted") or {}
-    hand_off = persisted.get("hand_off") or {}
-    if primary is None:
-        steps.append(_step(STEP_HAND_OFF, STATUS_NOT_STARTED, None))
-    elif v_status != "not_queued":
-        steps.append(_step(STEP_HAND_OFF, STATUS_DONE, v_status, None, run_id=validation.get("run_id"),
-                           candidate_id=validation.get("candidate_id")))
-    elif blockers:
-        steps.append(_step(STEP_HAND_OFF, STATUS_BLOCKED, ",".join(blockers),
-                           _text("Hypotesen kan inte köas förrän blockeringarna är lösta.",
-                                 "The hypothesis cannot be queued until the blockers are resolved."),
-                           persisted_hand_off=hand_off.get("status")))
-    elif not queue_enabled:
-        steps.append(_step(STEP_HAND_OFF, STATUS_BLOCKED, "advisor_validation_queue_disabled",
-                           _text("ADVISOR_VALIDATION_QUEUE_ENABLED är av.", "ADVISOR_VALIDATION_QUEUE_ENABLED is off.")))
-    elif not auto_enabled:
-        steps.append(_step(STEP_HAND_OFF, STATUS_WAITING, "operator_or_auto_hypothesis",
-                           _text("Köbar: operatör eller ADVISOR_AUTO_HYPOTHESIS_ENABLED.",
-                                 "Queueable: operator or ADVISOR_AUTO_HYPOTHESIS_ENABLED.")))
-    else:
-        steps.append(_step(STEP_HAND_OFF, STATUS_WAITING, str(hand_off.get("status") or "awaiting_autonomy_cycle"),
-                           None, persisted_hand_off=hand_off))
+        # 5. hand-off
+        validation = (primary or {}).get("validation") or {}
+        v_status = str(validation.get("status") or "not_queued")
+        blockers = list(validation.get("blockers") or [])
+        persisted = (inactivity or {}).get("persisted") or {}
+        hand_off = persisted.get("hand_off") or {}
+        if primary is None:
+            steps.append(_step(STEP_HAND_OFF, STATUS_NOT_STARTED, None))
+        elif v_status != "not_queued":
+            steps.append(_step(STEP_HAND_OFF, STATUS_DONE, v_status, None, run_id=validation.get("run_id"),
+                               candidate_id=validation.get("candidate_id")))
+        elif blockers:
+            steps.append(_step(STEP_HAND_OFF, STATUS_BLOCKED, ",".join(blockers),
+                               _text("Hypotesen kan inte köas förrän blockeringarna är lösta.",
+                                     "The hypothesis cannot be queued until the blockers are resolved."),
+                               persisted_hand_off=hand_off.get("status")))
+        elif not queue_enabled:
+            steps.append(_step(STEP_HAND_OFF, STATUS_BLOCKED, "advisor_validation_queue_disabled",
+                               _text("ADVISOR_VALIDATION_QUEUE_ENABLED är av.", "ADVISOR_VALIDATION_QUEUE_ENABLED is off.")))
+        elif not auto_enabled:
+            steps.append(_step(STEP_HAND_OFF, STATUS_WAITING, "operator_or_auto_hypothesis",
+                               _text("Köbar: operatör eller ADVISOR_AUTO_HYPOTHESIS_ENABLED.",
+                                     "Queueable: operator or ADVISOR_AUTO_HYPOTHESIS_ENABLED.")))
+        else:
+            steps.append(_step(STEP_HAND_OFF, STATUS_WAITING, str(hand_off.get("status") or "awaiting_autonomy_cycle"),
+                               None, persisted_hand_off=hand_off))
 
     # 6..12 from the follow-up ledger
     ledger = hypothesis_outcome or {}
@@ -258,6 +311,18 @@ def build_agent_process(
                 )
             if code == STEP_VALIDATION and reached_status == STATUS_WAITING and not runner_enabled:
                 reason = "research_auto_parameter_evolution_disabled"
+            # A downstream stage whose worker flag is off would otherwise look
+            # like ordinary waiting; name the switch instead.
+            if code == STEP_EVIDENCE_POLICY and stage == "validated" and not challenger_enabled:
+                reason = "research_auto_challenger_disabled"
+            if code == STEP_CHALLENGER and stage == "challenger" and not shadow_enabled:
+                reached_status, reason = STATUS_WAITING, "paper_shadow_disabled"
+            if code == STEP_GATE and stage in {"shadow_completed", "promotion_deferred"} and not gate_enabled:
+                reason = "paper_promotion_gate_disabled"
+            if code == STEP_PAPER and stage == "promoted":
+                # Promotion creates a PENDING activation only; PENDING to
+                # ACTIVE is an explicit operator transition.
+                reason = "promoted_activation_requires_operator_approval"
             lesson = ledger.get("lesson") if isinstance(ledger.get("lesson"), dict) else None
             steps.append(_step(code, reached_status, str(reason) if reason else None,
                                (lesson or {}).get("text") if lesson else None,

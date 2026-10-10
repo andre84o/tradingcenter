@@ -1,0 +1,108 @@
+# Strategy Advisor: autonomous self-learning activation plan
+
+This document is the verified plan for turning on autonomous learning for the
+five PAPER agents. It changes no environment by itself. Every flag below
+defaults to `false`; enable them one step at a time on the VPS, in the order
+given, and check the listed signal before the next step.
+
+## The chain and who runs it
+
+| Step | Code | Service | Flag |
+| --- | --- | --- | --- |
+| Agent decisions, Risk Guard | colony | `tradingcenter-colony` | (running) |
+| Closed outcomes | `workers/learning.py` | `tradingcenter-learning` | `LEARNING_ENABLED` |
+| 24h root cause, multi-period inactivity, evidence gaps | `agent_advisor.py`, `agent_inactivity_learning.py` | API (report) and learning (autonomy) | none (read-only) |
+| Inactive agent → hypothesis → queue | `agent_advisor_autonomy.py` | `tradingcenter-learning` | `ADVISOR_AUTO_HYPOTHESIS_ENABLED` (+ queue, follow-up) |
+| Trading/losing agent → hypothesis → queue | `paper_learning_analysis.py`, `autonomous_strategy_evolution.py` | `tradingcenter-learning` | `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED` + `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED` |
+| Historical validation (discovery/holdout walk-forward) | `autonomous_parameter_evolution.py` | `tradingcenter-research-runner` | `RESEARCH_ISOLATED_RUNNER_ENABLED` + `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED` |
+| Evidence Policy → challenger | `autonomous_challenger_bridge.py` | `tradingcenter-research-runner` | `RESEARCH_AUTO_CHALLENGER_ENABLED` |
+| PAPER Shadow → Promotion Gate → PENDING activation | `workers/paper_shadow.py` | `tradingcenter-paper-shadow` | `PAPER_SHADOW_ENABLED`, `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED` |
+| Follow-up ledger (both tracks) | `agent_advisor_followup.py` | `tradingcenter-learning` | `ADVISOR_FOLLOWUP_ENABLED` |
+
+All services read `/etc/tradingcenter/.env`, so one file controls every flag.
+
+## Prerequisites
+
+1. Migrations `079`, `080` and `081` are applied (on the legacy VPS ledger via
+   `deploy/apply-postgres-migrations.sh --apply-explicit … --acknowledge-legacy-ledger`,
+   see `docs/migration-ledger-legacy.md`). `081` adds the autonomy run log;
+   without it the report shows the `autonomy_runs` evidence section as
+   unavailable and the job falls back to its older interval guard.
+2. The Strategy Advisor report loads with `LEARNING_ENABLED=true` and shows a
+   process strip for each of the five agents.
+
+## Activation order
+
+| # | Set in `/etc/tradingcenter/.env` | Restart | Verify before continuing |
+| --- | --- | --- | --- |
+| 1 | `ADVISOR_FOLLOWUP_ENABLED=true` | learning | Log line `advisor_followup_rows=…`, no `advisor_followup_errors`. Read-only derivation; safe on its own. |
+| 2 | `ADVISOR_VALIDATION_QUEUE_ENABLED=true` | api, learning | The dashboard queue button appears on queueable recommendations. Nothing is queued automatically yet. |
+| 3 | `ADVISOR_AUTO_HYPOTHESIS_ENABLED=true` (requires 1 and 2; defaults `ADVISOR_AUTO_HYPOTHESIS_DAILY_LIMIT=1`, `…_INTERVAL_HOURS=24`) | learning | Log line `[learning] advisor_autonomy status=ran …` within one poll; Strategy Advisor → "Autonomous learning" shows the latest cycle and every agent with its classification and hand-off. At most one run is queued and it stays `queued` (research runner still off). |
+| 4 | `RESEARCH_ISOLATED_RUNNER_ENABLED=true`, `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED=true` | research-runner, research | The queued run is claimed when candidate validation is idle (`[research-runner] parameter_evolution … status=completed`). The process strip moves to `historical_validation`. |
+| 5 | `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED=true`, `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED=true` | learning | Trading agents' process strip shows the Learning Analyzer track waiting on its evidence floors (30 closed outcomes, 10 winners, 10 losers) or a linked run. |
+| 6 | `RESEARCH_AUTO_CHALLENGER_ENABLED=true` | research-runner | Validated runs leave `research_auto_challenger_disabled`; the bridge records READY / WAITING / BLOCKED. |
+| 7 | `PAPER_SHADOW_ENABLED`, `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED` (the existing `deploy/setup-paper-shadow.sh` path) | paper-shadow | Challengers start shadows; the gate records decisions. Activation stays PENDING until an operator approves it. |
+
+Keep `PAPER_CHAMPION_EXECUTION_ENABLED`, `PAPER_AUTOMATIC_ROLLBACK_ENABLED` and
+LIVE unchanged; they are outside this plan and require a separate decision.
+
+## What the system does once enabled
+
+* Every 24 hours (configurable) the learning worker analyses all PAPER agents
+  independently over 90 days of decisions, classifies each one as trading,
+  legitimate waiting, miscalibrated threshold, structural, technical fault or
+  insufficient evidence, and persists the analysis per dataset fingerprint.
+  A changed dataset is re-analysed on the next cycle; an unchanged one only
+  refreshes its hand-off.
+* Each cycle writes a heartbeat (`agent_advisor_autonomy_runs`) whatever its
+  outcome. A blocked cycle (missing evidence source, failure) is retried after
+  one hour, not on every 5-minute poll, and is shown as a finding.
+* An eligible hypothesis is queued through the same queue the operator uses,
+  with all checks: replay-faithful parent (seed or verified legacy runtime
+  parent), registry sweep, evidence above observation tier, no prior
+  `not_supported` outcome, no duplicate identity, the persisted UTC daily
+  limit, and at most one advisor run waiting for the research runner.
+* Insufficient evidence is recorded as `waiting_for_evidence` with the missing
+  floors and an estimated time to reach them. Technical faults and structural
+  problems are recorded as `blocked` with their cause.
+* Inconclusive validations are retried only with a genuinely new historical
+  window (`agent_advisor_retry.py`); refuted hypotheses are never requeued.
+* The follow-up ledger covers advisor and Learning Analyzer hypotheses, so a
+  failure on either track is learned once.
+
+## Economic objective
+
+Autonomy serves long-term risk-adjusted net profit, not activity. Before
+anything is queued the hypothesis must carry an economic purpose
+(`economic_rationale`): an inactive agent only gets a "lower threshold"
+hypothesis when the trades it passed on are shown profitable after costs
+(forward outcomes, conservative stop/target valuation); when they would have
+lost money, not trading is recorded as the correct decision. Losing agents get
+changes that target an established loss cause, never more trades. A
+validated child must beat its parent on drawdown-adjusted return and on the
+share of losing windows, not only on mean return. See
+`docs/architecture.md` → "Strategy Advisor economic objective".
+
+The forward outcomes come from `decision_forward_outcomes`, which the learning
+worker labels when `LEARNING_ENABLED=true` (horizons include 240 and 1440
+minutes by default via `LEARNING_HORIZONS_MINUTES`). If those horizons are
+removed, inactive agents stay `waiting_for_evidence`.
+
+## PAPER self-repair: what exists and what is missing
+
+The research and proof half of the loop exists. Putting a proven strategy into
+PAPER trading and taking it back out automatically does not.
+
+| Step | Exists today | Missing |
+| --- | --- | --- |
+| 1. Detect a weak strategy | Advisor root cause, multi-period inactivity, profitability tiers per agent; Champion Health for the Champion agent. | No health/halt signal for the five evolution agents; Champion Health covers only the Champion. |
+| 2. Research an improvement | Advisor and Learning Analyzer hypotheses, bounded parameter sweeps, legacy runtime parents. | Nothing structural once the flags above are on. |
+| 3. Prove it | Purged walk-forward discovery/holdout, Evidence Policy, challenger bridge, PAPER Shadow, Promotion Gate. | PAPER Shadow measures forward signal quality only (no fills, PnL, costs or drawdown); it compares against the single global Champion, not the weak parent agent; gate thresholds are marked provisional/uncalibrated. |
+| 4. Activate in PAPER | Promotion writes `champion_history` and a PENDING activation; the operator CLI moves it to ACTIVE, which overwrites one existing agent's genome and records `previous_genome`. | Only one global Champion slot, seeded from the agent with the best equity; the target agent is not matched to the child's lineage; ACTIVE requires `operator_approved` and `no_lookahead_approved` plus `PAPER_CHAMPION_EXECUTION_ENABLED`; the agent must be flat. |
+| 5. Roll back automatically | `PAPER_AUTOMATIC_ROLLBACK_ENABLED` records a rollback and stages a PENDING rollback activation when the Champion agent is halted by Champion Health. | Rollback only triggers on a halt, only stages provenance, and restoring still needs the operator transition, revocation while flat and clearing the halt; nothing covers the evolution agents. |
+
+A later, separately approved step would need: per-lineage (or per-agent)
+champion slots so a proven child replaces its own parent agent; forward PAPER
+economic evidence (fills, costs, PnL, drawdown) in shadow; health and halt for
+each evolution agent; and a reviewed policy for which approvals may be
+automated. None of this is implemented here.

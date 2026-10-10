@@ -1051,7 +1051,13 @@ def build_agent_recommendations(
     return recommendations
 
 
+# Public alias: the report's process view maps Learning Analyzer runs with
+# the same status semantics as advisor recommendations.
+run_status = _run_status
+
+
 __all__ = [
+    "run_status",
     "MAX_RECOMMENDATIONS_PER_AGENT",
     "MECHANISM_PARAMETER_TRACK",
     "RECOMMENDATIONS_VERSION",

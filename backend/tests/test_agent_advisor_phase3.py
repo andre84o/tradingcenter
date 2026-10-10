@@ -562,13 +562,26 @@ class _Settings:
 
 
 class _AdvisorRepository:
-    def __init__(self, evidence, last_at=None, queued_today=0):
+    def __init__(self, evidence, last_at=None, queued_today=0, awaiting_runner=0, last_run=None):
         self.evidence = evidence
         self.last_at = last_at
         self.queued_today = queued_today
+        self.awaiting_runner = awaiting_runner
+        self.last_run = last_run
         self.saved = []
+        self.runs = []
         self.collect_calls = []
         self.count_calls = []
+
+    async def latest_autonomy_run(self):
+        return self.last_run
+
+    async def save_autonomy_run(self, *, run):
+        self.runs.append(run)
+        return {"id": len(self.runs), "status": run["status"], "observed_at": run["observed_at"]}
+
+    async def count_advisor_runs_awaiting_runner(self):
+        return self.awaiting_runner
 
     async def latest_inactivity_analysis_at(self):
         return self.last_at
@@ -754,8 +767,14 @@ def test_config_validators_keep_autonomy_behind_learning_and_queue() -> None:
         Settings(advisor_auto_hypothesis_daily_limit=6)
     with pytest.raises(ValueError, match="INACTIVITY_WINDOW_DAYS"):
         Settings(advisor_inactivity_window_days=7)
+    with pytest.raises(ValueError, match="ADVISOR_FOLLOWUP_ENABLED=true"):
+        Settings(
+            advisor_auto_hypothesis_enabled=True, advisor_validation_queue_enabled=True,
+            learning_enabled=True, database_backend="postgres", database_url="postgresql://x/y",
+        )
     ok = Settings(
         advisor_auto_hypothesis_enabled=True, advisor_validation_queue_enabled=True,
+        advisor_followup_enabled=True,
         learning_enabled=True, database_backend="postgres", database_url="postgresql://x/y",
     )
     assert ok.advisor_auto_hypothesis_daily_limit == 1

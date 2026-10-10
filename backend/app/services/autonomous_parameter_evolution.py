@@ -90,8 +90,14 @@ PARAMETER_EXPERIMENT_IDENTITY_VERSION = (
 )
 PARAMETER_COMPARISON_VERSION = "autonomous-parameter-comparison-v1"
 PARAMETER_COMPARISON_POLICY_VERSION = (
-    "discovery-selection-holdout-confirmation-v1"
+    "discovery-selection-holdout-confirmation-v2-risk-adjusted"
 )
+# TradingCenter optimises long-term risk-adjusted net profit. A child that
+# earns more by taking disproportionately more drawdown, or that loses in
+# more windows than its parent, is not an improvement. Provisional and
+# uncalibrated like the other research thresholds; it only tightens.
+ECONOMIC_RISK_POLICY_VERSION = "child-vs-parent-risk-adjusted-v1"
+ECONOMIC_DRAWDOWN_FLOOR_PCT = Decimal("0.5")
 PARAMETER_VALIDATION_VERSION = "autonomous-parameter-evolution-v1"
 EXPERIMENT_TYPE = "autonomous_parameter_evolution"
 BASELINE_VARIANT_KEY = "parent"
@@ -778,6 +784,93 @@ def _symbol_delta(
     }
 
 
+def _window_loss_share(summary: dict[str, Any]) -> Decimal | None:
+    windows = [item for item in summary.get("windows") or [] if isinstance(item, dict)]
+    values = []
+    for item in windows:
+        value = (item.get("strategy") or {}).get("return_pct")
+        try:
+            values.append(Decimal(str(value)))
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+    if not values:
+        return None
+    return Decimal(sum(1 for value in values if value < 0)) / Decimal(len(values))
+
+
+def economic_risk_check(
+    parent: dict[str, Any],
+    child: dict[str, Any],
+) -> dict[str, Any]:
+    """Child vs parent on drawdown-adjusted return and loss-window share.
+
+    ``parent``/``child`` are experiment results with a compact walk-forward
+    ``summary``. Missing risk metrics fail closed (``passed`` false with
+    ``risk_metrics_missing``).
+    """
+
+    def metrics(result: dict[str, Any]) -> dict[str, Any]:
+        summary = result.get("summary") or {}
+        strategy = summary.get("strategy") or {}
+        try:
+            mean = Decimal(str(strategy.get("mean_return_pct")))
+            drawdown = Decimal(str(strategy.get("worst_max_drawdown_pct")))
+        except (InvalidOperation, ValueError, TypeError):
+            return {"available": False}
+        if not mean.is_finite() or not drawdown.is_finite():
+            return {"available": False}
+        loss_share = _window_loss_share(summary)
+        risk_adjusted = mean / max(abs(drawdown), ECONOMIC_DRAWDOWN_FLOOR_PCT)
+        return {
+            "available": loss_share is not None,
+            "mean_return_pct": mean,
+            "worst_max_drawdown_pct": abs(drawdown),
+            "risk_adjusted_return": risk_adjusted,
+            "loss_window_share": loss_share,
+        }
+
+    parent_metrics = metrics(parent)
+    child_metrics = metrics(child)
+    if not parent_metrics["available"] or not child_metrics["available"]:
+        return {
+            "policy_version": ECONOMIC_RISK_POLICY_VERSION,
+            "passed": False,
+            "reason": "risk_metrics_missing",
+            "parent": {k: str(v) if isinstance(v, Decimal) else v for k, v in parent_metrics.items()},
+            "child": {k: str(v) if isinstance(v, Decimal) else v for k, v in child_metrics.items()},
+        }
+    checks = {
+        "risk_adjusted_return_not_worse": (
+            child_metrics["risk_adjusted_return"] >= parent_metrics["risk_adjusted_return"]
+        ),
+        "loss_window_share_not_worse": (
+            child_metrics["loss_window_share"] <= parent_metrics["loss_window_share"]
+        ),
+    }
+    failed = sorted(name for name, passed in checks.items() if not passed)
+    return {
+        "policy_version": ECONOMIC_RISK_POLICY_VERSION,
+        "passed": not failed,
+        "reason": None if not failed else ",".join(failed),
+        "checks": checks,
+        "parent": {k: str(v) for k, v in parent_metrics.items() if k != "available"},
+        "child": {k: str(v) for k, v in child_metrics.items() if k != "available"},
+        "deltas": {
+            "mean_return_pct": str(child_metrics["mean_return_pct"] - parent_metrics["mean_return_pct"]),
+            "worst_max_drawdown_pct": str(
+                child_metrics["worst_max_drawdown_pct"] - parent_metrics["worst_max_drawdown_pct"]
+            ),
+            "risk_adjusted_return": str(
+                child_metrics["risk_adjusted_return"] - parent_metrics["risk_adjusted_return"]
+            ),
+            "loss_window_share": str(
+                child_metrics["loss_window_share"] - parent_metrics["loss_window_share"]
+            ),
+        },
+        "drawdown_floor_pct": str(ECONOMIC_DRAWDOWN_FLOOR_PCT),
+    }
+
+
 def _eligibility(
     *,
     stage_results: dict[str, dict[str, Any]],
@@ -820,6 +913,14 @@ def select_discovery_winner(
             for symbol, item in per_symbol.items()
             if item.get("integrity_error")
         )
+        risk = {
+            symbol: economic_risk_check(
+                discovery[symbol][BASELINE_VARIANT_KEY],
+                discovery[symbol][key],
+            )
+            for symbol in plan["symbols"]
+        }
+        risk_ok = all(item["passed"] for item in risk.values())
         means = [
             Decimal(item["mean_child_minus_parent_return_pct"])
             for item in per_symbol.values()
@@ -844,11 +945,13 @@ def select_discovery_winner(
                 "child_challenger_gate": eligibility,
                 "integrity_reasons": integrity,
                 "beats_parent_on_every_symbol": all_positive,
+                "risk_adjusted_not_worse_on_every_symbol": risk_ok,
+                "economic_risk_check": risk,
                 "worst_symbol_mean_delta_pct": (
                     str(min(means)) if means else None
                 ),
                 "qualified": bool(
-                    all_positive and eligibility.get("eligible") is True
+                    all_positive and risk_ok and eligibility.get("eligible") is True
                 ),
             }
         )
@@ -904,6 +1007,7 @@ def compare_holdout(
     per_symbol: dict[str, Any] = {}
     regime_rows: dict[str, list[Decimal]] = {}
     eligibility: dict[str, Any] = {}
+    economic_risk: dict[str, Any] = {}
 
     if variant is None:
         classification = (
@@ -950,6 +1054,17 @@ def compare_holdout(
             variant_key=key,
             settings=settings,
         )
+        economic_risk = {
+            symbol: economic_risk_check(
+                holdout[symbol][BASELINE_VARIANT_KEY],
+                holdout[symbol][key],
+            )
+            for symbol in plan["symbols"]
+        }
+        risk_missing = any(
+            item.get("reason") == "risk_metrics_missing" for item in economic_risk.values()
+        )
+        risk_ok = all(item["passed"] for item in economic_risk.values())
         checks = eligibility.get("checks") or {}
         adequate = bool(
             (checks.get("minimum_windows") or {}).get("passed")
@@ -958,15 +1073,20 @@ def compare_holdout(
         every_symbol_positive = bool(per_symbol) and all(
             bool(item.get("positive")) for item in per_symbol.values()
         )
-        if integrity:
+        if integrity or risk_missing:
             classification = "INCONCLUSIVE"
             decision = "RESEARCH_REVIEW_REQUIRED"
         elif not adequate:
             classification = "INCONCLUSIVE"
             decision = "INSUFFICIENT_EVIDENCE"
-        elif eligibility.get("eligible") is True and every_symbol_positive:
+        elif eligibility.get("eligible") is True and every_symbol_positive and risk_ok:
             classification = "SUCCESS"
             decision = "CHILD_CONFIRMED_ON_HOLDOUT_AGAINST_PARENT"
+        elif eligibility.get("eligible") is True and every_symbol_positive:
+            # Higher return bought with disproportionate drawdown or more
+            # losing windows is not an improvement.
+            classification = "FAILED_SUCCESS_CRITERIA"
+            decision = "CHILD_NOT_BETTER_RISK_ADJUSTED"
         else:
             classification = "FAILED_SUCCESS_CRITERIA"
             decision = "CHILD_DID_NOT_CONFIRM_ON_HOLDOUT"
@@ -998,6 +1118,7 @@ def compare_holdout(
         "decision": decision,
         "holdout_per_symbol": per_symbol,
         "holdout_child_challenger_gate": eligibility,
+        "holdout_economic_risk_check": economic_risk,
         "regime_paired_deltas": regime_paired_deltas,
         "integrity_reasons": sorted(set(integrity)),
         "selection_trial_count": int(selection.get("selection_trial_count") or 0),
@@ -1341,6 +1462,8 @@ async def run_parameter_evolution(
 
 
 __all__ = [
+    "ECONOMIC_RISK_POLICY_VERSION",
+    "economic_risk_check",
     "AutonomousParameterEvolutionBlocked",
     "BASELINE_VARIANT_KEY",
     "PARAMETER_COMPARISON_VERSION",

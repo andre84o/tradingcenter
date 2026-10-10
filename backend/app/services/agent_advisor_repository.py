@@ -25,6 +25,9 @@ from app.services.champion_health_repository import (
     PostgresChampionHealthRepository,
 )
 from app.services.clock import utc_now
+from app.services.autonomous_strategy_evolution import (
+    AUTONOMOUS_EVOLUTION_VERSION,
+)
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
@@ -49,6 +52,7 @@ MAX_AGENTS = 200
 DEFAULT_INACTIVITY_WINDOW_DAYS = 90
 MAX_INACTIVITY_WINDOW_DAYS = 120
 HYPOTHESIS_OUTCOME_LIMIT = 300
+MAX_MISSED_ROWS = 30000
 RESEARCH_RECOMMENDATION_LIMIT = 5
 PROMOTION_DECISION_LIMIT = 20
 LEARNING_BACKLOG_GRACE = timedelta(hours=1)
@@ -324,6 +328,15 @@ class PostgresAgentAdvisorRepository:
                 "inactivity_analyses",
                 lambda: self._latest_inactivity_analyses(conn),
             )
+            evidence["missed_opportunities"] = await section(
+                "missed_opportunities",
+                lambda: self._missed_opportunities(conn, agent_ids, inactivity_since),
+            )
+            autonomy_runs = await section(
+                "autonomy_runs",
+                lambda: self._latest_autonomy_runs(conn, limit=1),
+            )
+            evidence["autonomy_last_run"] = (autonomy_runs or [None])[0]
             evidence["outcomes"] = await section(
                 "outcomes",
                 lambda: self._outcomes(conn, agent_ids, outcome_since),
@@ -890,6 +903,65 @@ class PostgresAgentAdvisorRepository:
         )
         return [*decisions, *risk]
 
+    async def _missed_opportunities(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        """Forward outcomes of trades the agents passed on.
+
+        ``near_miss``: non-BUY decisions whose score was within 0.05 below
+        the agent's entry threshold. ``rejected_low_confidence``: BUY intents
+        Risk Guard rejected with confidence_below_threshold. Labels come from
+        ``decision_forward_outcomes`` written by the learning worker; only
+        the day (240 min) and swing (1440 min) horizons are read.
+        """
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            (
+              select
+                d.agent_id, d.genome_fingerprint, d.strategy_version_id,
+                'near_miss'::text as kind, o.horizon_minutes,
+                o.forward_return_pct, o.mfe_pct, o.mae_pct, d.created_at
+              from public.agent_decisions d
+              join public.agents a on a.id = d.agent_id
+              join public.decision_forward_outcomes o
+                on o.decision_id = d.id and o.horizon_minutes in (240, 1440)
+              where d.agent_id = any(%s::uuid[])
+                and d.created_at >= %s
+                and d.action <> 'buy'
+                and d.strategy_score is not null
+                and d.strategy_score < coalesce((a.genome->>'entry_threshold')::numeric, 0.35)
+                and d.strategy_score >= coalesce((a.genome->>'entry_threshold')::numeric, 0.35) - 0.05
+              order by d.created_at desc
+              limit %s
+            )
+            union all
+            (
+              select
+                d.agent_id, d.genome_fingerprint, d.strategy_version_id,
+                'rejected_low_confidence'::text as kind, o.horizon_minutes,
+                o.forward_return_pct, o.mfe_pct, o.mae_pct, d.created_at
+              from public.risk_evaluations re
+              join public.agent_decisions d on d.id = re.decision_id
+              join public.decision_forward_outcomes o
+                on o.decision_id = d.id and o.horizon_minutes in (240, 1440)
+              where re.agent_id = any(%s::uuid[])
+                and re.created_at >= %s
+                and re.requested_action = 'buy'
+                and not re.approved
+                and re.reason = 'confidence_below_threshold'
+              order by d.created_at desc
+              limit %s
+            )
+            """,
+            (agent_ids, since, MAX_MISSED_ROWS, agent_ids, since, MAX_MISSED_ROWS),
+        )
+
     async def _latest_inactivity_analyses(
         self,
         conn: AsyncConnection,
@@ -919,6 +991,84 @@ class PostgresAgentAdvisorRepository:
         )
 
     # -- phase 3 persistence (learning worker) -------------------------------
+
+    async def save_autonomy_run(self, *, run: dict[str, Any]) -> dict[str, Any]:
+        """Persist one autonomy cycle as its heartbeat (any status)."""
+        payload = to_json_compatible(run)
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.agent_advisor_autonomy_runs (
+                      autonomy_version, status, counts, missing_sources,
+                      agents, settings, error, observed_at
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    returning id, status, observed_at
+                    """,
+                    (
+                        payload["version"],
+                        payload["status"],
+                        Jsonb(payload.get("counts") or {}),
+                        Jsonb(payload.get("missing_sources") or []),
+                        Jsonb(payload.get("agents") or []),
+                        Jsonb(payload.get("settings") or {}),
+                        payload.get("error"),
+                        run["observed_at"],
+                    ),
+                )
+                row = await cur.fetchone()
+        finally:
+            await conn.close()
+        return dict(row)
+
+    async def latest_autonomy_run(self) -> dict[str, Any] | None:
+        conn = await self._connect()
+        try:
+            rows = await self._latest_autonomy_runs(conn, limit=1)
+        finally:
+            await conn.close()
+        return rows[0] if rows else None
+
+    async def _latest_autonomy_runs(
+        self,
+        conn: AsyncConnection,
+        *,
+        limit: int = 1,
+    ) -> list[dict[str, Any]]:
+        return await self._fetchall(
+            conn,
+            """
+            select id, autonomy_version, status, counts, missing_sources,
+                   agents, settings, error, observed_at
+            from public.agent_advisor_autonomy_runs
+            order by observed_at desc, id desc
+            limit %s
+            """,
+            (limit,),
+        )
+
+    async def count_advisor_runs_awaiting_runner(self) -> int:
+        """Advisor runs queued but not yet claimed by the research runner."""
+        conn = await self._connect()
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select count(*)::int as n
+                    from public.closed_learning_evolution_runs r
+                    join public.strategy_candidates c on c.id = r.source_candidate_id
+                    where r.evolution_track = 'parameter_genome'
+                      and r.status = 'queued'
+                      and c.evidence->'provenance'->>'created_by'
+                          like 'agent-strategy-advisor%%'
+                    """
+                )
+                row = await cur.fetchone()
+            return int((row or {}).get("n") or 0)
+        finally:
+            await conn.close()
 
     async def latest_inactivity_analysis_at(self) -> Any:
         conn = await self._connect()
@@ -1122,6 +1272,7 @@ class PostgresAgentAdvisorRepository:
                   r.stage,
                   r.error_metadata,
                   r.artifacts->'autonomous_bridge' as bridge,
+                  r.artifacts->'p5_comparison' as comparison,
                   (r.artifacts->'autonomous_bridge'->>'decided_at')::timestamptz as bridge_decided_at,
                   r.created_at as run_created_at,
                   r.updated_at as run_updated_at,
@@ -1170,11 +1321,16 @@ class PostgresAgentAdvisorRepository:
                   order by created_at desc, id desc limit 1
                 ) hist on true
                 where r.evolution_track = 'parameter_genome'
-                  and c.evidence->'provenance'->>'created_by' like 'agent-strategy-advisor%%'
+                  -- Advisor and Learning Analyzer hypotheses share one
+                  -- ledger, so a failure on either track is learned once.
+                  and (
+                    c.evidence->'provenance'->>'created_by' like 'agent-strategy-advisor%%'
+                    or c.evidence->'provenance'->>'created_by' = %s
+                  )
                 order by r.created_at desc, r.id desc
                 limit %s
                 """,
-                (HYPOTHESIS_OUTCOME_LIMIT,),
+                (AUTONOMOUS_EVOLUTION_VERSION, HYPOTHESIS_OUTCOME_LIMIT),
             )
         finally:
             await conn.close()
