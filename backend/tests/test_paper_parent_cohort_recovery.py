@@ -331,3 +331,108 @@ def test_prospective_parent_epoch_policy_schema_is_immutable():
     assert "primary key (lineage, symbol)" in source
     assert "before update or delete" in source
     assert "started_at timestamptz not null default now()" in source
+
+
+def test_learning_worker_queues_prospective_verified_cohort(monkeypatch):
+    """New complete entry-time evidence feeds existing evolution hook."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.knowledge_bank import canonical_fingerprint
+
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+    epoch = datetime(2026, 10, 10, 12, tzinfo=timezone.utc)
+    genome = _loss_sample(count=1)[0]["entry_genome"]
+    rows = []
+    for index in range(22):
+        row = _loss_sample(count=1)[0]
+        row["id"] = f"prospective-worker-{index}"
+        row["agent_id"] = "test-agent"
+        row["opened_at"] = epoch + timedelta(minutes=index - 7)
+        row["closed_at"] = row["opened_at"] + timedelta(minutes=1)
+        row["entry_decision_ids"] = [f"decision-worker-{index}"]
+        row["entry_genome_fingerprint"] = canonical_fingerprint(genome)
+        row["entry_genome"] = {} if index < 7 else deepcopy(genome)
+        rows.append(row)
+
+    saves = []
+    evolutions = []
+
+    class Repository:
+        async def get_paper_analysis_targets(self):
+            return [{"lineage": "momentum-day", "symbol": "BTC/USD"}]
+
+        async def get_paper_observations(self, **kwargs):
+            return rows
+
+        async def get_paper_analysis_run_by_dataset(self, **kwargs):
+            return None
+
+        async def save_analysis_run_with_status(self, **kwargs):
+            saves.append(kwargs)
+            return str(uuid4()), True
+
+        async def get_or_create_paper_parent_epoch(self, **kwargs):
+            return epoch
+
+        async def get_paper_parent_epoch_coverage(self, **kwargs):
+            return {
+                "closed_episodes": 15,
+                "missing_outcomes": 0,
+                "mismatched_outcomes": 0,
+                "buy_missing_provenance": 0,
+                "unlinked_fills": 0,
+            }
+
+        async def get_paper_entry_decision_provenance(self, *, outcome_ids):
+            return {
+                row["id"]: [{
+                    "expected_decision_id": row["entry_decision_ids"][0],
+                    "decision_id": row["entry_decision_ids"][0],
+                    "decision_agent_id": row["agent_id"],
+                    "decision_symbol": row["symbol"],
+                    "decision_action": "buy",
+                    "decision_at": row["opened_at"],
+                    "decision_strategy_snapshot": {
+                        "agent_genome": deepcopy(genome),
+                    },
+                    "decision_genome_fingerprint": canonical_fingerprint(genome),
+                    "decision_strategy_version_id": None,
+                }]
+                for row in rows if row["id"] in outcome_ids
+            }
+
+    monkeypatch.setattr(
+        paper_analysis, "analyze_learning_observations",
+        lambda observations, **kwargs: {
+            "data_source": "paper",
+            "lineage": kwargs["lineage"],
+            "symbol": kwargs["symbol"],
+            "sample_size": len(observations),
+        },
+    )
+
+    async def evolve(**kwargs):
+        evolutions.append(kwargs)
+        return (
+            {"status": "skipped", "loss_only_reasons": [
+                "paper_genome_parent_mismatch",
+            ]}
+            if len(kwargs["observations"]) == 22
+            else {"status": "queued"}
+        )
+
+    result = asyncio.run(run_auto_paper_learning_analyses(
+        repository=Repository(),
+        strategy_evolution=evolve,
+        backfill_reused_enabled=True,
+    ))
+    assert result["evolution_queued"] == 1
+    assert result["evolution_errors"] == 0
+    assert [len(item["observations"]) for item in evolutions] == [22, 15]
+    assert len(saves) == 2
+    assert saves[1]["config_snapshot"]["prospective_parent_epoch"][
+        "older_outcomes_retained"
+    ] == 7
+    assert saves[1]["config_snapshot"]["prospective_parent_epoch"][
+        "closed_episodes"
+    ] == 15
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
