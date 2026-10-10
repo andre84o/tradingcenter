@@ -969,6 +969,10 @@ def build_loss_only_parameter_candidate(
         reasons.append("loss_only_requires_zero_winners")
     qualified = []
     for item in observations:
+        # Missing or inferred intratrade paths are not evidence of a
+        # tradable opportunity; never infer MFE completeness from a number.
+        if item.get("path_data_available") is not True:
+            continue
         try:
             mfe = Decimal(str(item.get("mfe_pct")))
             cost = Decimal(str(item.get("total_friction_pct")))
