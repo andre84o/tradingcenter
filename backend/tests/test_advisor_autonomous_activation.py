@@ -247,6 +247,26 @@ def test_blocked_cycle_is_recorded_and_retried_after_backoff_not_every_poll() ->
     assert later["status"] == "blocked_evidence_unavailable" and len(repo.collect_calls) == 2
 
 
+
+def test_agent_persistence_failure_is_not_reported_as_healthy_cycle() -> None:
+    class BrokenPersistence(_AdvisorRepository):
+        async def save_inactivity_analysis(self, **kwargs):
+            raise RuntimeError("advisor analysis persistence unavailable")
+
+    repo = BrokenPersistence(_five_agent_evidence(_five_agents()[:1]))
+    result = _run(repo)
+    assert result["status"] == "partial_failure"
+    assert result["errors"] == 1
+    assert repo.runs[-1]["status"] == "partial_failure"
+    assert repo.runs[-1]["agents"][0]["analysed"] is True
+    assert "agent_analysis_persistence_errors" in repo.runs[-1]["error"]
+
+    # Failure is revisited after the bounded error backoff, not 24 hours.
+    repo.last_run = {"status": "partial_failure", "observed_at": NOW}
+    assert _run(repo, now=NOW + timedelta(minutes=5))["status"] == "skipped_interval"
+    assert _run(repo, now=NOW + BLOCKED_RETRY_AFTER + timedelta(minutes=1))["status"] == "partial_failure"
+
+
 def test_failed_cycle_is_logged_not_silent() -> None:
     class Broken(_AdvisorRepository):
         async def collect_evidence(self, **kwargs):

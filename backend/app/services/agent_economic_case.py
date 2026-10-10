@@ -406,12 +406,14 @@ def economic_rationale(
     elif missed_kind is not None:
         evidence = (case.get("missed_opportunities") or {}).get(missed_kind) or {}
         verdict = evidence.get("verdict") or VERDICT_UNKNOWN
-        if status in {STATUS_LOSING, STATUS_PROFITABLE}:
-            # More trades for an agent that already trades are judged on
-            # closed-trade economics, not on activity.
-            if status == STATUS_LOSING:
-                blockers.append("no_economic_case:losing_agent_needs_better_trades_not_more")
-        elif verdict == VERDICT_UNPROFITABLE:
+        if status == STATUS_LOSING:
+            # A losing agent must first improve existing entries or exits,
+            # not compensate for losses by trading more often.
+            blockers.append("no_economic_case:losing_agent_needs_better_trades_not_more")
+        # Even a profitable agent may not admit additional trades unless
+        # those specific missed trades have a positive net counterfactual.
+        # Profit on its existing trades proves nothing about the new ones.
+        if verdict == VERDICT_UNPROFITABLE:
             blockers.append("no_economic_case:missed_trades_unprofitable_abstaining_is_correct")
         elif verdict != VERDICT_PROFITABLE:
             blockers.append("no_economic_case:missed_trades_not_shown_profitable")
@@ -473,7 +475,14 @@ def economic_rationale(
         "required_proof": list(REQUIRED_PROOF),
         "eligible": not blockers,
         "blockers": blockers,
-        "abstain_is_correct": problem == PROBLEM_NO_OPPORTUNITY,
+        "abstain_is_correct": (
+            problem == PROBLEM_NO_OPPORTUNITY
+            or (
+                missed_kind is not None
+                and ((case.get("missed_opportunities") or {}).get(missed_kind) or {}).get("verdict")
+                    == VERDICT_UNPROFITABLE
+            )
+        ),
         "priority_score": priority,
         "priority_unit": "expected_net_pct_per_week" if missed_kind else "net_loss_usd_addressed",
     })

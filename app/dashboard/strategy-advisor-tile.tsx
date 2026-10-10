@@ -642,6 +642,7 @@ function EconomicsCard({ row, lang }: { row: AdvisorAgentRow; lang: Lang }) {
   const econ = row.economics;
   if (!econ) return null;
   const primary =
+    row.recommendations.find((rec) => rec.validation.mechanism === "autonomous_parameter_track" && rec.validation.follow_up?.lesson?.economic_result) ??
     row.recommendations.find((rec) => rec.validation.mechanism === "autonomous_parameter_track" && rec.economic_rationale?.eligible) ??
     row.recommendations.find((rec) => rec.validation.mechanism === "autonomous_parameter_track") ??
     null;

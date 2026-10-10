@@ -20,6 +20,7 @@ from app.services.agent_economic_case import (
     PROBLEM_NO_OPPORTUNITY,
     REQUIRED_PROOF,
     conservative_trade_value_pct,
+    economic_rationale,
 )
 from app.services.autonomous_parameter_evolution import (
     BASELINE_VARIANT_KEY,
@@ -131,6 +132,35 @@ def test_profitable_missed_trades_give_an_economic_purpose_and_the_slot_goes_to_
     # Agent 2 (higher expected value) gets the daily slot, agent 1 is deferred.
     assert dict(queued) == {2: "queued", 1: "deferred"}
     assert repo.runs[-1]["agents"][0]["agent_number"] == 2
+
+
+
+def test_profitable_agent_must_prove_added_trades_profitable_after_costs() -> None:
+    """Profitable existing trades do not make threshold-lowered entries safe."""
+    for verdict, expected_blocker in (
+        ("unprofitable", "no_economic_case:missed_trades_unprofitable_abstaining_is_correct"),
+        ("unknown", "no_economic_case:missed_trades_not_shown_profitable"),
+        ("profitable", None),
+    ):
+        case = {
+            "status": "profitable",
+            "problem": "none_profitable",
+            "missed_opportunities": {"near_miss": {
+                "verdict": verdict, "mean_net_value_pct": "0.8",
+                "expected_net_pct_per_week": "2.0", "trades_per_week": "2.5",
+                "test": {"tier": "indicative"},
+            }},
+        }
+        rationale = economic_rationale(
+            case=case, parameter="entry_threshold", direction="decrease",
+            domain="entry", evidence_tier="indicative",
+        )
+        assert rationale["eligible"] is (expected_blocker is None)
+        if expected_blocker:
+            assert expected_blocker in rationale["blockers"]
+        assert rationale["abstain_is_correct"] is (verdict == "unprofitable")
+        # Profitable parent economics alone cannot justify extra trading.
+        assert (Decimal(str(rationale["priority_score"])) > 0) is (expected_blocker is None)
 
 
 # ---------------------------------------------------------------------------
