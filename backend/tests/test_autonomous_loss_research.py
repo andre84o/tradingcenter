@@ -161,6 +161,64 @@ def test_loss_only_research_is_opt_in_by_default():
     assert Settings(_env_file=None).learning_auto_loss_research_enabled is False
 
 
+def test_profit_giveback_losses_choose_exit_research_not_entry():
+    rows = _loss_sample(count=23)
+    for row in rows:
+        row["mfe_pct"] = "3.2"  # clears possible lower TP, not parent TP 3.6%
+        row["exit_reason"] = "stop_loss_exit"
+        row["entry_strategy_score"] = None
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "candidate"
+    block = result["candidate"]["hypothesis"]["autonomous_evolution"]
+    assert block["parameter"] == "take_profit_rr"
+    assert block["direction"] == "decrease"
+    assert block["evidence"]["research_trigger"] == (
+        "loss_only_cost_aware_profit_giveback_v1"
+    )
+    assert block["evidence"]["reachable_profit_giveback_count"] == 23
+    assert block["selection"]["no_trade_comparator_required"] is True
+
+
+def test_tiny_mfe_not_reachable_by_exit_sweep_fails_closed():
+    rows = _loss_sample(count=23)
+    for row in rows:
+        row["mfe_pct"] = "0.5"  # clears fees but not any permitted lower TP
+        row["exit_reason"] = "stop_loss_exit"
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "skipped"
+    assert "insufficient_reachable_profit_givebacks" in result["reasons"]
+
+
+def test_existing_take_profit_exits_cannot_fake_giveback_mechanism():
+    rows = _loss_sample(count=23)
+    for row in rows:
+        row["mfe_pct"] = "3.2"
+        row["exit_reason"] = "take_profit_exit"
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "skipped"
+    assert "insufficient_reachable_profit_givebacks" in result["reasons"]
+
+
+def test_entry_failure_hypothesis_has_priority_when_loss_families_mix():
+    rows = _loss_sample(count=23)
+    for row in rows[:3]:
+        row["mfe_pct"] = "3.2"
+        row["exit_reason"] = "stop_loss_exit"
+    result = build_loss_only_parameter_candidate(
+        analysis=_analysis(), analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "candidate"
+    block = result["candidate"]["hypothesis"]["autonomous_evolution"]
+    assert block["parameter"] == "entry_threshold"
+    assert block["evidence"]["no_opportunity_count"] == 20
+
+
 def test_single_identity_reuses_persisted_research_after_first_queue():
     rows = _loss_sample()
     run_id = uuid4()
