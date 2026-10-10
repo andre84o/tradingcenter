@@ -602,7 +602,7 @@ async def _run_cycle(
         # A partially persisted cycle is not healthy. Keep the agent-level
         # audit in the heartbeat and use the one-hour failed-cycle backoff,
         # rather than silently delaying the retry for a full daily interval.
-        result["status"] = "partial_failure"
+        result["status"] = "failed"
         result["error"] = f"{result['errors']} agent_analysis_persistence_errors"
     return {"agents": agents_log}
 
