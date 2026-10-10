@@ -167,6 +167,9 @@ class PostgresLearningAnalysisRepository:
                 t.entry_market_regime,
                 t.entry_strategy_snapshot,
                 t.entry_genome,
+                t.entry_decision_ids,
+                t.entry_genome_fingerprint,
+                t.entry_strategy_version_id,
                 d_entry.id as entry_decision_id,
                 d_entry.action as entry_action,
                 d_entry.created_at as entry_decision_at,
@@ -273,6 +276,56 @@ class PostgresLearningAnalysisRepository:
         except Exception as exc:
             raise LearningAnalysisRepositoryError(
                 f"Paper learning analysis read failed: {exc}"
+            ) from exc
+
+    async def get_paper_entry_decision_provenance(
+        self,
+        *,
+        outcome_ids: list[Any],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Read exact original entry decisions for missing research provenance.
+
+        Never use the current agent genome. LEFT JOIN deliberately preserves
+        broken decision links so pure validation fails closed.
+        """
+        if not outcome_ids:
+            return {}
+        ids = [UUID(str(value)) for value in outcome_ids]
+        query = """
+            select
+                t.id as outcome_id,
+                links.decision_id as expected_decision_id,
+                d.id as decision_id,
+                d.agent_id as decision_agent_id,
+                d.symbol as decision_symbol,
+                d.action as decision_action,
+                d.created_at as decision_at,
+                d.strategy_snapshot as decision_strategy_snapshot,
+                d.genome_fingerprint as decision_genome_fingerprint,
+                d.strategy_version_id as decision_strategy_version_id
+            from public.trade_learning_outcomes t
+            join lateral unnest(t.entry_decision_ids)
+                with ordinality as links(decision_id, ordinal)
+                on true
+            left join public.agent_decisions d
+                on d.id = links.decision_id
+            where t.id = any(%s::uuid[])
+            order by t.id, links.ordinal
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, (ids,))
+                    by_episode: dict[str, list[dict[str, Any]]] = {
+                        str(id_): [] for id_ in ids
+                    }
+                    for row in await cur.fetchall():
+                        record = dict(row)
+                        by_episode[str(record.pop("outcome_id"))].append(record)
+                    return by_episode
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"PAPER entry-decision provenance read failed: {exc}"
             ) from exc
 
     async def get_paper_analysis_run_by_dataset(
