@@ -463,6 +463,81 @@ class PostgresQuantRepository(_PostgresBase):
 
 
 class PostgresBacktestRepository(_PostgresBase):
+    async def audit_historical_1m_5m_integrity(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+    ) -> dict[str, Any]:
+        """Read-only candle conservation audit; missing no-trade minutes are OK.
+
+        Every 5m candle must equal the sum of the existing 1m trades and
+        volume in that bucket. There is no expectation of five 1m rows when
+        Kraken reports no executions in some of those minutes.
+        """
+        if end <= start:
+            raise ValueError("Historical audit end must follow start")
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                # Fail closed if the audit cannot finish in a bounded time.
+                await cur.execute("SET LOCAL statement_timeout = '120s'")
+                await cur.execute(
+                    """
+                    with one_minute as (
+                      select
+                        date_bin(
+                          '5 minutes', open_time,
+                          '2000-01-01 00:00+00'::timestamptz
+                        ) as bucket,
+                        sum(trade_count) as trades,
+                        sum(volume_base) as volume,
+                        count(*) as source_rows
+                      from public.historical_candles
+                      where exchange = %s and symbol = %s
+                        and interval_minutes = 1
+                        and open_time >= %s and open_time < %s
+                      group by 1
+                    ), five_minute as (
+                      select open_time as bucket, trade_count as trades,
+                             volume_base as volume
+                      from public.historical_candles
+                      where exchange = %s and symbol = %s
+                        and interval_minutes = 5
+                        and open_time >= %s and open_time < %s
+                    )
+                    select
+                      count(f.bucket)::bigint as five_minute_candles,
+                      count(m.bucket)::bigint as one_minute_buckets,
+                      count(*) filter (
+                        where f.bucket is not null and m.bucket is null
+                      )::bigint as missing_one_minute_buckets,
+                      count(*) filter (
+                        where m.bucket is not null and f.bucket is null
+                      )::bigint as missing_five_minute_buckets,
+                      count(*) filter (
+                        where m.bucket is not null and f.bucket is not null
+                          and m.trades is distinct from f.trades
+                      )::bigint as trade_count_mismatches,
+                      count(*) filter (
+                        where m.bucket is not null and f.bucket is not null
+                          and abs(m.volume - f.volume) > 0.00000001
+                      )::bigint as volume_mismatches,
+                      coalesce(sum(
+                        case when f.bucket is not null and m.bucket is not null
+                             then 5 - m.source_rows
+                             else 0 end
+                      ), 0)::bigint as absent_but_reconciled_minutes
+                    from five_minute f
+                    full outer join one_minute m using (bucket)
+                    """,
+                    (exchange, symbol, start, end,
+                     exchange, symbol, start, end),
+                )
+                row = await cur.fetchone()
+                return dict(row) if row is not None else {}
+
     @staticmethod
     def _add_estimated_vwap(
         rows: list[dict[str, Any]],
