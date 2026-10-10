@@ -379,6 +379,7 @@ def _candidate_payload(
     created_by: str = AUTONOMOUS_EVOLUTION_VERSION,
     source_reference: dict[str, Any] | None = None,
     parent_legacy: dict[str, Any] | None = None,
+    trigger_evidence_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parent_genome = deepcopy(baseline.genome)
     parent_fingerprint = genome_fingerprint(parent_genome)
@@ -416,7 +417,7 @@ def _candidate_payload(
         "evidence": evidence,
         "selection": selection,
         "evidence_floors": {
-            "trigger": EVIDENCE_FLOORS,
+            "trigger": trigger_evidence_policy if trigger_evidence_policy is not None else EVIDENCE_FLOORS,
             "normalization": NORMALIZATION_FLOORS,
         },
         "source_analysis_run_id": source_run_id,
@@ -1039,6 +1040,13 @@ def build_loss_only_parameter_candidate(
         },
         consistency=consistency,
         parent_legacy=parent_legacy,
+        trigger_evidence_policy={
+            "version": "loss-only-cost-aware-entry-quality-v1",
+            "min_trades_per_symbol": LOSS_ONLY_MIN_TRADES,
+            "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
+            "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
+            "no_winner_loser_inference": True,
+        },
     )
     return {"status": "candidate", "candidate": payload}
 
