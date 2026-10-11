@@ -388,6 +388,10 @@ async def _run_cycle(
         result["missing_sources"] = unavailable
         result["errors"] = len(unavailable)
         return {"agents": agents_log}
+    # This optional research source must fail closed for v2 queueing, but
+    # must not block other independently evidenced advisor hypotheses.
+    if not (sections.get("cold_normalization_candidates") or {}).get("available", False):
+        result.setdefault("missing_sources", []).append("cold_normalization_candidates")
     report = build_agent_advisor_report(evidence)
     recommendations_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     for item in report.get("recommendations") or []:
