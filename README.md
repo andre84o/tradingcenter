@@ -11,6 +11,16 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
+## Prospective PAPER learning parent recovery (branch implementation, not deployed)
+
+The Learning Worker now records append-only `paper_learning_parent_epochs` by lineage and symbol. Prospective enrollment is based on recent PAPER decisions and open PAPER positions **before** closed-trade outcomes are considered. Each period's boundary comes from PostgreSQL time and cannot be moved backward or edited to favor results.
+
+When existing historical PAPER research is blocked by missing or incompatible original entry genomes, Learning attempts the existing provenance-only recovery first. An independent coverage audit then compares closed `position_episodes`, `trade_learning_outcomes`, BUY decision provenance and linked PAPER fills for a prospective period. Original entry decision IDs, symbol, agent, stored genome, fingerprint and strategy version must agree. Missing coverage, mixed identities, risk overlays or unsupported parent genomes fail closed. The prior 13 historically unproven momentum-day episodes remain unchanged and do not become trusted evidence through date inference.
+
+A structurally incomplete BUY decision can freeze a **new future** epoch, leaving earlier epochs intact and excluded from the new cohort. The ordinary immutable analysis, candidate deduplication, admission quotas, research/validation and promotion gates remain mandatory; the recovery path has **no execution, Risk Guard, PAPER mutation or LIVE authority**. A minimum of 15 observations is only the separate loss-only *research* trigger; ordinary statistically supported evolution still requires its original evidence floors.
+
+**Rollout requirement:** apply migration `082_paper_learning_parent_epochs.sql` through the reviewed migration runner **before** updating/restarting the Learning Worker. Do not replay older migrations against a legacy VPS or switch execution modes. This branch was tested against a disposable PostgreSQL database; branch implementation and passing tests are not evidence of production activation.
+
 ## Current status
 
 The controlled self-learning chain is implemented through **Champion PAPER Activation v1**:
