@@ -302,6 +302,22 @@ async def _exercise_prospective_parent_epoch() -> None:
         lineage=lineage, symbol=symbol,
     ) == first
 
+    # Structural incidents may freeze a *new* future epoch, but historical
+    # epochs stay immutable and cannot be shifted backwards.
+    newer, created = await repo.advance_paper_parent_epoch_after_missing_buy(
+        lineage=lineage, symbol=symbol, expected_started_at=first,
+    )
+    assert created is True
+    assert newer > first
+    assert await repo.get_or_create_paper_parent_epoch(
+        lineage=lineage, symbol=symbol,
+    ) == newer
+    same, created_again = await repo.advance_paper_parent_epoch_after_missing_buy(
+        lineage=lineage, symbol=symbol, expected_started_at=first,
+    )
+    assert created_again is False
+    assert same == newer
+
 
 def test_prospective_epoch_audits_real_buy_decisions() -> None:
     """One incomplete BUY must block an otherwise clean prospective epoch."""
@@ -352,6 +368,9 @@ async def _exercise_prospective_buy_decision_audit() -> None:
                 ),
             )
         await conn.commit()
+
+        targets = await repo.get_paper_parent_epoch_targets()
+        assert {"lineage": lineage, "symbol": symbol} in targets
 
         audit = await repo.get_paper_parent_epoch_coverage(
             lineage=lineage, symbol=symbol, started_at=epoch,
