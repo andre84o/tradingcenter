@@ -47,7 +47,7 @@ def test_cold_normalization_evidence_sufficient_for_research_only():
     assert result["weeks"] >= 3
     assert result["known_regimes"] == 2
     assert result["non_overlapping_samples"] == 48
-    assert result["economic_assumptions"]["round_trip_cost_pct"] == "0.2"
+    assert result["economic_assumptions"]["round_trip_cost_pct"] == 0.2
     assert result["authority"]["execution"] is False
     assert result["authority"]["genome_mutation"] is False
 
