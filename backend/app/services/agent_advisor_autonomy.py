@@ -488,12 +488,25 @@ async def _run_cycle(
                     requires_operator_review=False,
                 )
             else:
+                # Old evidence fixtures and temporarily missing audit sources
+                # may still prove a recent Risk Guard rejection. Do not
+                # replace that known blocker with the planner's
+                # "no_current_probation_rejection" default, nor erase the
+                # established operator-review requirement.
+                plan_applies = recovery.get("status") in {"blocked", "incomplete"}
                 hand_off = _hand_off(
                     "blocked",
-                    str(recovery.get("reason") or "risk_policy_below_min_notional_in_probation"),
-                    recovery_action=recovery.get("action"),
+                    (
+                        str(recovery.get("reason"))
+                        if plan_applies and recovery.get("reason")
+                        else "risk_policy_below_min_notional_in_probation"
+                    ),
+                    recovery_action=recovery.get("action") if plan_applies else None,
                     rejected_entries=int(row["recovery_min_notional_rejections"]),
-                    requires_operator_review=bool(recovery.get("requires_operator_review", True)),
+                    requires_operator_review=(
+                        bool(recovery.get("requires_operator_review", True))
+                        if plan_applies else True
+                    ),
                 )
         elif (
             cold.get("status") == "profitable_candidate"
