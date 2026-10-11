@@ -184,11 +184,15 @@ def test_all_five_seed_agents_are_analysed_independently_in_one_cycle() -> None:
 
 
 @pytest.mark.parametrize(
-    ("lifecycle_state", "expected_status"),
-    [("PROBATION", "blocked"), ("ACTIVE", "not_applicable")],
+    ("lifecycle_state", "approved_is_newer", "expected_status"),
+    [
+        ("PROBATION", False, "blocked"),
+        ("ACTIVE", False, "not_applicable"),
+        ("PROBATION", True, "not_applicable"),
+    ],
 )
 def test_recovery_min_notional_is_reported_even_with_old_approved_entries(
-    lifecycle_state: str, expected_status: str,
+    lifecycle_state: str, approved_is_newer: bool, expected_status: str,
 ) -> None:
     agent = _five_agents()[:1][0]
     agent["lifecycle_state"] = lifecycle_state
@@ -199,13 +203,15 @@ def test_recovery_min_notional_is_reported_even_with_old_approved_entries(
         {
             "agent_id": agent["id"], "symbol": "BTC/USD",
             "requested_action": "buy", "approved": True,
-            "reason": "approved_entry", "n": 31, "last_at": NOW,
+            "reason": "approved_entry", "n": 31,
+            "last_at": NOW if approved_is_newer else NOW - timedelta(days=1),
         },
         {
             "agent_id": agent["id"], "symbol": "BTC/USD",
             "requested_action": "buy", "approved": False,
             "reason": "risk_policy_below_min_notional",
-            "n": 1, "last_at": NOW,
+            "n": 1,
+            "last_at": NOW - timedelta(days=1) if approved_is_newer else NOW,
         },
     ]
     row = build_agent_advisor_report(evidence)["agents"][0]
@@ -220,7 +226,7 @@ def test_recovery_min_notional_is_reported_even_with_old_approved_entries(
     assert hand_off["status"] == expected_status
     assert result["hypotheses_queued"] == 0
     assert not candidates.created and not evolution.queued
-    if lifecycle_state == "PROBATION":
+    if expected_status == "blocked":
         assert result["hypotheses_blocked"] == 1
         assert hand_off["reason"] == "risk_policy_below_min_notional_in_probation"
         assert hand_off["rejected_entries"] == 1
