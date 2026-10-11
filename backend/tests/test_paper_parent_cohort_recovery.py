@@ -328,9 +328,10 @@ def test_prospective_parent_epoch_policy_schema_is_immutable():
         Path(__file__).resolve().parents[1]
         / "postgres/migrations/082_paper_learning_parent_epochs.sql"
     ).read_text()
-    assert "primary key (lineage, symbol)" in source
+    assert "generated always as identity primary key" in source
     assert "before update or delete" in source
-    assert "started_at timestamptz not null default now()" in source
+    assert "started_at timestamptz not null default clock_timestamp()" in source
+    assert "reason text not null" in source
 
 
 def test_learning_worker_queues_prospective_verified_cohort(monkeypatch):
@@ -522,4 +523,92 @@ def test_regular_strategy_research_parent_block_uses_same_recovery(
     assert len(calls[1]["observations"]) == 20
     assert result["evolution_queued"] == 1
     assert result["evolution_errors"] == 0
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+
+
+def test_missing_buy_provenance_rotates_without_selecting_old_returns():
+    from datetime import datetime, timedelta, timezone
+    from app.services.paper_learning_analysis import (
+        _plan_prospective_parent_recovery,
+    )
+    epoch = datetime(2026, 10, 10, tzinfo=timezone.utc)
+    later = epoch + timedelta(hours=12)
+    calls = []
+
+    class Repo:
+        async def get_or_create_paper_parent_epoch(self, **kwargs):
+            return epoch
+
+        async def get_paper_parent_epoch_coverage(self, **kwargs):
+            return {
+                "closed_episodes": 0,
+                "missing_outcomes": 0,
+                "mismatched_outcomes": 0,
+                "unlinked_fills": 0,
+                "buy_missing_provenance": 1,
+            }
+
+        async def get_paper_entry_decision_provenance(self, **kwargs):
+            raise AssertionError("Invalid cohort must not be rehydrated")
+
+        async def advance_paper_parent_epoch_after_missing_buy(self, **kwargs):
+            calls.append(kwargs)
+            return later, True
+
+    blocked, audit = asyncio.run(_plan_prospective_parent_recovery(
+        repository=Repo(), lineage="momentum-day",
+        symbol="BTC/USD", observations=[],
+    ))
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "prospective_epoch_renewed_after_provenance_gap"
+    assert audit["epoch_rotated_at"] == later.isoformat()
+    assert calls == [{
+        "lineage": "momentum-day",
+        "symbol": "BTC/USD",
+        "expected_started_at": epoch,
+    }]
+
+    class Incomplete(Repo):
+        async def get_paper_parent_epoch_coverage(self, **kwargs):
+            return {
+                **(await super().get_paper_parent_epoch_coverage(**kwargs)),
+                "unlinked_fills": 1,
+            }
+
+    blocked, _ = asyncio.run(_plan_prospective_parent_recovery(
+        repository=Incomplete(), lineage="momentum-day",
+        symbol="BTC/USD", observations=[],
+    ))
+    assert blocked["reason"] == "prospective_execution_provenance_incomplete"
+    assert len(calls) == 1
+
+
+def test_learning_enrolls_recent_paper_symbols_with_no_closed_outcomes():
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+    events = []
+
+    class Repository:
+        async def get_paper_parent_epoch_targets(self):
+            events.append("recent_decisions")
+            return [{"lineage": "news-reactive-day", "symbol": "ETH/USD"}]
+
+        async def get_or_create_paper_parent_epoch(self, **kwargs):
+            events.append(("enrolled", kwargs["lineage"], kwargs["symbol"]))
+
+        async def get_paper_analysis_targets(self):
+            events.append("outcome_targets")
+            return []
+
+    result = asyncio.run(run_auto_paper_learning_analyses(
+        repository=Repository(),
+        strategy_evolution=lambda **kwargs: None,
+        backfill_reused_enabled=True,
+    ))
+    assert events == [
+        "recent_decisions",
+        ("enrolled", "news-reactive-day", "ETH/USD"),
+        "outcome_targets",
+    ]
+    assert result["errors"] == 0
+    assert result["evolution_queued"] == 0
     paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
