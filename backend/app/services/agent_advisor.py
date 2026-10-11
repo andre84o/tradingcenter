@@ -2743,6 +2743,11 @@ def _apply_economics_to_recommendation(
         direction=change.get("direction"),
         domain=recommendation.get("problem_domain"),
         evidence_tier=recommendation.get("evidence_tier"),
+        missed_kind_override=(
+            "normalization_v2_candidate"
+            if recommendation.get("code") == "test_active_contributors_v2_cold_signal"
+            else None
+        ),
     )
     recommendation["economic_rationale"] = rationale
     validation = recommendation.get("validation")
