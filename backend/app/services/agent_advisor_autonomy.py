@@ -448,6 +448,18 @@ async def _run_cycle(
         hypothesis = analysis.get("hypothesis") or {}
         gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
+        # Independent cold-signal evidence can replace the *near-miss*
+        # discovery floor, never the runner's historical validation gates.
+        # This is restricted to the versioned v2 normalization hypothesis
+        # and requires a profitable, non-overlapping prospective sample.
+        cold = row.get("cold_normalization") or {}
+        cold_recommendation = next(
+            (
+                rec for rec in row.get("recommendations") or []
+                if rec.get("code") == "test_active_contributors_v2_cold_signal"
+            ),
+            None,
+        )
         if (
             str(row.get("lifecycle_state") or "").upper() == "PROBATION"
             and int(row.get("recovery_min_notional_rejections") or 0) > 0
@@ -469,18 +481,6 @@ async def _run_cycle(
                 rejected_entries=int(row["recovery_min_notional_rejections"]),
                 requires_operator_review=True,
             )
-        # Independent cold-signal evidence can replace the *near-miss*
-        # discovery floor, never the runner's historical validation gates.
-        # This is restricted to the versioned v2 normalization hypothesis
-        # and requires a profitable, non-overlapping prospective sample.
-        cold = row.get("cold_normalization") or {}
-        cold_recommendation = next(
-            (
-                rec for rec in row.get("recommendations") or []
-                if rec.get("code") == "test_active_contributors_v2_cold_signal"
-            ),
-            None,
-        )
         elif (
             cold.get("status") == "profitable_candidate"
             and cold_recommendation is not None
