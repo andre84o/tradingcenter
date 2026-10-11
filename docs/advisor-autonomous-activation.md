@@ -107,6 +107,32 @@ worker labels when `LEARNING_ENABLED=true` (horizons include 240 and 1440
 minutes by default via `LEARNING_HORIZONS_MINUTES`). If those horizons are
 removed, inactive agents stay `waiting_for_evidence`.
 
+## Unified per-agent diagnosis (step 1)
+
+Advisor now composes existing current-strategy root cause, Risk Guard BUY
+rejections, multi-period inactivity, lineage-level Learning Analyzer summaries,
+and lifecycle/health facts into `agents[].self_diagnosis` in
+`GET /v1/advisor/report`. The daily autonomous Advisor run persists the same
+snapshot in `agent_advisor_autonomy_runs.agents[].self_diagnosis`. No
+additional database migration, expensive historical replay or extra AI call is
+required.
+
+Each diagnosis includes `state`, `primary_cause`, `next_step`,
+`health`, `signals`, `risk_guard`, `learning`, `sources` and
+`authority`. It prioritizes execution halts and unresolved PROBATION minimum
+order-size rejection ahead of weak signals. An approval newer than the last
+minimum-size rejection clears the *unresolved* blocker. Incomplete critical
+evidence is `incomplete`, never an invented zero. Weak signals below the
+entry threshold remain observational and do not authorize changing it.
+
+The learning summaries fetched by Advisor are lineage/symbol level, not
+faithful proof about the active genome. They are explicitly labelled as such;
+missing historical entry-genome provenance remains subject to the existing
+fail-closed recovery mechanism. The diagnosis describes the next safe
+investigation but has **no automatic repair, genome/Risk Guard/PAPER/LIVE
+mutation, promotion or execution authority**. Repair policies, agent-wide
+health controls, per-agent PAPER activation and rollback are later steps.
+
 ## PAPER self-repair: what exists and what is missing
 
 The research and proof half of the loop exists. Putting a proven strategy into
