@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 from app.services.learning_analysis_repository import (
     PostgresLearningAnalysisRepository,
 )
+from app.services.knowledge_bank import canonical_fingerprint
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -343,9 +344,12 @@ async def _exercise_prospective_buy_decision_audit() -> None:
                     (%s, %s, 'buy', '{}'::jsonb, null),
                     (%s, %s, 'buy',
                      '{"agent_genome":{"lineage":"ci"}}'::jsonb,
-                     'recorded-fingerprint')
+                     %s)
                 """,
-                (agent_id, symbol, agent_id, symbol),
+                (
+                    agent_id, symbol, agent_id, symbol,
+                    canonical_fingerprint({"lineage": "ci"}),
+                ),
             )
         await conn.commit()
 
