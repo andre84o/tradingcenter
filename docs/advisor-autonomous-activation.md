@@ -65,6 +65,25 @@ LIVE unchanged; they are outside this plan and require a separate decision.
 * Insufficient evidence is recorded as `waiting_for_evidence` with the missing
   floors and an estimated time to reach them. Technical faults and structural
   problems are recorded as `blocked` with their cause.
+* Cold-signal normalization research is now also automatic:
+  `agent_advisor_counterfactual.py` scans persisted legacy HOLD decisions
+  whose point-in-time scores would cross the unchanged threshold under
+  `active-contributors-v2`. It excludes missing required contributions,
+  critic blocks and failed higher-timeframe gates, and joins only matured
+  `decision_forward_outcomes` (240/1440 minutes). One candidate per
+  symbol/day/horizon is considered, with non-overlapping trade horizons.
+  At least 12 independent labeled samples, three ISO weeks, two known
+  regimes, non-observation statistical support and positive cost-adjusted
+  value overall and for every sampled symbol are required before the
+  existing bounded research-validation queue may receive a normalization
+  hypothesis. This bypasses the *near-miss discovery* prerequisite only,
+  never the historical replay, walk-forward, follow-up, Evidence Policy or
+  promotion gates. Sparse or unprofitable evidence remains waiting or
+  abstaining; no agent's active settings are changed by this feature.
+  The autonomy heartbeat exposes `cold_research_status`, sample count,
+  qualified weeks and regime diversity. Every entry retains its original
+  strategy fingerprint: old-genome outcomes are not pooled with the current
+  one.
 * Inconclusive validations are retried only with a genuinely new historical
   window (`agent_advisor_retry.py`); refuted hypotheses are never requeued.
 * The follow-up ledger covers advisor and Learning Analyzer hypotheses, so a
