@@ -300,3 +300,72 @@ async def _exercise_prospective_parent_epoch() -> None:
     assert await repo.get_or_create_paper_parent_epoch(
         lineage=lineage, symbol=symbol,
     ) == first
+
+
+def test_prospective_epoch_audits_real_buy_decisions() -> None:
+    """One incomplete BUY must block an otherwise clean prospective epoch."""
+    asyncio.run(_exercise_prospective_buy_decision_audit())
+
+
+async def _exercise_prospective_buy_decision_audit() -> None:
+    assert DATABASE_URL is not None
+    repo = PostgresLearningAnalysisRepository(database_url=DATABASE_URL)
+    lineage = f"ci-audit-{uuid4().hex}"
+    symbol = "AUDIT/USD"
+    epoch = await repo.get_or_create_paper_parent_epoch(
+        lineage=lineage, symbol=symbol,
+    )
+    agent_id = None
+    conn = await AsyncConnection.connect(DATABASE_URL, row_factory=dict_row)
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                insert into public.agents (
+                    lineage, model_provider, model_name,
+                    birth_capital_usd, gross_equity_usd,
+                    net_equity_usd, peak_net_equity_usd, genome
+                )
+                values (%s, 'test', 'test',
+                        100, 100, 100, 100, '{}'::jsonb)
+                returning id
+                """,
+                (lineage,),
+            )
+            agent_id = (await cur.fetchone())["id"]
+            await cur.execute(
+                """
+                insert into public.agent_decisions (
+                    agent_id, symbol, action,
+                    strategy_snapshot, genome_fingerprint
+                )
+                values
+                    (%s, %s, 'buy', '{}'::jsonb, null),
+                    (%s, %s, 'buy',
+                     '{"agent_genome":{"lineage":"ci"}}'::jsonb,
+                     'recorded-fingerprint')
+                """,
+                (agent_id, symbol, agent_id, symbol),
+            )
+        await conn.commit()
+
+        audit = await repo.get_paper_parent_epoch_coverage(
+            lineage=lineage, symbol=symbol, started_at=epoch,
+        )
+        assert audit == {
+            "closed_episodes": 0,
+            "missing_outcomes": 0,
+            "mismatched_outcomes": 0,
+            "buy_missing_provenance": 1,
+            "unlinked_fills": 0,
+        }
+    finally:
+        await conn.rollback()
+        if agent_id is not None:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "delete from public.agents where id = %s",
+                    (agent_id,),
+                )
+            await conn.commit()
+        await conn.close()
