@@ -115,10 +115,24 @@ async def _plan_prospective_parent_recovery(
     }
     if coverage.get("missing_outcomes") or coverage.get("mismatched_outcomes"):
         return blocked("prospective_episode_coverage_incomplete"), audit
-    if coverage.get("unlinked_fills") or coverage.get("buy_missing_provenance"):
+    if coverage.get("unlinked_fills"):
         return blocked("prospective_execution_provenance_incomplete"), audit
     if int(coverage.get("closed_episodes") or 0) != len(prospective):
         return blocked("prospective_episode_count_mismatch"), audit
+    if coverage.get("buy_missing_provenance"):
+        # The only automatic renewal trigger is independently persisted
+        # missing BUY identity. Its new boundary is the *current* DB time,
+        # not the date of any selected PnL/outcome or old successful trade.
+        if hasattr(repository, "advance_paper_parent_epoch_after_missing_buy"):
+            rotated_at, created = (
+                await repository.advance_paper_parent_epoch_after_missing_buy(
+                    lineage=lineage, symbol=symbol, expected_started_at=epoch,
+                )
+            )
+            audit["epoch_rotated_at"] = rotated_at.isoformat()
+            audit["epoch_rotation_created"] = created
+            return blocked("prospective_epoch_renewed_after_provenance_gap"), audit
+        return blocked("prospective_execution_provenance_incomplete"), audit
     if not prospective:
         return blocked("waiting_for_prospective_trades"), audit
 
@@ -335,6 +349,33 @@ async def run_auto_paper_learning_analyses(
     evolution_skipped = 0
     evolution_errors = 0
     evolution_enabled = strategy_evolution is not None
+
+    if strategy_evolution is not None and all(
+        hasattr(repository, name) for name in (
+            "get_paper_parent_epoch_targets",
+            "get_or_create_paper_parent_epoch",
+        )
+    ):
+        # Register even lineages with zero closed trades, based only on
+        # recent PAPER activity. The first future loss cannot set the clock.
+        try:
+            prospective_targets = await repository.get_paper_parent_epoch_targets()
+            for prospect in prospective_targets:
+                prospect_lineage = str(prospect.get("lineage") or "").strip()
+                prospect_symbol = str(prospect.get("symbol") or "").strip()
+                if prospect_lineage and prospect_symbol:
+                    await repository.get_or_create_paper_parent_epoch(
+                        lineage=prospect_lineage,
+                        symbol=prospect_symbol,
+                    )
+        except Exception as exc:
+            errors += 1
+            print(
+                "[learning] prospective_parent_enrollment_error="
+                f"{type(exc).__name__}: {exc} "
+                "execution_authority=false",
+                flush=True,
+            )
 
     targets = await repository.get_paper_analysis_targets()
     for target in targets:
