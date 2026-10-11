@@ -444,7 +444,22 @@ async def _run_cycle(
         hypothesis = analysis.get("hypothesis") or {}
         gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
-        if analysis.get("classification") == CLASS_TRADING:
+        if (
+            str(row.get("lifecycle_state") or "").upper() == "PROBATION"
+            and int(row.get("recovery_min_notional_rejections") or 0) > 0
+        ):
+            # A formerly trading agent can be unable to open new PAPER
+            # positions after PROBATION sizing shrinks an entry below the
+            # Risk Guard minimum. Surface the blocker instead of silently
+            # routing the agent to outcome-based learning with no new fills.
+            # Never adjust lifecycle, min notional, capital or Risk Guard here.
+            hand_off = _hand_off(
+                "blocked",
+                "risk_policy_below_min_notional_in_probation",
+                rejected_entries=int(row["recovery_min_notional_rejections"]),
+                requires_operator_review=True,
+            )
+        elif analysis.get("classification") == CLASS_TRADING:
             # Trading agents are improved through the Learning Analyzer track
             # (LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED) on closed outcomes,
             # with its own evidence floors; the advisor does not duplicate it.
