@@ -437,3 +437,30 @@ def test_learning_worker_queues_prospective_verified_cohort(monkeypatch):
         "closed_episodes"
     ] == 15
     paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+
+
+def test_learning_registers_prospective_epoch_before_observations(monkeypatch):
+    """Do not freeze an epoch in response to a selected winner/loss pattern."""
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+    events = []
+
+    class Repository:
+        async def get_paper_analysis_targets(self):
+            return [{"lineage": "momentum-day", "symbol": "BTC/USD"}]
+
+        async def get_or_create_paper_parent_epoch(self, **kwargs):
+            events.append("epoch")
+
+        async def get_paper_observations(self, **kwargs):
+            events.append("outcomes")
+            return []
+
+    result = asyncio.run(run_auto_paper_learning_analyses(
+        repository=Repository(),
+        strategy_evolution=lambda **kwargs: None,
+        backfill_reused_enabled=True,
+    ))
+    assert events == ["epoch", "outcomes"]
+    assert result["skipped"] == 1
+    assert result["evolution_queued"] == 0
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
