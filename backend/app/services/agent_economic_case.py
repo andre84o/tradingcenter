@@ -67,6 +67,7 @@ VERDICT_UNPROFITABLE = "unprofitable"
 VERDICT_UNKNOWN = "unknown"
 
 KIND_NEAR_MISS = "near_miss"
+KIND_COLD_NORMALIZATION = "normalization_v2_candidate"
 KIND_REJECTED_LOW_CONFIDENCE = "rejected_low_confidence"
 
 # Minimum number of closed trades before outcome economics name a problem
@@ -94,7 +95,7 @@ _TIER_RANK = {TIER_OBSERVATION: 0, TIER_INDICATIVE: 1, TIER_SUPPORTED: 2, TIER_D
 # alone is never a reason to trade.
 ACTIVITY_INCREASING = {
     ("entry_threshold", "decrease"): KIND_NEAR_MISS,
-    ("score_normalization_policy", "active-contributors-v2"): KIND_NEAR_MISS,
+    ("score_normalization_policy", "active-contributors-v2"): KIND_COLD_NORMALIZATION,
     ("min_confidence", "decrease"): KIND_REJECTED_LOW_CONFIDENCE,
 }
 
@@ -287,6 +288,7 @@ def build_agent_economic_case(
     root_cause: dict[str, Any] | None,
     inactivity: dict[str, Any] | None,
     missed_rows: list[dict[str, Any]] | None,
+    cold_normalization: dict[str, Any] | None = None,
     break_even_pct: Decimal,
     window_days: int,
 ) -> dict[str, Any]:
@@ -304,6 +306,23 @@ def build_agent_economic_case(
                 rows=missed_rows, genome=genome, break_even_pct=break_even_pct,
                 kind=kind, window_weeks=weeks,
             )
+    if cold_normalization is not None:
+        supported = cold_normalization.get("status") == "profitable_candidate"
+        rejected = cold_normalization.get("status") == "no_profitable_evidence"
+        missed[KIND_COLD_NORMALIZATION] = {
+            "kind": KIND_COLD_NORMALIZATION,
+            "verdict": (
+                VERDICT_PROFITABLE if supported
+                else VERDICT_UNPROFITABLE if rejected
+                else VERDICT_UNKNOWN
+            ),
+            "mean_net_value_pct": cold_normalization.get("mean_net_pct"),
+            "test": cold_normalization.get("test"),
+            "n": cold_normalization.get("non_overlapping_samples"),
+            "trades_per_week": None,
+            "expected_net_pct_per_week": None,
+            "prospective_evidence": cold_normalization,
+        }
     classification = str((inactivity or {}).get("classification") or "")
     finding_problem, finding = _strongest_problem(profit_findings)
 
@@ -320,7 +339,10 @@ def build_agent_economic_case(
     elif missed:
         near = missed.get(KIND_NEAR_MISS) or {}
         low_conf = missed.get(KIND_REJECTED_LOW_CONFIDENCE) or {}
-        verdicts = {near.get("verdict"), low_conf.get("verdict")}
+        verdicts = {
+            near.get("verdict"), low_conf.get("verdict"),
+            (missed.get(KIND_COLD_NORMALIZATION) or {}).get("verdict"),
+        }
         status = STATUS_INACTIVE
         if VERDICT_PROFITABLE in verdicts:
             problem = PROBLEM_MISSED_PROFIT
@@ -493,6 +515,7 @@ __all__ = [
     "ECONOMIC_CASE_VERSION",
     "ECONOMIC_OBJECTIVE",
     "KIND_NEAR_MISS",
+    "KIND_COLD_NORMALIZATION",
     "KIND_REJECTED_LOW_CONFIDENCE",
     "PROBLEM_MISSED_PROFIT",
     "PROBLEM_NO_OPPORTUNITY",
