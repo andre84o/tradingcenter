@@ -918,7 +918,8 @@ class PostgresAgentAdvisorRepository:
         """Prospective v2-only HOLD candidates with matured forward labels.
 
         Score conversion uses the *persisted* point-in-time denominator and
-        availability, not today's genome or revised market context. Only
+        availability. Missing optional roles may shrink the denominator, but
+        the recorded required-component contract must pass. Only
         first candidate per symbol/day/horizon is sampled. No order or
         strategy mutation is made. Missing gates fail closed.
         """
@@ -934,9 +935,20 @@ class PostgresAgentAdvisorRepository:
                 d.strategy_score,
                 (d.strategy_snapshot->>'entry_threshold')::numeric as threshold,
                 (d.strategy_snapshot->>'score_denominator')::numeric as old_denominator,
-                coalesce(
-                  (d.strategy_snapshot->'score_denominator_components'->>'chief')::numeric, 0
-                ) as chief_reserve,
+                (
+                  case when d.strategy_snapshot->'score_contribution_available'->>'quant' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'quant')::numeric, 0)
+                    else 0 end
+                  + case when d.strategy_snapshot->'score_contribution_available'->>'news' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'news')::numeric, 0)
+                    else 0 end
+                  + case when d.strategy_snapshot->'score_contribution_available'->>'macro' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'macro')::numeric, 0)
+                    else 0 end
+                  + case when d.strategy_snapshot->'score_contribution_available'->>'chief' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'chief')::numeric, 0)
+                    else 0 end
+                ) as active_denominator,
                 coalesce(
                   d.strategy_snapshot->'deterministic_market_regime'->>'primary_regime',
                   d.strategy_snapshot->'deterministic_market_regime'->>'regime',
@@ -949,9 +961,13 @@ class PostgresAgentAdvisorRepository:
                 and d.strategy_score is not null
                 and d.strategy_snapshot->>'decision_engine' = 'python_weighted_v2'
                 and d.strategy_snapshot->>'score_normalization_policy' = 'legacy-retained-v1'
-                and d.strategy_snapshot->'score_contribution_available'->>'quant' = 'true'
-                and d.strategy_snapshot->'score_contribution_available'->>'news' = 'true'
-                and d.strategy_snapshot->'score_contribution_available'->>'macro' = 'true'
+                -- Require complete point-in-time availability flags.
+                -- Under v2 only present contributions stay in the denominator;
+                -- optional News/Macro may be missing, but required roles
+                -- still must pass the recorded component contract below.
+                and d.strategy_snapshot->'score_contribution_available'->>'quant' in ('true', 'false')
+                and d.strategy_snapshot->'score_contribution_available'->>'news' in ('true', 'false')
+                and d.strategy_snapshot->'score_contribution_available'->>'macro' in ('true', 'false')
                 and d.strategy_snapshot->'score_contribution_available'->>'chief' = 'false'
                 and d.strategy_snapshot->'required_component_gate'->>'passed' = 'true'
                 and d.strategy_snapshot->'higher_timeframe_entry_filter'->>'passed' = 'true'
@@ -961,12 +977,12 @@ class PostgresAgentAdvisorRepository:
             prospective as (
               select *
               from evaluated
-              where old_denominator > chief_reserve
-                and chief_reserve > 0
+              where old_denominator > active_denominator
+                and active_denominator > 0
                 and threshold is not null
                 and strategy_score < threshold
                 and strategy_score * old_denominator
-                    / nullif(old_denominator - chief_reserve, 0) >= threshold
+                    / nullif(active_denominator, 0) >= threshold
             ),
             labeled as (
               select
