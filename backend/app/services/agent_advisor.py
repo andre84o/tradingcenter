@@ -38,6 +38,7 @@ from app.services.agent_inactivity_learning import (
 )
 from app.services.agent_advisor_process import build_agent_process
 from app.services.agent_self_diagnosis import build_agent_self_diagnosis
+from app.services.probation_auto_recovery import plan_probation_recovery
 from app.services.agent_advisor_counterfactual import evaluate_cold_normalization
 from app.services.agent_economic_case import (
     build_agent_economic_case,
@@ -3228,6 +3229,13 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     }
     hypothesis_outcomes = list(evidence.get("hypothesis_outcomes") or [])
 
+    probation_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in evidence.get("probation_rejections") or []:
+        probation_by_agent[str(item.get("agent_id"))].append(item)
+    positions_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in evidence.get("open_positions") or []:
+        positions_by_agent[str(item.get("agent_id"))].append(item)
+
     agent_rows = []
     all_recommendations: list[dict[str, Any]] = []
     for agent in agents:
@@ -3549,6 +3557,36 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         )
         # Shared evidence-only diagnosis, also persisted in each Learning
         # Worker's autonomous Advisor heartbeat. No second rule engine.
+        # Only current-strategy denials are actionable; old-genome audit
+        # evidence must not diagnose the new agent.
+        current_denials = [
+            item for item in probation_by_agent.get(agent_id, [])
+            if _matches_current_strategy(
+                agent, item, genome_key="genome_fingerprint",
+                version_key="strategy_version_id",
+            )
+        ]
+        current_denials.sort(key=lambda item: item.get("created_at") or generated_at, reverse=True)
+        latest_denial = current_denials[0] if current_denials else None
+        if (
+            latest_denial is not None
+            and agent_rows[-1]["latest_approved_buy_at"] is not None
+            and latest_denial.get("created_at") is not None
+            and agent_rows[-1]["latest_approved_buy_at"] >= latest_denial["created_at"]
+        ):
+            latest_denial = None
+        recovery_plan = plan_probation_recovery(
+            agent=agent,
+            rejection=latest_denial if risk_ready and
+                (sections.get("probation_rejections") or {}).get("available", False)
+                else None,
+            positions=(
+                positions_by_agent.get(agent_id, [])
+                if (sections.get("open_positions") or {}).get("available", False)
+                else None
+            ),
+            now=generated_at,
+        )
         agent_rows[-1]["self_diagnosis"] = build_agent_self_diagnosis(
             agent=agent,
             row=agent_rows[-1],
@@ -3556,6 +3594,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             root_cause=root_cause,
             inactivity=inactivity,
             learning_analyses=evidence.get("learning_analyses"),
+            recovery_plan=recovery_plan,
             source_status={
                 "risk_evaluations": bool(risk_ready),
                 "decisions": bool(decisions_ready),
