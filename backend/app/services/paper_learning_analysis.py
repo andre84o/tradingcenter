@@ -196,7 +196,11 @@ async def _auto_recover_parent_mismatch(
     prospective_audit: dict[str, Any] = {}
     if (
         plan["status"] != "recoverable"
-        and plan["reason"] == "missing_trade_parent_provenance"
+        and plan["reason"] in {
+            "missing_trade_parent_provenance",
+            "no_faithful_cohort_with_required_samples",
+            "multiple_faithful_cohorts_require_separate_validation",
+        }
     ):
         prospective_plan, prospective_audit = (
             await _plan_prospective_parent_recovery(
@@ -341,6 +345,15 @@ async def run_auto_paper_learning_analyses(
             continue
 
         try:
+            # Register entry-time eligibility prospectively, before reading
+            # outcomes or attempting a parent recovery. The DB timestamp is
+            # immutable and may never be moved to fit historical returns.
+            if strategy_evolution is not None and hasattr(
+                repository, "get_or_create_paper_parent_epoch"
+            ):
+                await repository.get_or_create_paper_parent_epoch(
+                    lineage=lineage, symbol=symbol,
+                )
             observations = await repository.get_paper_observations(
                 lineage=lineage,
                 symbol=symbol,
