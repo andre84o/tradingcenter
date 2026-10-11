@@ -282,7 +282,7 @@ def build_agent_process(
         # records whether fresh historical data is being collected, a retry
         # was queued, or the finite retry policy exhausted its budget.
         reached_status = (
-            STATUS_WAITING if hand_off.get("status") in {"waiting_for_evidence", "queued", "existing", "deferred"}
+            STATUS_WAITING if hand_off.get("status") in {"waiting_for_evidence", "auto_recovering", "queued", "existing", "deferred"}
             else STATUS_BLOCKED
         )
     if reached is None and v_status in {"queued", "running"}:
@@ -306,7 +306,7 @@ def build_agent_process(
             if stage == "rejected" and outcome == OUTCOME_INCONCLUSIVE:
                 reason = (
                     str(hand_off.get("reason"))
-                    if hand_off.get("status") in {"waiting_for_evidence", "blocked", "queued", "existing", "deferred"}
+                    if hand_off.get("status") in {"waiting_for_evidence", "auto_recovering", "blocked", "queued", "existing", "deferred"}
                     else "inconclusive_retry_requires_new_hypothesis_identity"
                 )
             if code == STEP_VALIDATION and reached_status == STATUS_WAITING and not runner_enabled:
