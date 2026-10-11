@@ -95,11 +95,25 @@ def test_cold_normalization_economics_use_exact_added_trade_population():
         case=case,
         parameter="score_normalization_policy",
         direction="active-contributors-v2",
+        missed_kind_override="normalization_v2_candidate",
     )
     threshold = economic_rationale(
         case=case, parameter="entry_threshold", direction="decrease",
     )
     assert normal["eligible"] is True
+    assert normal["expected_effect"]["basis"] == "normalization_v2_candidate"
+    # The pre-existing v2 recommendation remains evaluated against its
+    # original near-miss population, not the new cold-signal-only population.
+    legacy = economic_rationale(
+        case={**case, "missed_opportunities": {
+            **case["missed_opportunities"],
+            "near_miss": {"verdict": "profitable"},
+        }},
+        parameter="score_normalization_policy",
+        direction="active-contributors-v2",
+    )
+    assert legacy["eligible"] is True
+    assert legacy["expected_effect"]["basis"] == "near_miss"
     assert threshold["eligible"] is False
     assert "no_economic_case:missed_trades_not_shown_profitable" in threshold["blockers"]
 
