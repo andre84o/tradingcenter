@@ -464,3 +464,62 @@ def test_learning_registers_prospective_epoch_before_observations(monkeypatch):
     assert result["skipped"] == 1
     assert result["evolution_queued"] == 0
     paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+
+
+
+@pytest.mark.parametrize("parent_blocker_category", [
+    "numeric_reasons",
+    "normalization_reasons",
+])
+def test_regular_strategy_research_parent_block_uses_same_recovery(
+    monkeypatch, parent_blocker_category,
+):
+    """Mixed winner/loss research must not depend on a loss-only reason."""
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
+    rows = _mixed()
+    calls = []
+
+    class Repository:
+        async def get_paper_analysis_targets(self):
+            return [{"lineage": "momentum-day", "symbol": "BTC/USD"}]
+
+        async def get_paper_observations(self, **kwargs):
+            return rows
+
+        async def get_paper_analysis_run_by_dataset(self, **kwargs):
+            return None
+
+        async def save_analysis_run_with_status(self, **kwargs):
+            return str(uuid4()), True
+
+    def fake_analyzer(obs, *, data_source, lineage, symbol):
+        return {
+            "data_source": data_source,
+            "lineage": lineage,
+            "symbol": symbol,
+            "sample_size": len(obs),
+        }
+
+    async def evolve(**kwargs):
+        calls.append(kwargs)
+        if len(kwargs["observations"]) == len(rows):
+            return {
+                "status": "skipped",
+                parent_blocker_category: ["paper_genome_parent_mismatch"],
+                "loss_only_reasons": ["loss_only_requires_zero_winners"],
+            }
+        return {"status": "queued"}
+
+    monkeypatch.setattr(
+        paper_analysis, "analyze_learning_observations", fake_analyzer,
+    )
+    result = asyncio.run(run_auto_paper_learning_analyses(
+        repository=Repository(),
+        strategy_evolution=evolve,
+        backfill_reused_enabled=True,
+    ))
+    assert len(calls) == 2
+    assert len(calls[1]["observations"]) == 20
+    assert result["evolution_queued"] == 1
+    assert result["evolution_errors"] == 0
+    paper_analysis._REUSED_EVOLUTION_ATTEMPTS.clear()
