@@ -98,6 +98,24 @@ def dropin_path(unit_dir: Path) -> Path:
     return unit_dir / (SERVICE + ".d") / DROPIN
 
 
+def previous_snapshot(path: Path) -> tuple[str, str | None]:
+    """Read pinned pre-cutover API SHA and prior rollback pointer."""
+    values = path.read_text(encoding="utf-8").splitlines()
+    if len(values) != 2 or not SHA_PATTERN.fullmatch(values[0]):
+        raise ReleaseError("Invalid cutover recovery snapshot")
+    if values[1] != "NONE" and not SHA_PATTERN.fullmatch(values[1]):
+        raise ReleaseError("Invalid original rollback SHA")
+    return values[0], None if values[1] == "NONE" else values[1]
+
+
+def restore_rollback_pointer(state_dir: Path, prior: str | None) -> None:
+    pointer = state_dir / "api-rollback-sha"
+    if prior is None:
+        pointer.unlink(missing_ok=True)
+    else:
+        atomic_write(pointer, prior + "\n")
+
+
 def service_pid() -> int:
     result = run("systemctl", "show", SERVICE, "-p", "MainPID", "--value")
     return int(result.stdout.strip())
@@ -177,7 +195,9 @@ def _switch(*, sha: str, root: Path, unit_dir: Path, state_dir: Path) -> None:
         if not dropin.is_file() or dropin.read_text(encoding="utf-8") != override(old_backend):
             raise ReleaseError("Existing drop-in does not match pinned verified API")
         healthy(old_backend, attempts=1)
-        atomic_write(previous_state, previous + "\n")
+        rollback_pointer = state_dir / "api-rollback-sha"
+        prior_rollback = sha_from_file(rollback_pointer) if rollback_pointer.is_file() else None
+        atomic_write(previous_state, previous + "\n" + (prior_rollback or "NONE") + "\n")
         atomic_write(pending, sha + "\n")
         try:
             atomic_write(dropin, override(new_backend))
@@ -191,6 +211,7 @@ def _switch(*, sha: str, root: Path, unit_dir: Path, state_dir: Path) -> None:
                 raise ReleaseError(
                     "CUTOVER_AND_ROLLBACK_FAILED; pending state retained, manual recovery required"
                 ) from recovery_error
+            restore_rollback_pointer(state_dir, prior_rollback)
             pending.unlink()
             previous_state.unlink()
             raise ReleaseError("CUTOVER_FAILED_ROLLED_BACK to pinned previous release") from original
@@ -226,9 +247,10 @@ def recover(*, root: Path = ROOT, unit_dir: Path = UNIT_DIR,
             raise ReleaseError("No pinned previous release metadata to recover")
         if pending.exists():
             sha_from_file(pending)
-        previous = sha_from_file(previous_state)
+        previous, prior_rollback = previous_snapshot(previous_state)
         restore(previous=previous, root=root, dropin=dropin_path(unit_dir))
         atomic_write(state_dir / "api-verified", previous + "\n")
+        restore_rollback_pointer(state_dir, prior_rollback)
         pending.unlink(missing_ok=True)
         previous_state.unlink()
         print("API_RECOVERY_VERIFIED", previous)

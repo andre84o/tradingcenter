@@ -40,6 +40,7 @@ def harness(tmp_path, monkeypatch):
     dropin.parent.mkdir(parents=True)
     dropin.write_text(module.override(backend_a), encoding="utf-8")
     (state_dir / "api-verified").write_text(A + "\n", encoding="utf-8")
+    (state_dir / "api-rollback-sha").write_text(C + "\n", encoding="utf-8")
     engine = SimpleNamespace(running=backend_a, failing_restarts=set(), unhealthy=set(), calls=[])
     monkeypatch.setattr(module.os, "geteuid", lambda: 0)
     monkeypatch.setattr(module.time, "sleep", lambda _: None)
@@ -148,6 +149,7 @@ def test_failed_start_restores_previous_release(harness):
     assert h.dropin.read_text() == module.override(h.a)
     assert module.sha_from_file(h.state_dir / "api-verified") == A
     assert not (h.state_dir / "api-cutover-pending").exists()
+    assert module.sha_from_file(h.state_dir / "api-rollback-sha") == C
 
 
 def test_failed_health_restores_previous_release(harness):
@@ -158,6 +160,7 @@ def test_failed_health_restores_previous_release(harness):
     assert h.engine.running == h.a
     assert h.dropin.read_text() == module.override(h.a)
     assert module.sha_from_file(h.state_dir / "api-verified") == A
+    assert module.sha_from_file(h.state_dir / "api-rollback-sha") == C
 
 
 def test_failed_rollback_retains_pending_and_recoverable_state(harness):
@@ -168,19 +171,20 @@ def test_failed_rollback_retains_pending_and_recoverable_state(harness):
     assert h.dropin.read_text() == module.override(h.a)
     assert module.sha_from_file(h.state_dir / "api-verified") == A
     assert module.sha_from_file(h.state_dir / "api-cutover-pending") == B
-    assert module.sha_from_file(h.state_dir / "api-cutover-previous") == A
+    assert module.previous_snapshot(h.state_dir / "api-cutover-previous") == (A, C)
     with pytest.raises(module.ReleaseError, match="Unresolved cutover"):
         switch(h, C)
     h.engine.failing_restarts.clear()
     module.recover(root=h.root, unit_dir=h.unit_dir, state_dir=h.state_dir)
     assert h.engine.running == h.a
     assert not (h.state_dir / "api-cutover-pending").exists()
+    assert module.sha_from_file(h.state_dir / "api-rollback-sha") == C
 
 
 def test_recover_after_interrupted_cutover(harness):
     h = harness
     (h.state_dir / "api-cutover-pending").write_text(B)
-    (h.state_dir / "api-cutover-previous").write_text(A)
+    (h.state_dir / "api-cutover-previous").write_text(A + "\n" + C + "\n")
     h.dropin.write_text(module.override(h.b))
     h.engine.running = h.b
     module.recover(root=h.root, unit_dir=h.unit_dir, state_dir=h.state_dir)
@@ -222,7 +226,44 @@ def test_recover_requires_both_pending_markers(harness):
 
 def test_recover_incomplete_preparation_state(harness):
     h = harness
-    (h.state_dir / "api-cutover-previous").write_text(A)
+    (h.state_dir / "api-cutover-previous").write_text(A + "\n" + C + "\n")
     module.recover(root=h.root, unit_dir=h.unit_dir, state_dir=h.state_dir)
     assert h.engine.running == h.a
     assert not (h.state_dir / "api-cutover-previous").exists()
+
+
+def test_recover_late_interruption_restores_original_rollback_pointer(harness):
+    h = harness
+    (h.state_dir / "api-cutover-pending").write_text(B + "\n")
+    (h.state_dir / "api-cutover-previous").write_text(A + "\n" + C + "\n")
+    h.dropin.write_text(module.override(h.b))
+    h.engine.running = h.b
+    (h.state_dir / "api-verified").write_text(B + "\n")
+    (h.state_dir / "api-rollback-sha").write_text(A + "\n")
+    module.recover(root=h.root, unit_dir=h.unit_dir, state_dir=h.state_dir)
+    assert h.engine.running == h.a
+    assert module.sha_from_file(h.state_dir / "api-verified") == A
+    assert module.sha_from_file(h.state_dir / "api-rollback-sha") == C
+
+
+def test_recover_no_original_rollback_pointer_does_not_invent_one(harness):
+    h = harness
+    (h.state_dir / "api-rollback-sha").unlink()
+    (h.state_dir / "api-cutover-pending").write_text(B + "\n")
+    (h.state_dir / "api-cutover-previous").write_text(A + "\nNONE\n")
+    h.dropin.write_text(module.override(h.b))
+    h.engine.running = h.b
+    (h.state_dir / "api-rollback-sha").write_text(A + "\n")
+    module.recover(root=h.root, unit_dir=h.unit_dir, state_dir=h.state_dir)
+    assert h.engine.running == h.a
+    assert module.sha_from_file(h.state_dir / "api-verified") == A
+    assert not (h.state_dir / "api-rollback-sha").exists()
+
+
+@pytest.mark.parametrize("contents", ["", "notasha\nNONE\n", A + "\ninvalid\n", A + "\n"])
+def test_recovery_snapshot_rejects_corruption(harness, contents):
+    h = harness
+    path = h.state_dir / "api-cutover-previous"
+    path.write_text(contents)
+    with pytest.raises(module.ReleaseError, match="Invalid"):
+        module.previous_snapshot(path)

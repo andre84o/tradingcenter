@@ -1,9 +1,10 @@
-# API-only release operations (proposed hardening)
+# API-only release operations (pinned release manager)
 
-This document describes the **feature-branch implementation** of the existing
-API release manager. It has been unit-tested without systemd and is **not yet
-merged into main or used for a new production cutover**. Do not run the branch
-implementation against the production API until reviewed and approved.
+This document describes the hardened existing API release manager. Its isolated
+unit tests and read-only checks were verified against the VPS API release
+`7518f22` before integration. **No new production cutover has been executed
+with this updated manager.** Do not run an apply action against production
+without separately reviewing and explicitly approving the target release.
 
 ## Preconditions
 
@@ -33,8 +34,9 @@ python3 deploy/api_release_switch.py rollback --apply
 python3 deploy/api_release_switch.py recover --apply
 ~~~
 
-Activation uses a nonblocking lock and records the starting and proposed SHA
-before swapping the API-only managed systemd drop-in. It checks active service
+Activation uses a nonblocking lock and records the starting SHA, original
+rollback SHA (or an explicit NONE sentinel), and proposed SHA before swapping
+the API-only managed systemd drop-in. It checks active service
 state, actual MainPID working directory, two consecutive checks with an
 unchanged PID, HTTP 200 from /health, and HTTP 401 from an unauthenticated
 /v1/advisor/report request. The 401 verifies the authentication boundary,
@@ -43,7 +45,9 @@ unchanged PID, HTTP 200 from /health, and HTTP 401 from an unauthenticated
 On success, api-verified becomes the new full SHA; api-rollback-sha is set
 to the former full SHA, and the pending markers are cleared. On failure the
 original detached release is restored and checked. If recovery itself fails,
-the previous and pending markers are deliberately preserved. The explicit
+the pre-cutover snapshot and pending marker are deliberately preserved.
+Recovery restores the original rollback pointer too, including when the
+cutover was interrupted between marking the new version and clearing pending. The explicit
 recover command handles interruptions, including one between state writes.
 
 ## Testing and operations
