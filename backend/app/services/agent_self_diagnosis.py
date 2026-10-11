@@ -135,6 +135,13 @@ def build_agent_self_diagnosis(
             "waiting_for_evidence", "no_current_strategy_closed_outcomes",
             "trace_trade_execution_and_closures",
         )
+    elif (buy_signals or 0) > 0:
+        # Inactivity evidence floors must not reclassify a trading agent
+        # as idle; it belongs to the separate Learning Analyzer track.
+        state, cause, next_step = (
+            "monitoring", "trading_agent_learning_track",
+            "continue_existing_learning_pipeline",
+        )
     elif gaps:
         state, cause, next_step = (
             "waiting_for_evidence", "inactivity_evidence_gaps",
