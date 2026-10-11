@@ -3566,24 +3566,30 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 version_key="strategy_version_id",
             )
         ]
-        current_denials.sort(key=lambda item: item.get("created_at") or generated_at, reverse=True)
-        latest_denial = current_denials[0] if current_denials else None
-        # An ETH approval must never hide a still-blocked BTC recovery.
-        if latest_denial is not None:
+        current_denials.sort(
+            key=lambda item: item.get("created_at") or generated_at, reverse=True
+        )
+        # Every symbol must be resolved independently. A newer approved ETH
+        # entry cannot hide a BTC denial, nor can a resolved newest denial
+        # hide another unresolved symbol.
+        unresolved_denials = []
+        for item in current_denials:
             approved_on_symbol = [
-                item.get("last_at")
-                for item in agent_risk_rows
-                if item.get("requested_action") == "buy"
-                and item.get("approved") is True
-                and item.get("symbol") == latest_denial.get("symbol")
-                and item.get("last_at") is not None
+                row.get("last_at")
+                for row in agent_risk_rows
+                if row.get("requested_action") == "buy"
+                and row.get("approved") is True
+                and row.get("symbol") == item.get("symbol")
+                and row.get("last_at") is not None
             ]
             if (
                 approved_on_symbol
-                and latest_denial.get("created_at") is not None
-                and max(approved_on_symbol) >= latest_denial["created_at"]
+                and item.get("created_at") is not None
+                and max(approved_on_symbol) >= item["created_at"]
             ):
-                latest_denial = None
+                continue
+            unresolved_denials.append(item)
+        latest_denial = unresolved_denials[0] if unresolved_denials else None
         # Only the identity-verified per-symbol risk snapshots may override
         # the legacy global-last-approval heuristic.
         if (sections.get("probation_rejections") or {}).get("available", False):
