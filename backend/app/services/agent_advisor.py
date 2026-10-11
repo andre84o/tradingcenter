@@ -3495,6 +3495,34 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "approved_entries": risk["approved_entries"] if risk_ready else None,
                 "submitted_buy_orders": sum(int(r.get("decisions_with_orders") or 0) for r in current_execution_rows) if execution_ready else None,
                 "filled_buy_decisions": sum(int(r.get("decisions_with_fills") or 0) for r in current_execution_rows) if execution_ready else None,
+                "recovery_min_notional_rejections": sum(
+                    int(item.get("n") or 0)
+                    for item in agent_risk_rows
+                    if item.get("requested_action") == "buy"
+                    and item.get("approved") is False
+                    and item.get("reason") == "risk_policy_below_min_notional"
+                ),
+                "latest_recovery_min_notional_rejection_at": max(
+                    (
+                        item.get("last_at")
+                        for item in agent_risk_rows
+                        if item.get("requested_action") == "buy"
+                        and item.get("approved") is False
+                        and item.get("reason") == "risk_policy_below_min_notional"
+                        and item.get("last_at") is not None
+                    ),
+                    default=None,
+                ),
+                "latest_approved_buy_at": max(
+                    (
+                        item.get("last_at")
+                        for item in agent_risk_rows
+                        if item.get("requested_action") == "buy"
+                        and item.get("approved") is True
+                        and item.get("last_at") is not None
+                    ),
+                    default=None,
+                ),
                 "top_rejection_reason": (
                     next(iter(risk["rejected_entry_reasons"]), None)
                     if risk_ready else None

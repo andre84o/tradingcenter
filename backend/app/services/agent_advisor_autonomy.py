@@ -448,6 +448,27 @@ async def _run_cycle(
         hypothesis = analysis.get("hypothesis") or {}
         gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
+        if (
+            str(row.get("lifecycle_state") or "").upper() == "PROBATION"
+            and int(row.get("recovery_min_notional_rejections") or 0) > 0
+            and row.get("latest_recovery_min_notional_rejection_at") is not None
+            and (
+                row.get("latest_approved_buy_at") is None
+                or row["latest_recovery_min_notional_rejection_at"]
+                > row["latest_approved_buy_at"]
+            )
+        ):
+            # A formerly trading agent can be unable to open new PAPER
+            # positions after PROBATION sizing shrinks an entry below the
+            # Risk Guard minimum. Surface the blocker instead of silently
+            # routing the agent to outcome-based learning with no new fills.
+            # Never adjust lifecycle, min notional, capital or Risk Guard here.
+            hand_off = _hand_off(
+                "blocked",
+                "risk_policy_below_min_notional_in_probation",
+                rejected_entries=int(row["recovery_min_notional_rejections"]),
+                requires_operator_review=True,
+            )
         # Independent cold-signal evidence can replace the *near-miss*
         # discovery floor, never the runner's historical validation gates.
         # This is restricted to the versioned v2 normalization hypothesis
@@ -460,7 +481,7 @@ async def _run_cycle(
             ),
             None,
         )
-        if (
+        elif (
             cold.get("status") == "profitable_candidate"
             and cold_recommendation is not None
             and analysis.get("classification") not in {
