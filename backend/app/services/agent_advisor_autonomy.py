@@ -444,7 +444,61 @@ async def _run_cycle(
         hypothesis = analysis.get("hypothesis") or {}
         gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
-        if analysis.get("classification") == CLASS_TRADING:
+        # Independent cold-signal evidence can replace the *near-miss*
+        # discovery floor, never the runner's historical validation gates.
+        # This is restricted to the versioned v2 normalization hypothesis
+        # and requires a profitable, non-overlapping prospective sample.
+        cold = row.get("cold_normalization") or {}
+        cold_recommendation = next(
+            (
+                rec for rec in row.get("recommendations") or []
+                if rec.get("code") == "test_active_contributors_v2_cold_signal"
+            ),
+            None,
+        )
+        if (
+            cold.get("status") == "profitable_candidate"
+            and cold_recommendation is not None
+            and analysis.get("classification") not in {
+                CLASS_TRADING, CLASS_TECHNICAL_FAULT,
+            }
+            and str(row.get("lifecycle_state") or "").upper() == "ACTIVE"
+        ):
+            validation = cold_recommendation.get("validation") or {}
+            if validation.get("status") not in {None, "not_queued"}:
+                hand_off = _hand_off(
+                    "existing", validation.get("status"),
+                    evolution_run_id=validation.get("run_id"),
+                    candidate_id=validation.get("candidate_id"),
+                )
+            elif not validation.get("queueable"):
+                hand_off = _hand_off(
+                    "blocked",
+                    ",".join(validation.get("blockers") or [])
+                    or "cold_normalization_not_queueable",
+                )
+            elif not budget()[0]:
+                hand_off = _hand_off("deferred", budget()[1])
+            else:
+                try:
+                    queued = await queue_recommendation_validation(
+                        recommendation=cold_recommendation,
+                        queue_enabled=queue_enabled,
+                        candidate_repository=candidate_repository,
+                        evolution_repository=evolution_repository,
+                    )
+                    hand_off = _hand_off(
+                        str(queued.get("status") or "queued"),
+                        "cold_normalization_v2_net_evidence",
+                        evolution_run_id=queued.get("evolution_run_id"),
+                        candidate_id=queued.get("candidate_id"),
+                        runner_requirements=queued.get("runner_requirements"),
+                    )
+                    if hand_off["status"] == "queued":
+                        queued_this_run += 1
+                except AdvisorQueueBlocked as exc:
+                    hand_off = _hand_off("blocked", str(exc))
+        elif analysis.get("classification") == CLASS_TRADING:
             # Trading agents are improved through the Learning Analyzer track
             # (LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED) on closed outcomes,
             # with its own evidence floors; the advisor does not duplicate it.
