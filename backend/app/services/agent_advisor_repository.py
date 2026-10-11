@@ -332,6 +332,12 @@ class PostgresAgentAdvisorRepository:
                 "missed_opportunities",
                 lambda: self._missed_opportunities(conn, agent_ids, inactivity_since),
             )
+            evidence["cold_normalization_candidates"] = await section(
+                "cold_normalization_candidates",
+                lambda: self._cold_normalization_candidates(
+                    conn, agent_ids, inactivity_since
+                ),
+            )
             autonomy_runs = await section(
                 "autonomy_runs",
                 lambda: self._latest_autonomy_runs(conn, limit=1),
@@ -902,6 +908,108 @@ class PostgresAgentAdvisorRepository:
             (agent_ids, since),
         )
         return [*decisions, *risk]
+
+    async def _cold_normalization_candidates(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        """Prospective v2-only HOLD candidates with matured forward labels.
+
+        Score conversion uses the *persisted* point-in-time denominator and
+        availability. Missing optional roles may shrink the denominator, but
+        the recorded required-component contract must pass. Only
+        first candidate per symbol/day/horizon is sampled. No order or
+        strategy mutation is made. Missing gates fail closed.
+        """
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            with evaluated as (
+              select
+                d.id as decision_id, d.agent_id, d.symbol, d.created_at,
+                d.genome_fingerprint, d.strategy_version_id,
+                d.strategy_score,
+                (d.strategy_snapshot->>'entry_threshold')::numeric as threshold,
+                (d.strategy_snapshot->>'score_denominator')::numeric as old_denominator,
+                (
+                  case when d.strategy_snapshot->'score_contribution_available'->>'quant' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'quant')::numeric, 0)
+                    else 0 end
+                  + case when d.strategy_snapshot->'score_contribution_available'->>'news' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'news')::numeric, 0)
+                    else 0 end
+                  + case when d.strategy_snapshot->'score_contribution_available'->>'macro' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'macro')::numeric, 0)
+                    else 0 end
+                  + case when d.strategy_snapshot->'score_contribution_available'->>'chief' = 'true'
+                    then coalesce((d.strategy_snapshot->'score_denominator_components'->>'chief')::numeric, 0)
+                    else 0 end
+                ) as active_denominator,
+                coalesce(
+                  d.strategy_snapshot->'deterministic_market_regime'->>'primary_regime',
+                  d.strategy_snapshot->'deterministic_market_regime'->>'regime',
+                  'unknown'
+                ) as regime
+              from public.agent_decisions d
+              where d.agent_id = any(%s::uuid[])
+                and d.created_at >= %s
+                and d.action::text = 'hold'
+                and d.strategy_score is not null
+                and d.strategy_snapshot->>'decision_engine' = 'python_weighted_v2'
+                and d.strategy_snapshot->>'score_normalization_policy' = 'legacy-retained-v1'
+                -- Require complete point-in-time availability flags.
+                -- Under v2 only present contributions stay in the denominator;
+                -- optional News/Macro may be missing, but required roles
+                -- still must pass the recorded component contract below.
+                and d.strategy_snapshot->'score_contribution_available'->>'quant' in ('true', 'false')
+                and d.strategy_snapshot->'score_contribution_available'->>'news' in ('true', 'false')
+                and d.strategy_snapshot->'score_contribution_available'->>'macro' in ('true', 'false')
+                and d.strategy_snapshot->'score_contribution_available'->>'chief' = 'false'
+                and d.strategy_snapshot->'required_component_gate'->>'passed' = 'true'
+                and d.strategy_snapshot->'higher_timeframe_entry_filter'->>'passed' = 'true'
+                and d.strategy_snapshot->>'critic_block_entry' = 'false'
+                and d.strategy_snapshot->>'critic_veto_applied' = 'false'
+            ),
+            prospective as (
+              select *
+              from evaluated
+              where old_denominator > active_denominator
+                and active_denominator > 0
+                and threshold is not null
+                and strategy_score < threshold
+                and strategy_score * old_denominator
+                    / nullif(active_denominator, 0) >= threshold
+            ),
+            labeled as (
+              select
+                p.*, o.horizon_minutes, o.forward_return_pct,
+                o.mfe_pct, o.mae_pct,
+                row_number() over (
+                  partition by p.agent_id, p.symbol, o.horizon_minutes,
+                    date_trunc('day', p.created_at)
+                  order by p.created_at, p.decision_id
+                ) as day_rank
+              from prospective p
+              join public.decision_forward_outcomes o
+                on o.decision_id = p.decision_id
+                and o.horizon_minutes in (240, 1440)
+                and o.horizon_at <= now()
+            )
+            select
+              agent_id, symbol, created_at, genome_fingerprint,
+              strategy_version_id, regime, horizon_minutes,
+              forward_return_pct, mfe_pct, mae_pct
+            from labeled
+            where day_rank = 1
+            order by created_at, agent_id, symbol
+            limit 10000
+            """,
+            (agent_ids, since),
+        )
 
     async def _missed_opportunities(
         self,

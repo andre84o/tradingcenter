@@ -388,6 +388,10 @@ async def _run_cycle(
         result["missing_sources"] = unavailable
         result["errors"] = len(unavailable)
         return {"agents": agents_log}
+    # This optional research source must fail closed for v2 queueing, but
+    # must not block other independently evidenced advisor hypotheses.
+    if not (sections.get("cold_normalization_candidates") or {}).get("available", False):
+        result.setdefault("missing_sources", []).append("cold_normalization_candidates")
     report = build_agent_advisor_report(evidence)
     recommendations_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     for item in report.get("recommendations") or []:
@@ -444,6 +448,18 @@ async def _run_cycle(
         hypothesis = analysis.get("hypothesis") or {}
         gaps = list(analysis.get("evidence_gaps") or [])
         hand_off: dict[str, Any]
+        # Independent cold-signal evidence can replace the *near-miss*
+        # discovery floor, never the runner's historical validation gates.
+        # This is restricted to the versioned v2 normalization hypothesis
+        # and requires a profitable, non-overlapping prospective sample.
+        cold = row.get("cold_normalization") or {}
+        cold_recommendation = next(
+            (
+                rec for rec in row.get("recommendations") or []
+                if rec.get("code") == "test_active_contributors_v2_cold_signal"
+            ),
+            None,
+        )
         if (
             str(row.get("lifecycle_state") or "").upper() == "PROBATION"
             and int(row.get("recovery_min_notional_rejections") or 0) > 0
@@ -465,6 +481,48 @@ async def _run_cycle(
                 rejected_entries=int(row["recovery_min_notional_rejections"]),
                 requires_operator_review=True,
             )
+        elif (
+            cold.get("status") == "profitable_candidate"
+            and cold_recommendation is not None
+            and analysis.get("classification") not in {
+                CLASS_TRADING, CLASS_TECHNICAL_FAULT,
+            }
+            and str(row.get("lifecycle_state") or "").upper() == "ACTIVE"
+        ):
+            validation = cold_recommendation.get("validation") or {}
+            if validation.get("status") not in {None, "not_queued"}:
+                hand_off = _hand_off(
+                    "existing", validation.get("status"),
+                    evolution_run_id=validation.get("run_id"),
+                    candidate_id=validation.get("candidate_id"),
+                )
+            elif not validation.get("queueable"):
+                hand_off = _hand_off(
+                    "blocked",
+                    ",".join(validation.get("blockers") or [])
+                    or "cold_normalization_not_queueable",
+                )
+            elif not budget()[0]:
+                hand_off = _hand_off("deferred", budget()[1])
+            else:
+                try:
+                    queued = await queue_recommendation_validation(
+                        recommendation=cold_recommendation,
+                        queue_enabled=queue_enabled,
+                        candidate_repository=candidate_repository,
+                        evolution_repository=evolution_repository,
+                    )
+                    hand_off = _hand_off(
+                        str(queued.get("status") or "queued"),
+                        "cold_normalization_v2_net_evidence",
+                        evolution_run_id=queued.get("evolution_run_id"),
+                        candidate_id=queued.get("candidate_id"),
+                        runner_requirements=queued.get("runner_requirements"),
+                    )
+                    if hand_off["status"] == "queued":
+                        queued_this_run += 1
+                except AdvisorQueueBlocked as exc:
+                    hand_off = _hand_off("blocked", str(exc))
         elif analysis.get("classification") == CLASS_TRADING:
             # Trading agents are improved through the Learning Analyzer track
             # (LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED) on closed outcomes,
@@ -601,6 +659,16 @@ async def _run_cycle(
             "dataset_fingerprint": analysis.get("dataset_fingerprint"),
             "hand_off_status": hand_off.get("status"),
             "reason": hand_off.get("reason"),
+            "cold_research_status": (row.get("cold_normalization") or {}).get("status"),
+            "cold_research_non_overlapping_samples": (
+                (row.get("cold_normalization") or {}).get("non_overlapping_samples")
+            ),
+            "cold_research_qualified_weeks": (
+                (row.get("cold_normalization") or {}).get("weeks")
+            ),
+            "cold_research_regimes": (
+                (row.get("cold_normalization") or {}).get("known_regimes")
+            ),
         })
         try:
             saved, created = await advisor_repository.save_inactivity_analysis(
