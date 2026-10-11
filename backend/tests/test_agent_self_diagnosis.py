@@ -150,3 +150,15 @@ def test_null_score_does_not_invent_signal_failure() -> None:
         root_cause={"classification": "insufficient_evidence"},
     )
     assert diagnosis["primary_cause"] != "signal_below_entry_threshold"
+
+
+def test_trading_agent_is_not_idle_because_of_missing_weeks() -> None:
+    diagnosis = _diagnose(
+        inactivity={
+            "classification": "trading",
+            "summary": {"periods_qualified": 2},
+            "evidence_gaps": [{"code": "qualified_periods"}],
+        },
+    )
+    assert diagnosis["state"] == "monitoring"
+    assert diagnosis["primary_cause"] == "trading_agent_learning_track"
