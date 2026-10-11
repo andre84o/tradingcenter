@@ -162,3 +162,13 @@ def test_trading_agent_is_not_idle_because_of_missing_weeks() -> None:
     )
     assert diagnosis["state"] == "monitoring"
     assert diagnosis["primary_cause"] == "trading_agent_learning_track"
+
+
+def test_required_component_gate_integrity_blocks_research() -> None:
+    diagnosis = _diagnose(
+        root_cause={"classification": "trading", "gate_integrity_ok": False},
+    )
+    assert diagnosis["state"] == "blocked"
+    assert diagnosis["primary_cause"] == "required_component_gate_integrity"
+    assert diagnosis["signals"]["required_component_gate_integrity_ok"] is False
+    assert diagnosis["authority"]["paper_execution"] is False
