@@ -34,6 +34,9 @@ def _latest_recovery_rejection(row: dict[str, Any], *, lifecycle_state: str) -> 
     """Recent PROBATION rejection is unresolved only if no newer BUY approval."""
     if lifecycle_state != "PROBATION":
         return False
+    verified_unresolved = row.get("probation_recovery_unresolved")
+    if verified_unresolved is not None:
+        return bool(verified_unresolved)
     if int(row.get("recovery_min_notional_rejections") or 0) <= 0:
         return False
     rejected_at = row.get("latest_recovery_min_notional_rejection_at")
