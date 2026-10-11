@@ -236,6 +236,9 @@ async def _auto_recover_parent_mismatch(
         if prospective_plan["status"] == "recoverable":
             plan = prospective_plan
 
+    # Inventory missing historical parents without selecting by returns.
+    gap_ledger = provenance["unattributable_outcomes"]
+    gap_head = sorted(item["outcome_id"] for item in gap_ledger)[:20]
     cohort_summary = [
         {
             "fingerprint": str(cohort["genome_fingerprint"])[:12],
@@ -251,6 +254,8 @@ async def _auto_recover_parent_mismatch(
             "[learning] parent_cohort_recovery "
             f"lineage={lineage} symbol={symbol} status=blocked "
             f"reason={plan['reason']} missing={plan['missing_genomes']} "f"verified_from_decisions={provenance['verified']} "
+            f"unattributable_total={len(gap_ledger)} "
+            f"unattributable_ids_first20={json.dumps(gap_head)} "
             f"provenance_blockers={json.dumps(provenance['blocked_reasons'], sort_keys=True)} "
             f"cohorts={json.dumps(cohort_summary, sort_keys=True)} "
             "execution_authority=false",
@@ -298,6 +303,15 @@ async def _auto_recover_parent_mismatch(
                 "input_observations": plan["input_observations"],
                 "prospective_parent_epoch": prospective_audit,
                 "other_cohorts": cohort_summary,
+                "historical_parent_gap_ledger": {
+                    "version": provenance["version"],
+                    "unattributable_count": len(gap_ledger),
+                    "blocked_reasons": provenance["blocked_reasons"],
+                    "unattributable_outcomes": gap_ledger,
+                    "source": "original_paper_entry_decisions",
+                    "selection_by_outcome": False,
+                    "database_mutation": False,
+                },
                 "paper_mutation_allowed": False,
                 "live_authority": False,
             },
