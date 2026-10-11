@@ -11,7 +11,34 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
-## Prospective PAPER learning parent recovery (branch implementation, not deployed)
+## Operational checkpoint: 2026-10-11 (API release and Advisor)
+
+**Confirmed complete on the VPS (2026-10-11):**
+
+| Area | Verified result | Scope / limitation |
+| --- | --- | --- |
+| Advisor cold-signal autonomous research (#293) | PR #293 merged to `main` as `7518f22cff2586d405fa527a631e8b9e205be119`; 98 focused tests passed, 4 skipped. | Implementation and test success are **not** proof of a profitable strategy or a completed autonomous research cycle. |
+| Learning Worker | `tradingcenter-learning.service` restarted `active`; startup logs showed `advisor_followup=True`, `advisor_auto_hypothesis=True`, and `auto_strategy_evolution=True`. | Observed evolution attempts were still skipped due to missing parent provenance / insufficient evidence; no strategy mutation or execution authority was granted. |
+| Cold normalization hypothesis source | Read-only production database call to `PostgresAgentAdvisorRepository._cold_normalization_candidates` succeeded with `COLD_SOURCE_OK`, five agents inspected and two candidate rows returned. | Research hypotheses only. Their downstream scheduling, validation, economic benefit and eventual promotion have **not** been proven end-to-end in production. |
+| API release `7518f22` | Isolated release import succeeded; 98 focused tests passed / 4 skipped; FastAPI smoke returned `GET /health = 200` and unauthenticated `GET /v1/advisor/report = 401`. | The expected `401` tests the authentication boundary, **not** the authorized Advisor report contents. One non-blocking Starlette/httpx deprecation warning remained. |
+| Production API cutover | `tradingcenter-api.service` switched to the detached `/opt/tradingcenter/releases/7518f22cff2586d405fa527a631e8b9e205be119/backend` via systemd override; API remained `active`, `NRestarts=0`, with `200/401` HTTP checks and no startup errors in the inspected logs. | Cutover health was verified; wider authenticated API / learning integration still needs observational checking. |
+| Final release registration | VPS printed `RELEASE_VERIFIED`; `/var/lib/tradingcenter-release/api-verified` now contains the full `7518f22` SHA, and the pending marker was removed. | This is the verified production **API** version, not proof that every worker is on an identical release. |
+| Rollback recovery | Detached candidate `0f2b271971d51b7f0b41cc21a96168a9404cd535` was staged with its own Python environment and Uvicorn launcher; local `health=200` / `advisor=401` checks passed. VPS retains `api-rollback-sha` and `api-rollback.conf`. | A recovery target is available, but the full failure-and-rollback path was **not** fault-injection tested on the live API. The previous legacy verified release `7e48652` lacked the Advisor endpoint (`404`) and is not the appropriate functional rollback. |
+
+**Temporary operational implementation (complete for this one cutover, not a reusable deployment solution):** the VPS-only `/var/lib/tradingcenter-release/api-safe-cutover.sh` performed a guarded switch, health checks and a rollback attempt on failure. The deployed override is `/etc/systemd/system/tradingcenter-api.service.d/90-tradingcenter-release.conf`. These VPS-local files are **not** a replacement for a tested, version-controlled release manager in the repository. This deployment did **not** change PAPER/LIVE modes, Risk Guard policy, database migrations or trading-worker services.
+
+**Planned next work (not yet implemented):**
+
+1. **Harden the existing release manager**, `deploy/api_release_switch.py`, rather than adding a second framework. The current repository rollback removes the override and falls back to the mutable `/opt/tradingcenter/app`, which can point to newer code and is not a pinned rollback. The current activation also refuses an existing managed drop-in, so it does not support the now-normal persistent-release state.
+2. **Introduce explicit verified-release transitions**: determine the last verified detached API SHA, validate both release directories and executable dependencies, allow a controlled replacement of an existing managed drop-in, use an atomic state/override update and locking, and pin rollback to the previous known-good isolated version. Preserve recoverable state if rollback itself fails.
+3. **Make verification part of the deploy contract**: check the running process's actual release directory, service state, health `200`, protected Advisor `401`, and recent startup errors; only promote `api-verified` and clear `api-cutover-pending` when the final checks succeed. An authenticated Advisor read requires a separate authorized test.
+4. **Extend `backend/tests/test_api_release_switch.py`** with isolated/mock tests for sequential releases, existing drop-ins, failed start, failed health check, interrupted cutover, rollback failure and idempotent state handling. Avoid unnecessary GitHub Actions consumption; validate locally/VPS without touching PAPER workers.
+5. **Implement through a reviewed PR**, update operator documentation and merge only after approval. Do not modify the already-running `7518f22` service merely to deliver documentation or unit-test changes.
+6. **Verify Advisor learning end-to-end** from a genuinely admissible cold/loss-only hypothesis through bounded research queue, persisted result and evidence gate. Inspect actual skip reasons and the 24-hour admission budget. Do not fabricate original entry genomes, relax sample gates, rerun the entire 2019–2026 backtest without new evidence, or confuse research generation with profitable strategy learning.
+
+**Unverified production detail:** the prior prospective parent-epoch feature's migration `082_paper_learning_parent_epochs.sql` and eligible cohort enrollment still require a dedicated read-only VPS/database audit; repository implementation and restarted Learning Worker alone do not establish successful migration or cohort eligibility.
+
+## Prospective PAPER learning parent recovery (repository implementation; production epoch eligibility not yet verified)
 
 The Learning Worker now records append-only `paper_learning_parent_epochs` by lineage and symbol. Prospective enrollment is based on recent PAPER decisions and open PAPER positions **before** closed-trade outcomes are considered. Each period's boundary comes from PostgreSQL time and cannot be moved backward or edited to favor results.
 
@@ -19,7 +46,7 @@ When existing historical PAPER research is blocked by missing or incompatible or
 
 A structurally incomplete BUY decision can freeze a **new future** epoch, leaving earlier epochs intact and excluded from the new cohort. The ordinary immutable analysis, candidate deduplication, admission quotas, research/validation and promotion gates remain mandatory; the recovery path has **no execution, Risk Guard, PAPER mutation or LIVE authority**. A minimum of 15 observations is only the separate loss-only *research* trigger; ordinary statistically supported evolution still requires its original evidence floors.
 
-**Rollout requirement:** apply migration `082_paper_learning_parent_epochs.sql` through the reviewed migration runner **before** updating/restarting the Learning Worker. Do not replay older migrations against a legacy VPS or switch execution modes. This branch was tested against a disposable PostgreSQL database; branch implementation and passing tests are not evidence of production activation.
+**Rollout requirement:** apply migration `082_paper_learning_parent_epochs.sql` through the reviewed migration runner **before** updating/restarting the Learning Worker. Do not replay older migrations against a legacy VPS or switch execution modes. The implementation was tested against a disposable PostgreSQL database; code in the repository and passing tests do not establish that migration 082 has been applied or that a production epoch has enough faithful evidence.
 
 ## Current status
 
@@ -663,7 +690,9 @@ These sections describe the current remaining work. Completed infrastructure sho
 
 Completed capabilities are intentionally excluded from this list. The verified Video/YouTube research path, Failure Diagnosis, no-lookahead coverage, Feature Builder aliases/stateful rules, Entry Failure Research, Learning Decision Layer, PAPER Shadow, Promotion Gate v2, Champion PAPER Activation, final Risk Guard/PAPER execution E2E, PAPER `feature_history` runtime support for `research_rule_spec_v1` Champions and the focused Stateful Champion PAPER E2E are implemented and tested.
 
-**Current execution order (updated 2026-10-10)**
+**Current research execution order (updated 2026-10-10; retained as the research backlog)**
+
+The **2026-10-11 API release-manager hardening and Advisor production verification** described in the latest operational checkpoint are immediate cross-cutting engineering priorities, separate from this research sequence.
 
 The frozen Profit Protection Historical Adapter comparison is complete. The `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL`, remains research-only and is closed for this research cycle. Finish the existing self-learning loop before adding more subsystems:
 
