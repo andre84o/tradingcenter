@@ -30,9 +30,9 @@ def _decimal(value: Any) -> Decimal | None:
         return None
 
 
-def _latest_recovery_rejection(row: dict[str, Any]) -> bool:
+def _latest_recovery_rejection(row: dict[str, Any], *, lifecycle_state: str) -> bool:
     """Recent PROBATION rejection is unresolved only if no newer BUY approval."""
-    if str(row.get("lifecycle_state") or "").upper() != "PROBATION":
+    if lifecycle_state != "PROBATION":
         return False
     if int(row.get("recovery_min_notional_rejections") or 0) <= 0:
         return False
@@ -92,7 +92,7 @@ def build_agent_self_diagnosis(
     )
     risk_blocked = (
         source_status.get("risk_evaluations", False)
-        and _latest_recovery_rejection(row)
+        and _latest_recovery_rejection(row, lifecycle_state=lifecycle)
     )
     root_class = (root_cause or {}).get("classification")
 
