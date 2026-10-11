@@ -463,10 +463,12 @@ async def _run_cycle(
             ),
             None,
         )
+        current_recovery_guard = (
+            (row.get("self_diagnosis") or {}).get("risk_guard") or {}
+        )
         if (
             str(row.get("lifecycle_state") or "").upper() == "PROBATION"
-            and ((row.get("self_diagnosis") or {}).get("risk_guard") or {})
-                .get("unresolved_probation_min_notional", False)
+            and bool(current_recovery_guard.get("unresolved_probation_min_notional"))
         ):
             # A formerly trading agent can be unable to open new PAPER
             # positions after PROBATION sizing shrinks an entry below the
@@ -476,10 +478,7 @@ async def _run_cycle(
             # release occupied capacity without bypassing any risk rule.
             # Distinguish that safe automatic path from a true flat-account
             # deadlock, and never create a stale trade or mutate risk policy.
-            recovery = (
-                ((row.get("self_diagnosis") or {}).get("risk_guard") or {})
-                .get("recovery_plan") or {}
-            )
+            recovery = current_recovery_guard.get("recovery_plan") or {}
             if recovery.get("status") == "auto_recovering":
                 hand_off = _hand_off(
                     "auto_recovering",
