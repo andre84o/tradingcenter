@@ -447,6 +447,12 @@ async def _run_cycle(
         if (
             str(row.get("lifecycle_state") or "").upper() == "PROBATION"
             and int(row.get("recovery_min_notional_rejections") or 0) > 0
+            and row.get("latest_recovery_min_notional_rejection_at") is not None
+            and (
+                row.get("latest_approved_buy_at") is None
+                or row["latest_recovery_min_notional_rejection_at"]
+                > row["latest_approved_buy_at"]
+            )
         ):
             # A formerly trading agent can be unable to open new PAPER
             # positions after PROBATION sizing shrinks an entry below the
