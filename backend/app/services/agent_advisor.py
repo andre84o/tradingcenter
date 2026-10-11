@@ -37,6 +37,7 @@ from app.services.agent_inactivity_learning import (
     analyze_agent_inactivity,
 )
 from app.services.agent_advisor_process import build_agent_process
+from app.services.agent_advisor_counterfactual import evaluate_cold_normalization
 from app.services.agent_economic_case import (
     build_agent_economic_case,
     economic_rationale,
@@ -3210,6 +3211,10 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     missed_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in evidence.get("missed_opportunities") or []:
         missed_by_agent[str(row.get("agent_id"))].append(row)
+    cold_ready = (sections.get("cold_normalization_candidates") or {}).get("available", False)
+    cold_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in evidence.get("cold_normalization_candidates") or []:
+        cold_by_agent[str(row.get("agent_id"))].append(row)
     inactivity_window_days = int(window.get("inactivity_window_days") or 0)
     persisted_inactivity: dict[str, dict[str, Any]] = {
         str(row.get("agent_id")): row
@@ -3377,6 +3382,22 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 persisted_inactivity.get(agent_id), inactivity
             )
             findings.extend(_inactivity_findings(agent, inactivity))
+        cold_normalization = (
+            evaluate_cold_normalization(
+                rows=[
+                    row for row in cold_by_agent.get(agent_id, [])
+                    if _matches_current_strategy(
+                        agent, row, genome_key="genome_fingerprint",
+                        version_key="strategy_version_id",
+                    )
+                ],
+                genome=agent.get("genome") or {},
+                break_even_pct=break_even,
+            )
+            if cold_ready and inactivity is not None and
+            agent.get("lifecycle_state") == "ACTIVE"
+            else None
+        )
         economic_case = build_agent_economic_case(
             agent=agent,
             profile=profile if outcomes_ready else None,
@@ -3393,6 +3414,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             ),
             break_even_pct=break_even,
             window_days=inactivity_window_days,
+            cold_normalization=cold_normalization,
         )
         if inactivity is not None:
             _apply_economics_to_hypothesis(inactivity, economic_case)
@@ -3408,6 +3430,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 components=evidence.get("components"),
                 hypothesis_outcomes=hypothesis_outcomes,
                 inactivity=inactivity,
+                cold_normalization=cold_normalization,
             )
             if root_cause is not None and outcomes_ready and (sections.get("validation_runs") or {}).get("available", True) else []
         )
@@ -3449,6 +3472,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "evidence_status": evidence_status,
                 "genome_identity": genome_identity,
                 "inactivity": inactivity,
+                "cold_normalization": cold_normalization,
                 "economics": economic_case,
                 "process": process,
                 "agent_id": agent_id,
