@@ -183,6 +183,59 @@ def test_all_five_seed_agents_are_analysed_independently_in_one_cycle() -> None:
     assert heartbeat["settings"]["advisor_auto_hypothesis_enabled"] is True
 
 
+@pytest.mark.parametrize(
+    ("lifecycle_state", "approved_is_newer", "expected_status"),
+    [
+        ("PROBATION", False, "blocked"),
+        ("ACTIVE", False, "not_applicable"),
+        ("PROBATION", True, "not_applicable"),
+    ],
+)
+def test_recovery_min_notional_is_reported_even_with_old_approved_entries(
+    lifecycle_state: str, approved_is_newer: bool, expected_status: str,
+) -> None:
+    agent = _five_agents()[:1][0]
+    agent["lifecycle_state"] = lifecycle_state
+    evidence = _five_agent_evidence([agent])
+    # A long lookback still says 'trading' based on approved entries.
+    evidence["inactivity_periods"][0]["approved_entries"] = 31
+    evidence["risk_reasons"] = [
+        {
+            "agent_id": agent["id"], "symbol": "BTC/USD",
+            "requested_action": "buy", "approved": True,
+            "reason": "approved_entry", "n": 31,
+            "last_at": NOW if approved_is_newer else NOW - timedelta(days=1),
+        },
+        {
+            "agent_id": agent["id"], "symbol": "BTC/USD",
+            "requested_action": "buy", "approved": False,
+            "reason": "risk_policy_below_min_notional",
+            "n": 1,
+            "last_at": NOW - timedelta(days=1) if approved_is_newer else NOW,
+        },
+    ]
+    row = build_agent_advisor_report(evidence)["agents"][0]
+    assert row["inactivity"]["classification"] == CLASS_TRADING
+    assert row["recovery_min_notional_rejections"] == 1
+
+    repo = _AdvisorRepository(evidence, last_at=NOW - timedelta(days=2))
+    candidates, evolution = _CandidateRepository(), _EvolutionRepository()
+    result = _run(repo, candidates=candidates, evolution=evolution)
+    hand_off = repo.saved[0][1]
+    assert result["status"] == "ran"
+    assert hand_off["status"] == expected_status
+    assert result["hypotheses_queued"] == 0
+    assert not candidates.created and not evolution.queued
+    if expected_status == "blocked":
+        assert result["hypotheses_blocked"] == 1
+        assert hand_off["reason"] == "risk_policy_below_min_notional_in_probation"
+        assert hand_off["rejected_entries"] == 1
+        assert hand_off["requires_operator_review"] is True
+        assert hand_off["authority"]["execution_authority"] is False
+    else:
+        assert hand_off["reason"] == "trading_agent_uses_learning_analyzer_track"
+
+
 def test_daily_limit_and_runner_backlog_are_both_respected() -> None:
     agents = _five_agents()
     evidence = _five_agent_evidence(agents)
