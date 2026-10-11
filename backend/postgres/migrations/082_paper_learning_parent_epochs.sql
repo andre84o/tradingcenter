@@ -1,19 +1,23 @@
 begin;
 
--- Freeze entry-time inclusion BEFORE future outcomes are known.
--- Existing/unknown historical trades remain intact and outside this epoch.
+-- Append-only, *prospective* research epochs. No historic boundary can be
+-- inferred retrospectively from win/loss observations.
 create table if not exists public.paper_learning_parent_epochs (
+    id bigint generated always as identity primary key,
     lineage text not null,
     symbol text not null,
-    started_at timestamptz not null default now(),
-    policy_version text not null default 'prospective-parent-epoch-v1',
-    primary key (lineage, symbol)
+    started_at timestamptz not null default clock_timestamp(),
+    reason text not null default 'initial_prospective_registration',
+    unique (lineage, symbol, started_at)
 );
+
+create index paper_learning_parent_epochs_latest
+    on public.paper_learning_parent_epochs(lineage, symbol, id desc);
 
 create or replace function public.block_paper_learning_parent_epoch_mutation()
 returns trigger language plpgsql as $$
 begin
-    raise exception 'PAPER parent research epoch is immutable';
+    raise exception 'PAPER parent research epoch is append-only';
 end;
 $$;
 
