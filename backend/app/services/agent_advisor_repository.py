@@ -300,6 +300,14 @@ class PostgresAgentAdvisorRepository:
                 "risk_evaluations",
                 lambda: self._risk_reasons(conn, agent_ids, decision_since),
             )
+            evidence["probation_rejections"] = await section(
+                "probation_rejections",
+                lambda: self._probation_rejections(conn, agent_ids, decision_since),
+            )
+            evidence["open_positions"] = await section(
+                "open_positions",
+                lambda: self._open_positions(conn, agent_ids),
+            )
             evidence["decision_stats"] = await section(
                 "decisions",
                 lambda: self._decision_stats(conn, agent_ids, decision_since),
@@ -674,6 +682,52 @@ class PostgresAgentAdvisorRepository:
             group by 1, 2, 3, 4, 5, 6, 7
             """,
             (agent_ids, since),
+        )
+
+    async def _probation_rejections(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+        since: Any,
+    ) -> list[dict[str, Any]]:
+        """Latest per-agent/symbol recovery-size denial, with original identity."""
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            select distinct on (re.agent_id, re.symbol)
+              re.agent_id, re.symbol, re.created_at,
+              re.snapshot, d.genome_fingerprint, d.strategy_version_id
+            from public.risk_evaluations re
+            join public.agent_decisions d on d.id = re.decision_id
+            where re.agent_id = any(%s::uuid[])
+              and re.created_at >= %s
+              and re.requested_action = 'buy'
+              and re.approved = false
+              and re.reason = 'risk_policy_below_min_notional'
+            order by re.agent_id, re.symbol, re.created_at desc
+            """,
+            (agent_ids, since),
+        )
+
+    async def _open_positions(
+        self,
+        conn: AsyncConnection,
+        agent_ids: list[Any],
+    ) -> list[dict[str, Any]]:
+        """All open PAPER positions, including their existing protective expiry."""
+        if not agent_ids:
+            return []
+        return await self._fetchall(
+            conn,
+            """
+            select agent_id, symbol, quantity, max_exit_at
+            from public.paper_positions
+            where agent_id = any(%s::uuid[])
+              and quantity > 0
+            """,
+            (agent_ids,),
         )
 
     async def _decision_stats(

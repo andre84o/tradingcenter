@@ -243,6 +243,7 @@ async def run_advisor_autonomous_learning_once(
         "hypotheses_existing": 0,
         "hypotheses_blocked": 0,
         "agents_waiting_for_evidence": 0,
+        "agents_auto_recovering": 0,
         "errors": 0,
         "authority": _authority(),
     }
@@ -311,8 +312,8 @@ async def _record_run(
         for key in (
             "analyses_persisted", "analyses_reused", "hypotheses_queued",
             "hypotheses_existing", "hypotheses_blocked",
-            "agents_waiting_for_evidence", "agents_not_analysed",
-            "advisor_runs_awaiting_runner", "errors",
+            "agents_waiting_for_evidence", "agents_auto_recovering",
+            "agents_not_analysed", "advisor_runs_awaiting_runner", "errors",
         )
     }
     run = {
@@ -337,6 +338,7 @@ async def _record_run(
         f"existing={result.get('hypotheses_existing')} "
         f"blocked={result.get('hypotheses_blocked')} "
         f"waiting_for_evidence={result.get('agents_waiting_for_evidence')} "
+        f"auto_recovering={result.get('agents_auto_recovering')} "
         f"not_analysed={result.get('agents_not_analysed')} "
         f"awaiting_runner={result.get('advisor_runs_awaiting_runner')} "
         f"missing_sources={','.join(result.get('missing_sources') or []) or '-'} "
@@ -461,27 +463,51 @@ async def _run_cycle(
             ),
             None,
         )
+        current_recovery_guard = (
+            (row.get("self_diagnosis") or {}).get("risk_guard") or {}
+        )
         if (
             str(row.get("lifecycle_state") or "").upper() == "PROBATION"
-            and int(row.get("recovery_min_notional_rejections") or 0) > 0
-            and row.get("latest_recovery_min_notional_rejection_at") is not None
-            and (
-                row.get("latest_approved_buy_at") is None
-                or row["latest_recovery_min_notional_rejection_at"]
-                > row["latest_approved_buy_at"]
-            )
+            and bool(current_recovery_guard.get("unresolved_probation_min_notional"))
         ):
             # A formerly trading agent can be unable to open new PAPER
             # positions after PROBATION sizing shrinks an entry below the
             # Risk Guard minimum. Surface the blocker instead of silently
             # routing the agent to outcome-based learning with no new fills.
-            # Never adjust lifecycle, min notional, capital or Risk Guard here.
-            hand_off = _hand_off(
-                "blocked",
-                "risk_policy_below_min_notional_in_probation",
-                rejected_entries=int(row["recovery_min_notional_rejections"]),
-                requires_operator_review=True,
-            )
+            # The existing realtime/colony protective exits already
+            # release occupied capacity without bypassing any risk rule.
+            # Distinguish that safe automatic path from a true flat-account
+            # deadlock, and never create a stale trade or mutate risk policy.
+            recovery = current_recovery_guard.get("recovery_plan") or {}
+            if recovery.get("status") == "auto_recovering":
+                hand_off = _hand_off(
+                    "auto_recovering",
+                    str(recovery.get("reason") or "probation_recovery_pending"),
+                    recovery_action=recovery.get("action"),
+                    recovery_path=recovery.get("automatic_path"),
+                    requires_operator_review=False,
+                )
+            else:
+                # Old evidence fixtures and temporarily missing audit sources
+                # may still prove a recent Risk Guard rejection. Do not
+                # replace that known blocker with the planner's
+                # "no_current_probation_rejection" default, nor erase the
+                # established operator-review requirement.
+                plan_applies = recovery.get("status") in {"blocked", "incomplete"}
+                hand_off = _hand_off(
+                    "blocked",
+                    (
+                        str(recovery.get("reason"))
+                        if plan_applies and recovery.get("reason")
+                        else "risk_policy_below_min_notional_in_probation"
+                    ),
+                    recovery_action=recovery.get("action") if plan_applies else None,
+                    rejected_entries=int(row["recovery_min_notional_rejections"]),
+                    requires_operator_review=(
+                        bool(recovery.get("requires_operator_review", True))
+                        if plan_applies else True
+                    ),
+                )
         elif (
             cold.get("status") == "profitable_candidate"
             and cold_recommendation is not None
@@ -650,6 +676,8 @@ async def _run_cycle(
             result["hypotheses_blocked"] += 1
         elif hand_off["status"] == "waiting_for_evidence":
             result["agents_waiting_for_evidence"] = int(result.get("agents_waiting_for_evidence") or 0) + 1
+        elif hand_off["status"] == "auto_recovering":
+            result["agents_auto_recovering"] = int(result.get("agents_auto_recovering") or 0) + 1
         agents_log.append({
             **agent_entry,
             "analysed": True,

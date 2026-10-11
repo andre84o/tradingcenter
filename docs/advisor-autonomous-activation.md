@@ -133,6 +133,44 @@ investigation but has **no automatic repair, genome/Risk Guard/PAPER/LIVE
 mutation, promotion or execution authority**. Repair policies, agent-wide
 health controls, per-agent PAPER activation and rollback are later steps.
 
+## PROBATION automatic recovery audit (step 2)
+
+`probation-auto-recovery-v1` extends the shared self-diagnosis without
+creating a second trading loop. Advisor now reads the latest current-strategy
+`risk_policy_below_min_notional` BUY evaluation and its existing sizing
+audit plus current open PAPER positions. The same classification is persisted
+in the automatic Advisor heartbeat as
+`agents[].self_diagnosis.risk_guard.recovery_plan`.
+
+- **Open, unexpired position:** `auto_recovering` while existing
+  realtime/colony protective-exit workers enforce stop, take-profit and
+  maximum holding time. After they release capacity, the next **fresh**
+  colony BUY decision is evaluated by the unchanged Risk Guard; no old
+  order is replayed.
+- **Position now flat after an evidenced capacity limitation:**
+  `auto_recovering` until the next new Risk Guard decision rechecks sizing.
+  This is not a claim that an entry has been approved or executed.
+- **Position past maximum hold:** `blocked` with
+  `protective_exit_overdue`, because the automatic exit path itself
+  needs investigation. A research worker must never force a stale-priced
+  close or duplicate the realtime worker.
+- **Flat account whose equity × maximum position percentage × lifecycle
+  cap is below exchange minimum:** `blocked` as a mathematical
+  `flat_policy_min_notional_unreachable`. Other already-flat sizing
+  failures also remain blocked for review, not marked recovered.
+- **Absent position or sizing evidence:** `incomplete`; no optimistic
+  repair or inferred capacity.
+
+The autonomous hand-off recognizes `auto_recovering` and counts it
+separately from blocked research proposals. A later approved BUY must match
+the denied symbol; an approval for a different symbol cannot clear the
+blocker. Every plan is read-only and bound to the recorded active strategy
+identity. It cannot edit Risk Guard, bypass PROBATION or the $5 minimum,
+increase capital, close positions, create orders, or alter PAPER/LIVE
+authority. Genuine flat-account deadlocks require a separately validated
+successor or an explicit operator-approved policy decision; this step
+does **not** silently invent a riskier automatic repair.
+
 ## PAPER self-repair: what exists and what is missing
 
 The research and proof half of the loop exists. Putting a proven strategy into

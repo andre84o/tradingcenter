@@ -38,6 +38,7 @@ from app.services.agent_inactivity_learning import (
 )
 from app.services.agent_advisor_process import build_agent_process
 from app.services.agent_self_diagnosis import build_agent_self_diagnosis
+from app.services.probation_auto_recovery import plan_probation_recovery
 from app.services.agent_advisor_counterfactual import evaluate_cold_normalization
 from app.services.agent_economic_case import (
     build_agent_economic_case,
@@ -3228,6 +3229,13 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
     }
     hypothesis_outcomes = list(evidence.get("hypothesis_outcomes") or [])
 
+    probation_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in evidence.get("probation_rejections") or []:
+        probation_by_agent[str(item.get("agent_id"))].append(item)
+    positions_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in evidence.get("open_positions") or []:
+        positions_by_agent[str(item.get("agent_id"))].append(item)
+
     agent_rows = []
     all_recommendations: list[dict[str, Any]] = []
     for agent in agents:
@@ -3549,6 +3557,73 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         )
         # Shared evidence-only diagnosis, also persisted in each Learning
         # Worker's autonomous Advisor heartbeat. No second rule engine.
+        # Only current-strategy denials are actionable; old-genome audit
+        # evidence must not diagnose the new agent.
+        current_denials = [
+            item for item in probation_by_agent.get(agent_id, [])
+            if _matches_current_strategy(
+                agent, item, genome_key="genome_fingerprint",
+                version_key="strategy_version_id",
+            )
+        ]
+        current_denials.sort(
+            key=lambda item: item.get("created_at") or generated_at, reverse=True
+        )
+        # Every symbol must be resolved independently. A newer approved ETH
+        # entry cannot hide a BTC denial, nor can a resolved newest denial
+        # hide another unresolved symbol.
+        unresolved_denials = []
+        for item in current_denials:
+            approved_on_symbol = [
+                row.get("last_at")
+                for row in agent_risk_rows
+                if row.get("requested_action") == "buy"
+                and row.get("approved") is True
+                and row.get("symbol") == item.get("symbol")
+                and row.get("last_at") is not None
+            ]
+            if (
+                approved_on_symbol
+                and item.get("created_at") is not None
+                and max(approved_on_symbol) >= item["created_at"]
+            ):
+                continue
+            unresolved_denials.append(item)
+        latest_denial = unresolved_denials[0] if unresolved_denials else None
+        # The existing summary source also carries symbol + current-strategy
+        # identity. Use it when detailed sizing audits are unavailable, so a
+        # later ETH approval cannot silently clear an unresolved BTC denial.
+        unresolved_from_risk_summary = any(
+            item.get("requested_action") == "buy"
+            and item.get("approved") is False
+            and item.get("reason") == "risk_policy_below_min_notional"
+            and item.get("last_at") is not None
+            and not any(
+                approved.get("requested_action") == "buy"
+                and approved.get("approved") is True
+                and approved.get("symbol") == item.get("symbol")
+                and approved.get("last_at") is not None
+                and approved["last_at"] >= item["last_at"]
+                for approved in agent_risk_rows
+            )
+            for item in agent_risk_rows
+        )
+        if risk_ready:
+            agent_rows[-1]["probation_recovery_unresolved"] = (
+                bool(latest_denial) or unresolved_from_risk_summary
+            )
+        recovery_plan = plan_probation_recovery(
+            agent=agent,
+            rejection=latest_denial if risk_ready and
+                (sections.get("probation_rejections") or {}).get("available", False)
+                else None,
+            positions=(
+                positions_by_agent.get(agent_id, [])
+                if (sections.get("open_positions") or {}).get("available", False)
+                else None
+            ),
+            now=generated_at,
+        )
         agent_rows[-1]["self_diagnosis"] = build_agent_self_diagnosis(
             agent=agent,
             row=agent_rows[-1],
@@ -3556,6 +3631,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             root_cause=root_cause,
             inactivity=inactivity,
             learning_analyses=evidence.get("learning_analyses"),
+            recovery_plan=recovery_plan,
             source_status={
                 "risk_evaluations": bool(risk_ready),
                 "decisions": bool(decisions_ready),

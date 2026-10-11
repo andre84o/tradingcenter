@@ -34,6 +34,9 @@ def _latest_recovery_rejection(row: dict[str, Any], *, lifecycle_state: str) -> 
     """Recent PROBATION rejection is unresolved only if no newer BUY approval."""
     if lifecycle_state != "PROBATION":
         return False
+    verified_unresolved = row.get("probation_recovery_unresolved")
+    if verified_unresolved is not None:
+        return bool(verified_unresolved)
     if int(row.get("recovery_min_notional_rejections") or 0) <= 0:
         return False
     rejected_at = row.get("latest_recovery_min_notional_rejection_at")
@@ -52,6 +55,7 @@ def build_agent_self_diagnosis(
     inactivity: dict[str, Any] | None,
     learning_analyses: list[dict[str, Any]] | None,
     source_status: dict[str, bool],
+    recovery_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Prioritize observed blockers without inventing causes or permissions."""
     lifecycle = str(agent.get("lifecycle_state") or "").upper()
@@ -112,10 +116,19 @@ def build_agent_self_diagnosis(
             "investigate_required_component_contract",
         )
     elif risk_blocked:
-        state, cause, next_step = (
-            "blocked", "probation_min_notional_recovery_lock",
-            "inspect_position_capacity_and_expiry",
-        )
+        # An open position is already handled by the existing protective-exit
+        # loop. A mathematical flat-account deadlock is not auto-fixable
+        # without violating the currently approved risk policy.
+        plan_status = (recovery_plan or {}).get("status")
+        plan_reason = (recovery_plan or {}).get("reason")
+        plan_action = (recovery_plan or {}).get("action")
+        if plan_status in {"auto_recovering", "blocked", "incomplete"}:
+            state, cause, next_step = plan_status, plan_reason, plan_action
+        else:
+            state, cause, next_step = (
+                "blocked", "probation_min_notional_recovery_lock",
+                "inspect_position_capacity_and_expiry",
+            )
     elif root_cause is None:
         state, cause, next_step = (
             "incomplete", "root_cause_unavailable", "restore_diagnostic_inputs"
@@ -184,6 +197,7 @@ def build_agent_self_diagnosis(
             "rejected_entry_reasons": risk_rejections,
             "unresolved_probation_min_notional": bool(risk_blocked),
             "approved_entries_in_window": row.get("approved_entries"),
+            "recovery_plan": recovery_plan,
         },
         "learning": {
             "current_strategy_closed_outcomes_in_window": current_outcomes,

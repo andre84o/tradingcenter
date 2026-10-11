@@ -637,3 +637,150 @@ def test_heartbeat_backlog_and_two_track_followup_in_isolated_postgres() -> None
                     await conn.execute("delete from public.strategy_candidates where id = %s", (candidate_id,))
 
     asyncio.run(check())
+
+
+def test_probation_recovery_handoff_uses_existing_protective_exit_path() -> None:
+    agent = _five_agents()[:1][0]
+    agent["lifecycle_state"] = "PROBATION"
+    evidence = _five_agent_evidence([agent])
+    evidence["risk_reasons"] = [{
+        "agent_id": agent["id"], "symbol": "BTC/USD",
+        "requested_action": "buy", "approved": False,
+        "reason": "risk_policy_below_min_notional", "n": 9,
+        "last_at": NOW,
+    }]
+    evidence["probation_rejections"] = [{
+        "agent_id": agent["id"], "symbol": "BTC/USD",
+        "created_at": NOW, "genome_fingerprint": None,
+        "strategy_version_id": None,
+        "snapshot": {
+            "base_notional_bottleneck": "POSITION_CAPACITY",
+            "post_cap_notional_usd": "3.9388",
+            "min_notional_usd": "5",
+            "effective_sizing_multiplier": "0.25",
+        },
+    }]
+    evidence["open_positions"] = [{
+        "agent_id": agent["id"], "symbol": "BTC/USD",
+        "quantity": Decimal("0.00005"),
+        "max_exit_at": NOW + timedelta(hours=1),
+    }]
+    evidence["sections"] = {
+        **evidence["sections"],
+        "risk_evaluations": {"available": True},
+        "probation_rejections": {"available": True},
+        "open_positions": {"available": True},
+    }
+    report = build_agent_advisor_report(evidence)
+    recovery = report["agents"][0]["self_diagnosis"]["risk_guard"]["recovery_plan"]
+    assert recovery["status"] == "auto_recovering"
+    assert report["agents"][0]["self_diagnosis"]["state"] == "auto_recovering"
+
+    repo = _AdvisorRepository(evidence, last_at=NOW - timedelta(days=2))
+    candidates, evolution = _CandidateRepository(), _EvolutionRepository()
+    result = _run(repo, candidates=candidates, evolution=evolution)
+    assert result["status"] == "ran"
+    assert result["agents_auto_recovering"] == 1
+    assert result["hypotheses_blocked"] == 0
+    hand_off = repo.saved[0][1]
+    assert hand_off["status"] == "auto_recovering"
+    assert hand_off["reason"] == "waiting_for_scheduled_protective_exit"
+    assert hand_off["authority"]["execution_authority"] is False
+    assert not candidates.created and not evolution.queued
+    assert repo.runs[-1]["agents"][0]["self_diagnosis"]["risk_guard"]["recovery_plan"]["status"] == "auto_recovering"
+
+
+def test_probation_recovery_overdue_exit_is_not_silently_called_recovered() -> None:
+    agent = _five_agents()[:1][0]
+    agent["lifecycle_state"] = "PROBATION"
+    evidence = _five_agent_evidence([agent])
+    evidence["risk_reasons"] = [{
+        "agent_id": agent["id"], "symbol": "BTC/USD",
+        "requested_action": "buy", "approved": False,
+        "reason": "risk_policy_below_min_notional", "n": 1,
+        "last_at": NOW,
+    }]
+    evidence["probation_rejections"] = [{
+        "agent_id": agent["id"], "symbol": "BTC/USD",
+        "created_at": NOW, "genome_fingerprint": None,
+        "strategy_version_id": None,
+        "snapshot": {
+            "base_notional_bottleneck": "POSITION_CAPACITY",
+            "post_cap_notional_usd": "3.93",
+            "min_notional_usd": "5",
+            "effective_sizing_multiplier": "0.25",
+        },
+    }]
+    evidence["open_positions"] = [{
+        "agent_id": agent["id"], "symbol": "BTC/USD",
+        "quantity": Decimal("0.00005"),
+        "max_exit_at": NOW - timedelta(minutes=10),
+    }]
+    evidence["sections"] = {
+        **evidence["sections"],
+        "risk_evaluations": {"available": True},
+        "probation_rejections": {"available": True},
+        "open_positions": {"available": True},
+    }
+    repo = _AdvisorRepository(evidence, last_at=NOW - timedelta(days=2))
+    result = _run(repo)
+    assert result["agents_auto_recovering"] == 0
+    hand_off = repo.saved[0][1]
+    assert hand_off["status"] == "blocked"
+    assert hand_off["reason"] == "protective_exit_overdue"
+    assert hand_off["requires_operator_review"] is True
+
+
+def test_probation_denial_cannot_be_cleared_by_other_symbol_approval_without_audit() -> None:
+    agent = _five_agents()[:1][0]
+    agent["lifecycle_state"] = "PROBATION"
+    evidence = _five_agent_evidence([agent])
+    evidence["inactivity_periods"][0]["approved_entries"] = 31
+    evidence["risk_reasons"] = [
+        {
+            "agent_id": agent["id"], "symbol": "ETH/USD",
+            "requested_action": "buy", "approved": True,
+            "reason": "approved_entry", "n": 31, "last_at": NOW,
+        },
+        {
+            "agent_id": agent["id"], "symbol": "BTC/USD",
+            "requested_action": "buy", "approved": False,
+            "reason": "risk_policy_below_min_notional", "n": 2,
+            "last_at": NOW - timedelta(minutes=1),
+        },
+    ]
+    # Old test fixtures (and temporarily unavailable audit sources) do not
+    # include probation_rejections or open_positions.
+    row = build_agent_advisor_report(evidence)["agents"][0]
+    assert row["self_diagnosis"]["risk_guard"]["unresolved_probation_min_notional"] is True
+    assert row["self_diagnosis"]["risk_guard"]["recovery_plan"]["status"] == "not_applicable"
+
+    repo = _AdvisorRepository(evidence, last_at=NOW - timedelta(days=2))
+    result = _run(repo)
+    hand_off = repo.saved[0][1]
+    assert result["status"] == "ran"
+    assert hand_off["status"] == "blocked"
+    assert hand_off["reason"] == "risk_policy_below_min_notional_in_probation"
+    assert hand_off["requires_operator_review"] is True
+    assert hand_off["authority"]["execution_authority"] is False
+
+
+def test_same_symbol_approval_clears_risk_summary_denial_without_audit() -> None:
+    agent = _five_agents()[:1][0]
+    agent["lifecycle_state"] = "PROBATION"
+    evidence = _five_agent_evidence([agent])
+    evidence["risk_reasons"] = [
+        {
+            "agent_id": agent["id"], "symbol": "BTC/USD",
+            "requested_action": "buy", "approved": True,
+            "reason": "approved_entry", "n": 1, "last_at": NOW,
+        },
+        {
+            "agent_id": agent["id"], "symbol": "BTC/USD",
+            "requested_action": "buy", "approved": False,
+            "reason": "risk_policy_below_min_notional", "n": 2,
+            "last_at": NOW - timedelta(minutes=1),
+        },
+    ]
+    row = build_agent_advisor_report(evidence)["agents"][0]
+    assert row["self_diagnosis"]["risk_guard"]["unresolved_probation_min_notional"] is False
