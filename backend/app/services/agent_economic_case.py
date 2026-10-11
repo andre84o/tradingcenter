@@ -95,7 +95,7 @@ _TIER_RANK = {TIER_OBSERVATION: 0, TIER_INDICATIVE: 1, TIER_SUPPORTED: 2, TIER_D
 # alone is never a reason to trade.
 ACTIVITY_INCREASING = {
     ("entry_threshold", "decrease"): KIND_NEAR_MISS,
-    ("score_normalization_policy", "active-contributors-v2"): KIND_COLD_NORMALIZATION,
+    ("score_normalization_policy", "active-contributors-v2"): KIND_NEAR_MISS,
     ("min_confidence", "decrease"): KIND_REJECTED_LOW_CONFIDENCE,
 }
 
@@ -410,13 +410,14 @@ def economic_rationale(
     direction: str | None,
     domain: str | None = None,
     evidence_tier: str | None = None,
+    missed_kind_override: str | None = None,
 ) -> dict[str, Any]:
     """Why this change, what it should do, and what blocks it economically."""
 
     problem = str(case.get("problem") or PROBLEM_UNKNOWN)
     status = str(case.get("status") or STATUS_INSUFFICIENT)
     blockers: list[str] = []
-    missed_kind = ACTIVITY_INCREASING.get((str(parameter or ""), str(direction or "")))
+    missed_kind = missed_kind_override or ACTIVITY_INCREASING.get((str(parameter or ""), str(direction or "")))
     expected: dict[str, Any] = {}
     mechanism: dict[str, str]
     priority = Decimal("0")
