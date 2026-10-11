@@ -127,10 +127,29 @@ def plan_probation_recovery(
                 "require_validated_successor_or_policy_review", True,
             )
         else:
-            status, reason, action, review = (
-                "auto_recovering", "flat_capacity_released",
-                "reassess_with_next_fresh_buy", False,
+            # A rejection observed while *already flat* cannot magically
+            # be healed by another fresh BUY. Evidence that position
+            # capacity was occupied at rejection time is necessary before
+            # treating a now-flat account as automatically recoverable.
+            remaining_at_rejection = _d(
+                snapshot.get("remaining_position_capacity_usd")
             )
+            full_position_capacity = equity * max_pct
+            if remaining_at_rejection is None:
+                status, reason, action, review = (
+                    "incomplete", "capacity_release_evidence_missing",
+                    "restore_risk_sizing_evidence", False,
+                )
+            elif remaining_at_rejection < full_position_capacity - Decimal("0.01"):
+                status, reason, action, review = (
+                    "auto_recovering", "flat_capacity_released",
+                    "reassess_with_next_fresh_buy", False,
+                )
+            else:
+                status, reason, action, review = (
+                    "blocked", "flat_sizing_still_below_minimum",
+                    "investigate_cash_risk_or_policy_capacity", True,
+                )
 
     return {
         **base,
