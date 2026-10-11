@@ -457,10 +457,21 @@ async def run_auto_paper_learning_analyses(
                             _REUSED_EVOLUTION_ATTEMPTS.discard(
                                 (lineage, symbol, dataset_fingerprint)
                             )
+                        # A parent-identity blocker may originate from
+                        # numeric, normalization OR loss-only research.
+                        # Use the same read-only fail-closed recovery for all.
+                        parent_reasons = {
+                            str(reason)
+                            for category in (
+                                "numeric_reasons",
+                                "normalization_reasons",
+                                "loss_only_reasons",
+                            )
+                            for reason in (evolution.get(category) or [])
+                        }
                         if (
                             evolution.get("status") == "skipped"
-                            and "paper_genome_parent_mismatch"
-                            in (evolution.get("loss_only_reasons") or [])
+                            and "paper_genome_parent_mismatch" in parent_reasons
                         ):
                             try:
                                 recovery = await _auto_recover_parent_mismatch(
