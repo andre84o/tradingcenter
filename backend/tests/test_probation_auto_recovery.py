@@ -14,6 +14,7 @@ REJECTION = {
     "created_at": NOW - timedelta(minutes=2),
     "snapshot": {
         "base_notional_bottleneck": "POSITION_CAPACITY",
+        "remaining_position_capacity_usd": "15.75",
         "post_cap_notional_usd": "3.9388792358",
         "min_notional_usd": "5",
         "effective_sizing_multiplier": "0.25",
@@ -117,3 +118,30 @@ def test_timezone_aware_datetime_required() -> None:
     import pytest
     with pytest.raises(ValueError, match="timezone aware"):
         _plan(now=datetime(2026, 10, 12))
+
+
+def test_no_recovery_claim_when_last_rejection_was_already_flat() -> None:
+    rejected_while_flat = {
+        **REJECTION,
+        "snapshot": {
+            **REJECTION["snapshot"],
+            "remaining_position_capacity_usd": "21.01714879",
+        },
+    }
+    result = _plan(rejection=rejected_while_flat, positions=[])
+    assert result["status"] == "blocked"
+    assert result["reason"] == "flat_sizing_still_below_minimum"
+    assert result["requires_operator_review"] is True
+
+
+def test_missing_capacity_release_evidence_never_claims_healed() -> None:
+    missing_capacity = {
+        **REJECTION,
+        "snapshot": {
+            key: value for key, value in REJECTION["snapshot"].items()
+            if key != "remaining_position_capacity_usd"
+        },
+    }
+    result = _plan(rejection=missing_capacity, positions=[])
+    assert result["status"] == "incomplete"
+    assert result["reason"] == "capacity_release_evidence_missing"
