@@ -329,31 +329,74 @@ class PostgresLearningAnalysisRepository:
             ) from exc
 
 
+    async def get_paper_parent_epoch_targets(
+        self,
+    ) -> list[dict[str, str]]:
+        """Enrol future PAPER research before the first completed trade.
+
+        Use the recent decision stream plus open PAPER positions. Never
+        select by outcomes, profits, or closed-trade history.
+        """
+        query = """
+            select distinct a.lineage, d.symbol
+              from public.agent_decisions d
+              join public.agents a on a.id = d.agent_id
+             where a.execution_mode::text = 'paper'
+               and d.created_at >= now() - interval '24 hours'
+               and nullif(trim(a.lineage), '') is not null
+               and nullif(trim(d.symbol), '') is not null
+            union
+            select distinct a.lineage, p.symbol
+              from public.paper_positions p
+              join public.agents a on a.id = p.agent_id
+             where a.execution_mode::text = 'paper'
+               and p.quantity > 0
+               and nullif(trim(a.lineage), '') is not null
+               and nullif(trim(p.symbol), '') is not null
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query)
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Prospective parent target read failed: {exc}"
+            ) from exc
+
     async def get_or_create_paper_parent_epoch(
         self, *, lineage: str, symbol: str,
     ) -> datetime:
-        """Freeze the prospective start BEFORE admitting any new cohort."""
+        """Return the latest DB-frozen prospective epoch, idempotently."""
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
-                        """
-                        insert into public.paper_learning_parent_epochs
-                            (lineage, symbol)
-                        values (%s, %s)
-                        on conflict (lineage, symbol) do nothing
-                        """,
-                        (lineage, symbol),
+                        "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        (f"paper-learning-parent:{lineage}:{symbol}",),
                     )
                     await cur.execute(
                         """
                         select started_at
                           from public.paper_learning_parent_epochs
                          where lineage = %s and symbol = %s
+                         order by id desc
+                         limit 1
                         """,
                         (lineage, symbol),
                     )
                     row = await cur.fetchone()
+                    if row is None:
+                        await cur.execute(
+                            """
+                            insert into public.paper_learning_parent_epochs
+                                (lineage, symbol)
+                            values (%s, %s)
+                            returning started_at
+                            """,
+                            (lineage, symbol),
+                        )
+                        row = await cur.fetchone()
                     if row is None:
                         raise LearningAnalysisRepositoryError(
                             "Prospective epoch was not persisted"
@@ -364,6 +407,55 @@ class PostgresLearningAnalysisRepository:
         except Exception as exc:
             raise LearningAnalysisRepositoryError(
                 f"Prospective PAPER epoch read failed: {exc}"
+            ) from exc
+
+    async def advance_paper_parent_epoch_after_missing_buy(
+        self, *, lineage: str, symbol: str, expected_started_at: datetime,
+    ) -> tuple[datetime, bool]:
+        """Rotate only after a verified structural BUY provenance incident.
+
+        New epoch begins at DB clock time, strictly after the audit. Never
+        move an existing boundary or reuse pre-incident outcomes.
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        (f"paper-learning-parent:{lineage}:{symbol}",),
+                    )
+                    await cur.execute(
+                        """
+                        select started_at
+                          from public.paper_learning_parent_epochs
+                         where lineage = %s and symbol = %s
+                         order by id desc limit 1
+                        """,
+                        (lineage, symbol),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise LearningAnalysisRepositoryError(
+                            "Prospective parent epoch is missing"
+                        )
+                    if row["started_at"] != expected_started_at:
+                        return row["started_at"], False
+                    await cur.execute(
+                        """
+                        insert into public.paper_learning_parent_epochs
+                            (lineage, symbol, reason)
+                        values (%s, %s, 'missing_buy_provenance')
+                        returning started_at
+                        """,
+                        (lineage, symbol),
+                    )
+                    rotated = await cur.fetchone()
+                    return rotated["started_at"], True
+        except LearningAnalysisRepositoryError:
+            raise
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Prospective PAPER epoch renewal failed: {exc}"
             ) from exc
 
     async def get_paper_parent_epoch_coverage(
