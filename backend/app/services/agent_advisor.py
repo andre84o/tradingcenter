@@ -37,6 +37,7 @@ from app.services.agent_inactivity_learning import (
     analyze_agent_inactivity,
 )
 from app.services.agent_advisor_process import build_agent_process
+from app.services.agent_self_diagnosis import build_agent_self_diagnosis
 from app.services.agent_advisor_counterfactual import evaluate_cold_normalization
 from app.services.agent_economic_case import (
     build_agent_economic_case,
@@ -3458,6 +3459,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         )
         evidence_status = {
             "decisions_in_window": int(decisions.get("decisions") or 0),
+            "buy_signals_in_window": int(decisions.get("buy_signals") or 0),
             "closed_outcomes_in_window": profile["n"] if outcomes_ready else None,
             "sufficient_for_no_trade_analysis": bool(
                 root_cause is not None and not root_cause.get("insufficient_evidence")
@@ -3544,6 +3546,23 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "mean_net_return_pct": profile["mean_net_return_pct"] if outcomes_ready else None,
                 "primary_issue": exec_primary or trade_primary or profit_primary,
             }
+        )
+        # Shared evidence-only diagnosis, also persisted in each Learning
+        # Worker's autonomous Advisor heartbeat. No second rule engine.
+        agent_rows[-1]["self_diagnosis"] = build_agent_self_diagnosis(
+            agent=agent,
+            row=agent_rows[-1],
+            risk=risk if risk_ready else None,
+            root_cause=root_cause,
+            inactivity=inactivity,
+            learning_analyses=evidence.get("learning_analyses"),
+            source_status={
+                "risk_evaluations": bool(risk_ready),
+                "decisions": bool(decisions_ready),
+                "outcomes": bool(outcomes_ready),
+                "inactivity_periods": bool(inactivity_ready),
+                "learning_analyses": bool((sections.get("learning_analyses") or {}).get("available", evidence.get("learning_analyses") is not None)),
+            },
         )
 
     if outcomes_ready:

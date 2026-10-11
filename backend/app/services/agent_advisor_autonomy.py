@@ -440,6 +440,7 @@ async def _run_cycle(
             "agent_number": row.get("agent_number"),
             "lineage": row.get("lineage"),
             "root_cause": (row.get("root_cause") or {}).get("classification"),
+            "self_diagnosis": row.get("self_diagnosis"),
         }
         if not analysis:
             result["agents_not_analysed"] += 1

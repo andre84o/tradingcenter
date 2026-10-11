@@ -962,3 +962,17 @@ def test_execution_sql_compiles_on_canonical_postgres() -> None:
             )
 
     assert asyncio.run(check()) == []
+
+
+def test_agent_report_exposes_shared_read_only_diagnosis() -> None:
+    report = build_agent_advisor_report(_evidence())
+    agent = report["agents"][0]
+    diagnosis = agent["self_diagnosis"]
+    assert diagnosis["version"] == "agent-self-diagnosis-v1"
+    assert diagnosis["health"]["lifecycle_state"] == "ACTIVE"
+    assert diagnosis["signals"]["decisions_in_window"] == agent["evidence_status"]["decisions_in_window"]
+    assert diagnosis["risk_guard"]["approved_entries_in_window"] == agent["approved_entries"]
+    assert diagnosis["authority"]["observational_only"] is True
+    assert diagnosis["authority"]["automatic_repair"] is False
+    assert diagnosis["authority"]["live_execution"] is False
+    json.dumps(diagnosis)
