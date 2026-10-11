@@ -83,8 +83,9 @@ def test_cold_normalization_economics_use_exact_added_trade_population():
         "status": "inactive",
         "problem": "missed_opportunity_value_unknown",
         "missed_opportunities": {
-            "near_miss": {"verdict": "unknown"},
+            "near_miss": {"kind": "near_miss", "verdict": "unknown"},
             "normalization_v2_candidate": {
+                "kind": "normalization_v2_candidate",
                 "verdict": "profitable",
                 "mean_net_value_pct": "0.8",
                 "test": {"tier": "statistically_supported"},
@@ -107,7 +108,7 @@ def test_cold_normalization_economics_use_exact_added_trade_population():
     legacy = economic_rationale(
         case={**case, "missed_opportunities": {
             **case["missed_opportunities"],
-            "near_miss": {"verdict": "profitable"},
+            "near_miss": {"kind": "near_miss", "verdict": "profitable"},
         }},
         parameter="score_normalization_policy",
         direction="active-contributors-v2",
