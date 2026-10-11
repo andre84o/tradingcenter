@@ -541,6 +541,7 @@ def build_agent_recommendations(
     components: dict[str, dict[str, Any]] | None,
     hypothesis_outcomes: list[dict[str, Any]] | None = None,
     inactivity: dict[str, Any] | None = None,
+    cold_normalization: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     runs_by_identity: dict[str, dict[str, Any]] = {}
     for run in validation_runs or []:
@@ -726,6 +727,62 @@ def build_agent_recommendations(
                 proposed_change={"kind": "operational", "parameter": ",".join(missing), "direction": "enable"},
                 validation=_operator_validation(["operator_config"]),
             )
+
+    # No-near-miss agents still get a *research* route when point-in-time
+    # v2-only decisions have independently matured and show a positive net
+    # counterfactual across periods and market regimes. Historical validation
+    # must still run before any strategy version can change.
+    if (
+        (cold_normalization or {}).get("status") == "profitable_candidate"
+        and str(agent.get("lifecycle_state") or "").upper() == "ACTIVE"
+        and root_cause.get("gate_integrity_ok") is True
+        and cause not in {
+            "technically_broken", "not_evaluated", "colony_not_deciding",
+            "execution_halted", "lifecycle_no_new_entry",
+            "missing_ai_component",
+        }
+    ):
+        validation, change = _categorical_validation(
+            agent=agent,
+            runs_by_identity=runs_by_identity,
+            queue_enabled=queue_enabled,
+            outcomes_by_identity=outcomes_by_identity,
+        )
+        add(
+            code="test_active_contributors_v2_cold_signal",
+            root_cause_code=cause,
+            domain=DOMAIN_SIGNAL,
+            title=_text(
+                "Validera v2-normalisering för kalla signaler",
+                "Validate v2 normalization for cold signals",
+            ),
+            rationale=_text(
+                "Separata, mogna HOLD-utfall visar positivt beräknat netto "
+                "för signaler som bara v2 skulle släppa igenom. Detta "
+                "är screening, inte bevis för lönsamhet.",
+                "Matured, non-overlapping HOLD outcomes have positive "
+                "estimated net value for v2-only entries. This is "
+                "screening evidence, not proof of profitability.",
+            ),
+            evidence={"cold_normalization": cold_normalization},
+            evidence_tier=TIER_INDICATIVE,
+            expected_effect=_effect(
+                "historical_validation_requested", True, "boolean",
+                _text(
+                    "Kräver fortsatt purged walk-forward och promotion gates.",
+                    "Still requires purged walk-forward and promotion gates.",
+                ),
+            ),
+            uncertainty=_uncertainty(
+                "high",
+                _text(
+                    "HOLD-kontrafaktiska utfall saknar verklig exekveringsväg.",
+                    "HOLD counterfactuals do not prove executable entry paths.",
+                ),
+            ),
+            proposed_change=change,
+            validation=validation,
+        )
 
     multi_period = _multi_period_hypothesis(inactivity)
     if cause == WEAK_SIGNAL and str(root_cause.get("confidence")) in {"medium", "high"}:
