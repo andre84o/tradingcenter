@@ -634,6 +634,16 @@ async def _run_cycle(
             "dataset_fingerprint": analysis.get("dataset_fingerprint"),
             "hand_off_status": hand_off.get("status"),
             "reason": hand_off.get("reason"),
+            "cold_research_status": (row.get("cold_normalization") or {}).get("status"),
+            "cold_research_non_overlapping_samples": (
+                (row.get("cold_normalization") or {}).get("non_overlapping_samples")
+            ),
+            "cold_research_qualified_weeks": (
+                (row.get("cold_normalization") or {}).get("weeks")
+            ),
+            "cold_research_regimes": (
+                (row.get("cold_normalization") or {}).get("known_regimes")
+            ),
         })
         try:
             saved, created = await advisor_repository.save_inactivity_analysis(
