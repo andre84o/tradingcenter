@@ -3568,13 +3568,26 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         ]
         current_denials.sort(key=lambda item: item.get("created_at") or generated_at, reverse=True)
         latest_denial = current_denials[0] if current_denials else None
-        if (
-            latest_denial is not None
-            and agent_rows[-1]["latest_approved_buy_at"] is not None
-            and latest_denial.get("created_at") is not None
-            and agent_rows[-1]["latest_approved_buy_at"] >= latest_denial["created_at"]
-        ):
-            latest_denial = None
+        # An ETH approval must never hide a still-blocked BTC recovery.
+        if latest_denial is not None:
+            approved_on_symbol = [
+                item.get("last_at")
+                for item in agent_risk_rows
+                if item.get("requested_action") == "buy"
+                and item.get("approved") is True
+                and item.get("symbol") == latest_denial.get("symbol")
+                and item.get("last_at") is not None
+            ]
+            if (
+                approved_on_symbol
+                and latest_denial.get("created_at") is not None
+                and max(approved_on_symbol) >= latest_denial["created_at"]
+            ):
+                latest_denial = None
+        # Only the identity-verified per-symbol risk snapshots may override
+        # the legacy global-last-approval heuristic.
+        if (sections.get("probation_rejections") or {}).get("available", False):
+            agent_rows[-1]["probation_recovery_unresolved"] = bool(latest_denial)
         recovery_plan = plan_probation_recovery(
             agent=agent,
             rejection=latest_denial if risk_ready and
