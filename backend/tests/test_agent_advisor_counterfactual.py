@@ -60,7 +60,7 @@ def test_cold_normalization_rejects_short_history_even_when_profitable():
 
 def test_cold_normalization_rejects_negative_trades_and_symbol_mixing():
     assert evaluate(rows(btc_return="-1", eth_return="-1"))["status"] == "no_profitable_evidence"
-    mixed = evaluate(rows(btc_return="1", eth_return="-1"))
+    mixed = evaluate(rows(btc_return="1", eth_return="0"))
     assert mixed["status"] == "no_profitable_evidence"
 
 
