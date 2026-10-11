@@ -106,6 +106,11 @@ def build_agent_self_diagnosis(
         state, cause, next_step = (
             "incomplete", "critical_evidence_unavailable", "restore_evidence_sources"
         )
+    elif root_cause is not None and root_cause.get("gate_integrity_ok") is False:
+        state, cause, next_step = (
+            "blocked", "required_component_gate_integrity",
+            "investigate_required_component_contract",
+        )
     elif risk_blocked:
         state, cause, next_step = (
             "blocked", "probation_min_notional_recovery_lock",
@@ -170,6 +175,10 @@ def build_agent_self_diagnosis(
             "buy_signals_in_window": buy_signals,
             "entry_threshold": threshold,
             "max_score": max_score,
+            "vetoed_buys_in_window": row.get("vetoed_buys"),
+            "required_component_gate_integrity_ok": (
+                root_cause.get("gate_integrity_ok") if root_cause else None
+            ),
         },
         "risk_guard": {
             "rejected_entry_reasons": risk_rejections,
