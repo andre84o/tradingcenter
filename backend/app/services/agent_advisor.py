@@ -3590,10 +3590,28 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 continue
             unresolved_denials.append(item)
         latest_denial = unresolved_denials[0] if unresolved_denials else None
-        # Only the identity-verified per-symbol risk snapshots may override
-        # the legacy global-last-approval heuristic.
-        if (sections.get("probation_rejections") or {}).get("available", False):
-            agent_rows[-1]["probation_recovery_unresolved"] = bool(latest_denial)
+        # The existing summary source also carries symbol + current-strategy
+        # identity. Use it when detailed sizing audits are unavailable, so a
+        # later ETH approval cannot silently clear an unresolved BTC denial.
+        unresolved_from_risk_summary = any(
+            item.get("requested_action") == "buy"
+            and item.get("approved") is False
+            and item.get("reason") == "risk_policy_below_min_notional"
+            and item.get("last_at") is not None
+            and not any(
+                approved.get("requested_action") == "buy"
+                and approved.get("approved") is True
+                and approved.get("symbol") == item.get("symbol")
+                and approved.get("last_at") is not None
+                and approved["last_at"] >= item["last_at"]
+                for approved in agent_risk_rows
+            )
+            for item in agent_risk_rows
+        )
+        if risk_ready:
+            agent_rows[-1]["probation_recovery_unresolved"] = (
+                bool(latest_denial) or unresolved_from_risk_summary
+            )
         recovery_plan = plan_probation_recovery(
             agent=agent,
             rejection=latest_denial if risk_ready and
