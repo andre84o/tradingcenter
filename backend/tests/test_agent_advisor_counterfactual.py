@@ -102,3 +102,107 @@ def test_cold_normalization_economics_use_exact_added_trade_population():
     assert normal["eligible"] is True
     assert threshold["eligible"] is False
     assert "no_economic_case:missed_trades_not_shown_profitable" in threshold["blockers"]
+
+
+def test_autonomy_queues_only_supported_cold_research(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import app.services.agent_advisor_autonomy as autonomous
+
+    class Repository:
+        def __init__(self):
+            self.saved = []
+
+        async def collect_evidence(self, **kwargs):
+            return {"sections": {
+                k: {"available": True} for k in (
+                    "agents", "inactivity_periods", "validation_runs",
+                    "hypothesis_outcomes",
+                )
+            }}
+
+        async def count_advisor_hypotheses_queued_since(self, **kwargs):
+            return 0
+
+        async def count_advisor_runs_awaiting_runner(self):
+            return 0
+
+        async def save_inactivity_analysis(self, **kwargs):
+            self.saved.append(kwargs["hand_off"])
+            return {}, True
+
+    proposal = {
+        "code": "test_active_contributors_v2_cold_signal",
+        "validation": {
+            "status": "not_queued", "queueable": True, "blockers": [],
+            "hypothesis_identity_fingerprint": "e" * 64,
+        },
+    }
+    agent_row = {
+        "agent_id": "00000000-0000-4000-8000-000000000005",
+        "lineage": "balanced-day",
+        "lifecycle_state": "ACTIVE",
+        "root_cause": {"classification": "weak_signal"},
+        "inactivity": {
+            "classification": "insufficient_evidence",
+            "confidence": "low",
+            "evidence_gaps": [{"code": "qualified_periods"}],
+            "hypothesis": {"kind": "research", "blockers": ["qualified_periods"]},
+            "dataset_fingerprint": "data",
+        },
+        "cold_normalization": {
+            "status": "profitable_candidate",
+            "non_overlapping_samples": 30, "weeks": 4, "known_regimes": 2,
+        },
+        "recommendations": [proposal],
+    }
+    report = {"agents": [agent_row], "recommendations": [proposal]}
+    monkeypatch.setattr(
+        autonomous, "build_agent_advisor_report", lambda _: report,
+    )
+    queued = []
+
+    async def queue_stub(**kwargs):
+        queued.append(kwargs["recommendation"])
+        return {"status": "queued", "evolution_run_id": "research-id"}
+
+    monkeypatch.setattr(
+        autonomous, "queue_recommendation_validation", queue_stub,
+    )
+
+    async def run(repo):
+        counts = {
+            "hypotheses_queued": 0, "hypotheses_existing": 0,
+            "hypotheses_blocked": 0, "agents_waiting_for_evidence": 0,
+            "analyses_persisted": 0, "analyses_reused": 0, "errors": 0,
+        }
+        return await autonomous._run_cycle(
+            settings=SimpleNamespace(),
+            advisor_repository=repo,
+            candidate_repository=object(),
+            evolution_repository=object(),
+            now=START,
+            result=counts,
+            queue_enabled=True,
+            daily_limit=1,
+            window_days=90,
+        ), counts
+
+    repo = Repository()
+    result, counters = asyncio.run(run(repo))
+    assert len(queued) == 1
+    assert counters["hypotheses_queued"] == 1
+    assert repo.saved[0]["status"] == "queued"
+    assert result["agents"][0]["cold_research_non_overlapping_samples"] == 30
+
+    # Nothing may be enqueued when the independent prospective proof is absent.
+    agent_row["cold_normalization"] = {
+        "status": "insufficient_evidence",
+        "non_overlapping_samples": 2, "weeks": 1, "known_regimes": 1,
+    }
+    repo = Repository()
+    result, counters = asyncio.run(run(repo))
+    assert len(queued) == 1
+    assert counters["hypotheses_queued"] == 0
+    assert repo.saved[0]["status"] == "waiting_for_evidence"
