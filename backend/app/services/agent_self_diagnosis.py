@@ -9,7 +9,21 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from app.services.agent_root_cause import (
+    EXECUTION_HALTED,
+    LIFECYCLE_NO_NEW_ENTRY,
+    RISK_GUARD_BLOCK,
+    STRUCTURAL,
+)
+
 DIAGNOSIS_VERSION = "agent-self-diagnosis-v1"
+# These are classifications returned by analyze_agent_root_cause, not the
+# separate inactivity analysis labels ("structural", "technical_fault").
+_BLOCKING_ROOT_CLASSES = STRUCTURAL | frozenset({
+    EXECUTION_HALTED,
+    LIFECYCLE_NO_NEW_ENTRY,
+    RISK_GUARD_BLOCK,
+})
 _AUTHORITY = {
     "observational_only": True,
     "automatic_repair": False,
@@ -133,7 +147,7 @@ def build_agent_self_diagnosis(
         state, cause, next_step = (
             "incomplete", "root_cause_unavailable", "restore_diagnostic_inputs"
         )
-    elif root_class in {"technical_fault", "structural"}:
+    elif root_class in _BLOCKING_ROOT_CLASSES:
         state, cause, next_step = (
             "blocked", str(root_class), "investigate_existing_root_cause"
         )
