@@ -112,8 +112,8 @@ def test_requires_multiple_windows_with_actual_trades():
         experiment=exp, windows=undertraded,
     ) is None
     too_few = deepcopy(rows)
-    for item in too_few[1:3]:
-        item["volatility_regime"] = "normal"
+    too_few[1]["trend_regime"] = "bear"
+    too_few[2]["trend_regime"] = "range"
     assert discover_walk_forward_hypothesis(
         experiment=exp, windows=too_few,
     ) is None
