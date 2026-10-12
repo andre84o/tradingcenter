@@ -143,7 +143,7 @@ def build_historical_candidate_precommit(
         "parameter": parameter,
         "direction": direction,
         "parent_value": str(parent_value),
-        "child_value": str(new_value),
+        "child_value": format(new_value.normalize(), "f"),
         "parent_genome": parent,
         "child_genome": child,
         "parent_genome_fingerprint": canonical_fingerprint(parent),

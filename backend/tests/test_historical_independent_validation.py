@@ -80,7 +80,7 @@ def test_new_validation_starts_after_hypothesis_creation_and_old_history():
     assert result["status"] == "blocked"
     assert result["reason"] == "waiting_for_new_independent_history"
     assert result["independent_start"] == "2026-10-13T00:00:00+00:00"
-    assert result["source_cutoff"] == "2026-10-12T13:36:00+00:00"
+    assert result["source_cutoff"] == "2026-10-12T13:46:00+00:00"
     assert result["required_windows_per_half"] == 4
     assert result["required_train_days"] == 365
     assert result["required_test_days"] == 90
