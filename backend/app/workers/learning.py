@@ -70,6 +70,10 @@ from app.services.historical_research_discovery import (
     build_default_historical_research_discovery,
     run_historical_research_discovery_once,
 )
+from app.services.historical_independent_validation import (
+    build_default_independent_preflight,
+    run_independent_validation_preflight_once,
+)
 
 
 def _auto_strategy_evolution_enabled(settings: object) -> bool:
@@ -357,6 +361,39 @@ async def run_learning_cycle() -> dict[str, int]:
                 "[learning] historical_research_discovery_error="
                 f"{type(exc).__name__}: {exc} "
                 "execution_authority=false",
+                flush=True,
+            )
+
+    # Follow the completed-discovery rows into an independent, strictly
+    # prospective admission preflight. This only reads indexed candle maxima
+    # and saves no candidate or validation job. The existing runner has no
+    # source-specific date binding, so enqueueing is expressly forbidden.
+    if getattr(settings, "learning_auto_historical_research_enabled", False):
+        try:
+            hypotheses_repo, independent_research_repo = (
+                build_default_independent_preflight(
+                    database_url=settings.database_url,
+                )
+            )
+            admission = await run_independent_validation_preflight_once(
+                settings=settings,
+                hypotheses_repository=hypotheses_repo,
+                research_repository=independent_research_repo,
+            )
+            print(
+                "[learning] historical_independent_preflight "
+                f"reviewed={admission['reviewed']} "
+                f"waiting_for_history={admission['waiting_for_history']} "
+                f"blocked={admission['blocked']} "
+                "queued=0 jobs_started=0 "
+                "source_period_reuse=false execution_authority=false",
+                flush=True,
+            )
+        except Exception as exc:
+            print(
+                "[learning] historical_independent_preflight_error="
+                f"{type(exc).__name__}: {exc} "
+                "queued=0 execution_authority=false",
                 flush=True,
             )
 
