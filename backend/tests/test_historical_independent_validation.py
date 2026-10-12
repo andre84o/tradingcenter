@@ -6,6 +6,9 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from app.services.historical_candidate_precommit import (
+    build_historical_candidate_precommit,
+)
 from app.services.historical_independent_validation import (
     build_independent_validation_preflight,
     run_independent_validation_preflight_once,
@@ -48,7 +51,16 @@ def fixture():
         "strategy_type": "weighted_signal_v1",
         "evaluation_end": "2026-07-01T00:00:00+00:00",
     }
+    precommit = build_historical_candidate_precommit(
+        hypothesis=hypothesis,
+        parameter="entry_threshold",
+        direction="increase",
+        child_value="0.30",
+    )
+    precommit["id"] = 100
+    precommit["committed_at"] = created + timedelta(minutes=10)
     config = {
+        "precommit": precommit,
         "hypothesis": hypothesis,
         "source_experiment": experiment,
         "latest_by_interval": {
@@ -173,6 +185,20 @@ class FakeHypotheses:
         self.latest = latest
         self.coverage_queries = []
 
+    async def candidate_precommit(self, *, hypothesis_id):
+        hypothesis = next((h for h in self.hypotheses if h["id"] == hypothesis_id), None)
+        if hypothesis is None:
+            return None
+        item = build_historical_candidate_precommit(
+            hypothesis=hypothesis,
+            parameter="entry_threshold",
+            direction="increase",
+            child_value="0.30",
+        )
+        item["id"] = hypothesis_id + 100
+        item["committed_at"] = hypothesis["created_at"] + timedelta(minutes=10)
+        return item
+
     async def recent_hypotheses(self):
         return self.hypotheses
 
@@ -240,3 +266,39 @@ def test_empty_ledger_is_noop():
         "jobs_started": 0,
         "protocols": [],
     }
+
+
+def test_no_precommit_never_admits_historical_history():
+    config = fixture()
+    config["precommit"] = None
+    result = build_independent_validation_preflight(**config)
+    assert result["reason"] == "missing_or_invalid_frozen_candidate_precommit"
+    assert result["eligible_for_validation_queue"] is False
+
+
+def test_precommit_after_hypothesis_moves_frozen_boundary_forward():
+    config = fixture()
+    config["precommit"]["committed_at"] = datetime(2026, 11, 5, tzinfo=timezone.utc)
+    result = build_independent_validation_preflight(**config)
+    assert result["independent_start"] == "2026-11-06T00:00:00+00:00"
+    assert result["candidate_parameter"] == "entry_threshold"
+    assert result["candidate_parent_fingerprint"] != result["candidate_child_fingerprint"]
+
+
+def test_precommit_drift_rejected_even_with_new_market_history():
+    config = fixture()
+    config["precommit"]["identity_fingerprint"] = "0" * 64
+    config["latest_by_interval"] = {
+        1: datetime(2034, 1, 1, tzinfo=timezone.utc),
+        5: datetime(2034, 1, 1, tzinfo=timezone.utc),
+    }
+    result = build_independent_validation_preflight(**config)
+    assert result["reason"] == "missing_or_invalid_frozen_candidate_precommit"
+    assert "protocol_fingerprint" not in result
+
+
+def test_backdated_precommit_cannot_claim_untouched_history():
+    config = fixture()
+    config["precommit"]["committed_at"] = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    result = build_independent_validation_preflight(**config)
+    assert result["reason"] == "unverifiable_precommit_temporal_boundary"
