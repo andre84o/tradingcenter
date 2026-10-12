@@ -19,6 +19,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
 from app.services.research_results_repository import PostgresResearchResultsRepository
+from app.services.historical_candidate_precommit import verify_persisted_precommit
 
 
 PREFLIGHT_VERSION = "historical-independent-validation-preflight-v1"
@@ -61,6 +62,7 @@ def build_independent_validation_preflight(
     *,
     hypothesis: dict[str, Any],
     source_experiment: dict[str, Any] | None,
+    precommit: dict[str, Any] | None,
     latest_by_interval: dict[int, datetime | None],
     train_days: int,
     test_days: int,
@@ -91,7 +93,7 @@ def build_independent_validation_preflight(
         or source_experiment.get("experiment_type") != "walk_forward"
         or hypothesis.get("strategy_type") != source_experiment.get("strategy_type")
         or hypothesis.get("symbol") != source_experiment.get("symbol")
-        or hypothesis.get("lineage") != source_experiment.get("lineage")
+        or str(hypothesis.get("lineage") or "") != str(source_experiment.get("lineage") or "")
         or hypothesis.get("hypothesis_kind")
         != "retrospective_regime_underperformance"
         or evidence.get("source_reuse_as_holdout_prohibited") is not True
@@ -114,6 +116,13 @@ def build_independent_validation_preflight(
         or experiment_end < recorded_end
     ):
         return _blocked("unverifiable_source_temporal_boundary", source_id=source_id)
+    if not verify_persisted_precommit(
+        hypothesis=hypothesis, record=precommit,
+    ):
+        return _blocked("missing_or_invalid_frozen_candidate_precommit", source_id=source_id)
+    committed_at = _utc(precommit.get("committed_at")) if precommit else None
+    if committed_at is None or committed_at < created_at:
+        return _blocked("unverifiable_precommit_temporal_boundary", source_id=source_id)
     if (
         type(train_days) is not int
         or type(test_days) is not int
@@ -128,7 +137,7 @@ def build_independent_validation_preflight(
 
     # Discovery happens at hypothesis creation, not just at last source bar.
     # A full-day boundary also prevents replay of a partly observed day.
-    cutoff = max(created_at, recorded_end, experiment_end)
+    cutoff = max(created_at, recorded_end, experiment_end, committed_at)
     independent_start = datetime.combine(
         cutoff.date() + timedelta(days=1), time.min, tzinfo=timezone.utc
     )
@@ -149,6 +158,8 @@ def build_independent_validation_preflight(
         "source_hypothesis_fingerprint": str(
             hypothesis.get("identity_fingerprint") or ""
         ),
+        "candidate_precommit_fingerprint": str(precommit["identity_fingerprint"]),
+        "candidate_committed_at": committed_at.isoformat(),
     }
     plan = {
         **_blocked("waiting_for_new_independent_history", source_id=source_id),
@@ -157,6 +168,13 @@ def build_independent_validation_preflight(
         "symbol": str(hypothesis["symbol"]),
         "strategy_type": str(hypothesis["strategy_type"]),
         "source_cutoff": cutoff.isoformat(),
+        "candidate_precommit_id": str(precommit["id"]),
+        "candidate_precommit_fingerprint": str(precommit["identity_fingerprint"]),
+        "candidate_committed_at": committed_at.isoformat(),
+        "candidate_parameter": str(precommit["parameter"]),
+        "candidate_direction": str(precommit["direction"]),
+        "candidate_parent_fingerprint": str(precommit["parent_genome_fingerprint"]),
+        "candidate_child_fingerprint": str(precommit["child_genome_fingerprint"]),
         "independent_start": independent_start.isoformat(),
         "discovery_end": discovery_end.isoformat(),
         "holdout_end": holdout_end.isoformat(),
@@ -222,6 +240,17 @@ class PostgresHistoricalValidationPreflightRepository:
                 )
                 return [dict(row) for row in await cur.fetchall()]
 
+    async def candidate_precommit(self, *, hypothesis_id: int) -> dict[str, Any] | None:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select * from public.historical_research_candidate_precommits "
+                    "where hypothesis_id = %s",
+                    (hypothesis_id,),
+                )
+                row = await cur.fetchone()
+                return dict(row) if row is not None else None
+
     async def latest_historical_candles(
         self, *, symbol: str,
     ) -> dict[int, datetime | None]:
@@ -259,10 +288,14 @@ async def run_independent_validation_preflight_once(
         experiment = await research_repository.get_experiment(
             experiment_id=hypothesis["source_experiment_id"],
         )
+        precommit = await hypotheses_repository.candidate_precommit(
+            hypothesis_id=int(hypothesis["id"]),
+        )
         statuses.append(
             build_independent_validation_preflight(
                 hypothesis=hypothesis,
                 source_experiment=experiment,
+                precommit=precommit,
                 latest_by_interval=latest_cache[symbol],
                 train_days=int(settings.research_walk_forward_train_days),
                 test_days=int(settings.research_walk_forward_test_days),
