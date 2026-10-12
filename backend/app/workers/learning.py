@@ -66,6 +66,10 @@ from app.services.agent_advisor_followup import (
 from app.services.agent_advisor_repository import (
     PostgresAgentAdvisorRepository,
 )
+from app.services.historical_research_discovery import (
+    build_default_historical_research_discovery,
+    run_historical_research_discovery_once,
+)
 
 
 def _auto_strategy_evolution_enabled(settings: object) -> bool:
@@ -124,6 +128,8 @@ async def run_learning_cycle() -> dict[str, int]:
             "auto_strategy_evolution_queued": 0,
             "auto_strategy_evolution_skipped": 0,
             "auto_strategy_evolution_errors": 0,
+            "historical_research_hypotheses_created": 0,
+            "historical_research_discovery_errors": 0,
             "advisor_followup_rows": 0,
             "advisor_followup_errors": 0,
             "advisor_auto_hypotheses_queued": 0,
@@ -313,6 +319,44 @@ async def run_learning_cycle() -> dict[str, int]:
             print(
                 "[learning] auto_paper_analysis_cycle_error="
                 f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
+
+    # Independent historical RESEARCH hypothesis discovery is opt-in and
+    # isolated from the PAPER outcome / genome evolution tracks. This step
+    # only persists unvalidated questions; no runner is queued or activated.
+    historical_research_hypotheses_created = 0
+    historical_research_discovery_errors = 0
+    if getattr(settings, "learning_auto_historical_research_enabled", False):
+        try:
+            research_repo, research_ledger = (
+                build_default_historical_research_discovery(
+                    database_url=settings.database_url,
+                )
+            )
+            discovery = await run_historical_research_discovery_once(
+                research_repository=research_repo,
+                ledger=research_ledger,
+            )
+            historical_research_hypotheses_created = int(
+                discovery["created"]
+            )
+            print(
+                "[learning] historical_research_discovery "
+                f"created={discovery['created']} "
+                f"existing={discovery['existing']} "
+                f"quota_blocked={discovery['quota_blocked']} "
+                f"ineligible={discovery['ineligible']} "
+                "execution_authority=false paper_authority=false "
+                "automatic_test_start=false",
+                flush=True,
+            )
+        except Exception as exc:
+            historical_research_discovery_errors += 1
+            print(
+                "[learning] historical_research_discovery_error="
+                f"{type(exc).__name__}: {exc} "
+                "execution_authority=false",
                 flush=True,
             )
 
@@ -648,6 +692,12 @@ async def run_learning_cycle() -> dict[str, int]:
             auto_strategy_evolution_skipped
         ),
         "auto_strategy_evolution_errors": auto_strategy_evolution_errors,
+        "historical_research_hypotheses_created": (
+            historical_research_hypotheses_created
+        ),
+        "historical_research_discovery_errors": (
+            historical_research_discovery_errors
+        ),
         "paper_knowledge_projections": paper_knowledge_projections,
         "paper_knowledge_reused": paper_knowledge_reused,
         "paper_knowledge_errors": paper_knowledge_errors,
@@ -673,6 +723,8 @@ async def run_forever() -> None:
         f"{_auto_strategy_evolution_enabled(settings)} "
         "auto_loss_research="
         f"{getattr(settings, 'learning_auto_loss_research_enabled', False)} "
+        "historical_research_discovery="
+        f"{getattr(settings, 'learning_auto_historical_research_enabled', False)} "
         "advisor_followup="
         f"{getattr(settings, 'advisor_followup_enabled', False)} "
         "advisor_auto_hypothesis="
@@ -718,6 +770,10 @@ async def run_forever() -> None:
                     f"{result['auto_strategy_evolution_skipped']} "
                     "auto_strategy_evolution_errors="
                     f"{result['auto_strategy_evolution_errors']} "
+                    "historical_research_hypotheses_created="
+                    f"{result['historical_research_hypotheses_created']} "
+                    "historical_research_discovery_errors="
+                    f"{result['historical_research_discovery_errors']} "
                     "paper_knowledge_projections="
                     f"{result['paper_knowledge_projections']} "
                     "paper_knowledge_reused="
