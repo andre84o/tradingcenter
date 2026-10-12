@@ -11,6 +11,14 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
+### Historical Research Hypothesis Discovery (research-only, default off)
+
+The optional `LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED=false` Learning-worker track reads **already completed** walk-forward experiments (`research_experiments` and their persisted `research_experiment_windows`). It never reruns 2019–2026 history, asks an AI provider, queues an execution, changes an agent, or creates an executable `strategy_candidates` row. Migration `083_historical_research_hypotheses.sql` provides a deduplicated **append-only research ledger**; an atomic PostgreSQL advisory lock limits admission to **two new research questions per rolling 24 hours**, also across process restarts. Repeated experiments for the same strategy and symbol are not treated as independent evidence.
+
+Discovery requires >=20 fully evaluated, chronological, non-overlapping test windows and >=2 windows plus >=5 trades in a non-profitable retrospectively labeled trend/volatility group. The worst supported group becomes **one falsifiable, research-only question**, preserving all source-window indexes, trial count, return evidence, and source experiment identity. This is descriptive *selection* only: retrospective regime labels cannot be traded, the source experiment cannot count as out-of-sample validation, and this track grants no PAPER or LIVE authority. **No next-stage backtest is queued:** a fresh, temporally independent test and a precommitted, point-in-time-reconstructable signal are prerequisites for a future hand-off to the existing Research/Challenger pipeline. This intentionally prevents promoting discoveries from already-inspected 2019–2026 windows as new proof.
+
+Rollout: apply migration 083 before enabling the flag, confirm Learning logs `historical_research_discovery`, inspect `public.historical_research_hypotheses` as *unvalidated* research questions, and leave PAPER/LIVE/Risk Guard unchanged. The default-off flag means merging code alone does not activate discovery. Test file: `backend/tests/test_historical_research_discovery.py`.
+
 ## Operational checkpoint: 2026-10-11 (API release and Advisor)
 
 **Confirmed complete on the VPS (2026-10-11):**

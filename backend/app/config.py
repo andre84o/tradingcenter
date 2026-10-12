@@ -133,6 +133,7 @@ class Settings(BaseSettings):
     learning_auto_paper_analysis_enabled: bool = False
     learning_auto_strategy_evolution_enabled: bool = False
     learning_auto_loss_research_enabled: bool = False
+    learning_auto_historical_research_enabled: bool = False
     learning_poll_seconds: int = 300
     learning_horizons_minutes: str = "15,30,60,240,1440"
     learning_decision_batch_size: int = 200
@@ -807,6 +808,22 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LEARNING_AUTO_LOSS_RESEARCH_ENABLED requires "
                 "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED=true"
+            )
+        if (
+            self.learning_auto_historical_research_enabled
+            and not self.learning_enabled
+        ):
+            raise ValueError(
+                "LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED requires "
+                "LEARNING_ENABLED=true"
+            )
+        if (
+            self.learning_auto_historical_research_enabled
+            and backend != "postgres"
+        ):
+            raise ValueError(
+                "LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED requires "
+                "DATABASE_BACKEND=postgres"
             )
         if self.advisor_auto_hypothesis_enabled and not self.learning_enabled:
             raise ValueError(
