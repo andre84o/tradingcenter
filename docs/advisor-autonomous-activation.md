@@ -171,6 +171,50 @@ authority. Genuine flat-account deadlocks require a separately validated
 successor or an explicit operator-approved policy decision; this step
 does **not** silently invent a riskier automatic repair.
 
+## Historical parent provenance census (step 3, first increment)
+
+`paper-parent-evidence-census-v1` is an operator-readable, **read-only**
+inventory of historical PAPER episodes and the immutable prospective entry
+epoch. It extends the existing original-entry-decision read-through and
+prospective parent-epoch recovery; it does not create a competing parent
+resolver or second analysis queue.
+
+Run on a VPS with the existing backend environment and `DATABASE_URL`:
+
+```bash
+python -m scripts.audit_paper_parent_provenance \
+  --lineage momentum-day --symbol BTC/USD
+```
+
+Repeat with `ETH/USD` as appropriate. It reads the registered epoch rather
+than calling `get_or_create_paper_parent_epoch`, so **an audit cannot start
+or advance the eligibility clock**. The output includes every closed outcome
+ID, original linked entry-decision IDs, evidence status, source-level blocking
+reason, old/new epoch scope, full cohort counts, a deterministic evidence
+fingerprint and independent coverage counts. The census deliberately omits
+win/loss and PnL from the evidence ledger; changing returns cannot change its
+fingerprint. Outcomes with a saved `entry_genome` are labelled
+`recorded_outcome_genome` rather than falsely certified as verified by
+original decisions. A missing genome is labelled verified only when the
+existing strict original-decision recovery succeeds.
+
+When the regular Learning Worker attempts parent mismatch recovery, its
+blocked log now identifies the first 20 unattributable episode IDs and the
+exact total; the full ledger is available from the read-only audit. If a
+faithful research-only cohort is recovered, its existing Learning analysis run
+retains the full historical gap ledger in `config_snapshot` for subsequent
+inspection. Older unattributable outcomes are retained in the source history,
+not altered or silently relabelled.
+
+At last verified production inspection, the original 7 BTC and 6 ETH
+missing-genome episodes had **no trustworthy original entry genome**.
+The census cannot manufacture evidence that was never persisted. The
+existing immutable `paper_learning_parent_epochs` policy is the route
+forward for newly proven decisions, once all ordinary sample, replay,
+purged walk-forward, economic and promotion gates pass. This increment
+does not change the existing epoch admission policy, learning minimums,
+historical rows, capital, Risk Guard, PAPER, LIVE, or execution authority.
+
 ## PAPER self-repair: what exists and what is missing
 
 The research and proof half of the loop exists. Putting a proven strategy into

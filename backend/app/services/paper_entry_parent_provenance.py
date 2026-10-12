@@ -124,6 +124,7 @@ async def hydrate_missing_entry_genomes(
         "requested": len(missing),
         "verified": 0,
         "blocked_reasons": {},
+        "unattributable_outcomes": [],
         "database_mutation": False,
     }
     if not missing:
@@ -131,6 +132,15 @@ async def hydrate_missing_entry_genomes(
 
     if not hasattr(repository, "get_paper_entry_decision_provenance"):
         report["blocked_reasons"]["provenance_repository_unavailable"] = len(missing)
+        report["unattributable_outcomes"] = [
+            {
+                "outcome_id": str(row["id"]),
+                "entry_decision_ids": sorted(str(v) for v in (row.get("entry_decision_ids") or [])),
+                "reason": "provenance_repository_unavailable",
+            }
+            for row in missing
+        ]
+        report["unattributable_outcomes"].sort(key=lambda item: item["outcome_id"])
         return list(observations), report
 
     by_episode = await repository.get_paper_entry_decision_provenance(
@@ -158,6 +168,12 @@ async def hydrate_missing_entry_genomes(
             rebuilt.append(row)
             reasons = report["blocked_reasons"]
             reasons[verdict["reason"]] = reasons.get(verdict["reason"], 0) + 1
+            report["unattributable_outcomes"].append({
+                "outcome_id": str(row["id"]),
+                "entry_decision_ids": sorted(str(v) for v in (row.get("entry_decision_ids") or [])),
+                "reason": verdict["reason"],
+            })
+    report["unattributable_outcomes"].sort(key=lambda item: item["outcome_id"])
     return rebuilt, report
 
 

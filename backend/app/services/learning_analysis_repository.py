@@ -364,6 +364,32 @@ class PostgresLearningAnalysisRepository:
                 f"Prospective parent target read failed: {exc}"
             ) from exc
 
+    async def get_latest_paper_parent_epoch(
+        self, *, lineage: str, symbol: str,
+    ) -> datetime | None:
+        """Read the registered, immutable cohort boundary without creating one.
+
+        Historical provenance audits must not set the first prospective
+        enrollment timestamp or move any existing boundary.
+        """
+        query = """
+            select started_at
+              from public.paper_learning_parent_epochs
+             where lineage = %s and symbol = %s
+             order by id desc
+             limit 1
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(query, (lineage, symbol))
+                    row = await cur.fetchone()
+                    return row["started_at"] if row is not None else None
+        except Exception as exc:
+            raise LearningAnalysisRepositoryError(
+                f"Read-only PAPER parent epoch lookup failed: {exc}"
+            ) from exc
+
     async def get_or_create_paper_parent_epoch(
         self, *, lineage: str, symbol: str,
     ) -> datetime:
