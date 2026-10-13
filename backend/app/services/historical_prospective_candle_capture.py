@@ -109,7 +109,8 @@ def eligible_finalized_rows(*, rows: list[dict[str, Any]],
             or opened < now_utc - timedelta(minutes=RECENT_MINUTES)
             or opened >= now_utc
             or recorded > now_utc or observed > recorded
-            or observed < opened + timedelta(minutes=interval + SETTLE_MINUTES)
+            or observed < opened + timedelta(minutes=interval)
+            or now_utc < opened + timedelta(minutes=interval + SETTLE_MINUTES)
             or recorded < start_utc
             or opened.timestamp() % (interval * 60) != 0
         ):
@@ -195,14 +196,15 @@ class PostgresProspectiveCandleCaptureRepository:
                       and open_time >= %s and open_time < %s
                       and source_observed_at >= %s
                       and recorded_at >= %s
-                      and source_observed_at >= open_time
-                          + make_interval(mins => interval_minutes + %s)
+                      and open_time + make_interval(
+                          mins => interval_minutes + %s
+                      ) <= %s
                     order by interval_minutes, open_time,
                              source_observed_at desc, id desc
                     limit %s
                     """,
                     (symbol, list(INTERVALS), left, stamp, start, start,
-                     SETTLE_MINUTES, MAX_ROWS_PER_SYMBOL + 1),
+                     SETTLE_MINUTES, stamp, MAX_ROWS_PER_SYMBOL + 1),
                 )
                 raw = [dict(r) for r in await cur.fetchall()]
                 rows = eligible_finalized_rows(

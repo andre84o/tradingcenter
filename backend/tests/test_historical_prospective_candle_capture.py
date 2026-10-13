@@ -110,7 +110,7 @@ def test_prospective_capture_rejects_provenance_or_quality_drift(case):
     if case == "old_source":
         row["source_table"] = "historical_candles"
     elif case == "early_observation":
-        row["source_observed_at"] = row["open_time"] + timedelta(minutes=1)
+        row["source_observed_at"] = row["open_time"] + timedelta(seconds=20)
     elif case == "old_open_time":
         row["open_time"] -= timedelta(minutes=30)
     elif case == "other_exchange":
