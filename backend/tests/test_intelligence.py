@@ -1016,6 +1016,35 @@ def test_deepseek_empty_content_preserves_usage_for_bounded_retry(
     assert result.finish_reason == "length"
 
 
+def test_deepseek_quant_first_pass_retains_reasoning_with_json_headroom(
+    monkeypatch,
+) -> None:
+    sent = {}
+
+    async def fake_post_json(*, url, headers, json_body, timeout_seconds=90.0):
+        sent.update(json_body)
+        return {
+            "choices": [{
+                "message": {"content": '{"symbols":{}}'},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 5450, "completion_tokens": 4800},
+        }
+
+    monkeypatch.setattr("app.ai.providers._post_json", fake_post_json)
+    client = AIProviderClient(Settings(deepseek_api_key="test-key"))
+    spec = get_model_spec("quant")
+    result = asyncio.run(client._call_deepseek(
+        spec, "Analyze evidence and return JSON.", "Quant context.",
+    ))
+
+    assert sent["reasoning_effort"] == "low"
+    assert sent["max_tokens"] == 6144
+    assert sent["response_format"] == {"type": "json_object"}
+    assert result.finish_reason == "stop"
+    assert result.output_tokens == 4800
+
+
 def test_deepseek_retry_override_disables_reasoning_and_caps_output(
     monkeypatch,
 ) -> None:
