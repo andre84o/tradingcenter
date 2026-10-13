@@ -20,6 +20,13 @@ from psycopg.rows import dict_row
 
 from app.services.research_results_repository import PostgresResearchResultsRepository
 from app.services.historical_candidate_precommit import verify_persisted_precommit
+from app.services.historical_prospective_validation_contract import (
+    build_source_pinned_validation_contract,
+)
+from app.services.historical_prospective_data_quality import (
+    audit_complete_utc_day,
+    MAX_CANDLES_PER_INTERVAL,
+)
 
 
 PREFLIGHT_VERSION = "historical-independent-validation-preflight-v1"
@@ -251,6 +258,35 @@ class PostgresHistoricalValidationPreflightRepository:
                 row = await cur.fetchone()
                 return dict(row) if row is not None else None
 
+    async def bounded_historical_candle_day(
+        self, *, symbol: str, interval: int, day_start: datetime,
+    ) -> list[dict[str, Any]]:
+        """One range-indexed UTC day, hard-capped at expected count + 1."""
+        if interval not in REQUIRED_INTERVALS_MINUTES:
+            raise ValueError("unsupported prospective candle interval")
+        if (
+            not isinstance(day_start, datetime) or day_start.tzinfo is None
+            or day_start.utcoffset() != timedelta(0)
+            or day_start.time() != time.min
+        ):
+            raise ValueError("candle integrity query requires full UTC day")
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select open_time, open, high, low, close, volume_base "
+                    "from public.historical_candles "
+                    "where exchange = %s and symbol = %s "
+                    "and interval_minutes = %s "
+                    "and open_time >= %s and open_time < %s "
+                    "order by open_time asc limit %s",
+                    (
+                        "kraken", symbol, interval, day_start,
+                        day_start + timedelta(days=1),
+                        MAX_CANDLES_PER_INTERVAL[interval] + 1,
+                    ),
+                )
+                return [dict(row) for row in await cur.fetchall()]
+
     async def latest_historical_candles(
         self, *, symbol: str,
     ) -> dict[int, datetime | None]:
@@ -291,8 +327,7 @@ async def run_independent_validation_preflight_once(
         precommit = await hypotheses_repository.candidate_precommit(
             hypothesis_id=int(hypothesis["id"]),
         )
-        statuses.append(
-            build_independent_validation_preflight(
+        result = build_independent_validation_preflight(
                 hypothesis=hypothesis,
                 source_experiment=experiment,
                 precommit=precommit,
@@ -301,8 +336,61 @@ async def run_independent_validation_preflight_once(
                 test_days=int(settings.research_walk_forward_test_days),
                 min_windows=int(settings.research_challenger_min_windows),
                 embargo_days=int(settings.research_walk_forward_embargo_days),
-            )
         )
+        if "protocol_fingerprint" in result:
+            contract = build_source_pinned_validation_contract(
+                preflight=result, precommit=precommit, settings=settings,
+            )
+            result["source_pinned_contract"] = contract
+            # A single completed day only, after the source and candidate
+            # cutoffs. This is a diagnostic and never admits the whole period.
+            if contract["status"] == "prospective_contract_frozen_not_admitted":
+                start = _utc(result["independent_start"])
+                if start is not None:
+                    end = start + timedelta(days=1)
+                    coverage = latest_cache[symbol]
+                    day_available = all(
+                        _utc(coverage.get(interval)) is not None
+                        and _utc(coverage[interval]) >= (
+                            end - timedelta(minutes=interval)
+                        )
+                        for interval in REQUIRED_INTERVALS_MINUTES
+                    )
+                    if (
+                        day_available
+                        and datetime.now(timezone.utc) >= end + timedelta(minutes=5)
+                        and hasattr(hypotheses_repository, "bounded_historical_candle_day")
+                    ):
+                        try:
+                            day_rows = {
+                                interval: await hypotheses_repository.bounded_historical_candle_day(
+                                    symbol=symbol,
+                                    interval=interval,
+                                    day_start=start,
+                                )
+                                for interval in REQUIRED_INTERVALS_MINUTES
+                            }
+                            result["first_day_integrity_probe"] = (
+                                audit_complete_utc_day(
+                                    day_start=start, rows_by_interval=day_rows,
+                                )
+                            )
+                        except Exception as exc:
+                            result["first_day_integrity_probe"] = {
+                                "status": "blocked",
+                                "reason": "bounded_read_failed",
+                                "error_type": type(exc).__name__,
+                                "full_period_integrity_proven": False,
+                                "queue_authority": False,
+                            }
+                    else:
+                        result["first_day_integrity_probe"] = {
+                            "status": "not_observed",
+                            "reason": "waiting_for_complete_post_precommit_utc_day",
+                            "full_period_integrity_proven": False,
+                            "queue_authority": False,
+                        }
+        statuses.append(result)
     return {
         "reviewed": len(statuses),
         "waiting_for_history": sum(
