@@ -179,9 +179,34 @@ def verify_persisted_precommit(
         "child_genome", "parent_genome_fingerprint", "child_genome_fingerprint",
         "identity_fingerprint",
     ):
-        if record.get(key) != rebuilt[key]:
+        # PostgreSQL UUID columns round-trip as UUID objects, while the
+        # immutable candidate builder canonicalizes them to strings.
+        # Compare the same lexical UUID, not two different Python types.
+        if key == "source_experiment_id":
+            if str(record.get(key)) != rebuilt[key]:
+                return False
+        elif record.get(key) != rebuilt[key]:
             return False
-    return record.get("candidate_authority") is False
+    if record.get("candidate_authority") is not False:
+        return False
+    origin = record.get("selection_origin", "operator")
+    if origin == "operator":
+        return record.get("selection_policy_version") is None
+    if origin != "deterministic_auto":
+        return False
+    # Fail closed if a row claims to be automatically selected but no
+    # longer reproduces the deterministic policy that selected it.
+    from app.services.historical_auto_candidate_precommit import (
+        AUTO_SELECTION_POLICY_VERSION,
+        propose_bounded_auto_candidate,
+    )
+    if record.get("selection_policy_version") != AUTO_SELECTION_POLICY_VERSION:
+        return False
+    try:
+        expected = propose_bounded_auto_candidate(hypothesis=hypothesis)
+    except (HistoricalCandidatePrecommitBlocked, ValueError, KeyError, TypeError):
+        return False
+    return expected["identity_fingerprint"] == rebuilt["identity_fingerprint"]
 
 
 class PostgresHistoricalCandidatePrecommitRepository:
