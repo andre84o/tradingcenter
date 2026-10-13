@@ -45,7 +45,7 @@ def audit_complete_utc_day(
     if (
         not isinstance(day_start, datetime)
         or day_start.tzinfo is None
-        or day_start.astimezone(timezone.utc) != day_start
+        or day_start.utcoffset() != timedelta(0)
         or day_start.hour != 0 or day_start.minute != 0
         or day_start.second != 0 or day_start.microsecond != 0
     ):

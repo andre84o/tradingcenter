@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 
 from app.services.historical_independent_validation import (
     build_independent_validation_preflight,
+    run_independent_validation_preflight_once,
 )
 from app.services.historical_prospective_validation_contract import (
     build_source_pinned_validation_contract,
@@ -140,6 +142,60 @@ def make_day(day):
             ),
         })
     return {1: one, 5: five}
+
+
+def test_read_only_worker_never_queues_and_probes_only_one_prospective_day():
+    case = fixture()
+    old_end = "2019-07-01T00:00:00+00:00"
+    case["hypothesis"]["created_at"] = datetime(
+        2020, 10, 12, 13, 36, tzinfo=timezone.utc
+    )
+    case["hypothesis"]["evidence"]["source_evaluation_end"] = old_end
+    case["hypothesis"]["proposal"]["independent_validation_after"] = old_end
+    case["source_experiment"]["evaluation_end"] = old_end
+    case["precommit"]["committed_at"] = datetime(
+        2020, 10, 12, 13, 46, tzinfo=timezone.utc
+    )
+    day = datetime(2020, 10, 13, tzinfo=timezone.utc)
+
+    class Ledger:
+        def __init__(self):
+            self.candle_calls = []
+
+        async def recent_hypotheses(self):
+            return [case["hypothesis"]]
+
+        async def latest_historical_candles(self, *, symbol):
+            assert symbol == "BTC/USD"
+            return {1: datetime(2030, 1, 1, tzinfo=timezone.utc),
+                    5: datetime(2030, 1, 1, tzinfo=timezone.utc)}
+
+        async def candidate_precommit(self, *, hypothesis_id):
+            return case["precommit"]
+
+        async def bounded_historical_candle_day(self, *, symbol, interval, day_start):
+            self.candle_calls.append((symbol, interval, day_start))
+            return make_day(day_start)[interval]
+
+    class Research:
+        async def get_experiment(self, *, experiment_id):
+            return case["source_experiment"]
+
+    ledger = Ledger()
+    report = asyncio.run(run_independent_validation_preflight_once(
+        settings=settings(),
+        hypotheses_repository=ledger,
+        research_repository=Research(),
+    ))
+    assert report["queued"] == 0 and report["jobs_started"] == 0
+    assert report["blocked"] == 1
+    assert ledger.candle_calls == [
+        ("BTC/USD", 1, day), ("BTC/USD", 5, day)
+    ]
+    item = report["protocols"][0]
+    assert item["first_day_integrity_probe"]["status"] == "day_sample_passed"
+    assert item["first_day_integrity_probe"]["full_period_integrity_proven"] is False
+    assert item["source_pinned_contract"]["can_queue"] is False
 
 
 def test_bounded_integrity_requires_both_complete_matching_timeframes():
