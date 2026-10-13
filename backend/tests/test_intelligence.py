@@ -761,7 +761,7 @@ def test_quant_model_keeps_reasoning_with_expanded_output_budget() -> None:
 
     assert spec.provider == "deepseek"
     assert spec.reasoning_effort == "low"
-    assert spec.max_output_tokens == 4096
+    assert spec.max_output_tokens == 6144
 
 
 def test_deepseek_offpeak_cost() -> None:

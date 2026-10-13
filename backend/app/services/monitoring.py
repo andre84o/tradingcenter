@@ -13,6 +13,7 @@ from app.services.component_reachability_audit import (
     build_component_reachability_audit,
 )
 from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.quant_reliability import PostgresQuantReliabilityReader
 from app.services.learning_repository import (
     LearningRepositoryError,
     PostgresLearningRepository,
@@ -316,6 +317,25 @@ async def build_paper_monitoring_snapshot(
             "enabled": True,
             "error": str(exc)[:400],
         }
+
+    # Diagnostic-only counters. A telemetry outage must not hide otherwise
+    # valid AI budgets or affect any trading decisions.
+    ai_budget["quant_reliability"] = {"available": False}
+    if (
+        settings.database_backend.lower() == "postgres"
+        and settings.database_url
+    ):
+        try:
+            ai_budget["quant_reliability"] = (
+                await PostgresQuantReliabilityReader(
+                    settings.database_url
+                ).snapshot()
+            )
+        except Exception as exc:
+            ai_budget["quant_reliability"] = {
+                "available": False,
+                "error": type(exc).__name__,
+            }
 
     latest_intelligence: dict[str, Any] | None = None
     ai_agents: list[dict[str, Any]] = []

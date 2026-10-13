@@ -19,6 +19,25 @@ Policy `conservative-entry-threshold-v1` is intentionally minimal: for a qualify
 
 When enabled, Learning logs `historical_auto_candidate_precommit created=… existing=… ineligible=… quota_blocked=… errors=… queued=0 jobs_started=0` and runs the existing strict `historical_independent_preflight`. Future independent validation begins after both source discovery **and** the actual database commitment. No historical windows inspected to create the original hypothesis may serve as fresh holdout evidence. Existing engine gaps (fresh continuous 1m/5m bars, source-bound runner ranges, full economic/evidence gates) still prevent automatic historical validation or promotion. **Do not turn on the switch on VPS without separately deciding that automated immutable proposals are wanted.** Tests: `test_historical_auto_candidate_precommit.py`, `test_historical_auto_candidate_precommit_db.py`.
 
+### DeepSeek Quant completion headroom and reliability counters
+
+Quant continues to use DeepSeek Flash with `reasoning_effort=low`, but the
+first-pass `max_tokens` budget is now **6144** (formerly 4096) so the
+shared thinking+completion token limit has room for final JSON. The existing
+bounded second attempt stays non-thinking at 2048 tokens; malformed and
+truncated outputs are still charged to `ai_usage` and the neutral Python
+fallback remains after two invalid responses. This change does **not**
+alter prompts, deterministic quant evidence, PAPER/LIVE, or Risk Guard. It
+may raise first-call token cost. A production improvement is *not* proven
+until live retry/fallback rates and cost are compared after rollout.
+
+The real `AI budgets` tile now includes a diagnostic **DeepSeek Quant
+reliability** row with UTC-day first calls, retries, retry percentage and
+invalid-output Python fallback counts, read from `ai_usage` and
+`intelligence_outputs`. Missing/contradictory telemetry displays
+unavailable; counters are not provider-billing reconciliation and may omit
+failed HTTP requests with no usage. No schema migration is necessary.
+
 ### Post-precommit finalized candle capture (PR #302)
 
 A separate, default-off `LEARNING_PROSPECTIVE_CANDLE_CAPTURE_ENABLED=false` flag permits Learning to **copy only recent finalized Kraken 1m/5m candle versions** from existing `finalized_candle_versions` (written by the regular market-data worker) into `historical_candles`. It never contacts another AI or market API. Both the research discovery and automatic immutable precommit features must already be enabled, and the source-pinned preflight/contract must verify the frozen candidate. The capture requires a whole UTC day after the candidate's commit, only reads the last **15 minutes** of indexed source history, requires capture to occur at least 2 minutes after the exchange candle closed, and bounds every symbol query to **129 candidate rows**. Historical row writes are INSERT-only with ON CONFLICT DO NOTHING; differing existing OHLCV causes a transaction failure and a visible error (no silent correction). Source provenance remains in the existing immutable finalized-candle ledger. No DB migration, new service, or new API key is needed.
