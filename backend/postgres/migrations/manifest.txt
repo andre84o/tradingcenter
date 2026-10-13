@@ -76,3 +76,4 @@
 082_paper_learning_parent_epochs.sql
 083_historical_research_hypotheses.sql
 084_historical_research_candidate_precommits.sql
+085_historical_auto_candidate_precommit.sql
