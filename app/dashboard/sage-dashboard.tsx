@@ -1140,25 +1140,25 @@ export function SageDashboard({
                   })
                 )}
                 {budget?.quant_reliability?.available ? (
-          <div className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-sm font-medium text-slate-700">DeepSeek Quant reliability</span>
-              <Chip tone={(budget.quant_reliability.invalid_output_fallbacks ?? 0) > 0 ? "warn" : "neutral"}>UTC day</Chip>
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600">
-              <span>first calls {budget.quant_reliability.first_calls ?? 0}</span>
-              <span>retries {budget.quant_reliability.retry_calls ?? 0}</span>
-              <span>retries/call {budget.quant_reliability.first_calls
-                ? ((100 * (budget.quant_reliability.retry_calls ?? 0)) / budget.quant_reliability.first_calls).toFixed(1)
-                : "0.0"}%</span>
-              <span>invalid fallbacks {budget.quant_reliability.invalid_output_fallbacks ?? 0}</span>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Recorded UTC-day events only; cost is estimated, not reconciled with provider billing.
-            </p>
-          </div>
-        ) : null}
-      </div>
+                  <div className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-sm font-medium text-slate-700">DeepSeek Quant reliability</span>
+                      <Chip tone={(budget.quant_reliability.invalid_output_fallbacks ?? 0) > 0 ? "warn" : "neutral"}>UTC day</Chip>
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600">
+                      <span>first calls {budget.quant_reliability.first_calls ?? 0}</span>
+                      <span>retries {budget.quant_reliability.retry_calls ?? 0}</span>
+                      <span>retries/call {budget.quant_reliability.first_calls
+                        ? ((100 * (budget.quant_reliability.retry_calls ?? 0)) / budget.quant_reliability.first_calls).toFixed(1)
+                        : "0.0"}%</span>
+                      <span>invalid fallbacks {budget.quant_reliability.invalid_output_fallbacks ?? 0}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Recorded UTC-day events only; cost is estimated, not reconciled with provider billing.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             </Tile>
 
             {/* LIVE AI ROSTER */}
