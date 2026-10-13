@@ -66,6 +66,12 @@ from app.services.agent_advisor_followup import (
 from app.services.agent_advisor_repository import (
     PostgresAgentAdvisorRepository,
 )
+from app.services.historical_auto_candidate_precommit import (
+    run_auto_historical_candidate_precommit_once,
+)
+from app.services.historical_candidate_precommit import (
+    PostgresHistoricalCandidatePrecommitRepository,
+)
 from app.services.historical_research_discovery import (
     build_default_historical_research_discovery,
     run_historical_research_discovery_once,
@@ -134,6 +140,8 @@ async def run_learning_cycle() -> dict[str, int]:
             "auto_strategy_evolution_errors": 0,
             "historical_research_hypotheses_created": 0,
             "historical_research_discovery_errors": 0,
+            "historical_auto_precommits_created": 0,
+            "historical_auto_precommit_errors": 0,
             "advisor_followup_rows": 0,
             "advisor_followup_errors": 0,
             "advisor_auto_hypotheses_queued": 0,
@@ -361,6 +369,52 @@ async def run_learning_cycle() -> dict[str, int]:
                 "[learning] historical_research_discovery_error="
                 f"{type(exc).__name__}: {exc} "
                 "execution_authority=false",
+                flush=True,
+            )
+
+    # Deliberate secondary opt-in: deterministic research suggestions become
+    # immutable prospective precommits, never active Strategy Candidates.
+    # Reuse migration 084, with migration 085 adding audit origin/selection.
+    historical_auto_precommits_created = 0
+    historical_auto_precommit_errors = 0
+    if (
+        getattr(settings, "learning_auto_historical_research_enabled", False)
+        and getattr(
+            settings, "learning_auto_historical_candidate_precommit_enabled",
+            False,
+        )
+    ):
+        try:
+            auto_hypothesis_repo, _ = build_default_independent_preflight(
+                database_url=settings.database_url,
+            )
+            auto_candidate_repo = PostgresHistoricalCandidatePrecommitRepository(
+                database_url=settings.database_url,
+            )
+            auto_result = await run_auto_historical_candidate_precommit_once(
+                hypotheses_repository=auto_hypothesis_repo,
+                candidate_repository=auto_candidate_repo,
+                enabled=True,
+            )
+            historical_auto_precommits_created = int(auto_result["created"])
+            historical_auto_precommit_errors = int(auto_result["errors"])
+            print(
+                "[learning] historical_auto_candidate_precommit "
+                f"created={auto_result['created']} "
+                f"existing={auto_result['existing']} "
+                f"ineligible={auto_result['ineligible']} "
+                f"quota_blocked={auto_result['quota_blocked']} "
+                f"errors={auto_result['errors']} "
+                "queued=0 jobs_started=0 execution_authority=false "
+                "paper_authority=false live_authority=false",
+                flush=True,
+            )
+        except Exception as exc:
+            historical_auto_precommit_errors += 1
+            print(
+                "[learning] historical_auto_candidate_precommit_error="
+                f"{type(exc).__name__}: {exc} "
+                "queued=0 execution_authority=false",
                 flush=True,
             )
 
@@ -735,6 +789,8 @@ async def run_learning_cycle() -> dict[str, int]:
         "historical_research_discovery_errors": (
             historical_research_discovery_errors
         ),
+        "historical_auto_precommits_created": historical_auto_precommits_created,
+        "historical_auto_precommit_errors": historical_auto_precommit_errors,
         "paper_knowledge_projections": paper_knowledge_projections,
         "paper_knowledge_reused": paper_knowledge_reused,
         "paper_knowledge_errors": paper_knowledge_errors,
@@ -762,6 +818,8 @@ async def run_forever() -> None:
         f"{getattr(settings, 'learning_auto_loss_research_enabled', False)} "
         "historical_research_discovery="
         f"{getattr(settings, 'learning_auto_historical_research_enabled', False)} "
+        "historical_auto_precommit="
+        f"{getattr(settings, 'learning_auto_historical_candidate_precommit_enabled', False)} "
         "advisor_followup="
         f"{getattr(settings, 'advisor_followup_enabled', False)} "
         "advisor_auto_hypothesis="
@@ -811,6 +869,10 @@ async def run_forever() -> None:
                     f"{result['historical_research_hypotheses_created']} "
                     "historical_research_discovery_errors="
                     f"{result['historical_research_discovery_errors']} "
+                    "historical_auto_precommits_created="
+                    f"{result['historical_auto_precommits_created']} "
+                    "historical_auto_precommit_errors="
+                    f"{result['historical_auto_precommit_errors']} "
                     "paper_knowledge_projections="
                     f"{result['paper_knowledge_projections']} "
                     "paper_knowledge_reused="

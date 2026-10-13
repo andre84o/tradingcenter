@@ -1,6 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -109,6 +109,18 @@ def test_immutable_source_and_parent_identity_cannot_be_modified():
         tampered = deepcopy(record)
         tampered[key] = value
         assert not verify_persisted_precommit(hypothesis=h, record=tampered)
+
+
+def test_postgres_uuid_source_identity_round_trip():
+    h = example()
+    item = build_historical_candidate_precommit(
+        hypothesis=h, parameter="entry_threshold",
+        direction="increase", child_value="0.30",
+    )
+    item["source_experiment_id"] = UUID(item["source_experiment_id"])
+    assert verify_persisted_precommit(hypothesis=h, record=item)
+    item["source_experiment_id"] = uuid4()
+    assert not verify_persisted_precommit(hypothesis=h, record=item)
 
 
 def test_missing_provenance_policy_never_creates_candidate():

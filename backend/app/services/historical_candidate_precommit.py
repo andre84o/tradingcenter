@@ -179,9 +179,34 @@ def verify_persisted_precommit(
         "child_genome", "parent_genome_fingerprint", "child_genome_fingerprint",
         "identity_fingerprint",
     ):
-        if record.get(key) != rebuilt[key]:
+        # PostgreSQL UUID columns round-trip as UUID objects, while the
+        # immutable candidate builder canonicalizes them to strings.
+        # Compare the same lexical UUID, not two different Python types.
+        if key == "source_experiment_id":
+            if str(record.get(key)) != rebuilt[key]:
+                return False
+        elif record.get(key) != rebuilt[key]:
             return False
-    return record.get("candidate_authority") is False
+    if record.get("candidate_authority") is not False:
+        return False
+    origin = record.get("selection_origin", "operator")
+    if origin == "operator":
+        return record.get("selection_policy_version") is None
+    if origin != "deterministic_auto":
+        return False
+    # Fail closed if a row claims to be automatically selected but no
+    # longer reproduces the deterministic policy that selected it.
+    from app.services.historical_auto_candidate_precommit import (
+        AUTO_SELECTION_POLICY_VERSION,
+        propose_bounded_auto_candidate,
+    )
+    if record.get("selection_policy_version") != AUTO_SELECTION_POLICY_VERSION:
+        return False
+    try:
+        expected = propose_bounded_auto_candidate(hypothesis=hypothesis)
+    except (HistoricalCandidatePrecommitBlocked, ValueError, KeyError, TypeError):
+        return False
+    return expected["identity_fingerprint"] == rebuilt["identity_fingerprint"]
 
 
 class PostgresHistoricalCandidatePrecommitRepository:
@@ -209,6 +234,123 @@ class PostgresHistoricalCandidatePrecommitRepository:
                 )
                 row = await cur.fetchone()
                 return dict(row) if row else None
+
+    async def create_auto_bounded(
+        self, *, hypothesis_id: int,
+        expected_hypothesis_fingerprint: str,
+        expected_candidate_fingerprint: str,
+        max_per_24h: int,
+    ) -> str:
+        """Atomic automatic research-only precommit with rolling daily cap.
+
+        A single PostgreSQL transaction validates the immutable source,
+        re-derives the *one* permitted deterministic suggestion, prevents
+        duplicate/colliding identity and applies a global admission quota.
+        No trade or historical validation job can originate from this method.
+        """
+        if type(max_per_24h) is not int or not 1 <= max_per_24h <= 2:
+            raise HistoricalCandidatePrecommitBlocked("invalid_auto_precommit_quota")
+
+        # Late import avoids a circular dependency: policy calls the
+        # canonical frozen-candidate builder in this module.
+        from app.services.historical_auto_candidate_precommit import (
+            AUTO_SELECTION_POLICY_VERSION,
+            propose_bounded_auto_candidate,
+        )
+
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                # Global lock persists for the entire transaction, including
+                # quota check and insertion. Parallel workers cannot overfill.
+                await cur.execute(
+                    "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    ("historical-auto-precommit-admission-v1",),
+                )
+                await cur.execute(
+                    "select * from public.historical_research_hypotheses "
+                    "where id = %s for share",
+                    (hypothesis_id,),
+                )
+                source = await cur.fetchone()
+                if source is None or (
+                    source["identity_fingerprint"]
+                    != expected_hypothesis_fingerprint
+                ):
+                    raise HistoricalCandidatePrecommitBlocked(
+                        "auto_precommit_source_identity_drift"
+                    )
+                source = dict(source)
+                suggestion = propose_bounded_auto_candidate(hypothesis=source)
+                if suggestion["identity_fingerprint"] != expected_candidate_fingerprint:
+                    raise HistoricalCandidatePrecommitBlocked(
+                        "auto_precommit_selection_identity_drift"
+                    )
+                payload = build_historical_candidate_precommit(
+                    hypothesis=source,
+                    parameter=suggestion["parameter"],
+                    direction=suggestion["direction"],
+                    child_value=suggestion["child_value"],
+                )
+                await cur.execute(
+                    "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (f"historical-research-precommit:{hypothesis_id}",),
+                )
+                await cur.execute(
+                    "select identity_fingerprint from "
+                    "public.historical_research_candidate_precommits "
+                    "where hypothesis_id = %s",
+                    (hypothesis_id,),
+                )
+                existing = await cur.fetchone()
+                if existing is not None:
+                    if existing["identity_fingerprint"] != payload["identity_fingerprint"]:
+                        raise HistoricalCandidatePrecommitBlocked(
+                            "auto_precommit_already_frozen_to_other_candidate"
+                        )
+                    return "existing"
+                await cur.execute(
+                    "select count(*) as total from "
+                    "public.historical_research_candidate_precommits "
+                    "where selection_origin = 'deterministic_auto' "
+                    "and committed_at >= now() - interval '24 hours'"
+                )
+                if int((await cur.fetchone())["total"]) >= max_per_24h:
+                    return "quota_blocked"
+                await cur.execute(
+                    """
+                    insert into public.historical_research_candidate_precommits (
+                        hypothesis_id, source_experiment_id,
+                        source_hypothesis_fingerprint,
+                        version, identity_fingerprint, lineage, symbol,
+                        strategy_type, parameter, direction, parent_value,
+                        child_value, parent_genome, child_genome,
+                        parent_genome_fingerprint, child_genome_fingerprint,
+                        candidate_authority, selection_origin,
+                        selection_policy_version
+                    ) values (
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                        %s,%s,%s,%s,false,'deterministic_auto',%s
+                    )
+                    returning id
+                    """,
+                    (
+                        payload["hypothesis_id"],
+                        payload["source_experiment_id"],
+                        payload["source_hypothesis_fingerprint"],
+                        payload["version"], payload["identity_fingerprint"],
+                        payload["lineage"], payload["symbol"],
+                        payload["strategy_type"], payload["parameter"],
+                        payload["direction"], payload["parent_value"],
+                        payload["child_value"], Jsonb(payload["parent_genome"]),
+                        Jsonb(payload["child_genome"]),
+                        payload["parent_genome_fingerprint"],
+                        payload["child_genome_fingerprint"],
+                        AUTO_SELECTION_POLICY_VERSION,
+                    ),
+                )
+                if await cur.fetchone() is None:
+                    raise RuntimeError("auto_precommit_insert_not_persisted")
+                return "created"
 
     async def create_explicit(
         self, *, hypothesis_id: int, parameter: str,
