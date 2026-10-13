@@ -146,6 +146,20 @@ class FakeBudgetGuard:
         ]
 
 
+class FakeQuantReliabilityReader:
+    def __init__(self, database_url):
+        assert database_url == "postgresql://test"
+
+    async def snapshot(self):
+        return {
+            "available": True, "period": "utc_day", "first_calls": 90,
+            "retry_calls": 66, "saved_provider_outputs": 88,
+            "invalid_output_fallbacks": 2,
+            "estimated_cost_usd": "0.46135",
+            "billing_reconciled": False,
+        }
+
+
 class FakeLearningRepository:
     def __init__(self, *, database_url):
         assert database_url == "postgresql://test"
@@ -185,6 +199,10 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
     monkeypatch.setattr(
         "app.services.monitoring.PostgresLearningRepository",
         FakeLearningRepository,
+    )
+    monkeypatch.setattr(
+        "app.services.monitoring.PostgresQuantReliabilityReader",
+        FakeQuantReliabilityReader,
     )
 
     async def fake_worker_health():
@@ -270,6 +288,9 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
     assert budget["providers"][0]["status"] == "ok"
     assert budget["providers"][1]["provider"] == "anthropic"
     assert budget["providers"][1]["status"] == "soft_limit"
+    assert budget["quant_reliability"]["available"] is True
+    assert budget["quant_reliability"]["retry_calls"] == 66
+    assert budget["quant_reliability"]["invalid_output_fallbacks"] == 2
     assert (
         budget["providers"][1]["soft_warning_reason"]
         == "provider soft warning"
