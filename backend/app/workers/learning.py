@@ -80,6 +80,10 @@ from app.services.historical_independent_validation import (
     build_default_independent_preflight,
     run_independent_validation_preflight_once,
 )
+from app.services.historical_prospective_candle_capture import (
+    PostgresProspectiveCandleCaptureRepository,
+    capture_independent_candles_once,
+)
 
 
 def _auto_strategy_evolution_enabled(settings: object) -> bool:
@@ -418,6 +422,11 @@ async def run_learning_cycle() -> dict[str, int]:
                 flush=True,
             )
 
+    prospective_capture = {
+        "symbols": 0, "seen": 0, "inserted": 0, "existing": 0,
+        "errors": 0, "jobs_started": 0,
+    }
+
     # Follow the completed-discovery rows into an independent, strictly
     # prospective admission preflight. This only reads indexed candle maxima
     # and saves no candidate or validation job. The existing runner has no
@@ -434,6 +443,28 @@ async def run_learning_cycle() -> dict[str, int]:
                 hypotheses_repository=hypotheses_repo,
                 research_repository=independent_research_repo,
             )
+            if getattr(
+                settings, "learning_prospective_candle_capture_enabled", False,
+            ):
+                prospective_capture = await capture_independent_candles_once(
+                    enabled=True,
+                    protocols=admission["protocols"],
+                    repository=PostgresProspectiveCandleCaptureRepository(
+                        database_url=settings.database_url,
+                    ),
+                    now=datetime.now(timezone.utc),
+                )
+                print(
+                    "[learning] prospective_candle_capture "
+                    f"symbols={prospective_capture['symbols']} "
+                    f"seen={prospective_capture['seen']} "
+                    f"inserted={prospective_capture['inserted']} "
+                    f"existing={prospective_capture['existing']} "
+                    f"errors={prospective_capture['errors']} "
+                    "jobs_started=0 execution_authority=false "
+                    "paper_authority=false live_authority=false",
+                    flush=True,
+                )
             print(
                 "[learning] historical_independent_preflight "
                 f"reviewed={admission['reviewed']} "
@@ -791,6 +822,8 @@ async def run_learning_cycle() -> dict[str, int]:
         ),
         "historical_auto_precommits_created": historical_auto_precommits_created,
         "historical_auto_precommit_errors": historical_auto_precommit_errors,
+        "prospective_candle_capture_inserted": prospective_capture["inserted"],
+        "prospective_candle_capture_errors": prospective_capture["errors"],
         "paper_knowledge_projections": paper_knowledge_projections,
         "paper_knowledge_reused": paper_knowledge_reused,
         "paper_knowledge_errors": paper_knowledge_errors,
@@ -820,6 +853,8 @@ async def run_forever() -> None:
         f"{getattr(settings, 'learning_auto_historical_research_enabled', False)} "
         "historical_auto_precommit="
         f"{getattr(settings, 'learning_auto_historical_candidate_precommit_enabled', False)} "
+        "prospective_candle_capture="
+        f"{getattr(settings, 'learning_prospective_candle_capture_enabled', False)} "
         "advisor_followup="
         f"{getattr(settings, 'advisor_followup_enabled', False)} "
         "advisor_auto_hypothesis="
@@ -873,6 +908,10 @@ async def run_forever() -> None:
                     f"{result['historical_auto_precommits_created']} "
                     "historical_auto_precommit_errors="
                     f"{result['historical_auto_precommit_errors']} "
+                    "prospective_candle_capture_inserted="
+                    f"{result['prospective_candle_capture_inserted']} "
+                    "prospective_candle_capture_errors="
+                    f"{result['prospective_candle_capture_errors']} "
                     "paper_knowledge_projections="
                     f"{result['paper_knowledge_projections']} "
                     "paper_knowledge_reused="

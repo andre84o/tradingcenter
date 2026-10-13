@@ -195,12 +195,14 @@ class PostgresProspectiveCandleCaptureRepository:
                       and open_time >= %s and open_time < %s
                       and source_observed_at >= %s
                       and recorded_at >= %s
+                      and source_observed_at >= open_time
+                          + make_interval(mins => interval_minutes + %s)
                     order by interval_minutes, open_time,
                              source_observed_at desc, id desc
                     limit %s
                     """,
                     (symbol, list(INTERVALS), left, stamp, start, start,
-                     MAX_ROWS_PER_SYMBOL + 1),
+                     SETTLE_MINUTES, MAX_ROWS_PER_SYMBOL + 1),
                 )
                 raw = [dict(r) for r in await cur.fetchall()]
                 rows = eligible_finalized_rows(
