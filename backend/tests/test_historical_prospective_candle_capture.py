@@ -68,7 +68,7 @@ def source_row(*, opened=None, interval=1, stamp=None):
 
 def test_capture_targets_require_frozen_verified_contract_and_future_start():
     protocol = eligible_protocol()
-    now = datetime(2026, 10, 13, 12, 10, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 12, 12, 10, tzinfo=timezone.utc)
     assert plan_prospective_capture(protocols=[protocol], now=now) == {}
     now = datetime(2026, 10, 14, 12, 10, tzinfo=timezone.utc)
     assert plan_prospective_capture(
