@@ -134,6 +134,7 @@ class Settings(BaseSettings):
     learning_auto_strategy_evolution_enabled: bool = False
     learning_auto_loss_research_enabled: bool = False
     learning_auto_historical_research_enabled: bool = False
+    learning_auto_historical_candidate_precommit_enabled: bool = False
     learning_poll_seconds: int = 300
     learning_horizons_minutes: str = "15,30,60,240,1440"
     learning_decision_batch_size: int = 200
