@@ -33,7 +33,11 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         3500,
         "low",
     ),
-    "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 4096, "low"),
+    # Completion tokens INCLUDE internal thinking tokens. Production telemetry
+    # showed 66/90 first passes exhausting 4096 before writing JSON. Retain
+    # low-effort reasoning and reserve headroom for the final structured answer.
+    # The bounded non-thinking retry remains 2048 in intelligence.py.
+    "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 6144, "low"),
     "macro": ModelSpec(
         "macro", "anthropic", "claude-sonnet-5", 1800, "low"
     ),

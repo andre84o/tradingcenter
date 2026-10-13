@@ -103,6 +103,17 @@ export type PaperMonitoring = {
     hourly_limit_usd?: string;
     daily_limit_usd?: string;
     blocked_reason?: string | null;
+    quant_reliability?: {
+      available: boolean;
+      period?: "utc_day";
+      first_calls?: number;
+      retry_calls?: number;
+      saved_provider_outputs?: number;
+      invalid_output_fallbacks?: number;
+      estimated_cost_usd?: string;
+      billing_reconciled?: boolean;
+      error?: string;
+    };
     providers?: Array<{
       provider: string;
       enabled: boolean;
