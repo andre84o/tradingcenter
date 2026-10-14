@@ -86,6 +86,21 @@ from app.services.historical_prospective_candle_capture import (
 )
 
 
+def _decision_candle_exchange(
+    *, market_snapshot: dict, fallback_exchange: str
+) -> str:
+    """Resolve candle exchange separately from price-observation provenance.
+
+    Kraken websocket v2 identifies a realtime price observation, not the
+    exchange key used for Kraken's 1m historical candles.
+    Unknown sources stay unchanged rather than being silently remapped.
+    """
+    source = str(
+        market_snapshot.get("source") or fallback_exchange
+    ).strip().lower()
+    return "kraken" if source == "kraken_ws_v2" else source
+
+
 def _auto_strategy_evolution_enabled(settings: object) -> bool:
     return bool(
         getattr(settings, "learning_auto_paper_analysis_enabled", False)
@@ -175,10 +190,10 @@ async def run_learning_cycle() -> dict[str, int]:
             market_snapshot = (
                 decision.get("market_snapshot") or {}
             )
-            exchange = str(
-                market_snapshot.get("source")
-                or settings.market_data_provider
-            ).lower()
+            exchange = _decision_candle_exchange(
+                market_snapshot=market_snapshot,
+                fallback_exchange=settings.market_data_provider,
+            )
 
             candles = await repository.get_market_candles(
                 exchange=exchange,
