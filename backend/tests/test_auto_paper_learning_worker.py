@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 import app.workers.learning as learning_worker
 
 
@@ -99,3 +101,61 @@ def test_learning_worker_runs_gated_paper_analysis(monkeypatch) -> None:
     assert result["paper_learning_analysis_reused"] == 3
     assert result["paper_learning_analysis_skipped"] == 1
     assert result["paper_learning_analysis_errors"] == 0
+
+
+@pytest.mark.parametrize(
+    ("source", "fallback", "expected"),
+    [
+        ("kraken_ws_v2", "paper", "kraken"),
+        ("KRAKEN_WS_V2", "paper", "kraken"),
+        ("kraken", "paper", "kraken"),
+        ("okx", "kraken", "okx"),
+        (None, "kraken", "kraken"),
+    ],
+)
+def test_decision_candle_exchange_preserves_provenance_and_exchange(
+    source, fallback, expected
+) -> None:
+    assert learning_worker._decision_candle_exchange(
+        market_snapshot={"source": source},
+        fallback_exchange=fallback,
+    ) == expected
+
+
+def test_learning_worker_uses_kraken_candles_for_websocket_source(
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timezone
+
+    class _LookupVerified(Exception):
+        pass
+
+    class _HorizonSettings(_Settings):
+        learning_horizon_list = [240]
+
+    class _PendingRepository:
+        async def get_pending_decisions(self, **kwargs):
+            return [{
+                "created_at": datetime.now(timezone.utc),
+                "symbol": "BTC/USD",
+                "market_snapshot": {
+                    "source": "kraken_ws_v2",
+                    "price_usd": "80000",
+                },
+            }]
+
+        async def get_market_candles(self, **kwargs):
+            assert kwargs["exchange"] == "kraken"
+            assert kwargs["symbol"] == "BTC/USD"
+            raise _LookupVerified
+
+    monkeypatch.setattr(
+        learning_worker, "get_settings", lambda: _HorizonSettings()
+    )
+    monkeypatch.setattr(
+        learning_worker, "PostgresLearningRepository",
+        lambda **kwargs: _PendingRepository(),
+    )
+
+    with pytest.raises(_LookupVerified):
+        asyncio.run(learning_worker.run_learning_cycle())
