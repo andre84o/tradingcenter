@@ -621,6 +621,21 @@ def analyze_agent_inactivity(
                 [k for k, g in by_regime.items() if g["rejected_confidence_below_threshold"] > 0]
             ),
         )
+    elif (
+        gap is not None
+        and gap > STRUCTURAL_GAP
+        and not near_periods
+        and len(qualified) < MIN_QUALIFIED_PERIODS
+    ):
+        # A large gap in only two weeks is not proof of a persistent
+        # structural failure. Keep collecting point-in-time evidence; the
+        # autonomous advisor will re-evaluate without operator intervention.
+        classification = CLASS_INSUFFICIENT_EVIDENCE
+        confidence = CONFIDENCE_LOW
+        explanation = _text(
+            f"Stor score-skillnad {gap}, men bara {len(qualified)} kvalificerade veckor av {MIN_QUALIFIED_PERIODS}; klassificera inte strategin som strukturellt blockerad ännu.",
+            f"Large score gap {gap}, but only {len(qualified)} of {MIN_QUALIFIED_PERIODS} qualified weeks; do not classify the strategy as structurally blocked yet.",
+        )
     elif gap is not None and gap > STRUCTURAL_GAP and not near_periods:
         classification = CLASS_STRUCTURAL
         confidence = CONFIDENCE_MEDIUM if len(qualified) >= MIN_QUALIFIED_PERIODS else CONFIDENCE_LOW

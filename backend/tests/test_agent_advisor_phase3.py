@@ -354,6 +354,18 @@ def test_inactivity_structural_from_root_cause_or_large_gap() -> None:
     assert by_gap["hypothesis"]["blockers"] == ["gap_exceeds_autonomous_sweep"]
 
 
+def test_two_weeks_of_large_score_gap_await_evidence_instead_of_structural_block() -> None:
+    agent = _seed_agent()
+    rows = [_period(w, "range", decisions=120, max_score="0.05") for w in range(2)]
+    report = analyze_agent_inactivity(
+        agent=agent, period_rows=rows, root_cause=_weak_root_cause(), window_days=90,
+    )
+    assert report["classification"] == CLASS_INSUFFICIENT_EVIDENCE
+    assert report["confidence"] == "low"
+    assert report["hypothesis"] is None
+    assert any(gap["code"] == "qualified_periods" for gap in report["evidence_gaps"])
+
+
 def test_inactivity_min_confidence_rejections_are_deterministic_hypothesis() -> None:
     agent = _seed_agent(genome={**{k: v for k, v in SEED.items() if k != "lineage"}, "min_confidence": 0.40})
     rows = [_period(w, "range", decisions=100, max_score="0.37", buy=3, rejected=3, rejected_conf=3) for w in range(4)]

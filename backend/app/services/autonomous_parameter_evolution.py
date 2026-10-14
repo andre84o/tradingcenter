@@ -106,6 +106,8 @@ VALUE_QUANTUM = Decimal("0.000001")
 LOSS_ONLY_RESEARCH_TRIGGERS = frozenset({
     "loss_only_cost_aware_entry_quality_v1",
     "loss_only_cost_aware_profit_giveback_v1",
+    "loss_dominant_cost_aware_entry_quality_v1",
+    "loss_dominant_cost_aware_profit_giveback_v1",
 })
 LOSS_ONLY_MAX_VARIANTS = 1
 LOSS_ONLY_MAX_WORKERS = 1
@@ -1175,6 +1177,8 @@ def compare_holdout(
         if plan.get("research_trigger") in {
             "loss_only_cost_aware_entry_quality_v1",
             "loss_only_cost_aware_profit_giveback_v1",
+            "loss_dominant_cost_aware_entry_quality_v1",
+            "loss_dominant_cost_aware_profit_giveback_v1",
         }:
             try:
                 no_trade_beaten = all(
