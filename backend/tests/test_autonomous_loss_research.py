@@ -101,15 +101,58 @@ def test_unattributed_loss_streak_cannot_queue_research():
     assert "insufficient_cost_aware_path_coverage" in result["reasons"]
 
 
-def test_winners_or_unknown_outcomes_do_not_use_loss_only_shortcut():
+def test_loss_dominant_with_real_winners_queues_research_only():
+    rows = _loss_sample(count=20)
+    for row in rows[:2]:
+        row["outcome"] = "win"
+        row["net_return_pct"] = "0.50"
+        row["economic_return_pct"] = "0.30"
+    result = build_loss_only_parameter_candidate(
+        analysis={**_analysis(count=20), "winner_count": 2, "loser_count": 18},
+        analysis_run_id=uuid4(), observations=rows,
+    )
+    assert result["status"] == "candidate"
+    research = result["candidate"]["hypothesis"]["autonomous_evolution"]
+    assert research["evidence"]["research_trigger"] == "loss_dominant_cost_aware_entry_quality_v1"
+    assert research["evidence"]["closed_trades"] == 20
+    assert research["evidence"]["closed_losses"] == 18
+    assert research["evidence"]["winner_count"] == 2
+    assert research["evidence"]["cost_aware_path_count"] == 18
+    assert research["selection"]["full_closed_cohort_retained"] is True
+    assert research["authority"]["execution_authority"] is False
+
+
+def test_unknown_outcomes_and_mismatched_analysis_block_loss_research():
+    rows = _loss_sample()
+    rows[0]["outcome"] = "unknown"
+    blocked = build_loss_only_parameter_candidate(
+        analysis={**_analysis(), "loser_count": 22},
+        analysis_run_id=uuid4(), observations=rows,
+    )
+    assert blocked["status"] == "skipped"
+    assert "loss_research_outcome_provenance_mismatch" in blocked["reasons"]
+
     rows = _loss_sample()
     rows[0]["outcome"] = "win"
+    blocked = build_loss_only_parameter_candidate(
+        analysis=_analysis(),  # stale analyzer summary cannot be trusted
+        analysis_run_id=uuid4(), observations=rows,
+    )
+    assert blocked["status"] == "skipped"
+    assert "loss_research_outcome_provenance_mismatch" in blocked["reasons"]
+
+
+def test_loss_share_below_floor_is_not_a_shortcut():
+    rows = _loss_sample()
+    for row in rows[:5]:
+        row["outcome"] = "win"
+        row["economic_return_pct"] = "0.30"
     result = build_loss_only_parameter_candidate(
-        analysis={**_analysis(), "winner_count": 1},
+        analysis={**_analysis(), "winner_count": 5, "loser_count": 18},
         analysis_run_id=uuid4(), observations=rows,
     )
     assert result["status"] == "skipped"
-    assert "loss_only_requires_zero_winners" in result["reasons"]
+    assert "loss_dominance_below_floor" in result["reasons"]
 
 
 def test_all_losses_without_cost_adjusted_no_opportunity_do_not_qualify():

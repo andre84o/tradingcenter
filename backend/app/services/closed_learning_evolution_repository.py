@@ -25,6 +25,8 @@ EVOLUTION_TRACKS = (
 LOSS_ONLY_RESEARCH_TRIGGERS = (
     "loss_only_cost_aware_entry_quality_v1",
     "loss_only_cost_aware_profit_giveback_v1",
+    "loss_dominant_cost_aware_entry_quality_v1",
+    "loss_dominant_cost_aware_profit_giveback_v1",
 )
 # Admission limits are persisted in the runs table, not a worker-local cache.
 LOSS_ONLY_MAX_RUNS_PER_24H = 1

@@ -931,6 +931,10 @@ def build_score_normalization_candidate(
 # estimated when every completed PAPER trade is a loss. This does NOT relax
 # EVIDENCE_FLOORS used by the normal Learning Analyzer parameter policy.
 LOSS_ONLY_MIN_TRADES = 15
+# Research discovery only: the entire closed cohort must be retained. A few
+# winners cannot prevent analysis of a dominant and independently attributed
+# loss mechanism; holdout still decides whether the child beats no trading.
+LOSS_DOMINANT_MIN_LOSS_SHARE_PCT = Decimal("80")
 LOSS_ONLY_MIN_ATTRIBUTION_PCT = Decimal("80")
 LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT = Decimal("70")
 LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT = Decimal("70")
@@ -943,7 +947,11 @@ def build_loss_only_parameter_candidate(
     observations: list[dict[str, Any]],
     dataset_fingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Propose one falsifiable loss-only entry *or exit* research hypothesis.
+    """Propose one falsifiable loss-dominated entry or exit research hypothesis.
+
+    Uses the complete provenance-faithful cohort, including its winners. Only
+    losing episodes contribute to the descriptive failure attribution. No
+    win/loss correlation, trade simulation or promotion is inferred here.
 
     MFE after entry is descriptive and cannot establish whether a lower
     take-profit would fill before a stop. Historical candle replay, then
@@ -961,18 +969,30 @@ def build_loss_only_parameter_candidate(
         for item in observations
     ):
         reasons.append("single_symbol_lineage_required")
-    if n < LOSS_ONLY_MIN_TRADES:
-        reasons.append("insufficient_loss_only_samples")
-    if int(analysis.get("winner_count") or 0) != 0 or any(
-        str(item.get("outcome") or "").lower() != "loss"
-        for item in observations
+    outcomes = [str(item.get("outcome") or "").strip().lower() for item in observations]
+    losses = outcomes.count("loss")
+    winners = outcomes.count("win")
+    # No cherry-picked losing rows: every closed episode must be inventoried,
+    # and the analyzer's counts must agree with the original observation set.
+    if (
+        any(outcome not in {"win", "loss"} for outcome in outcomes)
+        or int(analysis.get("sample_size") or 0) != n
+        or int(analysis.get("winner_count") or 0) != winners
+        or int(analysis.get("loser_count") or 0) != losses
     ):
-        reasons.append("loss_only_requires_zero_winners")
+        reasons.append("loss_research_outcome_provenance_mismatch")
+    if n < LOSS_ONLY_MIN_TRADES or losses < LOSS_ONLY_MIN_TRADES:
+        reasons.append("insufficient_loss_only_samples")
+    loss_share_pct = Decimal(losses) * 100 / Decimal(n) if n else Decimal(0)
+    if loss_share_pct < LOSS_DOMINANT_MIN_LOSS_SHARE_PCT:
+        reasons.append("loss_dominance_below_floor")
 
     # One row per observed episode; no synthetic win labels, pooled markets,
     # incomplete price paths or optimistic attribution of missing AI costs.
     qualified: list[tuple[Decimal, Decimal, Decimal | None, str]] = []
     for item in observations:
+        if str(item.get("outcome") or "").strip().lower() != "loss":
+            continue
         if item.get("path_data_available") is not True:
             continue
         try:
@@ -992,11 +1012,11 @@ def build_loss_only_parameter_candidate(
         ):
             qualified.append((mfe, cost, score, str(item.get("exit_reason") or "")))
 
-    coverage = Decimal(len(qualified)) * 100 / Decimal(n) if n else Decimal(0)
+    coverage = Decimal(len(qualified)) * 100 / Decimal(losses) if losses else Decimal(0)
     if coverage < LOSS_ONLY_MIN_ATTRIBUTION_PCT:
         reasons.append("insufficient_cost_aware_path_coverage")
     no_opportunity = sum(mfe <= cost for mfe, cost, _, _ in qualified)
-    no_opportunity_pct = Decimal(no_opportunity) * 100 / Decimal(n) if n else Decimal(0)
+    no_opportunity_pct = Decimal(no_opportunity) * 100 / Decimal(losses) if losses else Decimal(0)
     scores = {score for _, _, score, _ in qualified if score is not None and score >= 0}
     entry_supported = (
         no_opportunity_pct >= LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT
@@ -1045,7 +1065,7 @@ def build_loss_only_parameter_candidate(
     except (ValueError, InvalidOperation, TypeError, KeyError):
         possible_target_pct = None
 
-    giveback_pct = Decimal(giveback_count) * 100 / Decimal(n) if n else Decimal(0)
+    giveback_pct = Decimal(giveback_count) * 100 / Decimal(losses) if losses else Decimal(0)
     exit_supported = (
         possible_target_pct is not None
         and giveback_pct >= LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT
@@ -1053,12 +1073,18 @@ def build_loss_only_parameter_candidate(
     if entry_supported:
         parameter = "entry_threshold"
         direction = "increase"
-        trigger = "loss_only_cost_aware_entry_quality_v1"
+        trigger = (
+            "loss_dominant_cost_aware_entry_quality_v1" if winners
+            else "loss_only_cost_aware_entry_quality_v1"
+        )
         family = "no_opportunity_loss"
     elif exit_supported:
         parameter = "take_profit_rr"
         direction = "decrease"
-        trigger = "loss_only_cost_aware_profit_giveback_v1"
+        trigger = (
+            "loss_dominant_cost_aware_profit_giveback_v1" if winners
+            else "loss_only_cost_aware_profit_giveback_v1"
+        )
         family = "profit_giveback_loss"
     else:
         if no_opportunity_pct < LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT:
@@ -1086,8 +1112,13 @@ def build_loss_only_parameter_candidate(
             "research_trigger": trigger,
             "loss_failure_family": family,
             "symbol": symbol,
-            "closed_losses": n,
-            "winner_count": 0,
+            "closed_trades": n,
+            "closed_losses": losses,
+            "winner_count": winners,
+            "loss_share_pct": str(loss_share_pct),
+            "cohort_outcomes_complete": not any(
+                outcome not in {"win", "loss"} for outcome in outcomes
+            ),
             "cost_aware_path_count": len(qualified),
             "coverage_pct": str(coverage),
             "no_opportunity_count": no_opportunity,
@@ -1099,6 +1130,8 @@ def build_loss_only_parameter_candidate(
             "reachable_profit_giveback_pct": str(giveback_pct),
             "limits": {
                 "min_trades": LOSS_ONLY_MIN_TRADES,
+                "min_losing_trades": LOSS_ONLY_MIN_TRADES,
+                "min_loss_share_pct": str(LOSS_DOMINANT_MIN_LOSS_SHARE_PCT),
                 "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
                 "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
                 "min_profit_giveback_pct": str(LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT),
@@ -1106,7 +1139,13 @@ def build_loss_only_parameter_candidate(
             "not_proven": True,
         },
         selection={
-            "selection_rule": "loss_only_hypothesis_not_winner_loser_correlation",
+            "selection_rule": (
+                "loss_dominant_full_cohort_failure_hypothesis_v1" if winners
+                else "loss_only_hypothesis_not_winner_loser_correlation"
+            ),
+            "full_closed_cohort_retained": True,
+            "failure_attribution_population": "all_loss_outcomes_in_full_cohort",
+            "winner_outcomes_not_assigned_synthetic_failure": True,
             "selection_trial_count": 1,
             "no_trade_comparator_required": True,
             "no_evidence_of_profitable_strategy_yet": True,
@@ -1116,6 +1155,8 @@ def build_loss_only_parameter_candidate(
         trigger_evidence_policy={
             "version": trigger,
             "min_trades_per_symbol": LOSS_ONLY_MIN_TRADES,
+            "min_losing_trades_per_symbol": LOSS_ONLY_MIN_TRADES,
+            "min_loss_share_pct": str(LOSS_DOMINANT_MIN_LOSS_SHARE_PCT),
             "min_coverage_pct": str(LOSS_ONLY_MIN_ATTRIBUTION_PCT),
             "min_no_opportunity_pct": str(LOSS_ONLY_MIN_NO_OPPORTUNITY_PCT),
             "min_profit_giveback_pct": str(LOSS_ONLY_MIN_PROFIT_GIVEBACK_PCT),
@@ -1221,6 +1262,8 @@ async def process_analysis_for_strategy_evolution(
     loss_only = evidence.get("research_trigger") in {
         "loss_only_cost_aware_entry_quality_v1",
         "loss_only_cost_aware_profit_giveback_v1",
+        "loss_dominant_cost_aware_entry_quality_v1",
+        "loss_dominant_cost_aware_profit_giveback_v1",
     }
     queued = await evolution_repository.enqueue_parameter_run(
         source_candidate_id=UUID(str(row["id"])),
