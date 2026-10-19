@@ -237,11 +237,11 @@ def runtime_status() -> RuntimeStatus:
 
 @protected_api.get("/quant/latest")
 async def quant_latest(
-    symbol: str = "BTC/USD",
+    symbol: str | None = None,
     interval_minutes: int = 1,
 ):
     settings = get_settings()
-    normalized_symbol = symbol.strip().upper()
+    normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
 
     if normalized_symbol not in settings.market_data_symbol_list:
         raise HTTPException(status_code=400, detail="Unsupported symbol")
@@ -270,11 +270,11 @@ async def quant_latest(
 
 @protected_api.get("/research/indicator-stability")
 async def research_indicator_stability(
-    symbol: str = "BTC/USD",
+    symbol: str | None = None,
     interval_minutes: int = 60,
 ):
     settings = get_settings()
-    normalized_symbol = symbol.strip().upper()
+    normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
     if normalized_symbol not in settings.market_data_symbol_list:
         raise HTTPException(status_code=400, detail="Unsupported symbol")
     if interval_minutes not in settings.analysis_timeframe_list:
@@ -542,12 +542,12 @@ async def agent_replay_trade_detail(
 
 @protected_api.get("/agent-replay/live")
 async def agent_replay_live(
-    symbol: str = "BTC/USD",
+    symbol: str | None = None,
     interval_minutes: int = 1,
     minutes: int = 240,
 ):
     settings = get_settings()
-    normalized_symbol = symbol.strip().upper()
+    normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
     if normalized_symbol not in settings.market_data_symbol_list:
         raise HTTPException(
             status_code=400,
@@ -635,9 +635,9 @@ async def risk_correlated_exposure_latest():
 
 
 @protected_api.get("/market-regime/latest")
-async def market_regime_latest(symbol: str = "BTC/USD"):
+async def market_regime_latest(symbol: str | None = None):
     settings = get_settings()
-    normalized_symbol = symbol.strip().upper()
+    normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
     if normalized_symbol not in settings.market_data_symbol_list:
         raise HTTPException(
             status_code=400,
@@ -671,14 +671,14 @@ async def market_regime_latest(symbol: str = "BTC/USD"):
 
 @protected_api.get("/agent-replay/timeline")
 async def agent_replay_timeline(
-    symbol: str = "BTC/USD",
+    symbol: str | None = None,
     action: str = "all",
     day_start: datetime | None = None,
     agent_id: UUID | None = None,
     limit: int = 200,
 ):
     settings = get_settings()
-    normalized_symbol = symbol.strip().upper()
+    normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
     normalized_action = action.strip().lower()
 
     if normalized_symbol not in settings.market_data_symbol_list:
