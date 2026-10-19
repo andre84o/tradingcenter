@@ -1333,6 +1333,7 @@ class PostgresLearningRepository:
                             opened_at,
                             closed_at,
                             economic_pnl_after_entry_ai_cost_usd,
+                            net_trade_pnl_usd,
                             ai_cost_scope
                           from public.trade_learning_outcomes
                          where lifecycle_evidence_reliable = false
