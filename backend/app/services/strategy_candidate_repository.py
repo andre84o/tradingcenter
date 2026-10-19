@@ -1,12 +1,36 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
+from decimal import Decimal
 from typing import Any, AsyncIterator
 from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+
+def _candidate_json_safe(value: Any) -> Any:
+    """Make persisted candidate evidence JSON-safe without changing inputs.
+
+    Financial Decimals are represented as lossless strings, matching existing
+    research persistence. Unknown object types still fail closed.
+    """
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (list, tuple)):
+        return [_candidate_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(key): _candidate_json_safe(item)
+            for key, item in value.items()
+        }
+    return value
 
 
 class StrategyCandidateRepositoryError(RuntimeError):
@@ -242,9 +266,9 @@ class PostgresStrategyCandidateRepository:
                             title,
                             strategy_type,
                             lineage,
-                            Jsonb(hypothesis),
-                            Jsonb(genome or {}),
-                            Jsonb(evidence),
+                            Jsonb(_candidate_json_safe(hypothesis)),
+                            Jsonb(_candidate_json_safe(genome or {})),
+                            Jsonb(_candidate_json_safe(evidence)),
                         ),
                     )
                     row = await cur.fetchone()
