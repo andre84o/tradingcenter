@@ -10,7 +10,7 @@ from app.services.knowledge_bank import (
 
 
 PROJECTOR_NAME = "paper-trade-forward"
-PROJECTOR_VERSION = "v4"
+PROJECTOR_VERSION = "v5-trade-pnl-ex-ai"
 COST_DRAG_ATTRIBUTION_VERSION = "cost-drag-attribution-v1"
 SOURCE_KIND = "paper_trade_snapshot"
 
@@ -436,16 +436,12 @@ def _performance_metrics(
 def _effect_direction(
     rows: list[dict[str, Any]],
 ) -> str:
+    # Strategy knowledge follows exchange-cost-adjusted trade P&L;
+    # platform AI expense remains a separate accounting metric.
     values = [
         value
         for row in rows
-        if (
-            value := _decimal(
-                row.get(
-                    "economic_pnl_after_entry_ai_cost_usd"
-                )
-            )
-        )
+        if (value := _decimal(row.get("net_trade_pnl_usd")))
         is not None
     ]
     if not values:
