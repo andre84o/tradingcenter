@@ -239,7 +239,7 @@ def create_market_data_adapter(
         execution_mode = getattr(
             settings.execution_mode, "value", settings.execution_mode
         )
-        if str(execution_mode).lower() == "paper":
+        if str(execution_mode).lower() in {"paper", "live"}:
             raise MarketDataAdapterError(
                 "OKX USDC PAPER cutover blocked: legacy account balances "
                 "and open position prices are denominated in USD"
