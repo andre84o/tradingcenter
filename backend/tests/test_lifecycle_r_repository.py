@@ -251,6 +251,6 @@ async def _exercise_lifecycle_r_round_trip() -> None:
     ) == Decimal("2.5")
     assert Decimal(str(persisted["lifecycle_pnl_usd"])) == Decimal("10")
     assert Decimal(str(persisted["lifecycle_r"])) == Decimal("4")
-    assert persisted["lifecycle_metric_version"] == "lifecycle-r-v1"
+    assert persisted["lifecycle_metric_version"] == "lifecycle-r-trading-only-v2"
     assert persisted["lifecycle_evidence_reliable"] is True
     assert persisted["lifecycle_evidence_block_reason"] is None
