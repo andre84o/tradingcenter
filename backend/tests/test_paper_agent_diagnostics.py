@@ -82,7 +82,17 @@ def test_score_recomputation_matches_runtime_signal() -> None:
         ],
         "final_decisions": {"decision_engine": "python_agent_strategy_v2"},
     }
-    for policy in (SCORE_NORMALIZATION_LEGACY_V1, SCORE_NORMALIZATION_ACTIVE_V2):
+    # Since score-agent-availability-v2 the runtime legacy formula drops the
+    # Python-Chief reserve, which is the diagnostic configured-components
+    # variant; the diagnostic legacy variant keeps the pre-fix formula used
+    # by persisted decisions.
+    for policy, recompute_policy in (
+        (
+            SCORE_NORMALIZATION_LEGACY_V1,
+            SCORE_NORMALIZATION_CONFIGURED_COMPONENTS,
+        ),
+        (SCORE_NORMALIZATION_ACTIVE_V2, SCORE_NORMALIZATION_ACTIVE_V2),
+    ):
         signal = evaluate_agent_signal(
             genome={**genome, "score_normalization_policy": policy},
             symbol="BTC/USD",
@@ -94,7 +104,7 @@ def test_score_recomputation_matches_runtime_signal() -> None:
             contribution_available=signal.snapshot[
                 "score_contribution_available"
             ],
-            policy=policy,
+            policy=recompute_policy,
         )
         assert score == signal.score
         assert float(denominator) == signal.snapshot["score_denominator"]

@@ -124,7 +124,13 @@ def score_under_policy(
     python_chief: bool = True,
     chief_score: Any = 0,
 ) -> tuple[Decimal, Decimal]:
-    """Recompute the weighted score exactly like ``evaluate_agent_signal``."""
+    """Recompute a persisted decision's weighted score under ``policy``.
+
+    ``legacy-retained-v1`` here is the pre-``score-agent-availability-v2``
+    formula (Python-Chief reserve kept in the denominator) that produced the
+    persisted PAPER decisions this diagnostic analyses. The current runtime
+    legacy formula equals ``SCORE_NORMALIZATION_CONFIGURED_COMPONENTS``.
+    """
     w = {
         role: _d(weights.get(role), ONE)
         for role in ("quant", "news", "macro", "chief")

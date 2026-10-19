@@ -496,7 +496,11 @@ def test_critic_block_vetoes_python_buy_before_risk_guard() -> None:
     assert signal.snapshot["critic_veto_applied"] is True
 
 
-def test_legacy_normalization_preserves_neutral_chief_reserve() -> None:
+def test_legacy_normalization_excludes_python_chief_reserve() -> None:
+    # score-agent-availability-v2: the structurally absent Python-Chief
+    # reserve no longer dilutes legacy-retained-v1. Previously both engines
+    # shared denominator 3.2 and the same score; the legacy AI-chief engine
+    # is unchanged.
     genome = dict(SEED_AGENT_GENOMES[0])
     genome["score_normalization_policy"] = (
         SCORE_NORMALIZATION_LEGACY_V1
@@ -512,14 +516,19 @@ def test_legacy_normalization_preserves_neutral_chief_reserve() -> None:
         intelligence_run=_run(python_chief=True),
     )
 
-    assert legacy.score == python_signal.score
-    assert legacy.action == python_signal.action
+    assert legacy.snapshot["score_denominator"] == 3.2
+    assert legacy.score == Decimal("1.0") / Decimal("3.2")
+    assert python_signal.score == Decimal("1.0") / Decimal("2.3")
     assert python_signal.snapshot["weights"]["neutral_reserve"] == 0.9
     assert (
         python_signal.snapshot["score_normalization_policy"]
         == SCORE_NORMALIZATION_LEGACY_V1
     )
-    assert python_signal.snapshot["score_denominator"] == 3.2
+    assert python_signal.snapshot["score_denominator"] == 2.3
+    assert (
+        python_signal.snapshot["score_denominator_components"]["chief"]
+        == 0.0
+    )
 
 
 def test_active_normalization_excludes_unavailable_components() -> None:
@@ -726,9 +735,12 @@ def test_missing_normalization_policy_defaults_to_legacy_v1() -> None:
         signal.snapshot["score_normalization_policy"]
         == SCORE_NORMALIZATION_LEGACY_V1
     )
-    assert signal.snapshot["score_denominator"] == 3.4
-    assert signal.score == Decimal("1.5") / Decimal("3.4")
-    assert signal.action == TradeAction.HOLD
+    # score-agent-availability-v2: the Python-Chief reserve (1.4) is no
+    # longer in the legacy denominator, while unavailable News keeps its
+    # weight. Before the fix this was 1.5 / 3.4 (HOLD below 0.48).
+    assert signal.snapshot["score_denominator"] == 2.0
+    assert signal.score == Decimal("1.5") / Decimal("2.0")
+    assert signal.action == TradeAction.BUY
 
 
 def test_seed_genomes_remain_legacy_until_validation() -> None:
