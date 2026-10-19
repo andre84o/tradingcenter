@@ -6,7 +6,6 @@ import pytest
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
-    SEED_AGENT_GENOMES,
     evaluate_agent_signal,
     score_agent,
 )
@@ -22,6 +21,11 @@ from tests.agent_score_golden_values import (
     build_intelligence_run,
 )
 from tests.agent_score_v2_baseline import V2_BASELINE
+from tests.seed_genome_history import pre_step4_seed_genomes
+
+# The legacy, V2 and V3 baselines were frozen with the pre-step-4
+# macro-swing genome (see tests/seed_genome_history.py).
+SEED_AGENT_GENOMES = pre_step4_seed_genomes()
 
 SEED_LINEAGES = [genome["lineage"] for genome in SEED_AGENT_GENOMES]
 

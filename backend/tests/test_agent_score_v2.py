@@ -7,7 +7,6 @@ from app.services.agent_strategy import (
     SCORE_FORMULA_VERSION,
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
-    SEED_AGENT_GENOMES,
     evaluate_agent_signal,
     score_agent,
 )
@@ -19,6 +18,11 @@ from tests.agent_score_golden_values import (
 )
 from tests.agent_score_v2_baseline import LEGACY_BASELINE, V2_BASELINE
 from tests.agent_score_v2_derivation import derive_v2
+from tests.seed_genome_history import pre_step4_seed_genomes
+
+# The legacy, V2 and V3 baselines were frozen with the pre-step-4
+# macro-swing genome (see tests/seed_genome_history.py).
+SEED_AGENT_GENOMES = pre_step4_seed_genomes()
 
 CHIEF_RESERVE = "chief_reserve_removed_from_denominator"
 NUMERATOR = "unavailable_numerator_terms_removed"

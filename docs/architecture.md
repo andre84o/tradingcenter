@@ -474,6 +474,10 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
+### Registered capability gap: `MISSING_DETERMINISTIC_MACRO_SCORE`
+
+Macro reaches the weighted score only as Claude Macro's binary `macro_regime` label (risk_on / neutral / risk_off → +1 / 0 / −1); FRED observations are only prompt input, not a score. That single word can steer `macro-swing` and also feeds `balanced-day` and `conservative-day`. As a safety measure (not an improvement) `macro-swing`'s macro weight was lowered from 1.7 to 0.5 and its entry threshold raised from 0.30 to 0.35, so that neither Macro alone (0.5 / 1.9 = 0.263) nor Quant alone (0.6 / 1.9 = 0.316) reaches the threshold while Quant plus positive Macro does ((0.6 + 0.5) / 1.9 = 0.579). A deterministic, point-in-time macro score (FRED-based or equivalent) is required before the macro weight may be raised again. Known side effect: News now carries the largest `macro-swing` weight share (0.8 / 1.9 = 0.421), so a strongly positive News score can reach the 0.35 threshold on its own.
+
 ### Differentiated seed-agent research profiles v1
 
 The five seed lineages now also have frozen research-only strategy hypotheses.
