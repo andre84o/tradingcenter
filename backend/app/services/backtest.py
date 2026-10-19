@@ -2679,6 +2679,8 @@ def run_multitimeframe_backtest(
     )
 
     return {
+        "equity_metric_version": "trading-excluding-ai-v2",
+        "ai_cost_accounting": "platform_expense_only",
         "signal_source": signal_source,
         "strategy_type": definition.strategy_type,
         "strategy_research_only": definition.research_only,
