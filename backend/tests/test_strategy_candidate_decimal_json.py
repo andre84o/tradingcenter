@@ -24,10 +24,15 @@ def test_decimal_candidate_evidence_is_json_serializable_without_precision_loss(
         "cohort": [{"score": Decimal("-1.230000")}, identifier, observed],
     }
     normalized = _candidate_json_safe(original)
-    assert json.loads(json.dumps(normalized)) == {
-        "risk": "0.000000000012345678901",
-        "cohort": [{"score": "-1.230000"}, str(identifier), observed.isoformat()],
-    }
+    round_trip = json.loads(json.dumps(normalized))
+    # Decimal.__str__ may use scientific notation; that is still exact.
+    assert isinstance(round_trip["risk"], str)
+    assert Decimal(round_trip["risk"]) == original["risk"]
+    assert round_trip["cohort"] == [
+        {"score": "-1.230000"},
+        str(identifier),
+        observed.isoformat(),
+    ]
     assert isinstance(original["risk"], Decimal)
     assert isinstance(original["cohort"][0]["score"], Decimal)
 
@@ -40,7 +45,7 @@ def test_post_trade_candidate_persists_nested_decimal_evidence_without_db(monkey
         "prospective": {"confidence": Decimal("0.1234567890123456789")},
     }
     hypothesis = {"threshold": Decimal("0.000001")}
-    genome = {"weights": [Decimal("0.70"), {"epsilon": Decimal("0.001")}]} 
+    genome = {"weights": [Decimal("0.70"), {"epsilon": Decimal("0.001")}]}
     captured = {}
 
     class FakeCursor:
