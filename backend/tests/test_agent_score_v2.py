@@ -226,3 +226,110 @@ def test_v2_ignores_python_chief_reserve_flag():
 
     assert v2.denominator == v2_retained.denominator == Decimal("2.3")
     assert v2.score == v2_retained.score
+
+
+# Decision A (score-agent-availability-v2): with the legacy AI-chief engine
+# every input production writes (available components, or unavailable ones
+# carrying the neutral fallback values) must score exactly as the pre-fix
+# legacy formula: all four weights in the denominator, all terms counted.
+_LEGACY_CHIEF_FINAL_DECISIONS = {
+    "final_decisions_missing": None,
+    "final_decisions_empty": {},
+    "decisions_missing": {"note": "no decisions key"},
+    "decisions_empty": {"decisions": []},
+    "other_symbol_only": {
+        "decisions": [
+            {"symbol": "ETH/USD", "action": "buy", "confidence": 1}
+        ]
+    },
+    "hold": {
+        "decisions": [
+            {"symbol": SYMBOL, "action": "hold", "confidence": 0.8}
+        ]
+    },
+    "sell": {
+        "decisions": [
+            {"symbol": SYMBOL, "action": "sell", "confidence": 0.6}
+        ]
+    },
+    "buy_without_confidence": {
+        "decisions": [{"symbol": SYMBOL, "action": "buy"}]
+    },
+    "invalid_action": {
+        "decisions": [
+            {"symbol": SYMBOL, "action": "maybe", "confidence": 1}
+        ]
+    },
+}
+_NEUTRAL_UNAVAILABLE_OUTPUTS = {
+    "available": (
+        {"events": [{"impact": "bearish", "event_risk": 0.4}]},
+        {"macro_regime": "risk_on"},
+    ),
+    "missing": (None, None),
+    "neutral_unavailable": (
+        {"events": [], "provider_budget_reason": "budget"},
+        {"macro_regime": "neutral", "agent_disabled": True},
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "lineage",
+    [genome["lineage"] for genome in SEED_AGENT_GENOMES],
+)
+@pytest.mark.parametrize("decisions_key", list(_LEGACY_CHIEF_FINAL_DECISIONS))
+@pytest.mark.parametrize("outputs_key", list(_NEUTRAL_UNAVAILABLE_OUTPUTS))
+def test_legacy_ai_chief_engine_scores_like_pre_fix_formula(
+    lineage,
+    decisions_key,
+    outputs_key,
+):
+    genome = _genome(lineage, SCORE_NORMALIZATION_LEGACY_V1)
+    news_output, macro_output = _NEUTRAL_UNAVAILABLE_OUTPUTS[outputs_key]
+    outputs = []
+    if news_output is not None:
+        outputs.append({"role": "news", "output": news_output})
+    if macro_output is not None:
+        outputs.append({"role": "macro", "output": macro_output})
+    run = {
+        "outputs": outputs,
+        "quant_context": {
+            SYMBOL: {
+                interval: {"score": 0.6}
+                for interval in ("1", "5", "15", "60")
+            }
+        },
+    }
+    final_decisions = _LEGACY_CHIEF_FINAL_DECISIONS[decisions_key]
+    if final_decisions is not None:
+        run["final_decisions"] = final_decisions
+
+    signal = evaluate_agent_signal(
+        genome=genome,
+        symbol=SYMBOL,
+        intelligence_run=run,
+    )
+
+    snapshot = signal.snapshot
+    assert snapshot["python_chief_trader_enabled"] is False
+    weights = {
+        role: Decimal(str(genome["weights"][role]))
+        for role in ("quant", "news", "macro", "chief")
+    }
+    values = {
+        role: Decimal(str(snapshot["components"][role]))
+        for role in ("quant", "news", "macro", "chief")
+    }
+    expected = max(
+        Decimal("-1"),
+        min(
+            Decimal("1"),
+            sum((values[r] * weights[r] for r in weights), Decimal("0"))
+            / sum(weights.values(), Decimal("0")),
+        ),
+    )
+    assert signal.score == expected
+    assert snapshot["score_denominator"] == float(
+        sum(weights.values(), Decimal("0"))
+    )
