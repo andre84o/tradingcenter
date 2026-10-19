@@ -120,9 +120,10 @@ def test_default_runtime_finds_conservative_day_structurally_reachable() -> None
     assert conservative["buy_reachable"] is True
     assert conservative["blocked_components"] == ["news"]
 
+    # Step 4: macro-swing macro weight 1.7 -> 0.5 (previously 2.3 / 3.1).
     assert by_lineage["macro-swing"][
         "max_reachable_buy_score"
-    ] == pytest.approx(2.3 / 3.1)
+    ] == pytest.approx(1.1 / 1.9)
 
 
 def test_enabling_news_restores_conservative_day_reachability() -> None:
@@ -261,10 +262,14 @@ def test_runtime_state_reachability_separates_structural_from_current() -> None:
         macro_swing["reachability_status"]
         == "CURRENTLY_UNREACHABLE"
     )
+    # Step 4: macro weight 0.5 and entry threshold 0.35 (previously
+    # 0.6 / 3.1 and required Quant 1.55 at threshold 0.30).
     assert macro_swing["current_state_max_score"] == pytest.approx(
-        0.6 / 3.1
+        0.6 / 1.9
     )
-    assert macro_swing["required_quant_score"] == pytest.approx(1.55)
+    assert macro_swing["required_quant_score"] == pytest.approx(
+        0.35 * 1.9 / 0.6
+    )
     assert macro_swing["required_macro_state"] == "bullish_or_risk_on"
 
 
@@ -328,7 +333,8 @@ def test_active_v2_candidate_removes_unavailable_denominator_weight() -> None:
     assert conservative["required_quant_score"] == pytest.approx(0.72)
 
     macro_swing = by_lineage["macro-swing"]
-    assert macro_swing["denominator_weight"] == pytest.approx(2.3)
+    # Step 4: Quant 0.6 + Macro 0.5 (previously 0.6 + 1.7).
+    assert macro_swing["denominator_weight"] == pytest.approx(1.1)
     assert macro_swing["max_reachable_buy_score"] == pytest.approx(1.0)
     assert macro_swing["buy_reachable"] is True
 
