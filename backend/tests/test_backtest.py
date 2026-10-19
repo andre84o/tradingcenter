@@ -85,7 +85,7 @@ def test_backtest_runs_same_risk_and_paper_execution() -> None:
     assert Decimal(result["ending_net_equity_usd"]) > Decimal("100")
 
 
-def test_backtest_includes_assumed_ai_cost() -> None:
+def test_backtest_separates_assumed_ai_cost_from_trade_returns() -> None:
     without_cost = run_backtest(
         candles=_candles(),
         genome=_genome(),
@@ -108,9 +108,10 @@ def test_backtest_includes_assumed_ai_cost() -> None:
     )
 
     assert Decimal(with_cost["ai_cost_usd"]) > 0
-    assert Decimal(with_cost["ending_net_equity_usd"]) < Decimal(
-        without_cost["ending_net_equity_usd"]
-    )
+    assert with_cost["ending_net_equity_usd"] == without_cost["ending_net_equity_usd"]
+    assert with_cost["return_pct"] == without_cost["return_pct"]
+    assert with_cost["max_drawdown_pct"] == without_cost["max_drawdown_pct"]
+    assert with_cost["equity_metric_version"] == "trading-excluding-ai-v2"
 
 
 def test_weighted_timeframe_score_uses_genome_weights() -> None:
