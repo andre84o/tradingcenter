@@ -14,6 +14,11 @@ class ModelSpec:
     # claude-sonnet-5); "adaptive" omits the thinking parameter, which the
     # Claude 5.5 generation requires because thinking cannot be disabled.
     thinking: str = "disabled"
+    # DeepSeek only. DeepSeek V4.1 Flash thinks by default; "disabled" sends
+    # thinking.type=disabled and omits reasoning_effort (DeepSeek documents
+    # that the two must not be combined). None keeps the provider default
+    # with the role's reasoning_effort, which is what Quant relies on.
+    deepseek_thinking: str | None = None
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
@@ -38,8 +43,17 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     # low-effort reasoning and reserve headroom for the final structured answer.
     # The bounded non-thinking retry remains 2048 in intelligence.py.
     "quant": ModelSpec("quant", "deepseek", "deepseek-flash", 6144, "low"),
+    # Macro moved from claude-sonnet-5 to DeepSeek Flash as a cost measure
+    # (same prompt, same JSON contract, thinking explicitly off so the
+    # saving is not eaten by hidden reasoning tokens). Critic and Advisor
+    # stay on Anthropic.
     "macro": ModelSpec(
-        "macro", "anthropic", "claude-sonnet-5", 1800, "low"
+        "macro",
+        "deepseek",
+        "deepseek-flash",
+        1800,
+        None,
+        deepseek_thinking="disabled",
     ),
     "critic": ModelSpec("critic", "anthropic", "claude-sonnet-5", 2400, "low"),
     "chief_trader": ModelSpec(

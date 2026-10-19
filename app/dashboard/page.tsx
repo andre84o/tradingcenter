@@ -20,7 +20,7 @@ const modules = [
   },
   {
     name: "AI Intelligence",
-    description: "DeepSeek Quant with separate Claude Macro and Critic agents",
+    description: "DeepSeek Quant and Macro with a separate Claude Critic agent",
     status: "Ready",
     code: "AI",
   },

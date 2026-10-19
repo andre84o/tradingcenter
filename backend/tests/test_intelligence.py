@@ -405,7 +405,7 @@ def test_snapshot_mode_links_exact_snapshot_to_intelligence_run() -> None:
     assert result["estimated_ai_cost_usd"] == "0"
 
 
-def test_macro_cache_reuse_skips_claude_provider() -> None:
+def test_macro_cache_reuse_skips_macro_provider() -> None:
     class FakeRepository:
         def __init__(self) -> None:
             self.saved = []
@@ -414,8 +414,8 @@ def test_macro_cache_reuse_skips_claude_provider() -> None:
             assert role == "macro"
             assert ttl_seconds == 10800
             return {
-                "provider": "anthropic",
-                "model": "claude-sonnet-5",
+                "provider": "deepseek",
+                "model": "deepseek-flash",
                 "output": {
                     "macro_regime": "risk_on",
                     "drivers": [],
@@ -435,7 +435,7 @@ def test_macro_cache_reuse_skips_claude_provider() -> None:
 
     class FakeProviders:
         async def call(self, **kwargs):
-            raise AssertionError("Claude Macro must not run while macro cache is fresh")
+            raise AssertionError("Macro must not run while macro cache is fresh")
 
     repository = FakeRepository()
     macro = asyncio.run(
@@ -541,16 +541,24 @@ def test_stale_kimi_macro_cache_is_not_reused() -> None:
     )
 
 
-def test_macro_and_critic_are_separate_claude_roles() -> None:
+def test_macro_is_deepseek_flash_without_thinking_and_critic_stays_claude() -> None:
     macro = get_model_spec("macro")
     critic = get_model_spec("critic")
+    advisor = get_model_spec("advisor")
 
     assert macro.role == "macro"
+    assert macro.provider == "deepseek"
+    assert macro.model == "deepseek-flash"
+    assert macro.deepseek_thinking == "disabled"
+    assert macro.reasoning_effort is None
+
     assert critic.role == "critic"
-    assert macro.provider == "anthropic"
     assert critic.provider == "anthropic"
-    assert macro.model == "claude-sonnet-5"
     assert critic.model == "claude-sonnet-5"
+    assert critic.deepseek_thinking is None
+
+    assert advisor.provider == "anthropic"
+    assert advisor.model == "claude-opus-5-5"
 
 
 def test_event_risk_levels_match_local_feed_scale() -> None:

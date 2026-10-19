@@ -5,7 +5,7 @@ The chain is:
     tradingcenter-market-intel.service (effective systemd environment)
         -> immutable market_intelligence_snapshots row
         -> Intelligence run FK-linked to that snapshot
-        -> Claude Macro output (or an explicit disabled fallback)
+        -> Macro output (or an explicit disabled fallback)
         -> component reachability (Macro available / unavailable)
 
 Every check here is diagnostic. Nothing in this module mutates settings,
@@ -420,7 +420,7 @@ def evaluate_snapshot_and_run(
                 (
                     "snapshot carries point-in-time FRED context"
                     if fred_ok
-                    else "snapshot FRED context unavailable; Claude Macro "
+                    else "snapshot FRED context unavailable; Macro "
                     "runs without deterministic macro grounding"
                 ),
                 fred_enabled=(macro_context or {}).get("enabled"),
@@ -542,7 +542,7 @@ def evaluate_snapshot_and_run(
             "macro_not_disabled_fallback",
             PASS if macro_reason is None else FAIL,
             (
-                "Macro output is a real Claude Macro interpretation"
+                "Macro output is a real provider Macro interpretation"
                 if macro_reason is None
                 else "Macro output is a neutral disabled/budget fallback"
             ),

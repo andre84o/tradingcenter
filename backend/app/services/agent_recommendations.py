@@ -99,7 +99,7 @@ DOMAIN_REGIME = "regime"
 DOMAIN_FLOW = "flow"
 
 COMPONENT_SWITCHES = {
-    "macro": ("CLAUDE_MACRO_ENABLED", "Claude Macro"),
+    "macro": ("CLAUDE_MACRO_ENABLED", "Macro (DeepSeek Flash)"),
     "news": ("MARKET_EVENT_FEEDS_ENABLED / NEWS_RESEARCH_ENABLED", "News"),
     "quant": ("tradingcenter-quant.service", "Quant"),
 }

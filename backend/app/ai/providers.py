@@ -108,6 +108,47 @@ def anthropic_request_body(
     return body
 
 
+def deepseek_request_body(
+    spec: ModelSpec,
+    system: str,
+    prompt: str,
+    *,
+    reasoning_effort_override: str | None = None,
+    max_output_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Build the chat-completions body for one DeepSeek role.
+
+    With ``deepseek_thinking="disabled"`` the body carries the explicit
+    ``thinking.type=disabled`` and no ``reasoning_effort`` at all, including
+    any override, because DeepSeek documents that the two must not be sent
+    together. Otherwise the role's reasoning_effort is sent as before.
+    """
+
+    body: dict[str, Any] = {
+        "model": spec.model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+        "response_format": {"type": "json_object"},
+        "max_tokens": (
+            max_output_tokens
+            if max_output_tokens is not None
+            else spec.max_output_tokens
+        ),
+        "stream": False,
+    }
+    if spec.deepseek_thinking == "disabled":
+        body["thinking"] = {"type": "disabled"}
+    else:
+        body["reasoning_effort"] = (
+            reasoning_effort_override
+            if reasoning_effort_override is not None
+            else spec.reasoning_effort or "low"
+        )
+    return body
+
+
 def _require_key(value: str, provider: str) -> str:
     if not value:
         raise ProviderCallError(f"{provider} API key is missing")
@@ -479,11 +520,6 @@ class AIProviderClient:
         max_output_tokens_override: int | None = None,
     ) -> ProviderResult:
         key = _require_key(self.settings.deepseek_api_key, "DeepSeek")
-        reasoning_effort = (
-            reasoning_effort_override
-            if reasoning_effort_override is not None
-            else spec.reasoning_effort or "low"
-        )
         max_output_tokens = (
             max_output_tokens_override
             if max_output_tokens_override is not None
@@ -495,17 +531,13 @@ class AIProviderClient:
                 "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",
             },
-            json_body={
-                "model": spec.model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-                "response_format": {"type": "json_object"},
-                "reasoning_effort": reasoning_effort,
-                "max_tokens": max_output_tokens,
-                "stream": False,
-            },
+            json_body=deepseek_request_body(
+                spec,
+                system,
+                prompt,
+                reasoning_effort_override=reasoning_effort_override,
+                max_output_tokens=max_output_tokens,
+            ),
         )
 
         choices = payload.get("choices") or []

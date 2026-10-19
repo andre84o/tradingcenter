@@ -85,7 +85,7 @@ function workerName(unit: string) {
 function switchLabel(name: string) {
   const labels: Record<string, string> = {
     deepseek_quant_enabled:   "DeepSeek Quant",
-    claude_macro_enabled:     "Claude Macro",
+    claude_macro_enabled:     "Macro (DeepSeek)",
     claude_critic_enabled:    "Claude Critic",
     openai_synthesis_enabled: "OpenAI Synthesis",
   };

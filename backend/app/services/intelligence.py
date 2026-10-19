@@ -30,7 +30,9 @@ class IntelligenceError(RuntimeError):
 
 
 MACRO_CACHE_INPUT_VERSION = "macro-cache-input-v2"
-MACRO_PROMPT_VERSION = "macro-prompt-v2"
+MACRO_PROMPT_VERSION = "macro-prompt-v3"
+MACRO_REGIME_LABELS = ("risk_on", "neutral", "risk_off")
+MACRO_OUTPUT_VALIDATION_VERSION = "macro-output-validation-v1"
 _MACRO_NEWS_PROMPT_FIELDS = (
     "schema_version",
     "research_enabled",
@@ -49,6 +51,91 @@ def _macro_news_prompt_context(news: dict[str, Any]) -> dict[str, Any]:
         for key in _MACRO_NEWS_PROMPT_FIELDS
         if key in news
     }
+
+
+def build_macro_prompt(
+    *,
+    news: dict[str, Any],
+    fred_context: dict[str, Any],
+    quant_analysis: dict[str, Any],
+) -> str:
+    """The exact Macro user prompt; shared with the model comparison script."""
+
+    return (
+        "News context (Gemini research may be disabled):\n"
+        f"{json.dumps(_macro_news_prompt_context(news), separators=(',', ':'))}\n"
+        "Deterministic point-in-time FRED macro context:\n"
+        f"{json.dumps(fred_context, separators=(',', ':'))}\n"
+        "Deterministic quant interpretation:\n"
+        f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"
+        "You are the dedicated Macro Agent. Your job is macro regime and "
+        "cross-asset interpretation only. Do not act as the Critic Agent, "
+        "do not veto trades, and do not output block_entry or risk-review "
+        "decisions. Use only this shared research and do not invent unseen "
+        "news or economic releases. Return JSON with "
+        '"macro_regime" (exactly one of "risk_on", "neutral", "risk_off"), '
+        '"drivers" array of short strings, "btc_sensitivity" string, '
+        '"eth_sensitivity" string, and "uncertainties" array of short strings. '
+        "Return only valid JSON. Do not include markdown fences or "
+        "explanatory prose."
+    )
+
+
+def validate_macro_output(payload: dict[str, Any]) -> dict[str, Any]:
+    """Post-parse schema validation for the Macro JSON (fail toward neutral).
+
+    JSON mode only guarantees syntax, so the fields are checked here. An
+    unknown ``macro_regime`` becomes ``neutral`` and the raw value is kept;
+    list/string fields are coerced to their expected shape. The validation
+    record is persisted with the output so provenance shows what happened.
+    """
+
+    issues: list[str] = []
+    raw_regime = payload.get("macro_regime")
+    regime = str(raw_regime or "").strip().lower()
+    if regime not in MACRO_REGIME_LABELS:
+        issues.append(f"macro_regime_invalid:{str(raw_regime)[:40]!r}")
+        regime = "neutral"
+
+    def _str_list(key: str) -> list[str]:
+        value = payload.get(key)
+        if isinstance(value, list):
+            items = [str(item).strip() for item in value if str(item).strip()]
+            if len(items) != len(value):
+                issues.append(f"{key}_items_coerced")
+            return items[:12]
+        if value in (None, ""):
+            issues.append(f"{key}_missing")
+            return []
+        issues.append(f"{key}_not_list")
+        return [str(value).strip()][:12]
+
+    def _text(key: str) -> str:
+        value = payload.get(key)
+        if value is None:
+            issues.append(f"{key}_missing")
+            return "unknown"
+        if not isinstance(value, str):
+            issues.append(f"{key}_not_string")
+        return str(value).strip()[:200] or "unknown"
+
+    validated = {
+        **payload,
+        "macro_regime": regime,
+        "drivers": _str_list("drivers"),
+        "btc_sensitivity": _text("btc_sensitivity"),
+        "eth_sensitivity": _text("eth_sensitivity"),
+        "uncertainties": _str_list("uncertainties"),
+        "macro_output_validation": {
+            "version": MACRO_OUTPUT_VALIDATION_VERSION,
+            "status": "coerced" if issues else "valid",
+            "issues": issues,
+            "raw_macro_regime": (
+                str(raw_regime)[:40] if regime != str(raw_regime or "").strip().lower() else None
+            ),
+        },
+    }
+    return validated
 
 
 def _macro_analysis_input_fingerprint(
@@ -1067,7 +1154,7 @@ def neutral_critic_context(
 ) -> dict[str, Any]:
     positioning_note = (
         reason
-        or "Claude Critic skipped because DeepSeek Quant and Claude Macro agree."
+        or "Claude Critic skipped because DeepSeek Quant and Macro agree."
     )
     return {
         "risk_level": "low",
@@ -1282,7 +1369,7 @@ async def _get_macro_context(
     market_intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not settings.claude_macro_enabled:
-        reason = "Claude Macro disabled by CLAUDE_MACRO_ENABLED=false."
+        reason = "Macro disabled by CLAUDE_MACRO_ENABLED=false."
         return await _save_disabled_role_output(
             run_id=run_id,
             role="macro",
@@ -1365,7 +1452,7 @@ async def _get_macro_context(
     )
     # The immutable snapshot fingerprint binds per-cycle timestamps, so it
     # changes on every Market Intelligence poll. Matching on it alone would
-    # re-run Claude Macro on every Intelligence cycle and bypass the intended
+    # re-run Macro on every Intelligence cycle and bypass the intended
     # MACRO_ANALYSIS_CACHE_SECONDS window. Identical evidence content (same
     # news events and same point-in-time FRED vintage) may reuse the cache.
     current_snapshot_content_fingerprint = (
@@ -1483,12 +1570,17 @@ async def _get_macro_context(
         repository=repository,
         provider_budget_fallback=lambda reason: neutral_macro_context(
             reason=(
-                "Claude Macro provider budget hard limit reached; "
+                "Macro provider budget hard limit reached; "
                 + reason
             )
         ),
         parsed_output_transform=lambda payload: {
-            **payload,
+            **(
+                validate_macro_output(payload)
+                if not payload.get("agent_disabled")
+                and "macro_output_validation" not in payload
+                else payload
+            ),
             "deterministic_macro_context": {
                 "fred": fred_context,
                 "market_intel_snapshot_id": (
@@ -1512,20 +1604,10 @@ async def _get_macro_context(
                 "macro_prompt_version": MACRO_PROMPT_VERSION,
             },
         },
-        prompt=(
-            "News context (Gemini research may be disabled):\n"
-            f"{json.dumps(_macro_news_prompt_context(news), separators=(',', ':'))}\n"
-            "Deterministic point-in-time FRED macro context:\n"
-            f"{json.dumps(fred_context, separators=(',', ':'))}\n"
-            "Deterministic quant interpretation:\n"
-            f"{json.dumps(quant_analysis, separators=(',', ':'))}\n\n"
-            "You are the dedicated Macro Agent. Your job is macro regime and "
-            "cross-asset interpretation only. Do not act as the Critic Agent, "
-            "do not veto trades, and do not output block_entry or risk-review "
-            "decisions. Use only this shared research and do not invent unseen "
-            "news or economic releases. Return JSON with "
-            '"macro_regime" (risk_on|neutral|risk_off), "drivers" array, '
-            '"btc_sensitivity", "eth_sensitivity", and "uncertainties" array.'
+        prompt=build_macro_prompt(
+            news=news,
+            fred_context=fred_context,
+            quant_analysis=quant_analysis,
         ),
     )
     return macro

@@ -121,8 +121,8 @@ def test_macro_agent_receives_and_persists_fred_provenance() -> None:
             self.prompt = prompt
             return ProviderResult(
                 role="macro",
-                provider="anthropic",
-                model="claude-sonnet-5",
+                provider="deepseek",
+                model="deepseek-flash",
                 text=(
                     '{"macro_regime":"risk_off","drivers":["falling yields"],'
                     '"btc_sensitivity":"neutral","eth_sensitivity":"neutral",'
@@ -227,8 +227,8 @@ def test_macro_cache_with_different_fred_as_of_date_is_not_reused() -> None:
 
         async def get_fresh_role_output(self, *, role, ttl_seconds):
             return {
-                "provider": "anthropic",
-                "model": "claude-sonnet-5",
+                "provider": "deepseek",
+                "model": "deepseek-flash",
                 "output": {
                     "macro_regime": "risk_on",
                     "drivers": ["wrong vintage"],
@@ -257,8 +257,8 @@ def test_macro_cache_with_different_fred_as_of_date_is_not_reused() -> None:
             self.called = True
             return ProviderResult(
                 role="macro",
-                provider="anthropic",
-                model="claude-sonnet-5",
+                provider="deepseek",
+                model="deepseek-flash",
                 text=(
                     '{"macro_regime":"neutral","drivers":["correct vintage"],'
                     '"btc_sensitivity":"neutral","eth_sensitivity":"neutral",'

@@ -142,8 +142,8 @@ class _MacroProvider:
         self.calls += 1
         return ProviderResult(
             role="macro",
-            provider="anthropic",
-            model="claude-sonnet-5",
+            provider="deepseek",
+            model="deepseek-flash",
             text=(
                 '{"macro_regime":"risk_on","drivers":[],'
                 '"btc_sensitivity":"neutral","eth_sensitivity":"neutral",'
@@ -247,8 +247,8 @@ def test_macro_cache_reused_for_content_identical_newer_snapshot() -> None:
     }
     repository = _CacheRepository(
         cached={
-            "provider": "anthropic",
-            "model": "claude-sonnet-5",
+            "provider": "deepseek",
+            "model": "deepseek-flash",
             "output": cached_output,
         }
     )
@@ -274,8 +274,8 @@ def test_macro_cache_not_reused_when_evidence_changed() -> None:
     )
     repository = _CacheRepository(
         cached={
-            "provider": "anthropic",
-            "model": "claude-sonnet-5",
+            "provider": "deepseek",
+            "model": "deepseek-flash",
             "output": {
                 "macro_regime": "risk_on",
                 "deterministic_macro_context": {
@@ -340,8 +340,8 @@ def test_macro_cache_not_reused_when_quant_analysis_changes() -> None:
     }
     repository = _CacheRepository(
         cached={
-            "provider": "anthropic",
-            "model": "claude-sonnet-5",
+            "provider": "deepseek",
+            "model": "deepseek-flash",
             "output": cached_output,
         }
     )
@@ -364,8 +364,8 @@ def test_disabled_macro_fallback_is_never_reused_as_cache() -> None:
     )
     repository = _CacheRepository(
         cached={
-            "provider": "anthropic",
-            "model": "claude-sonnet-5",
+            "provider": "deepseek",
+            "model": "deepseek-flash",
             "output": {
                 "macro_regime": "neutral",
                 "agent_disabled": True,
@@ -574,8 +574,8 @@ def _healthy_run(snapshot: dict) -> dict:
             },
             {
                 "role": "macro",
-                "provider": "anthropic",
-                "model": "claude-sonnet-5",
+                "provider": "deepseek",
+                "model": "deepseek-flash",
                 "reused_cache": False,
                 "output": {
                     "macro_regime": "risk_on",
