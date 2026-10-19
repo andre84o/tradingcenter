@@ -25,7 +25,9 @@ from app.services.quant import (
 from app.services.risk import RiskContext, evaluate_risk
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
+    SCORE_NORMALIZATION_LEGACY_V1,
     evaluate_required_component_gate,
+    score_agent,
 )
 from app.services.research_feature_engine import (
     history_requirements_for_genome,
@@ -717,26 +719,32 @@ def quant_only_strategy_score(
         denominator = abs(quant_weight)
         if denominator <= ZERO:
             return ZERO
-        score = max(
-            -ONE,
-            min(ONE, quant_score * quant_weight / denominator),
-        )
+        score = score_agent(
+            genome=genome,
+            quant=quant_score,
+            news=None,
+            macro=None,
+            chief=None,
+            component_availability=dict(
+                FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
+            ),
+            normalization_policy=SCORE_NORMALIZATION_ACTIVE_V2,
+        ).score
         if gate["mode"] == "enforced" and not gate["passed"]:
             score = min(score, ZERO)
         return score
 
-    denominator = sum(
-        (
-            abs(_d(weights.get(role), "1"))
-            for role in ("quant", "news", "macro", "chief")
+    return score_agent(
+        genome=genome,
+        quant=quant_score,
+        news=None,
+        macro=None,
+        chief=None,
+        component_availability=dict(
+            FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
         ),
-        ZERO,
-    )
-    if denominator <= ZERO:
-        denominator = ONE
-
-    score = quant_score * quant_weight / denominator
-    return max(-ONE, min(ONE, score))
+        normalization_policy=SCORE_NORMALIZATION_LEGACY_V1,
+    ).score
 
 
 def _strategy_audit_snapshot(
