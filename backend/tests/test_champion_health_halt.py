@@ -44,7 +44,7 @@ def test_sustained_multi_metric_degradation_requires_halt() -> None:
     assert result["severe_votes"] == 5
     assert len(result["evidence_fingerprint"]) == 64
     assert result["execution_halt_reason"].startswith(
-        "CHAMPION_HEALTH_DEGRADED_V2:"
+        "CHAMPION_HEALTH_DEGRADED_V1:"
     )
     assert result["execution_halt_reason"].endswith(
         result["evidence_fingerprint"]
