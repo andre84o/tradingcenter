@@ -89,16 +89,17 @@ def test_converter_does_not_silently_treat_usdc_as_usd():
 
 
 def _settings(**overrides):
-    return Settings(
-        database_backend="postgres",
-        database_url="postgresql://test",
-        market_data_provider="okx",
-        market_data_symbols="BTC/USDC,ETH/USDC",
-        okx_paper_cutover_enabled=True,
-        paper_fee_bps=Decimal("20"),
-        paper_slippage_bps=Decimal("5"),
-        **overrides,
-    )
+    values = {
+        "database_backend": "postgres",
+        "database_url": "postgresql://test",
+        "market_data_provider": "okx",
+        "market_data_symbols": "BTC/USDC,ETH/USDC",
+        "okx_paper_cutover_enabled": True,
+        "paper_fee_bps": Decimal("20"),
+        "paper_slippage_bps": Decimal("5"),
+    }
+    values.update(overrides)
+    return Settings(**values)
 
 
 def test_paper_okx_requires_approval_and_matching_fees():
