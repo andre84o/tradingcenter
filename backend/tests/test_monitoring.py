@@ -313,10 +313,9 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
         for row in snapshot["genome_capability_statuses"]
     }
     assert capability["momentum-day"]["status"] == "READY"
-    assert (
-        capability["balanced-day"]["status"]
-        == "CURRENTLY_UNREACHABLE"
-    )
+    # Without the Python-Chief reserve (score-agent-availability-v2) quant=+1
+    # reaches balanced-day under neutral macro (1.0 / 2.6 >= 0.34).
+    assert capability["balanced-day"]["status"] == "READY"
     assert (
         capability["news-reactive-day"]["status"]
         == "INCOMPATIBLE_WITH_RUNTIME"
