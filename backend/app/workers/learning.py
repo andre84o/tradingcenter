@@ -98,7 +98,11 @@ def _decision_candle_exchange(
     source = str(
         market_snapshot.get("source") or fallback_exchange
     ).strip().lower()
-    return "kraken" if source == "kraken_ws_v2" else source
+    if source == "kraken_ws_v2":
+        return "kraken"
+    if source in {"okx_ws_v5_tickers", "okx_ws_v5_bbo_books5"}:
+        return "okx"
+    return source
 
 
 def _auto_strategy_evolution_enabled(settings: object) -> bool:
