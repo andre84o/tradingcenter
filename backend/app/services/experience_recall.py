@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 
-EXPERIENCE_RECALL_VERSION = "runtime-experience-recall-v1"
+EXPERIENCE_RECALL_VERSION = "runtime-experience-recall-trade-only-v2"
 EXPERIENCE_RECALL_RANKING_POLICY = (
     "exact_strategy_then_genome_then_regime_then_loss_then_recency_v1"
 )
