@@ -110,7 +110,6 @@ class PostgresLearningAnalysisRepository:
                 t.slippage_cost_usd,
                 t.entry_ai_cost_usd,
                 t.economic_pnl_after_entry_ai_cost_usd,
-                t.net_trade_pnl_usd,
                 cost.market_reference_return_pct,
                 case
                   when cost.market_reference_return_pct is not null
