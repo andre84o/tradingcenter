@@ -50,3 +50,63 @@ Before production cutover, the deployment process must:
 LIVE remains locked. No private OKX API credentials or order submission
 are introduced by this change. Do not run historical multi-year research
 replays, and do not deploy Vercel as part of the backend migration.
+
+
+## Follow-up implementation: guarded OKX PAPER USD valuation
+
+The follow-up code adds a disabled-by-default, PAPER-only
+`OKX_PAPER_CUTOVER_ENABLED` flag. Enabling requires the explicit
+`MARKET_DATA_PROVIDER=okx`, `MARKET_DATA_SYMBOLS=BTC/USDC,ETH/USDC`,
+`EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`,
+`LIVE_TRADING_ENABLED=false`, `DATABASE_BACKEND=postgres`,
+`PAPER_FEE_BPS=20`, and `PAPER_SLIPPAGE_BPS=5`.
+
+**Never switch these settings before the read-only preflight and a
+separately approved release.** The current VPS runs Kraken until changed.
+
+PAPER accounting remains in USD, while OKX market data stays in native
+USDC. At the boundary, the system queries the **public** Kraken USDC/USD
+bid/ask as an FX valuation oracle; it does not place orders on Kraken.
+USDC/USD valuations must be bounded around the peg, have adequate market
+volume, and have a spread below the safety cap. Risk valuation and
+protective orders use FX bid (sell/mark) or FX ask (buy) conservatively.
+The unconverted OKX observation remains stored independently, and the
+USD risk/decision snapshot records its native prices, FX bid/ask, time,
+source and conversion version. No 1:1 stablecoin assumption is allowed.
+
+The colony worker and real-time PAPER execution block when *any* legacy
+or unknown open PAPER position or unfinished PAPER order remains. The
+read-only preflight can run while Kraken is still active:
+
+```bash
+cd /opt/tradingcenter/app/backend
+source .venv/bin/activate
+set -a; source /etc/tradingcenter/.env; set +a
+python scripts/preflight_okx_paper_cutover.py
+```
+
+The preflight does not create orders, close positions, change config or
+import historical batches. It checks open positions/pending orders,
+independent FX quote, OKX tickers, 5-level depth, and bounded finished
+candles across both USDC markets and all required timeframes.
+
+**Remaining operations:**
+- Perform a *read-only* live VPS inventory of current open positions,
+  pending orders and any deployment drift. If old positions are open,
+  safely drain them using the *current Kraken PAPER system* first.
+- Validate actual OKX EU account eligibility, taker fees and available
+  balances/instruments. Test the FX oracle and actual observable
+  execution costs over more than one market regime.
+- Design and verify a single GitHub-driven deploy with preflight
+  before env/services change, stop/start order, downtime-safe
+  protective exits, warm-up, health checks and automatic rollback.
+  A successful GitHub merge alone must not trigger trading cutover.
+- Verify 5 agents, Quant, Intelligence, Learning forward labeling,
+  risk/exposure, dashboard and source provenance on OKX.
+- LIVE remains disabled throughout. This is still *simulated*
+  settlement in USD; no actual USDC cash inventory is managed.
+
+**The USDC/USD oracle is a safety dependency.** Missing, illiquid,
+stale or depegged quotes fail closed. An operational release must
+confirm the fallback/recovery story, including protecting any open
+PAPER position during a transient FX outage.
