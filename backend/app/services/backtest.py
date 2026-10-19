@@ -729,6 +729,7 @@ def quant_only_strategy_score(
                 FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
             ),
             normalization_policy=SCORE_NORMALIZATION_ACTIVE_V2,
+            exclude_python_chief_reserve=False,
         ).score
         if gate["mode"] == "enforced" and not gate["passed"]:
             score = min(score, ZERO)
@@ -744,6 +745,10 @@ def quant_only_strategy_score(
             FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
         ),
         normalization_policy=SCORE_NORMALIZATION_LEGACY_V1,
+        # FAITHFUL replay deliberately keeps the pre-availability-fix chief
+        # reserve in the legacy denominator; aligning replay with the live
+        # Python-Chief denominator is a separate replay decision (step 3).
+        exclude_python_chief_reserve=False,
     ).score
 
 

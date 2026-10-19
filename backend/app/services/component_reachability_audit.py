@@ -15,7 +15,7 @@ from app.services.agent_strategy import (
     news_unavailable_reason,
 )
 
-AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.3"
+AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.4"
 
 TECHNICALLY_BROKEN = "technically_broken"
 COMPONENT_BLOCKED = "component_blocked"
@@ -188,8 +188,8 @@ def _component_availability(
             "configured": False,
             "availability": "neutral_reserve",
             "contribution_available": False,
-            "retained_in_denominator": True,
-            "reason": "python_chief_preserves_legacy_normalization_scale",
+            "retained_in_denominator": False,
+            "reason": "python_chief_structurally_absent_excluded_from_denominator",
         }
     else:
         final_decisions = (
@@ -300,6 +300,7 @@ def _current_state_by_symbol(
             intelligence_run=intelligence_run,
         )
         signal_components = signal.snapshot.get("components") or {}
+        snapshot = signal.snapshot
 
         quant_score = _d(signal_components.get("quant"), "0")
         news_score = _d(signal_components.get("news"), "0")
@@ -311,10 +312,16 @@ def _current_state_by_symbol(
         w_macro = normalized_weights["macro"]
         w_chief = normalized_weights["chief"]
 
+        # Only components the runtime treated as available contribute to
+        # the numerator (score-agent-availability-v2).
+        available = snapshot.get("score_contribution_available") or {}
+        news_term = news_score if available.get("news") else ZERO
+        macro_term = macro_score if available.get("macro") else ZERO
+        chief_term = chief_score if available.get("chief") else ZERO
         fixed_without_quant = (
-            news_score * w_news
-            + macro_score * w_macro
-            + chief_score * w_chief
+            news_term * w_news
+            + macro_term * w_macro
+            + chief_term * w_chief
         )
         quant_max = (
             ONE
@@ -343,7 +350,6 @@ def _current_state_by_symbol(
         else:
             status = "CURRENTLY_UNREACHABLE"
 
-        snapshot = signal.snapshot
         gate = snapshot.get("required_component_gate") or {}
         htf = snapshot.get("higher_timeframe_entry_filter") or {}
         score_crosses = signal.score >= entry_threshold
@@ -409,8 +415,8 @@ def _current_state_by_symbol(
                 w_news=w_news,
                 w_macro=w_macro,
                 w_chief=w_chief,
-                news_score=news_score,
-                chief_score=chief_score,
+                news_score=news_term,
+                chief_score=chief_term,
                 components=components,
                 current_macro_score=macro_score,
             ),
@@ -518,10 +524,13 @@ def _genome_reachability(
     if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2:
         denominator = contributing_weight
     else:
+        # legacy-retained-v1 keeps temporarily unavailable weights but not
+        # the structurally absent Python-Chief reserve.
         denominator = sum(
             (
-                abs(weight)
-                for weight in normalized_weights.values()
+                abs(normalized_weights[role])
+                for role in _COMPONENTS
+                if components[role]["availability"] != "neutral_reserve"
             ),
             ZERO,
         )
@@ -698,7 +707,8 @@ def build_component_reachability_audit(
                 "component weights"
             ),
             "legacy_retained_v1": (
-                "denominator retains all configured component weights"
+                "denominator retains all configured component weights "
+                "except the structurally absent Python-Chief reserve"
             ),
             "score_behavior_changed": False,
             "versioned_alternative_available": True,

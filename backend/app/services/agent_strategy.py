@@ -536,6 +536,9 @@ def _critic_guard(
 
 
 SCORE_COMPONENTS = ("quant", "news", "macro", "chief")
+# Recorded in every weighted decision snapshot so persisted scores computed
+# before and after the availability fix remain distinguishable.
+SCORE_FORMULA_VERSION = "score-agent-availability-v2"
 
 
 @dataclass(frozen=True)
@@ -558,12 +561,16 @@ def score_agent(
     chief: Decimal | None,
     component_availability: dict[str, bool],
     normalization_policy: str,
+    exclude_python_chief_reserve: bool,
 ) -> ScoreResult:
     """Pure weighted component score shared by live and replay.
 
-    A ``None`` component adds no numerator term. Whether its weight stays
-    in the denominator is decided only by the normalization policy and
-    ``component_availability``, never by the value being ``None``.
+    Only an available component adds a numerator term; an unavailable one
+    never does, whatever value it carries. A missing availability entry is
+    unavailable (fail-closed). An available component without a value is a
+    caller error. Whether a weight stays in the denominator is decided by
+    the normalization policy, ``component_availability`` and
+    ``exclude_python_chief_reserve``.
     """
     configured = genome.get("weights") or {}
     weights = {
@@ -587,11 +594,25 @@ def score_agent(
             for role in SCORE_COMPONENTS
         }
     else:
-        # Legacy v1 deliberately retains unavailable component weights,
-        # including the Python-Chief neutral reserve. Existing immutable
-        # Strategy Versions therefore keep their historical score scale.
+        # Legacy v1 deliberately retains the weights of components that are
+        # temporarily unavailable (News/Macro outage, a failed legacy AI
+        # chief): losing evidence dilutes the score instead of inflating it.
+        #
+        # In Python-Chief mode the chief is structurally absent, not
+        # temporarily missing, so its weight is excluded. This is keyed on
+        # the decision engine rather than on chief availability: when the
+        # legacy AI chief is configured but fails, dropping its weight would
+        # inflate the score exactly when evidence is missing (fail-open).
+        #
+        # Historical score scale: persisted decisions keep their stored
+        # score, denominator and SCORE_FORMULA_VERSION and are never
+        # recomputed; only new evaluations use this denominator.
         denominator_components = {
-            role: abs(weights[role])
+            role: (
+                ZERO
+                if role == "chief" and exclude_python_chief_reserve
+                else abs(weights[role])
+            )
             for role in SCORE_COMPONENTS
         }
 
@@ -602,11 +623,16 @@ def score_agent(
     if denominator <= ZERO:
         denominator = ONE
 
-    weighted_terms = {
-        role: values[role] * weights[role]
-        for role in SCORE_COMPONENTS
-        if values[role] is not None
-    }
+    weighted_terms: dict[str, Decimal] = {}
+    for role in SCORE_COMPONENTS:
+        if not component_availability.get(role):
+            continue
+        value = values[role]
+        if value is None:
+            raise ValueError(
+                f"score component {role} is available but has no value"
+            )
+        weighted_terms[role] = value * weights[role]
     numerator: Decimal | None = None
     for term in weighted_terms.values():
         numerator = term if numerator is None else numerator + term
@@ -784,6 +810,7 @@ def evaluate_agent_signal(
         chief=chief,
         component_availability=contribution_available,
         normalization_policy=normalization_policy,
+        exclude_python_chief_reserve=python_chief_enabled,
     )
     denominator_components = scored.denominator_components
     denominator = scored.denominator
@@ -875,6 +902,7 @@ def evaluate_agent_signal(
         "components": components,
         "weights": score_weights,
         "score_normalization_policy": normalization_policy,
+        "score_formula_version": SCORE_FORMULA_VERSION,
         "score_denominator": float(denominator),
         "score_denominator_components": {
             key: float(value)

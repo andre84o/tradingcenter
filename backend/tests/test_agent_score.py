@@ -21,8 +21,20 @@ from tests.agent_score_golden_values import (
     SYMBOL,
     build_intelligence_run,
 )
+from tests.agent_score_v2_baseline import V2_BASELINE
 
 SEED_LINEAGES = [genome["lineage"] for genome in SEED_AGENT_GENOMES]
+
+# score-agent-availability-v2 intentionally changed the Python-Chief legacy
+# denominator and removed unavailable numerator terms. The step-1
+# equivalence checks below therefore cover only the golden rows that fix left
+# unchanged; the changed rows are verified against V2_BASELINE in
+# test_agent_score_v2.py.
+UNCHANGED_LIVE_GOLDEN = [
+    legacy
+    for legacy, v2 in zip(LIVE_SCORE_GOLDEN, V2_BASELINE)
+    if v2[11] == "unchanged"
+]
 
 
 def _genome(lineage: str, policy: str) -> dict:
@@ -75,6 +87,7 @@ def _live_inputs(case: tuple) -> dict:
             "chief": not python_chief and chief is not None,
         },
         "normalization_policy": policy,
+        "exclude_python_chief_reserve": python_chief,
     }
 
 
@@ -94,7 +107,7 @@ def test_golden_values_cover_every_seed_and_policy():
     assert replay == expected
 
 
-@pytest.mark.parametrize("case", LIVE_SCORE_GOLDEN)
+@pytest.mark.parametrize("case", UNCHANGED_LIVE_GOLDEN)
 def test_live_signal_score_matches_pre_refactor_golden(case):
     (
         lineage,
@@ -130,7 +143,7 @@ def test_live_signal_score_matches_pre_refactor_golden(case):
     )
 
 
-@pytest.mark.parametrize("case", LIVE_SCORE_GOLDEN)
+@pytest.mark.parametrize("case", UNCHANGED_LIVE_GOLDEN)
 def test_score_agent_matches_pre_refactor_golden(case):
     lineage, policy = case[0], case[1]
     inputs = _live_inputs(case)
@@ -141,7 +154,7 @@ def test_score_agent_matches_pre_refactor_golden(case):
     assert result.denominator == Decimal(case[10])
 
 
-@pytest.mark.parametrize("case", LIVE_SCORE_GOLDEN)
+@pytest.mark.parametrize("case", UNCHANGED_LIVE_GOLDEN)
 def test_none_component_scores_like_zero_under_same_availability(case):
     lineage, policy, _engine, _quant, news, macro = case[:6]
     inputs = _live_inputs(case)
@@ -184,6 +197,7 @@ def test_score_agent_legacy_retains_every_weight_in_denominator(lineage):
             FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
         ),
         normalization_policy=SCORE_NORMALIZATION_LEGACY_V1,
+        exclude_python_chief_reserve=False,
     )
 
     weights = {
@@ -212,6 +226,7 @@ def test_score_agent_v2_excludes_unavailable_weights(lineage):
             FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
         ),
         normalization_policy=SCORE_NORMALIZATION_ACTIVE_V2,
+        exclude_python_chief_reserve=False,
     )
 
     quant_weight = Decimal(str(genome["weights"]["quant"]))
@@ -235,7 +250,11 @@ def test_score_agent_missing_availability_entry_is_unavailable():
         chief=None,
         component_availability={},
         normalization_policy=SCORE_NORMALIZATION_ACTIVE_V2,
+        exclude_python_chief_reserve=False,
     )
 
+    # Since score-agent-availability-v2 a missing entry also removes the
+    # numerator term (previously quant still contributed and scored 1).
     assert result.denominator == Decimal("1")
-    assert result.score == Decimal("1")
+    assert result.weighted_terms == {}
+    assert result.score == Decimal("0")
