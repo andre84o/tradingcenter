@@ -535,6 +535,101 @@ def _critic_guard(
     return risk_level, block_entry, warning
 
 
+SCORE_COMPONENTS = ("quant", "news", "macro", "chief")
+
+
+@dataclass(frozen=True)
+class ScoreResult:
+    score: Decimal
+    numerator: Decimal
+    denominator: Decimal
+    denominator_components: dict[str, Decimal]
+    weights: dict[str, Decimal]
+    weighted_terms: dict[str, Decimal]
+    component_contributions: dict[str, Decimal]
+
+
+def score_agent(
+    *,
+    genome: dict[str, Any],
+    quant: Decimal | None,
+    news: Decimal | None,
+    macro: Decimal | None,
+    chief: Decimal | None,
+    component_availability: dict[str, bool],
+    normalization_policy: str,
+) -> ScoreResult:
+    """Pure weighted component score shared by live and replay.
+
+    A ``None`` component adds no numerator term. Whether its weight stays
+    in the denominator is decided only by the normalization policy and
+    ``component_availability``, never by the value being ``None``.
+    """
+    configured = genome.get("weights") or {}
+    weights = {
+        role: _d(configured.get(role), "1")
+        for role in SCORE_COMPONENTS
+    }
+    values = {
+        "quant": quant,
+        "news": news,
+        "macro": macro,
+        "chief": chief,
+    }
+
+    if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2:
+        denominator_components = {
+            role: (
+                abs(weights[role])
+                if component_availability.get(role)
+                else ZERO
+            )
+            for role in SCORE_COMPONENTS
+        }
+    else:
+        # Legacy v1 deliberately retains unavailable component weights,
+        # including the Python-Chief neutral reserve. Existing immutable
+        # Strategy Versions therefore keep their historical score scale.
+        denominator_components = {
+            role: abs(weights[role])
+            for role in SCORE_COMPONENTS
+        }
+
+    denominator = sum(
+        denominator_components.values(),
+        ZERO,
+    )
+    if denominator <= ZERO:
+        denominator = ONE
+
+    weighted_terms = {
+        role: values[role] * weights[role]
+        for role in SCORE_COMPONENTS
+        if values[role] is not None
+    }
+    numerator: Decimal | None = None
+    for term in weighted_terms.values():
+        numerator = term if numerator is None else numerator + term
+    if numerator is None:
+        numerator = ZERO
+
+    score = numerator / denominator
+    score = max(-ONE, min(ONE, score))
+
+    return ScoreResult(
+        score=score,
+        numerator=numerator,
+        denominator=denominator,
+        denominator_components=denominator_components,
+        weights=weights,
+        weighted_terms=weighted_terms,
+        component_contributions={
+            role: term / denominator
+            for role, term in weighted_terms.items()
+        },
+    )
+
+
 def evaluate_agent_signal(
     *,
     genome: dict[str, Any],
@@ -681,54 +776,18 @@ def evaluate_agent_signal(
         and bool(final_decisions.get("decisions")),
     }
 
-    if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2:
-        denominator_components = {
-            "quant": (
-                abs(w_quant)
-                if contribution_available["quant"]
-                else ZERO
-            ),
-            "news": (
-                abs(w_news)
-                if contribution_available["news"]
-                else ZERO
-            ),
-            "macro": (
-                abs(w_macro)
-                if contribution_available["macro"]
-                else ZERO
-            ),
-            "chief": (
-                abs(w_chief)
-                if contribution_available["chief"]
-                else ZERO
-            ),
-        }
-    else:
-        # Legacy v1 deliberately retains unavailable component weights,
-        # including the Python-Chief neutral reserve. Existing immutable
-        # Strategy Versions therefore keep their historical score scale.
-        denominator_components = {
-            "quant": abs(w_quant),
-            "news": abs(w_news),
-            "macro": abs(w_macro),
-            "chief": abs(w_chief),
-        }
-
-    denominator = sum(
-        denominator_components.values(),
-        ZERO,
+    scored = score_agent(
+        genome=genome,
+        quant=quant,
+        news=news,
+        macro=macro,
+        chief=chief,
+        component_availability=contribution_available,
+        normalization_policy=normalization_policy,
     )
-    if denominator <= ZERO:
-        denominator = ONE
-
-    score = (
-        quant * w_quant
-        + news * w_news
-        + macro * w_macro
-        + chief * w_chief
-    ) / denominator
-    score = max(-ONE, min(ONE, score))
+    denominator_components = scored.denominator_components
+    denominator = scored.denominator
+    score = scored.score
 
     entry_threshold = _d(
         genome.get("entry_threshold"),
