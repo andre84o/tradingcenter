@@ -178,9 +178,7 @@ def build_runtime_experience_recall(
                 ),
                 "economic_pnl_usd": _metric(
                     _decimal(
-                        row.get(
-                            "economic_pnl_after_entry_ai_cost_usd"
-                        )
+                        row.get("net_trade_pnl_usd")
                     )
                 ),
                 "mfe_pct": _metric(
