@@ -112,7 +112,8 @@ def parse_candles(
             _decimal(value, positive=True) for value in row[1:5]
         )
         base_volume = _decimal(row[5])
-        quote_volume = _decimal(row[6])
+        # OKX volCcyQuote (index 7) explicitly uses the quote currency.
+        quote_volume = _decimal(row[7])
         if (
             base_volume <= 0 or quote_volume <= 0
             or high < max(opening, close)
