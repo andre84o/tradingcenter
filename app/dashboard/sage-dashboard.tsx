@@ -16,7 +16,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { SAGE, toneColor, usd, signUsd, plain, num } from "./sage-ui";
+import { SAGE, toneColor, usd, signUsd, plain, num, pct } from "./sage-ui";
 import {
   Tile,
   TileTitle,
@@ -39,6 +39,7 @@ import {
 } from "./sage-live-tiles";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
+import { PortfolioPeriodControl, PortfolioPnlStat, usePortfolioPeriod } from "./portfolio-period";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { useT } from "@/app/i18n/useT";
 import type { MarketIntelligenceSnapshot } from "./market-intelligence-card";
@@ -168,7 +169,6 @@ export type SageDashboardProps = {
 };
 
 /* ------------------------------- formatters -------------------------------- */
-const pct = (n: number, d = 1) => `${n >= 0 ? "+" : ""}${n.toFixed(d)}%`;
 
 /* --------------------------------- atoms ----------------------------------- */
 // Tile / Chip / Bar / Expandable etc. are shared with the live tiles.
@@ -332,6 +332,7 @@ export function SageDashboard({
   const dailyLossUtil = risk?.available ? num(risk.daily_loss_utilization_pct) : null;
   const startEquity = risk?.available ? num(risk.starting_net_equity_usd) : null;
   const dayPnlPct = dayPnl !== null && startEquity ? (dayPnl / startEquity) * 100 : null;
+  const { period, setPreset, setCustom } = usePortfolioPeriod();
   const aiDay = budget?.available ? num(budget.daily_spend_usd) : null;
 
   /* --- Market (real quant grid) --- */
@@ -453,9 +454,12 @@ export function SageDashboard({
           <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
             {/* 1. PORTFOLIO OVERVIEW — hero tile */}
             <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-6 xl:row-auto" maxH={H.portfolio}>
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <TileTitle>Portfolio</TileTitle>
-                <Chip tone="accent">{summary.active_agents} active agents</Chip>
+                <div className="flex flex-wrap items-center gap-2">
+                  <PortfolioPeriodControl period={period} onPreset={setPreset} onCustom={setCustom} />
+                  <Chip tone="accent">{summary.active_agents} active agents</Chip>
+                </div>
               </div>
 
               <div className="mb-5 flex flex-wrap items-end gap-6">
@@ -463,17 +467,7 @@ export function SageDashboard({
                   <Label>Total equity</Label>
                   <p className="text-lg font-semibold tabular-nums text-slate-800">{usd(equity, 2)}</p>
                 </div>
-                <div>
-                  <Label>Day P&amp;L</Label>
-                  {dayPnl !== null ? (
-                    <p className="text-lg font-semibold tabular-nums" style={{ color: toneColor(dayPnl) }}>
-                      {signUsd(dayPnl, 2)}
-                      {dayPnlPct !== null && <span className="text-sm font-medium"> ({pct(dayPnlPct, 2)})</span>}
-                    </p>
-                  ) : (
-                    <p className="text-lg font-semibold tabular-nums text-slate-500">—</p>
-                  )}
-                </div>
+                <PortfolioPnlStat apiUrl={apiUrl} period={period} dayPnl={dayPnl} dayPnlPct={dayPnlPct} />
               </div>
 
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">

@@ -853,6 +853,10 @@ TradingCenter's learning, research and self-repair serve one purpose: long-term 
 
 **UI.** Each agent card shows an economics block: current economic problem and metrics, the value of trades passed on, why the system wants a change and what it expects, the required proof, the tested result for net return and risk, what was learned, and the next step.
 
+## Portfolio period P&L (dashboard)
+
+`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v1`, `backend/app/services/portfolio_pnl.py`) reports the change in colony PAPER net equity over a period for the Portfolio tile's Day / Week / Month presets and calendar range. Start equity is the first persisted `colony_daily_risk` baseline on or after `start`, the same start-of-day rows the colony daily loss guard reads. End equity is the live colony net equity when the period ends today, otherwise the baseline of the day after `end`. Missing rows return `insufficient_history` with the reason rather than an estimate; the response states which dates were actually used. Periods are capped at 366 days, dates are UTC, and the endpoint is read-only with no Risk Guard, PAPER or LIVE effect. The Day preset in the UI keeps using the monitoring snapshot's `daily_pnl_usd`, which is the same calculation.
+
 ## Correlated Exposure Context v1
 
 The existing Colony Risk snapshot now adds observational cross-symbol concentration context from current PAPER exposure by symbol plus recent 60m market candles. Pairwise return correlation, highly correlated clusters and correlation-weighted overlap are stored in the existing Risk evaluation audit snapshot. Raw `colony_total_exposure_usd` remains the only exposure value used by the current Risk Guard; correlated exposure has `risk_guard_effect=false` and is deliberately not a second risk gate.

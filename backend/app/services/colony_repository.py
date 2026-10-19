@@ -255,6 +255,50 @@ class SupabaseColonyRepository:
             )
         return exposure
 
+    async def list_colony_daily_baselines(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> list[dict[str, Any]]:
+        """Persisted start-of-day colony equity rows, ascending by date.
+
+        Read-only view over the same ``colony_daily_risk`` baselines the
+        daily loss guard uses, so period P&L on the dashboard is measured
+        against exactly the numbers Risk Guard measured against.
+        """
+
+        rows = await self._request(
+            "GET",
+            "colony_daily_risk",
+            params={
+                "select": "risk_date,starting_net_equity_usd,created_at",
+                "and": (
+                    f"(risk_date.gte.{start_date.isoformat()},"
+                    f"risk_date.lte.{end_date.isoformat()})"
+                ),
+                "order": "risk_date.asc",
+                "limit": "400",
+            },
+        )
+        baselines: list[dict[str, Any]] = []
+        for row in rows or []:
+            try:
+                baselines.append(
+                    {
+                        "risk_date": date.fromisoformat(
+                            str(row["risk_date"])
+                        ),
+                        "starting_net_equity_usd": Decimal(
+                            str(row["starting_net_equity_usd"])
+                        ),
+                        "created_at": row.get("created_at"),
+                    }
+                )
+            except (KeyError, ValueError, TypeError):
+                continue
+        return baselines
+
     async def get_or_create_colony_daily_baseline(
         self,
         *,

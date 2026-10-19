@@ -3,7 +3,7 @@ import hashlib
 import logging
 import math
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -144,6 +144,11 @@ from app.services.market_intelligence_snapshot_repository import (
     PostgresMarketIntelligenceSnapshotRepository,
 )
 from app.services.monitoring import build_paper_monitoring_snapshot
+from app.services.portfolio_pnl import (
+    PortfolioPeriodError,
+    build_portfolio_period_pnl,
+    validate_period,
+)
 from app.services.paper import PaperTradeError, execute_paper_order
 from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
@@ -486,6 +491,33 @@ async def dashboard_overview():
         raise HTTPException(
             status_code=503,
             detail="Dashboard data unavailable",
+        ) from exc
+
+
+@protected_api.get("/portfolio/pnl")
+async def portfolio_period_pnl(start: date, end: date):
+    """Colony PAPER equity change over a period (dashboard, read-only).
+
+    Uses the persisted start-of-day baselines plus live equity when the
+    period ends today. No Risk Guard, PAPER or LIVE effect.
+    """
+
+    try:
+        validate_period(start, end)
+    except PortfolioPeriodError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    settings = get_settings()
+    colony = create_colony_repository(settings)
+    try:
+        return await build_portfolio_period_pnl(
+            colony=colony,
+            start_date=start,
+            end_date=end,
+        )
+    except ColonyRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Portfolio history unavailable",
         ) from exc
 
 

@@ -320,6 +320,38 @@ body {
 .sage-dashboard .sage-scroll::-webkit-scrollbar-thumb:hover {
   background: #b9cbbd;
 }
+/* Range calendar in the Sage palette. shadcn's defaults paint the range
+   middle with --muted (near white), which disappears on the sage surface,
+   and the endpoints with --primary (near black). */
+.sage-calendar button[data-range-middle="true"] {
+  background: #e2f1ea;
+  color: #1f2937;
+  border-radius: 0;
+}
+.sage-calendar .rdp-range_start,
+.sage-calendar .rdp-range_start::after,
+.sage-calendar .rdp-range_end,
+.sage-calendar .rdp-range_end::after {
+  background: #e2f1ea;
+}
+.sage-calendar button[data-range-start="true"],
+.sage-calendar button[data-range-end="true"],
+.sage-calendar button[data-selected-single="true"] {
+  background: #059669;
+  color: #ffffff;
+}
+.sage-calendar button[data-range-start="true"]:hover,
+.sage-calendar button[data-range-end="true"]:hover,
+.sage-calendar button[data-selected-single="true"]:hover {
+  background: #047857;
+  color: #ffffff;
+}
+.sage-calendar button[data-range-middle="true"]:hover {
+  background: #cfe6d9;
+}
+.sage-calendar .rdp-today:not([data-selected="true"]) {
+  background: #eef3ef;
+}
 .sage-dashboard .eyebrow {
   color: #64748b;
 }
