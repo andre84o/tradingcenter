@@ -143,6 +143,24 @@ class PaperUSDQuoteConverter:
                 "Unexpected OKX quote currency or PAPER symbol"
             )
         quote = await self.oracle.get_quote()
+        raw_time = reference.get("observed_at")
+        if raw_time is None:
+            raise QuoteConversionError("OKX price timestamp missing")
+        try:
+            market_time = (
+                raw_time if isinstance(raw_time, datetime)
+                else datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            )
+        except (TypeError, ValueError) as exc:
+            raise QuoteConversionError("Invalid OKX price timestamp") from exc
+        now = datetime.now(timezone.utc)
+        if market_time.tzinfo is None:
+            raise QuoteConversionError("OKX timestamp missing timezone")
+        age = (now - market_time).total_seconds()
+        if age < -2 or age > 120:
+            raise QuoteConversionError("Stale or future OKX PAPER price")
+        if (now - quote.observed_at).total_seconds() > 15:
+            raise QuoteConversionError("Stale USDC/USD FX reference")
         native_last = _price(reference["last_price"])
         native_bid = _price(reference["bid_price"])
         native_ask = _price(reference["ask_price"])
