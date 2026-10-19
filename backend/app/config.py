@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     live_trading_confirmation: str = ""
 
     market_data_provider: str = "kraken"
+    # Explicit PAPER-only opt-in. Never enables LIVE or submits real orders.
+    okx_paper_cutover_enabled: bool = False
     market_data_symbols: str = "BTC/USD,ETH/USD"
     market_data_poll_seconds: int = 60
     market_data_candle_interval_minutes: int = 1
@@ -603,6 +605,49 @@ class Settings(BaseSettings):
         )
         if not self.market_data_provider:
             raise ValueError("MARKET_DATA_PROVIDER cannot be empty")
+
+        if self.okx_paper_cutover_enabled or (
+            self.market_data_provider == "okx"
+            and self.execution_mode == ExecutionMode.PAPER
+        ):
+            if self.market_data_provider != "okx":
+                raise ValueError(
+                    "OKX cutover requires MARKET_DATA_PROVIDER=okx"
+                )
+            if not self.okx_paper_cutover_enabled:
+                raise ValueError(
+                    "OKX PAPER is not approved: "
+                    "OKX_PAPER_CUTOVER_ENABLED=false"
+                )
+            if (
+                self.execution_mode != ExecutionMode.PAPER
+                or self.live_trading_enabled
+                or self.exchange_provider.lower() != "paper"
+                or backend != "postgres"
+            ):
+                raise ValueError(
+                    "OKX cutover requires simulated PAPER, PostgreSQL, "
+                    "and LIVE_TRADING_ENABLED=false"
+                )
+            if set(self.market_data_symbol_list) != {
+                "BTC/USDC", "ETH/USDC"
+            } or len(self.market_data_symbol_list) != 2:
+                raise ValueError(
+                    "OKX PAPER requires exactly BTC/USDC,ETH/USDC"
+                )
+            if (
+                self.paper_fee_bps != self.okx_shadow_taker_fee_bps
+                or self.paper_slippage_bps != self.okx_shadow_slippage_bps
+            ):
+                raise ValueError(
+                    "OKX PAPER costs must match reviewed shadow taker "
+                    "fees/slippage; set PAPER_FEE_BPS and "
+                    "PAPER_SLIPPAGE_BPS explicitly"
+                )
+            if not self.okx_websocket_url.startswith("wss://"):
+                raise ValueError(
+                    "OKX PAPER requires authenticated TLS WebSocket URL"
+                )
 
         if self.market_data_poll_seconds < 10:
             raise ValueError("MARKET_DATA_POLL_SECONDS must be at least 10")

@@ -1316,6 +1316,62 @@ class PostgresIntelligenceRepository(_PostgresBase):
 
 
 class PostgresColonyRepository(_PostgresBase):
+    def __init__(
+        self, *, database_url: str, paper_fx_converter: Any | None = None,
+    ) -> None:
+        super().__init__(database_url=database_url)
+        self.paper_fx_converter = paper_fx_converter
+
+    async def normalize_paper_market_reference(
+        self, *, exchange: str, symbol: str, reference: dict[str, Any],
+    ) -> dict[str, Any]:
+        if exchange != "okx":
+            return reference
+        if self.paper_fx_converter is None:
+            raise ColonyRepositoryError(
+                "Unconverted OKX USDC price cannot enter USD PAPER accounting"
+            )
+        return await self.paper_fx_converter.normalize_market_reference(
+            exchange=exchange, symbol=symbol, reference=reference
+        )
+
+    async def assert_okx_paper_cutover_ready(self) -> None:
+        """Block legacy/open non-USDC positions and unfinished PAPER orders."""
+        if self.paper_fx_converter is None:
+            raise ColonyRepositoryError("OKX PAPER conversion not configured")
+        try:
+            result = await self._fetchone(
+                """
+                select
+                  (select count(*) from public.paper_positions
+                   where quantity > 0
+                     and symbol not in ('BTC/USDC', 'ETH/USDC'))
+                    as incompatible_positions,
+                  (select count(*) from public.execution_orders
+                   where execution_mode = 'paper'
+                     and status not in ('filled', 'cancelled',
+                                        'canceled', 'rejected', 'expired'))
+                    as unsettled_orders
+                """
+            )
+            if result is None:
+                raise ColonyRepositoryError("OKX cutover preflight unavailable")
+            if int(result["incompatible_positions"]) > 0:
+                raise ColonyRepositoryError(
+                    "OKX PAPER cutover blocked: legacy or unknown "
+                    "open positions must be reconciled first"
+                )
+            if int(result["unsettled_orders"]) > 0:
+                raise ColonyRepositoryError(
+                    "OKX PAPER cutover blocked: unsettled orders"
+                )
+        except ColonyRepositoryError:
+            raise
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"OKX PAPER cutover preflight failed: {exc}"
+            ) from exc
+
     async def ensure_seed_agents(
         self,
         *,
@@ -1941,7 +1997,9 @@ class PostgresColonyRepository(_PostgresBase):
                 raise ColonyRepositoryError(
                     f"No market price for {exchange} {symbol}"
                 )
-            return row
+            return await self.normalize_paper_market_reference(
+                exchange=exchange, symbol=symbol, reference=row
+            )
         except ColonyRepositoryError:
             raise
         except Exception as exc:

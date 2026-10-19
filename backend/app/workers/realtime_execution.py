@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from decimal import Decimal
 from typing import Any
 
 from app.config import get_settings
@@ -97,11 +98,36 @@ class RealtimePaperExecutionWorker:
         if not positions:
             return 0
 
+        # Native USDC observations are persisted unchanged. PAPER exits
+        # must use USD-normalized bid/ask with a verified FX reference.
+        if ticker.exchange == "okx":
+            market_reference = (
+                await self.colony_repository.normalize_paper_market_reference(
+                    exchange=ticker.exchange,
+                    symbol=ticker.symbol,
+                    reference={
+                        "last_price": ticker.last_price,
+                        "bid_price": ticker.bid_price,
+                        "ask_price": ticker.ask_price,
+                        "observed_at": ticker.observed_at,
+                        "source": ticker.source,
+                    },
+                )
+            )
+        else:
+            market_reference = {
+                "last_price": ticker.last_price,
+                "bid_price": ticker.bid_price,
+                "ask_price": ticker.ask_price,
+                "observed_at": ticker.observed_at,
+                "source": ticker.source,
+            }
+
         # PAPER models a long-position market exit. The provider's best
         # bid is the executable side, so trigger and execution reference
         # use bid before the existing PAPER slippage model is applied.
-        trigger_price = ticker.bid_price
-        execution_price = ticker.bid_price
+        trigger_price = Decimal(str(market_reference["bid_price"]))
+        execution_price = trigger_price
         closed_agent_ids: set[str] = set()
 
         for row in list(positions):
@@ -125,15 +151,16 @@ class RealtimePaperExecutionWorker:
                     else None
                 )
 
-            market_reference = {
-                "price_usd": str(ticker.last_price),
-                "bid_price_usd": str(ticker.bid_price),
-                "ask_price_usd": str(ticker.ask_price),
+            execution_reference = {
+                **market_reference,
+                "price_usd": str(market_reference["last_price"]),
+                "bid_price_usd": str(market_reference["bid_price"]),
+                "ask_price_usd": str(market_reference["ask_price"]),
                 "observed_at": ticker.observed_at.isoformat(),
                 "source": ticker.source,
             }
             if market_observation_id is not None:
-                market_reference["market_observation_id"] = (
+                execution_reference["market_observation_id"] = (
                     market_observation_id
                 )
 
@@ -147,7 +174,7 @@ class RealtimePaperExecutionWorker:
                 settings=self.settings,
                 now=ticker.observed_at,
                 source=ticker.source,
-                market_reference=market_reference,
+                market_reference=execution_reference,
             ):
                 closed_agent_ids.add(str(row["agent_id"]))
 
@@ -202,10 +229,13 @@ async def run_forever() -> None:
         )
 
     market_data_adapter = create_market_data_adapter(settings)
+    colony_repository = create_colony_repository(settings)
+    if settings.market_data_provider == "okx":
+        await colony_repository.assert_okx_paper_cutover_ready()
     worker = RealtimePaperExecutionWorker(
         settings=settings,
         market_repository=create_market_data_repository(settings),
-        colony_repository=create_colony_repository(settings),
+        colony_repository=colony_repository,
         market_data_adapter=market_data_adapter,
     )
 

@@ -232,17 +232,18 @@ def create_market_data_adapter(
         )
 
     if provider == "okx":
-        # USDC-quoted prices must not be valued against legacy USD PAPER
-        # cash/positions until the quote-accounting cutover is designed and
-        # existing positions are reconciled. This public adapter can be
-        # tested independently but cannot activate unsafe PAPER execution.
+        # Activation is explicit and validated; never allow LIVE orders.
         execution_mode = getattr(
             settings.execution_mode, "value", settings.execution_mode
         )
-        if str(execution_mode).lower() in {"paper", "live"}:
+        if str(execution_mode).lower() == "live":
+            raise MarketDataAdapterError("OKX LIVE execution is locked")
+        if (
+            str(execution_mode).lower() == "paper"
+            and not getattr(settings, "okx_paper_cutover_enabled", False)
+        ):
             raise MarketDataAdapterError(
-                "OKX USDC PAPER cutover blocked: legacy account balances "
-                "and open position prices are denominated in USD"
+                "OKX USDC PAPER cutover blocked: explicit approval required"
             )
         # Fail closed instead of using Kraken/USD identities for USDC prices.
         for symbol in settings.market_data_symbol_list:

@@ -238,6 +238,15 @@ async def _latest_market_reference(
                 if hasattr(observed_at, "isoformat")
                 else str(observed_at)
             )
+        for key in (
+            "quote_currency", "account_currency",
+            "native_last_price_usdc", "native_bid_price_usdc",
+            "native_ask_price_usdc", "fx_usdcusd_bid",
+            "fx_usdcusd_ask", "fx_source", "fx_observed_at",
+            "quote_conversion_version",
+        ):
+            if reference.get(key) is not None:
+                snapshot[key] = str(reference[key])
         if reference.get("market_observation_id") is not None:
             snapshot["market_observation_id"] = int(
                 reference["market_observation_id"]
@@ -1006,6 +1015,9 @@ async def run_once() -> None:
         swing_max_hold_minutes=settings.swing_max_hold_minutes,
     )
     exchange = settings.market_data_provider.lower()
+    if exchange == "okx":
+        # Before any protective-exit processing or new agent decision.
+        await colony.assert_okx_paper_cutover_ready()
 
     protective_closed = await _process_protective_exits(
         repository=colony,
