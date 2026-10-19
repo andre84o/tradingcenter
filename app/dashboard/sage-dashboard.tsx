@@ -39,6 +39,7 @@ import {
 } from "./sage-live-tiles";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
+import { AiBudgetTile } from "./ai-budget-tile";
 import {
   PortfolioPeriodBoxes,
   PortfolioPeriodControl,
@@ -369,24 +370,6 @@ export function SageDashboard({
       ]
     : [];
   const workers = monitoring?.worker_health ?? [];
-  const budgetProviders = monitoring?.ai_budget.providers ?? [];
-  const globalHourSpend = budget?.available ? num(budget.hourly_spend_usd) ?? 0 : null;
-  const globalDaySpend = budget?.available ? num(budget.daily_spend_usd) ?? 0 : null;
-  const globalHourLimit = budget?.available ? num(budget.hourly_limit_usd) ?? 0 : null;
-  const globalDayLimit = budget?.available ? num(budget.daily_limit_usd) ?? 0 : null;
-  const globalBudgetEnabled =
-    globalHourLimit !== null &&
-    globalDayLimit !== null &&
-    (globalHourLimit > 0 || globalDayLimit > 0);
-  const globalBudgetBlocked = Boolean(budget?.available && budget.blocked_reason);
-  const globalHourUtil =
-    globalHourSpend !== null && globalHourLimit !== null && globalHourLimit > 0
-      ? (globalHourSpend / globalHourLimit) * 100
-      : 0;
-  const globalDayUtil =
-    globalDaySpend !== null && globalDayLimit !== null && globalDayLimit > 0
-      ? (globalDaySpend / globalDayLimit) * 100
-      : 0;
   const aiAgents = monitoring?.ai_agents ?? [];
   const freshness = monitoring?.freshness ?? {};
   const capSummary = useCapabilities(apiUrl).data?.summary ?? null;
@@ -1041,103 +1024,7 @@ export function SageDashboard({
             </Tile>
 
             {/* AI BUDGET — global guard + provider spend/guard telemetry */}
-            <Tile id="sg-ai-ops" className="md:col-span-2 xl:col-span-2" maxH={H.budgets}>
-              <TileTitle>AI budgets</TileTitle>
-              <div className="mt-3 space-y-3">
-                {budget?.available ? (
-                  <div className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="text-sm font-semibold text-slate-800">global</span>
-                      <Chip tone={globalBudgetBlocked ? "neg" : globalBudgetEnabled ? "pos" : "neutral"}>
-                        {globalBudgetBlocked ? "blocked" : globalBudgetEnabled ? "ok" : "guard off"}
-                      </Chip>
-                    </div>
-                    <div className="mb-1 flex items-center justify-between text-xs tabular-nums text-slate-500">
-                      <span>day</span>
-                      <span>
-                        {usd(globalDaySpend ?? 0, 2)} / {usd(globalDayLimit ?? 0, 2)}
-                      </span>
-                    </div>
-                    <Bar value={globalDayUtil} tone={globalDayUtil > 80 ? NEG : ACCENT} />
-                    <div className="mb-1 mt-2 flex items-center justify-between text-xs tabular-nums text-slate-500">
-                      <span>hour</span>
-                      <span>
-                        {usd(globalHourSpend ?? 0, 2)} / {usd(globalHourLimit ?? 0, 2)}
-                      </span>
-                    </div>
-                    <Bar value={globalHourUtil} tone={globalBudgetBlocked || globalHourUtil > 80 ? NEG : ACCENT} />
-                    {budget.blocked_reason ? (
-                      <p className="mt-2 text-xs text-rose-600">{budget.blocked_reason}</p>
-                    ) : null}
-                  </div>
-                ) : (
-                  <Empty>Global budget unavailable.</Empty>
-                )}
-
-                {budget?.quant_reliability?.available ? (
-                  <div className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="text-sm font-medium text-slate-700">DeepSeek Quant reliability</span>
-                      <Chip tone={(budget.quant_reliability.invalid_output_fallbacks ?? 0) > 0 ? "warn" : "neutral"}>UTC day</Chip>
-                    </div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600">
-                      <span>first calls {budget.quant_reliability.first_calls ?? 0}</span>
-                      <span>retries {budget.quant_reliability.retry_calls ?? 0}</span>
-                      <span>retries/call {budget.quant_reliability.first_calls
-                        ? ((100 * (budget.quant_reliability.retry_calls ?? 0)) / budget.quant_reliability.first_calls).toFixed(1)
-                        : "0.0"}%</span>
-                      <span>invalid fallbacks {budget.quant_reliability.invalid_output_fallbacks ?? 0}</span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Recorded UTC-day events only; cost is estimated, not reconciled with provider billing.
-                    </p>
-                  </div>
-                ) : null}
-
-                {budgetProviders.length === 0 ? (
-                  <Empty>No provider budget data.</Empty>
-                ) : (
-                  budgetProviders.map((b) => {
-                    const daySpend = num(b.daily_spend_usd) ?? 0;
-                    const dayWarn = num(b.daily_soft_limit_usd) ?? 0;
-                    const dayStop = num(b.daily_hard_limit_usd) ?? 0;
-                    const hourSpend = num(b.hourly_spend_usd) ?? 0;
-                    const hourWarn = num(b.hourly_soft_limit_usd) ?? 0;
-                    const hourStop = num(b.hourly_hard_limit_usd) ?? 0;
-                    const dayUtil = dayStop > 0 ? (daySpend / dayStop) * 100 : 0;
-                    const hourUtil = hourStop > 0 ? (hourSpend / hourStop) * 100 : 0;
-                    const hardHour = hourStop > 0 && hourSpend >= hourStop;
-                    const softHour = !hardHour && hourWarn > 0 && hourSpend >= hourWarn;
-                    const softDay = dayWarn > 0 && daySpend >= dayWarn;
-                    const statusTone = b.status === "ok" ? "pos" : b.status === "soft_limit" ? "neutral" : b.status === "disabled" ? "neutral" : "neg";
-                    const statusLabel = b.status === "disabled" ? "guard off" : b.status.replace(/_/g, " ");
-                    return (
-                      <div key={b.provider} className="rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
-                        <div className="mb-1 flex items-center justify-between">
-                          <span className="text-sm font-medium text-slate-700">{b.provider}</span>
-                          <Chip tone={statusTone}>{statusLabel}</Chip>
-                        </div>
-                        <div className="mb-1 flex items-center justify-between text-xs tabular-nums text-slate-500">
-                          <span>day</span>
-                          <span style={{ color: softDay ? AMBER : "#64748b" }}>
-                            {usd(daySpend, 2)} · warn {usd(dayWarn, 1)} · stop {usd(dayStop, 1)}
-                          </span>
-                        </div>
-                        <Bar value={dayUtil} tone={dayUtil > 80 ? NEG : softDay ? AMBER : ACCENT} />
-                        <div className="mb-1 mt-2 flex items-center justify-between text-xs tabular-nums text-slate-500">
-                          <span>hour</span>
-                          <span style={{ color: hardHour ? NEG : softHour ? AMBER : "#64748b" }}>
-                            {usd(hourSpend, 2)} · warn {usd(hourWarn, 2)} · stop {usd(hourStop, 2)}
-                          </span>
-                        </div>
-                        <Bar value={hourUtil} tone={hardHour ? NEG : softHour ? AMBER : ACCENT} />
-                      </div>
-                    );
-                  })
-                )}
-
-              </div>
-            </Tile>
+            <AiBudgetTile budget={budget} maxH={H.budgets} />
 
             {/* LIVE AI ROSTER */}
             <Tile className="md:col-span-2 xl:col-span-2" maxH={H.aiAgents}>
