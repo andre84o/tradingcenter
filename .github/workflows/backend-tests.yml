@@ -22,7 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:17
+        # ECR public mirror returned HTTP 429 on hosted runners (Oct 2026).
+        image: postgres:17
         env:
           POSTGRES_USER: tradingcenter
           POSTGRES_PASSWORD: tradingcenter
