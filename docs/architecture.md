@@ -474,9 +474,84 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
-### Registered capability gap: `MISSING_DETERMINISTIC_MACRO_SCORE`
+### Registrerade gap
+
+#### `MISSING_DETERMINISTIC_MACRO_SCORE`
 
 Macro reaches the weighted score only as Claude Macro's binary `macro_regime` label (risk_on / neutral / risk_off → +1 / 0 / −1); FRED observations are only prompt input, not a score. That single word can steer `macro-swing` and also feeds `balanced-day` and `conservative-day`. As a safety measure (not an improvement) `macro-swing`'s macro weight was lowered from 1.7 to 0.5 and its entry threshold raised from 0.30 to 0.35, so that neither Macro alone (0.5 / 1.9 = 0.263) nor Quant alone (0.6 / 1.9 = 0.316) reaches the threshold while Quant plus positive Macro does ((0.6 + 0.5) / 1.9 = 0.579). A deterministic, point-in-time macro score (FRED-based or equivalent) is required before the macro weight may be raised again. Known side effect: News now carries the largest `macro-swing` weight share (0.8 / 1.9 = 0.421), so a strongly positive News score can reach the 0.35 threshold on its own.
+
+##### Plan B – höj macro-vikten när deterministisk macro finns
+
+**Status:** Väntar på att `MISSING_DETERMINISTIC_MACRO_SCORE` är löst.
+
+**Bakgrund:** I steg 4 sänktes `macro-swing`s macro-vikt från 1,7 till 0,5 och
+`entry_threshold` höjdes från 0,30 till 0,35. Detta var en kompromiss, inte ett
+slutgiltigt val. Matematiken visade att inget enskilt macro-värde kunde uppfylla
+alla tre kraven med binärt macro (±1/0):
+- `q=1, n=0, m=+1` ska vara ≥ tröskel (macro + quant ska räcka)
+- `q=1, n=0, m=0` ska vara < tröskel (quant ensam ska inte räcka)
+- `q=0, n=0, m=+1` ska vara < tröskel (macro ensam ska inte räcka)
+
+Med binärt macro krävde krav 2 att `m > 0,6`, medan krav 3 krävde `m < 0,6`.
+Ingen lösning existerade. Alternativ A (m=0,5, tröskel=0,35) uppfyllde alla tre
+strikt genom att höja tröskeln.
+
+**När deterministisk macro-score finns** (FRED-baserad eller motsvarande,
+kontinuerlig i `[-1, 1]` med backfill för 2019–2026):
+1. Verifiera att scoren är kontinuerlig och backfillad.
+2. Kör grid över `m ∈ {0,9, 1,1, 1,3, 1,5, 1,7}` och `threshold ∈ {0,28, 0,30, 0,32}`.
+3. Välj det par som uppfyller alla tre kraven med marginal ≥ 0,03 och är närmast
+   det ursprungliga (1,7 / 0,30).
+4. Skapa `V5_BASELINE`. `V4_BASELINE` kvar som referens.
+5. Verifiera att de fyra andra seed är byte-identiska med `V4_BASELINE`.
+6. Stäng gapet.
+
+**Viktigt:** kompromissen 0,5 + 0,35 var avsiktlig. Om du höjer vikten utan att
+sänka tröskeln, eller tvärtom, bryter du mot de tre kraven. Båda måste justeras
+tillsammans.
+
+**Verifieringsnotering (tillagd vid registreringen):** med oförändrade vikter
+q/n = 0,6/0,8 uppfyller ingen av gridens 15 kombinationer krav 3 – macro ensam
+ger m/(1,4+m) = 0,39–0,55, över varje tröskel i griden – och krav 2/3 är
+oförenliga för varje m vid tröskel 0,30 oavsett macro-källa, eftersom kraven
+testar `m=+1`, som även en kontinuerlig score kan anta. Plan B kräver därför
+dessutom ett beslut om att antingen omdefiniera krav 3 för en deterministisk
+macro-score (t.ex. att macro ensam får räcka, eller att kraven prövas på
+realistiska score-kvantiler i stället för ±1), eller justera quant-/news-vikten
+i samma ändring.
+
+#### `COMPONENT_DOMINANCE_UNBALANCED`
+
+**Status:** Öppen. Ej åtgärdad i steg 4.
+
+**Beskrivning:** Efter steg 4 är news den största vikten för `macro-swing`
+(0,8/1,9 = 0,421 mot tröskel 0,35). Starkt positivt news (≥ 0,83) räcker ensamt
+för BUY; news = −1 räcker ensamt för SELL. Detta är samma dominansproblem som
+macro hade före steg 4, men med en källbaserad signal istället för ett LLM-label.
+
+**Varför det inte åtgärdades i steg 4:** Steg 4 löste macro-dominansen. Att
+samtidigt balansera news skulle göra PR:en större och kräva eget beslut med egen
+evidens. News-dominans är en annan familj av problem: macro var en gissning som
+styrde, news är en källbaserad signal som styr.
+
+**Möjliga lösningar (kräver eget beslut):**
+- **A:** Höj `entry_threshold` till 0,43. Då ger news ensam 0,421 < 0,43, medan
+  quant + macro ger 0,579 ≥ 0,43. Enkel ändring, men ny tröskel kräver verifiering
+  mot alla scenarier.
+- **B:** Inför en strukturell regel: ingen enskild komponent får dominera scoren.
+  T.ex. max vikt per komponent, eller krav på minst två komponenter för BUY.
+  Detta löser problemet för alla agenter, inte bara `macro-swing`, men kräver
+  designbeslut och påverkar alla seed.
+- **C:** Acceptera news-dominansen. Motivering: news är källbaserat, inte en
+  gissning. `news ≥ 0,83` kräver flera bullish events. `news = −1` vid en enda
+  stark negativ händelse är en legitim SELL-signal.
+
+**Rekommendation:** B är strukturellt riktigt men större. A är enkel men flyttar
+problemet. C är försvarbart men bör inte väljas utan evidens att news-dominans
+faktiskt är skadlig. **Utred innan beslut.**
+
+**Följd om gapet lösas:** `macro-swing`s genom-fingerprint ändras. Autonom
+evolution och parent-kohorter behöver nya PAPER-utfall.
 
 ### Differentiated seed-agent research profiles v1
 
