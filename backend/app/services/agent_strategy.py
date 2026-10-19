@@ -22,6 +22,9 @@ NEWS_SCORE_VERSION = "news-score-v2"
 SCORE_NORMALIZATION_LEGACY_V1 = "legacy-retained-v1"
 SCORE_NORMALIZATION_ACTIVE_V2 = "active-contributors-v2"
 REQUIRED_COMPONENT_GATE_V1 = "required-component-gate-v1"
+# v2 enforces the gate whenever a contract resolves (seed lineage contract or
+# explicit genome contract), also under legacy-retained-v1.
+REQUIRED_COMPONENT_GATE_V2 = "required-component-gate-v2"
 _GATED_COMPONENTS = ("quant", "news", "macro")
 
 
@@ -365,19 +368,22 @@ def evaluate_required_component_gate(
     which would otherwise let a lineage BUY without a component its strategy
     requires (for example balanced-day without Macro). Under v2 the gate is
     therefore always enforced and fails closed when no contract resolves.
-    Legacy v1 keeps its historical PAPER behavior: the gate is recorded as
-    observational evidence unless the genome explicitly opts in through
-    ``required_component_gate_policy``.
+    Since required-component-gate-v2 the gate is also enforced under legacy
+    v1 whenever a contract resolves (every seed lineage), so a missing
+    required component blocks BUY instead of silently diluting the score.
+    Legacy v1 without a resolvable contract stays observational unless the
+    genome explicitly opts in through ``required_component_gate_policy``.
     """
+    required, source = _required_component_contract(genome)
     enforced = (
         normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2
         or str(genome.get("required_component_gate_policy") or "").strip()
         == REQUIRED_COMPONENT_GATE_V1
+        or required is not None
     )
-    required, source = _required_component_contract(genome)
     if required is None:
         return {
-            "version": REQUIRED_COMPONENT_GATE_V1,
+            "version": REQUIRED_COMPONENT_GATE_V2,
             "mode": "enforced" if enforced else "observe_only",
             "decision_effect": "entry_filter_only",
             "contract_source": source,
@@ -392,7 +398,7 @@ def evaluate_required_component_gate(
         if not bool(contribution_available.get(role))
     ]
     return {
-        "version": REQUIRED_COMPONENT_GATE_V1,
+        "version": REQUIRED_COMPONENT_GATE_V2,
         "mode": "enforced" if enforced else "observe_only",
         "decision_effect": "entry_filter_only",
         "contract_source": source,
@@ -405,6 +411,10 @@ def evaluate_required_component_gate(
             else "required_component_unavailable"
         ),
     }
+
+
+# Public name so replay calls the exact live filter instead of a copy.
+evaluate_higher_timeframe_entry_filter = _higher_timeframe_entry_filter
 
 
 def _signed_label(value: str) -> Decimal:

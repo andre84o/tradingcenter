@@ -184,6 +184,25 @@ def scoring_timeframes_for_genome(
     return tuple(values)
 
 
+def higher_timeframe_filter_timeframes(
+    genome: dict[str, Any],
+) -> tuple[int, ...]:
+    htf_filter = genome.get("higher_timeframe_entry_filter")
+    if not isinstance(htf_filter, dict):
+        return ()
+    intervals: set[int] = set()
+    for rule in htf_filter.get("rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        try:
+            interval = int(rule.get("timeframe_minutes"))
+        except (TypeError, ValueError):
+            continue
+        if interval > 0:
+            intervals.add(interval)
+    return tuple(sorted(intervals))
+
+
 def required_timeframes_for_genome(
     genome: dict[str, Any],
 ) -> tuple[int, ...]:
@@ -232,6 +251,10 @@ def required_timeframes_for_genome(
                 continue
             if interval > 0:
                 dynamic.add(interval)
+
+    # The higher-timeframe entry filter is part of the live weighted
+    # decision, so replay must load its timeframes too.
+    dynamic.update(higher_timeframe_filter_timeframes(genome))
 
     return tuple(
         sorted(

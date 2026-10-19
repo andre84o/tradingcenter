@@ -15,7 +15,7 @@ from app.services.agent_strategy import (
     news_unavailable_reason,
 )
 
-AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.4"
+AUDIT_VERSION = "component-availability-genome-reachability-audit-v1.5"
 
 TECHNICALLY_BROKEN = "technically_broken"
 COMPONENT_BLOCKED = "component_blocked"
@@ -612,7 +612,7 @@ def _genome_reachability(
         ],
         "blocking_components": (
             list(required_gate["missing_required_components"])
-            if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2
+            if required_gate["mode"] == "enforced"
             else [
                 role
                 for role in _COMPONENTS

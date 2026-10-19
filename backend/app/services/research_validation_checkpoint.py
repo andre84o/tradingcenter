@@ -14,7 +14,10 @@ from app.services.research_timeframe_synthesis import (
     TIMEFRAME_SYNTHESIS_VERSION,
     is_synthetic_timeframe,
 )
+from app.services.backtest import REPLAY_SEMANTICS_LIVE_ALIGNED
 from app.services.strategy_registry import (
+    WEIGHTED_SIGNAL_V1,
+    get_strategy_definition,
     required_timeframes_for_genome,
 )
 
@@ -109,6 +112,16 @@ def validation_checkpoint_fingerprint(
             payload["execution"][
                 "timeframe_synthesis_version"
             ] = TIMEFRAME_SYNTHESIS_VERSION
+    if (
+        isinstance(genome, dict)
+        and get_strategy_definition(genome).strategy_type
+        == WEIGHTED_SIGNAL_V1.strategy_type
+    ):
+        # Only weighted genomes change decisions under live-aligned replay,
+        # so only their checkpoints are invalidated by the new semantics.
+        payload["execution"][
+            "replay_decision_semantics"
+        ] = REPLAY_SEMANTICS_LIVE_ALIGNED
     if (
         isinstance(genome, dict)
         and genome_uses_history_engine(genome)

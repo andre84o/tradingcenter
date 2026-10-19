@@ -8,10 +8,12 @@ from typing import Any, Iterable
 
 from app.domain.models import BacktestMode
 from app.services.backtest import (
+    REPLAY_SEMANTICS_LIVE_ALIGNED,
     EntryGate,
     PreparedMultitimeframeBacktest,
     ProgressCallback,
     prepare_multitimeframe_backtest,
+    replay_strategy_timeframes,
     run_multitimeframe_backtest,
 )
 from app.services.historical_structure_cache import (
@@ -23,10 +25,6 @@ from app.services.historical_liquidity import (
 from app.services.selection_bias import (
     build_walk_forward_selection_bias_evidence,
 )
-from app.services.strategy_registry import (
-    required_timeframes_for_genome,
-)
-
 ZERO = Decimal("0")
 ONE = Decimal("1")
 ONE_HUNDRED = Decimal("100")
@@ -530,9 +528,11 @@ def evaluate_walk_forward_window(
     max_volume_participation_pct: Decimal = (
         DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
     ),
+    replay_semantics: str = REPLAY_SEMANTICS_LIVE_ALIGNED,
 ) -> dict[str, Any]:
-    strategy_timeframes = required_timeframes_for_genome(
-        genome
+    strategy_timeframes = replay_strategy_timeframes(
+        genome,
+        replay_semantics,
     )
     strategy_sets = {
         interval: candle_sets[interval]
@@ -599,6 +599,7 @@ def evaluate_walk_forward_window(
         max_volume_participation_pct=(
             max_volume_participation_pct
         ),
+        replay_semantics=replay_semantics,
     )
 
     base_candles = candle_sets.get(base_interval_minutes)

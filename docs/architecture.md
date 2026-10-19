@@ -640,11 +640,11 @@ When snapshot mode is enabled, Shared Intelligence reads the latest fresh persis
 
 ## Required-component gate and score normalization
 
-Three stages are separate: (1) `required-component-gate-v1` capability gate from `seed_genome_capability.py`, (2) score normalization (`legacy-retained-v1` or `active-contributors-v2`), (3) strategy threshold, followed by the critic and higher-timeframe entry filters. The gate is BUY-only and never blocks exits. Under `active-contributors-v2` it is always enforced and fails closed when no contract resolves, so rescaling over available contributors can never let a lineage buy without a component it requires. Under `legacy-retained-v1` it is recorded as observational (`mode=observe_only`) to preserve historical PAPER behavior unless a genome explicitly sets `required_component_gate_policy: required-component-gate-v1`. Seeds remain `legacy-retained-v1`.
+Three stages are separate: (1) `required-component-gate-v2` capability gate from `seed_genome_capability.py`, (2) score normalization (`legacy-retained-v1` or `active-contributors-v2`), (3) strategy threshold, followed by the critic and higher-timeframe entry filters. The gate is BUY-only and never blocks exits. Under `active-contributors-v2` it is always enforced and fails closed when no contract resolves, so rescaling over available contributors can never let a lineage buy without a component it requires. Since `required-component-gate-v2` it is also enforced under `legacy-retained-v1` whenever a contract resolves (every seed lineage, or an explicit `required_components` genome contract): a missing required component returns HOLD with `reason=required_component_unavailable` instead of silently diluting the score. A legacy genome without a resolvable contract stays observational unless it sets `required_component_gate_policy: required-component-gate-v1`. Seeds remain `legacy-retained-v1`.
 
-Both policies share one pure scorer, `score_agent` in `agent_strategy.py`, recorded as `score_formula_version=score-agent-availability-v2` in each weighted decision snapshot. An unavailable component never adds a numerator term, whatever value it carries; a missing availability entry counts as unavailable, and an available component without a value is an error. `legacy-retained-v1` keeps the weights of *temporarily* unavailable components (News/Macro outage, a failed legacy AI chief) in the denominator, so missing evidence dilutes rather than inflates the score. The structurally absent Python-Chief reserve is excluded in Python-chief mode only; with the legacy AI-chief engine the chief weight stays, so a failed chief cannot raise the score. Persisted decisions keep their stored score, denominator and formula version and are never recomputed; only new evaluations use this denominator. FAITHFUL replay deliberately still keeps the pre-fix chief reserve in its legacy denominator until a separate replay decision.
+Both policies share one pure scorer, `score_agent` in `agent_strategy.py`, recorded as `score_formula_version=score-agent-availability-v2` in each weighted decision snapshot. An unavailable component never adds a numerator term, whatever value it carries; a missing availability entry counts as unavailable, and an available component without a value is an error. `legacy-retained-v1` keeps the weights of *temporarily* unavailable components (News/Macro outage, a failed legacy AI chief) in the denominator, so missing evidence dilutes rather than inflates the score. The structurally absent Python-Chief reserve is excluded in Python-chief mode only; with the legacy AI-chief engine the chief weight stays, so a failed chief cannot raise the score. Persisted decisions keep their stored score, denominator and formula version and are never recomputed; only new evaluations use this denominator. Live-aligned replay (`replay-decision-semantics-v2`, below) uses the same live denominator; experiments frozen under `replay-decision-semantics-v1` keep the pre-fix chief reserve.
 
-The reachability audit (`component-availability-genome-reachability-audit-v1.4`, aligned with `score-agent-availability-v2`) classifies each lineage/symbol as `technically_broken`, `component_blocked`, `mathematically_unreachable`, `reachable_but_currently_below_threshold`, `legitimately_hold` or `ready`, with the exact blocking gate, score denominator components, critic veto and higher-timeframe filter state.
+The reachability audit (`component-availability-genome-reachability-audit-v1.5`, aligned with `score-agent-availability-v2` and `required-component-gate-v2`) classifies each lineage/symbol as `technically_broken`, `component_blocked`, `mathematically_unreachable`, `reachable_but_currently_below_threshold`, `legitimately_hold` or `ready`, with the exact blocking gate, score denominator components, critic veto and higher-timeframe filter state.
 
 ## PAPER agent diagnostics v1
 
@@ -977,6 +977,13 @@ Backtesting uses the same deterministic Quant, Risk Guard and paper execution lo
 
 Historical candles are aligned by close time. A higher-timeframe candle is never visible before it has closed.
 
+### Replay decision semantics
+
+Every walk-forward execution protocol freezes `replay_decision_semantics`:
+
+- `replay-decision-semantics-v2` (new protocols, direct backtests and Research candidate validation) replays the live weighted decision through the same functions: `score_agent` with the live Python-Chief denominator, `evaluate_required_component_gate` as a BUY veto (seed contracts are enforced, so lineages that require News/Macro cannot BUY in replay) and the live `higher-timeframe-entry-filter-v1` over 4h/1d history (`required_timeframes_for_genome` now includes the filter's timeframes). The Claude Critic veto is **not replayable**: it depends on an LLM output with no point-in-time history, so replay never applies it (`critic_veto=not_replayable_no_historical_llm_output`). Live order-book imbalance remains 0 in history.
+- `replay-decision-semantics-v1` is the pre-alignment replay (chief reserve in the legacy denominator, no live entry vetoes, v2 required-gate score cap, RESEARCH on raw Quant). Protocols frozen before the key existed resolve to v1, so queued, in-flight and historical experiments finish and stay reproducible unchanged; their results are not comparable with v2 experiments. Research candidate checkpoints of `weighted_signal_v1` genomes carry the semantics version, so incompatible checkpoints are not reused; other strategy types keep their checkpoints.
+
 ### FAITHFUL mode
 
 "faithful" keeps the same Quant component weight used by the live genome.
@@ -997,7 +1004,7 @@ It must not be treated as a full replay of the live AI strategy.
 
 ### RESEARCH mode
 
-"research" normalizes the multi-timeframe Quant signal to study the deterministic Quant/timeframe genome independently.
+Under `replay-decision-semantics-v2` "research" scores a `weighted_signal_v1` genome exactly like "faithful" (genome weights, live denominator and live entry vetoes); it differs only in allowing research-only strategy types. Normalized raw multi-timeframe Quant, to study the deterministic Quant/timeframe signal in isolation, requires the explicit `research_raw_quant_score=True` opt-out, which also skips every agent veto and is therefore not agent-architecture evidence.
 
 This mode is for:
 

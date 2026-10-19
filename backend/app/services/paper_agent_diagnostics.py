@@ -22,16 +22,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import logging
 from decimal import Decimal, InvalidOperation
 from statistics import median
 from typing import Any, Callable, Iterable
 
 from app.services.agent_strategy import (
+    SCORE_FORMULA_VERSION,
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
     evaluate_required_component_gate,
+    score_agent,
 )
 from app.services.loss_path_analyzer import estimate_break_even_mfe_pct
+
+logger = logging.getLogger(__name__)
 
 DIAGNOSTICS_VERSION = "paper-agent-diagnostics-v1"
 
@@ -123,51 +128,53 @@ def score_under_policy(
     policy: str,
     python_chief: bool = True,
     chief_score: Any = 0,
+    score_formula_version: str | None = None,
 ) -> tuple[Decimal, Decimal]:
     """Recompute a persisted decision's weighted score under ``policy``.
 
-    ``legacy-retained-v1`` here is the pre-``score-agent-availability-v2``
-    formula (Python-Chief reserve kept in the denominator) that produced the
-    persisted PAPER decisions this diagnostic analyses. The current runtime
-    legacy formula equals ``SCORE_NORMALIZATION_CONFIGURED_COMPONENTS``.
+    Delegates to the runtime ``score_agent``. For ``legacy-retained-v1`` the
+    denominator follows the decision's persisted ``score_formula_version``:
+    the current version excludes the Python-Chief reserve, while a missing
+    (pre-``score-agent-availability-v2``) version keeps it, as those
+    decisions were scored. Either way an unavailable component adds no
+    numerator term; pre-fix decisions only differ from their stored score if
+    an unavailable output carried a non-neutral value.
     """
-    w = {
+    configured_weights = {
         role: _d(weights.get(role), ONE)
         for role in ("quant", "news", "macro", "chief")
     }
-    values = {
-        role: _d(components.get(role), ZERO) for role in _COMPONENTS
-    }
-    chief = ZERO if python_chief else _d(chief_score, ZERO)
-    if policy == SCORE_NORMALIZATION_ACTIVE_V2:
-        denominator = sum(
-            (
-                abs(w[role])
-                for role in _COMPONENTS
-                if contribution_available.get(role)
-            ),
-            ZERO,
-        ) + (
-            abs(w["chief"])
-            if not python_chief and contribution_available.get("chief")
-            else ZERO
-        )
-    elif policy == SCORE_NORMALIZATION_CONFIGURED_COMPONENTS:
-        denominator = sum((abs(w[role]) for role in _COMPONENTS), ZERO)
-        if not python_chief:
-            denominator += abs(w["chief"])
-    else:
-        denominator = sum((abs(value) for value in w.values()), ZERO)
-    if denominator <= ZERO:
-        denominator = ONE
-    numerator = (
-        values["quant"] * w["quant"]
-        + values["news"] * w["news"]
-        + values["macro"] * w["macro"]
-        + chief * w["chief"]
+    chief_available = not python_chief and bool(
+        contribution_available.get("chief")
     )
-    score = max(-ONE, min(ONE, numerator / denominator))
-    return score, denominator
+    availability = {
+        role: bool(contribution_available.get(role))
+        for role in _COMPONENTS
+    }
+    availability["chief"] = chief_available
+    if policy == SCORE_NORMALIZATION_ACTIVE_V2:
+        normalization_policy = SCORE_NORMALIZATION_ACTIVE_V2
+        exclude_reserve = python_chief
+    elif policy == SCORE_NORMALIZATION_CONFIGURED_COMPONENTS:
+        normalization_policy = SCORE_NORMALIZATION_LEGACY_V1
+        exclude_reserve = python_chief
+    else:
+        normalization_policy = SCORE_NORMALIZATION_LEGACY_V1
+        exclude_reserve = (
+            python_chief
+            and score_formula_version == SCORE_FORMULA_VERSION
+        )
+    result = score_agent(
+        genome={"weights": configured_weights},
+        quant=_d(components.get("quant"), ZERO),
+        news=_d(components.get("news"), ZERO),
+        macro=_d(components.get("macro"), ZERO),
+        chief=ZERO if python_chief else _d(chief_score, ZERO),
+        component_availability=availability,
+        normalization_policy=normalization_policy,
+        exclude_python_chief_reserve=exclude_reserve,
+    )
+    return result.score, result.denominator
 
 
 def compare_score_normalization(
@@ -179,7 +186,11 @@ def compare_score_normalization(
 
         {"lineage", "genome", "components", "contribution_available"|None,
          "higher_timeframe_passed"|None, "critic_block_entry",
-         "python_chief"}
+         "python_chief", "score_formula_version"|None}
+
+    The legacy policy uses each decision's persisted formula version;
+    decisions without one are scored with the pre-fix legacy formula and
+    counted in ``legacy_formula_decisions`` with a logged warning.
 
     The required-component gate, score normalization and strategy threshold
     are evaluated as three separate stages.
@@ -190,6 +201,7 @@ def compare_score_normalization(
         SCORE_NORMALIZATION_CONFIGURED_COMPONENTS,
     )
     by_lineage: dict[str, dict[str, Any]] = {}
+    legacy_formula_decisions = 0
     for row in rows:
         lineage = str(row.get("lineage") or "unknown")
         genome = row.get("genome") or {}
@@ -248,6 +260,9 @@ def compare_score_normalization(
             row.get("higher_timeframe_passed") is not False
             and not bool(row.get("critic_block_entry"))
         )
+        score_formula_version = row.get("score_formula_version")
+        if score_formula_version is None:
+            legacy_formula_decisions += 1
         scores: dict[str, Decimal] = {}
         for policy in policies:
             score, _ = score_under_policy(
@@ -256,6 +271,7 @@ def compare_score_normalization(
                 contribution_available=available,
                 policy=policy,
                 python_chief=bool(row.get("python_chief", True)),
+                score_formula_version=score_formula_version,
             )
             scores[policy] = score
             bucket["scores"][policy].append(float(score))
@@ -326,8 +342,15 @@ def compare_score_normalization(
                 bucket["unavailable_component_score_delta"]
             ),
         }
+    if legacy_formula_decisions:
+        logger.warning(
+            "score normalization comparison: %s decisions lack "
+            "score_formula_version; scored with the pre-fix legacy formula",
+            legacy_formula_decisions,
+        )
     return {
         "version": DIAGNOSTICS_VERSION,
+        "legacy_formula_decisions": legacy_formula_decisions,
         "policies": list(policies),
         "stages": [
             "required_component_gate",
@@ -710,6 +733,8 @@ def replay_weighted_genome(
             weights=weights,
             contribution_available={role: True for role in _COMPONENTS},
             policy=SCORE_NORMALIZATION_LEGACY_V1,
+            # The ablation replays the current seed runtime formula.
+            score_formula_version=SCORE_FORMULA_VERSION,
         )
         scored.append((item, score))
 
