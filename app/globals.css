@@ -284,17 +284,41 @@ body {
 .sage-dashboard .glass-card::after {
   display: none;
 }
-/* fixed-height tiles scroll internally — keep the scrollbar quiet */
-.sage-dashboard .sage-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: #cfdcd1 transparent;
+/* fixed-height tiles scroll internally — keep the scrollbar quiet.
+   Chrome/Edge drop the ::-webkit-scrollbar styling as soon as the standard
+   scrollbar-width/scrollbar-color properties are set and render the native
+   thin bar instead, which on Windows has arrow buttons and a square track
+   that poke past the tile's rounded corners. So the standard properties go
+   to Firefox only, and WebKit gets an explicit thumb-only bar whose track
+   is inset by the corner radius. */
+@supports (-moz-appearance: none) {
+  .sage-dashboard .sage-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #cfdcd1 transparent;
+  }
 }
 .sage-dashboard .sage-scroll::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
+}
+.sage-dashboard .sage-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.sage-dashboard .sage-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 1rem; /* matches rounded-2xl so the thumb never reaches the corner */
+}
+.sage-dashboard .sage-scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }
 .sage-dashboard .sage-scroll::-webkit-scrollbar-thumb {
   background: #cfdcd1;
   border-radius: 9999px;
+}
+.sage-dashboard .sage-scroll::-webkit-scrollbar-thumb:hover {
+  background: #b9cbbd;
 }
 .sage-dashboard .eyebrow {
   color: #64748b;

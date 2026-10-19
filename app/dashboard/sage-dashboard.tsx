@@ -129,7 +129,7 @@ const H = {
   intel: 278,
   signals: 480,
   actions: 480,
-  latest: 280,
+  latest: 400,
   edge: 658,
   strategy: 882,
   champion: 882,

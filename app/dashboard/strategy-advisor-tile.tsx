@@ -456,7 +456,7 @@ function EvidenceDetails({ evidence }: { evidence: Record<string, unknown> }) {
     <details className="text-xs">
       <summary className="cursor-pointer text-slate-500">{t.evidence}</summary>
       <pre
-        className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg p-2 text-slate-600"
+        className="sage-scroll mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg p-2 text-slate-600"
         style={{ background: SAGE.SURFACE }}
       >
         {formatEvidence(evidence)}
