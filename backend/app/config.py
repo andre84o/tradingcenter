@@ -610,6 +610,10 @@ class Settings(BaseSettings):
             self.market_data_provider == "okx"
             and self.execution_mode == ExecutionMode.PAPER
         ):
+            if self.market_data_provider != "okx":
+                raise ValueError(
+                    "OKX cutover requires MARKET_DATA_PROVIDER=okx"
+                )
             if not self.okx_paper_cutover_enabled:
                 raise ValueError(
                     "OKX PAPER is not approved: "
