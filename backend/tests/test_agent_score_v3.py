@@ -7,7 +7,6 @@ from app.domain.models import BacktestMode
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
-    SEED_AGENT_GENOMES,
     evaluate_agent_signal,
 )
 from app.services.backtest import (
@@ -28,6 +27,11 @@ from tests.agent_score_v3_baseline import (
     V3_LIVE_BASELINE,
     V3_REPLAY_BASELINE,
 )
+from tests.seed_genome_history import pre_step4_seed_genomes
+
+# The legacy, V2 and V3 baselines were frozen with the pre-step-4
+# macro-swing genome (see tests/seed_genome_history.py).
+SEED_AGENT_GENOMES = pre_step4_seed_genomes()
 
 GATE_CHANGE = "required_component_gate_enforced:"
 

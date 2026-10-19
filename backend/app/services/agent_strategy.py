@@ -128,8 +128,11 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
                 },
             ],
         },
-        "weights": {"quant": 0.6, "news": 0.8, "macro": 1.7, "chief": 0.9},
-        "entry_threshold": 0.30,
+        # Macro is a binary LLM label (MISSING_DETERMINISTIC_MACRO_SCORE):
+        # 0.5 keeps it from reaching the entry threshold on its own, and the
+        # 0.35 threshold keeps Quant alone from reaching it as well.
+        "weights": {"quant": 0.6, "news": 0.8, "macro": 0.5, "chief": 0.9},
+        "entry_threshold": 0.35,
         "exit_threshold": 0.27,
         "min_confidence": 0.30,
         "risk_per_trade_pct": 0.009,
