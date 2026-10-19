@@ -996,7 +996,15 @@ export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: n
     synthesize: async () => apiPost(apiUrl, "/v1/advisor/ai-synthesis", await requireAccessToken(supabase)),
   };
   return (
-    <StrategyAdvisorView report={s.data} loading={s.loading} error={s.error} onRefresh={s.reload} actions={actions} maxH={maxH} />
+    <StrategyAdvisorView
+      report={s.data}
+      loading={s.loading}
+      refreshing={s.refreshing}
+      error={s.error}
+      onRefresh={s.reload}
+      actions={actions}
+      maxH={maxH}
+    />
   );
 }
 
@@ -1004,6 +1012,7 @@ export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: n
 export function StrategyAdvisorView({
   report,
   loading,
+  refreshing = false,
   error,
   onRefresh,
   actions,
@@ -1011,6 +1020,7 @@ export function StrategyAdvisorView({
 }: {
   report: AdvisorReport | null;
   loading: boolean;
+  refreshing?: boolean;
   error: string | null;
   onRefresh: () => void;
   actions?: AdvisorActions;
@@ -1074,8 +1084,29 @@ export function StrategyAdvisorView({
               {aiState.busy ? t.aiRunning : t.aiExplain}
             </button>
           )}
-          <button onClick={onRefresh} className="rounded-lg border px-3 py-1 text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: SAGE.BORDER }}>
-            {t.refresh}
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={refreshing}
+            aria-busy={refreshing}
+            title={t.refresh}
+            aria-label={t.refresh}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border text-slate-600 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+            style={{ borderColor: SAGE.BORDER }}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+              <path d="M13.5 2.5v3h-3" />
+            </svg>
           </button>
         </div>
       </div>

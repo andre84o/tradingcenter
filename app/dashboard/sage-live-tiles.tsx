@@ -217,22 +217,30 @@ function useToken() {
 
 type Loadable<T> = { data: T | null; error: string | null; loading: boolean };
 
-/** Runs `load` on mount (and every `pollMs`), exposing loading/error state. */
+/**
+ * Runs `load` on mount (and every `pollMs`), exposing loading/error state.
+ * `refreshing` is true only while a manual `reload()` is in flight, so a
+ * tile can show a spinner without clearing the data it already renders.
+ */
 export function useLoad<T>(
   deps: unknown[],
   load: (getToken: () => Promise<string>, force: boolean) => Promise<T>,
   pollMs?: number,
-): Loadable<T> & { reload: () => void } {
+): Loadable<T> & { reload: () => void; refreshing: boolean } {
   const getToken = useToken();
   const [state, setState] = useState<Loadable<T>>({ data: null, error: null, loading: true });
   const [tick, setTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const manualRunRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
-    const run = (force: boolean) =>
-      loadRef
+    const run = (force: boolean, manual = false) => {
+      const runId = manual ? ++manualRunRef.current : 0;
+      if (manual) setRefreshing(true);
+      return loadRef
         .current(getToken, force)
         .then((data) => {
           if (!cancelled) setState({ data, error: null, loading: false });
@@ -240,8 +248,13 @@ export function useLoad<T>(
         .catch((e: unknown) => {
           if (!cancelled)
             setState((s) => ({ ...s, error: e instanceof Error ? e.message : "Unavailable", loading: false }));
+        })
+        .finally(() => {
+          // Only the latest manual run may clear the spinner.
+          if (manual && runId === manualRunRef.current) setRefreshing(false);
         });
-    run(tick > 0);
+    };
+    run(tick > 0, tick > 0);
     const id = pollMs ? window.setInterval(() => run(true), pollMs) : undefined;
     return () => {
       cancelled = true;
@@ -250,7 +263,7 @@ export function useLoad<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick, pollMs]);
 
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  return { ...state, refreshing, reload: () => setTick((t) => t + 1) };
 }
 
 function Status({ s, empty }: { s: Loadable<unknown>; empty?: string }) {
