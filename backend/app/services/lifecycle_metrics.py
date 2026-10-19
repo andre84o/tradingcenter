@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-LIFECYCLE_METRIC_VERSION = "lifecycle-r-v1"
+LIFECYCLE_METRIC_VERSION = "lifecycle-r-trading-only-v2"
 ZERO = Decimal("0")
 
 
@@ -61,7 +61,7 @@ def compute_lifecycle_r_evidence(
         ),
         "pnl_semantics": (
             "actual_fill_cashflows_including_exchange_fees_"
-            "and_realized_slippage_minus_entry_cycle_ai_cost"
+            "and_realized_slippage_excluding_ai_overhead"
         ),
         "entry_trade_ids": entry_trade_ids,
     }
@@ -175,9 +175,9 @@ def compute_lifecycle_r_evidence(
             snapshot=base_snapshot,
         )
 
-    pnl_raw = outcome.get(
-        "economic_pnl_after_entry_ai_cost_usd"
-    )
+    # Use the fill-based P&L for lifecycle R. Historic AI-inclusive
+    # economics are retained untouched for platform cost attribution.
+    pnl_raw = outcome.get("net_trade_pnl_usd")
     if pnl_raw is None:
         return _blocked(
             "MISSING_LIFECYCLE_PNL",
