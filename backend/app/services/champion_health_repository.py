@@ -67,7 +67,7 @@ class PostgresChampionHealthRepository:
                     champion = await cur.fetchone()
                     if champion is None:
                         return {
-                            "version": "champion-health-v1",
+                            "version": "champion-health-trading-only-v2",
                             "status": "NO_CHAMPION",
                             "authority": {
                                 "observational_only": True,
@@ -83,6 +83,7 @@ class PostgresChampionHealthRepository:
                           outcome,
                           net_return_pct,
                           excess_return_pct,
+                          net_trade_pnl_usd,
                           economic_pnl_after_entry_ai_cost_usd,
                           mfe_pct,
                           mae_pct
