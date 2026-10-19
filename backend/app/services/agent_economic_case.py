@@ -78,7 +78,6 @@ DEFAULT_FORWARD_HORIZON = 240
 
 # Profitability finding code -> economic problem, in priority order.
 _FINDING_PROBLEMS: tuple[tuple[str, str], ...] = (
-    ("ai_cost_exceeds_profit", PROBLEM_AI_COST),
     ("friction_destroys_edge", PROBLEM_FEES),
     ("entries_without_opportunity", PROBLEM_BAD_ENTRIES),
     ("profit_giveback", PROBLEM_BAD_EXITS),
