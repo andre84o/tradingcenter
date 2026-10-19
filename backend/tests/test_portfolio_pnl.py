@@ -152,3 +152,37 @@ def test_endpoint_validates_and_returns_period(monkeypatch) -> None:
         assert response.status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+def test_postgres_repository_lists_baselines_with_bounded_query(monkeypatch) -> None:
+    from app.services.postgres_repositories import PostgresColonyRepository
+
+    captured: list[tuple[str, tuple]] = []
+
+    async def fake_fetchall(self, sql, params=None):
+        captured.append((" ".join(sql.split()), params))
+        return [
+            {"risk_date": date(2026, 10, 13), "starting_net_equity_usd": Decimal("500"), "created_at": None},
+            {"risk_date": "2026-10-14", "starting_net_equity_usd": "510.5", "created_at": None},
+        ]
+
+    monkeypatch.setattr(PostgresColonyRepository, "_fetchall", fake_fetchall)
+    repository = PostgresColonyRepository.__new__(PostgresColonyRepository)
+    rows = _run(
+        repository.list_colony_daily_baselines(start_date=date(2026, 10, 13), end_date=date(2026, 10, 20))
+    )
+    assert [r["risk_date"] for r in rows] == [date(2026, 10, 13), date(2026, 10, 14)]
+    assert rows[1]["starting_net_equity_usd"] == Decimal("510.5")
+    sql, params = captured[0]
+    assert "from public.colony_daily_risk" in sql
+    assert "order by risk_date asc" in sql
+    assert params == (date(2026, 10, 13), date(2026, 10, 20))
+
+
+def test_both_colony_repositories_expose_the_baseline_listing() -> None:
+    from app.services.colony_repository import SupabaseColonyRepository
+    from app.services.postgres_repositories import PostgresColonyRepository
+
+    for cls in (SupabaseColonyRepository, PostgresColonyRepository):
+        assert callable(getattr(cls, "list_colony_daily_baselines"))
+        assert callable(getattr(cls, "get_colony_risk_net_equity"))

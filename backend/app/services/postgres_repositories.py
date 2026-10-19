@@ -1771,6 +1771,55 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Postgres colony daily baseline failed: {exc}"
             ) from exc
 
+    async def list_colony_daily_baselines(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> list[dict[str, Any]]:
+        """Persisted start-of-day colony equity rows, ascending by date.
+
+        Read-only view over the same ``colony_daily_risk`` baselines the
+        daily loss guard uses, for dashboard period P&L.
+        """
+
+        try:
+            rows = await self._fetchall(
+                """
+                select risk_date, starting_net_equity_usd, created_at
+                  from public.colony_daily_risk
+                 where risk_date >= %s
+                   and risk_date <= %s
+                 order by risk_date asc
+                 limit 400
+                """,
+                (start_date, end_date),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres colony daily baselines failed: {exc}"
+            ) from exc
+        baselines: list[dict[str, Any]] = []
+        for row in rows or []:
+            risk_date = row.get("risk_date")
+            if isinstance(risk_date, datetime):
+                risk_date = risk_date.date()
+            elif not isinstance(risk_date, date):
+                try:
+                    risk_date = date.fromisoformat(str(risk_date))
+                except ValueError:
+                    continue
+            baselines.append(
+                {
+                    "risk_date": risk_date,
+                    "starting_net_equity_usd": Decimal(
+                        str(row["starting_net_equity_usd"])
+                    ),
+                    "created_at": row.get("created_at"),
+                }
+            )
+        return baselines
+
     async def get_agent(self, agent_id: UUID | str) -> dict[str, Any]:
         try:
             row = await self._fetchone(
