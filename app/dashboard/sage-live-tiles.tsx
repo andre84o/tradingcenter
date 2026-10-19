@@ -750,7 +750,10 @@ export function ResearchTiles({
 
   const stability = useLoad([apiUrl], async (getToken, force) => {
     const token = await getToken();
-    const symbols = ["BTC/USD", "ETH/USD"];
+    const active = await apiGet<{ symbols: string[] }>(
+      apiUrl, "/v1/market-data/active", token, force,
+    ).catch(() => ({ symbols: ["BTC/USD", "ETH/USD"] }));
+    const symbols = active.symbols;
     const rows = await Promise.all(
       symbols.map((symbol) =>
         apiGet<IndicatorStabilityResult>(
