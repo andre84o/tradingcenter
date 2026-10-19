@@ -110,6 +110,8 @@ def test_learning_worker_runs_gated_paper_analysis(monkeypatch) -> None:
         ("KRAKEN_WS_V2", "paper", "kraken"),
         ("kraken", "paper", "kraken"),
         ("okx", "kraken", "okx"),
+        ("okx_ws_v5_tickers", "paper", "okx"),
+        ("OKX_WS_V5_BBO_BOOKS5", "paper", "okx"),
         (None, "kraken", "kraken"),
     ],
 )
