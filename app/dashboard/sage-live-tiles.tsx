@@ -224,7 +224,7 @@ type Loadable<T> = { data: T | null; error: string | null; loading: boolean };
  */
 export function useLoad<T>(
   deps: unknown[],
-  load: (getToken: () => Promise<string>, force: boolean) => Promise<T>,
+  load: (getToken: () => Promise<string>, force: boolean, manual: boolean) => Promise<T>,
   pollMs?: number,
 ): Loadable<T> & { reload: () => void; refreshing: boolean } {
   const getToken = useToken();
@@ -241,7 +241,7 @@ export function useLoad<T>(
       const runId = manual ? ++manualRunRef.current : 0;
       if (manual) setRefreshing(true);
       return loadRef
-        .current(getToken, force)
+        .current(getToken, force, manual)
         .then((data) => {
           if (!cancelled) setState({ data, error: null, loading: false });
         })

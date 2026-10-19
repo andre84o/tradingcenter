@@ -987,7 +987,10 @@ export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: n
   const supabase = useMemo(() => createClient(), []);
   const s = useLoad(
     [apiUrl],
-    async (getToken, force) => apiGet<AdvisorReport>(apiUrl, "/v1/advisor/report", await getToken(), force),
+    // A manual refresh asks the API to rebuild the report; polling reuses
+    // the API's short server-side cache.
+    async (getToken, force, manual) =>
+      apiGet<AdvisorReport>(apiUrl, manual ? "/v1/advisor/report?refresh=true" : "/v1/advisor/report", await getToken(), force),
     120_000,
   );
   const actions: AdvisorActions = {

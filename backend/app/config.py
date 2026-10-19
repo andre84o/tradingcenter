@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     advisor_auto_hypothesis_daily_limit: int = 1
     advisor_inactivity_window_days: int = 90
     advisor_followup_enabled: bool = False
+    # The deterministic advisor report is expensive (tens of evidence
+    # queries over 90 days of decisions). The API keeps the last built
+    # report per window for this many seconds and serves concurrent
+    # requests from one build; 0 disables the cache. Read-only.
+    advisor_report_cache_seconds: int = 120
 
     bea_api_key: str = ""
     bls_api_key: str = ""
@@ -924,6 +929,10 @@ class Settings(BaseSettings):
         if not 14 <= self.advisor_inactivity_window_days <= 120:
             raise ValueError(
                 "ADVISOR_INACTIVITY_WINDOW_DAYS must be between 14 and 120"
+            )
+        if not 0 <= self.advisor_report_cache_seconds <= 3600:
+            raise ValueError(
+                "ADVISOR_REPORT_CACHE_SECONDS must be between 0 and 3600"
             )
         if (
             self.research_auto_parameter_evolution_enabled

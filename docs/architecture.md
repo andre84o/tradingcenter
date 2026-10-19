@@ -775,6 +775,8 @@ A separate default-off `champion-health-halt-v1` consumer may set the exact ACTI
 
 **Database.** Migration 077 widens `agents_execution_halt_reason_check` to the exact `CHAMPION_HEALTH_DEGRADED_V1:<sha256>` shape that `champion-health-halt-v1` writes, which the original constraint rejected. Migration 078 adds the synthesis cache table.
 
+**Report cache and error visibility.** Building the report runs tens of evidence queries, so the API keeps the last built report per `(decision_hours, outcome_days)` in process memory for `ADVISOR_REPORT_CACHE_SECONDS` (default 120, `0` disables) and serializes concurrent builds for the same window behind one lock (single-flight). `GET /v1/advisor/report?refresh=true` bypasses the cache, which is what the dashboard refresh button sends; the AI synthesis and queue endpoints read the cached report, and a successful queue invalidates it. The cache holds the deterministic report only; the AI synthesis is attached per request from its own fingerprinted table. Separately, the API registers an unhandled-exception handler that returns `500 {"detail": "Internal server error"}` with CORS headers for an allowed origin, because Starlette builds that response outside the CORS middleware and the browser would otherwise report only "Failed to fetch".
+
 
 ## Agent Strategy Advisor phase 3: Autonomous Learning Integration
 

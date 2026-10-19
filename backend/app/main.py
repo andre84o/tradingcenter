@@ -1,11 +1,14 @@
 import asyncio
 import hashlib
+import logging
 import math
+import time
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.dependencies.auth import require_authenticated_user
@@ -193,6 +196,47 @@ if _app_settings.cors_allowed_origin_list:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
+_logger = logging.getLogger("tradingcenter.api")
+
+
+def _cors_headers_for(request: Request) -> dict[str, str]:
+    """CORS headers for an allowed origin, mirroring CORSMiddleware.
+
+    Starlette builds unhandled-exception responses outside the middleware
+    stack, so a 500 would otherwise reach the browser without CORS headers
+    and surface only as an opaque "Failed to fetch".
+    """
+
+    origin = request.headers.get("origin")
+    if not origin or origin not in _app_settings.cors_allowed_origin_list:
+        return {}
+    return {
+        "access-control-allow-origin": origin,
+        "access-control-allow-credentials": "true",
+        "vary": "Origin",
+    }
+
+
+async def _unhandled_exception_handler(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    _logger.error(
+        "unhandled_exception method=%s path=%s error=%s",
+        request.method,
+        request.url.path,
+        exc,
+        exc_info=exc,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers=_cors_headers_for(request),
+    )
+
+
+app.add_exception_handler(Exception, _unhandled_exception_handler)
 
 public_api = APIRouter(prefix="/v1")
 protected_api = APIRouter(
@@ -1144,6 +1188,66 @@ async def _build_advisor_report(
     return build_agent_advisor_report(evidence)
 
 
+_ADVISOR_REPORT_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+_ADVISOR_REPORT_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
+
+
+def _invalidate_advisor_report_cache() -> None:
+    _ADVISOR_REPORT_CACHE.clear()
+    _ADVISOR_REPORT_LOCKS.clear()
+
+
+async def _cached_advisor_report(
+    repository,
+    *,
+    decision_hours: int,
+    outcome_days: int,
+    refresh: bool = False,
+) -> dict:
+    """Serve the deterministic report from a short process-local cache.
+
+    Concurrent callers for the same window share one build (single-flight)
+    so a slow report is computed once, and the finished report is kept for
+    ADVISOR_REPORT_CACHE_SECONDS. ``refresh`` forces a rebuild. Callers get
+    a shallow copy so attaching per-request data never mutates the cache.
+    """
+
+    ttl = int(getattr(get_settings(), "advisor_report_cache_seconds", 0) or 0)
+    if ttl <= 0:
+        return await _build_advisor_report(
+            repository,
+            decision_hours=decision_hours,
+            outcome_days=outcome_days,
+        )
+
+    key = (decision_hours, outcome_days)
+
+    def _fresh() -> dict | None:
+        hit = _ADVISOR_REPORT_CACHE.get(key)
+        if hit is None or time.monotonic() - hit[0] >= ttl:
+            return None
+        return dict(hit[1])
+
+    if not refresh:
+        cached = _fresh()
+        if cached is not None:
+            return cached
+
+    lock = _ADVISOR_REPORT_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        if not refresh:
+            cached = _fresh()
+            if cached is not None:
+                return cached
+        report = await _build_advisor_report(
+            repository,
+            decision_hours=decision_hours,
+            outcome_days=outcome_days,
+        )
+        _ADVISOR_REPORT_CACHE[key] = (time.monotonic(), report)
+        return dict(report)
+
+
 async def _attach_cached_synthesis(repository, report: dict) -> dict:
     """Attach an existing AI synthesis when one matches this report."""
 
@@ -1161,15 +1265,21 @@ async def _attach_cached_synthesis(repository, report: dict) -> dict:
 async def agent_advisor_report(
     decision_hours: int = 24,
     outcome_days: int = 30,
+    refresh: bool = False,
 ):
-    """Deterministic, read-only diagnosis of the PAPER colony."""
+    """Deterministic, read-only diagnosis of the PAPER colony.
+
+    ``refresh=true`` bypasses the short report cache (manual dashboard
+    refresh); polling reads reuse the last built report.
+    """
 
     _validate_advisor_windows(decision_hours, outcome_days)
     repository = _require_agent_advisor_repository()
-    report = await _build_advisor_report(
+    report = await _cached_advisor_report(
         repository,
         decision_hours=decision_hours,
         outcome_days=outcome_days,
+        refresh=refresh,
     )
     return await _attach_cached_synthesis(repository, report)
 
@@ -1194,7 +1304,7 @@ async def agent_advisor_ai_synthesis(
             detail="ADVISOR_AI_ENABLED is false",
         )
     repository = _require_agent_advisor_repository()
-    report = await _build_advisor_report(
+    report = await _cached_advisor_report(
         repository,
         decision_hours=decision_hours,
         outcome_days=outcome_days,
@@ -1256,7 +1366,7 @@ async def agent_advisor_queue_validation(
             detail="ADVISOR_VALIDATION_QUEUE_ENABLED is false",
         )
     repository = _require_agent_advisor_repository()
-    report = await _build_advisor_report(
+    report = await _cached_advisor_report(
         repository,
         decision_hours=decision_hours,
         outcome_days=outcome_days,
@@ -1276,7 +1386,7 @@ async def agent_advisor_queue_validation(
         )
     candidate_repository, evolution_repository = _advisor_queue_repositories(settings)
     try:
-        return await queue_recommendation_validation(
+        queued = await queue_recommendation_validation(
             recommendation=recommendation,
             queue_enabled=settings.advisor_validation_queue_enabled,
             candidate_repository=candidate_repository,
@@ -1292,6 +1402,9 @@ async def agent_advisor_queue_validation(
             status_code=503,
             detail="Validation queue unavailable",
         ) from exc
+    # The queued state is part of the next report; do not serve a stale one.
+    _invalidate_advisor_report_cache()
+    return queued
 
 
 @protected_api.get("/advisor/hypotheses")
