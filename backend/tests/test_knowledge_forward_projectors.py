@@ -617,3 +617,12 @@ async def _exercise_snapshot_subject_key_supersession() -> None:
     assert len(old_history) == 1
     assert len(new_current) == 1
     assert new_current[0]["sample_size"] == 2
+
+
+def test_paper_knowledge_effect_direction_excludes_ai_spend():
+    from app.services.knowledge_paper_trades import _effect_direction
+
+    assert _effect_direction([
+        {"net_trade_pnl_usd": "5",
+         "economic_pnl_after_entry_ai_cost_usd": "-50"}
+    ]) == "positive"
