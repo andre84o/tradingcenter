@@ -642,7 +642,10 @@ def test_active_v2_fails_closed_without_resolvable_contract() -> None:
     )
 
 
-def test_legacy_records_required_gate_without_changing_paper_behavior() -> None:
+def test_legacy_enforces_required_gate_for_seed_contract() -> None:
+    # required-component-gate-v2: a resolvable seed contract is enforced
+    # under legacy-retained-v1 too. Before v2 this gate was observe_only and
+    # balanced-day bought without its required Macro.
     genome = dict(_genome("balanced-day"))
     run = _bullish_run()
     run["final_decisions"]["decision_engine"] = "python_agent_strategy_v2"
@@ -660,11 +663,13 @@ def test_legacy_records_required_gate_without_changing_paper_behavior() -> None:
     )
 
     gate = signal.snapshot["required_component_gate"]
-    assert gate["mode"] == "observe_only"
+    assert gate["mode"] == "enforced"
     assert gate["passed"] is False
-    assert signal.snapshot["required_component_veto_applied"] is False
-    # Legacy quant+news reach 1.9/3.7 >= 0.34; historical behavior kept.
-    assert signal.action == TradeAction.BUY
+    assert gate["reason"] == "required_component_unavailable"
+    assert gate["missing_required_components"] == ["macro"]
+    assert signal.snapshot["required_component_veto_applied"] is True
+    assert signal.score >= Decimal(str(genome["entry_threshold"]))
+    assert signal.action == TradeAction.HOLD
 
 
 def test_legacy_can_opt_in_to_enforced_required_gate() -> None:
@@ -740,7 +745,10 @@ def test_missing_normalization_policy_defaults_to_legacy_v1() -> None:
     # weight. Before the fix this was 1.5 / 3.4 (HOLD below 0.48).
     assert signal.snapshot["score_denominator"] == 2.0
     assert signal.score == Decimal("1.5") / Decimal("2.0")
-    assert signal.action == TradeAction.BUY
+    # required-component-gate-v2 now enforces the seed contract, so the
+    # missing required News blocks the BUY the score alone would allow.
+    assert signal.snapshot["required_component_veto_applied"] is True
+    assert signal.action == TradeAction.HOLD
 
 
 def test_seed_genomes_remain_legacy_until_validation() -> None:

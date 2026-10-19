@@ -26,6 +26,7 @@ from app.services.risk import RiskContext, evaluate_risk
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
+    evaluate_higher_timeframe_entry_filter,
     evaluate_required_component_gate,
     score_agent,
 )
@@ -693,11 +694,47 @@ FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY: dict[str, bool] = {
 }
 
 
+# Replay decision semantics, frozen into every walk-forward execution
+# protocol. v1 is the pre-alignment replay (Python-Chief reserve kept in the
+# legacy denominator, no live entry vetoes, RESEARCH on raw Quant); protocols
+# that predate the key keep v1 so in-flight and historical experiments stay
+# reproducible. v2 replays the live weighted decision: genome score with the
+# live denominator, required-component gate and higher-timeframe filter.
+REPLAY_SEMANTICS_LEGACY = "replay-decision-semantics-v1"
+REPLAY_SEMANTICS_LIVE_ALIGNED = "replay-decision-semantics-v2"
+REPLAY_SEMANTICS_VERSIONS = frozenset(
+    {REPLAY_SEMANTICS_LEGACY, REPLAY_SEMANTICS_LIVE_ALIGNED}
+)
+# The live Claude Critic veto depends on an LLM output that has no
+# point-in-time history, so replay never applies it.
+REPLAY_CRITIC_VETO = "not_replayable_no_historical_llm_output"
+
+
 def quant_only_strategy_score(
     *,
     quant_score: Decimal,
     genome: dict[str, Any],
+    replay_semantics: str = REPLAY_SEMANTICS_LEGACY,
 ) -> Decimal:
+    if replay_semantics == REPLAY_SEMANTICS_LIVE_ALIGNED:
+        # Same denominator as the live Python-Chief runtime; the
+        # required-component gate is a BUY veto in the replay loop, as live.
+        return score_agent(
+            genome=genome,
+            quant=quant_score,
+            news=None,
+            macro=None,
+            chief=None,
+            component_availability=dict(
+                FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
+            ),
+            normalization_policy=_replay_normalization_policy(genome),
+            exclude_python_chief_reserve=True,
+        ).score
+    if replay_semantics != REPLAY_SEMANTICS_LEGACY:
+        raise ValueError(
+            f"Unsupported replay decision semantics: {replay_semantics}"
+        )
     weights = genome.get("weights") or {}
     quant_weight = _d(weights.get("quant"), "1")
     if (
@@ -745,11 +782,118 @@ def quant_only_strategy_score(
             FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
         ),
         normalization_policy=SCORE_NORMALIZATION_LEGACY_V1,
-        # FAITHFUL replay deliberately keeps the pre-availability-fix chief
-        # reserve in the legacy denominator; aligning replay with the live
-        # Python-Chief denominator is a separate replay decision (step 3).
+        # replay-decision-semantics-v1 keeps the pre-availability-fix chief
+        # reserve in the legacy denominator.
         exclude_python_chief_reserve=False,
     ).score
+
+
+def replay_strategy_timeframes(
+    genome: dict[str, Any],
+    replay_semantics: str,
+) -> tuple[int, ...]:
+    """Timeframes a replay needs; legacy replay never read the HTF filter."""
+    if replay_semantics == REPLAY_SEMANTICS_LEGACY:
+        return required_timeframes_for_genome(
+            {
+                key: value
+                for key, value in genome.items()
+                if key != "higher_timeframe_entry_filter"
+            }
+        )
+    return required_timeframes_for_genome(genome)
+
+
+def _replay_normalization_policy(genome: dict[str, Any]) -> str:
+    policy = str(
+        genome.get("score_normalization_policy")
+        or SCORE_NORMALIZATION_LEGACY_V1
+    ).strip()
+    if policy not in {
+        SCORE_NORMALIZATION_LEGACY_V1,
+        SCORE_NORMALIZATION_ACTIVE_V2,
+    }:
+        policy = SCORE_NORMALIZATION_LEGACY_V1
+    return policy
+
+
+def weighted_replay_decision(
+    *,
+    genome: dict[str, Any],
+    quant_score: Decimal,
+    snapshots: dict[Any, dict[str, Any]],
+    mode: BacktestMode,
+    replay_semantics: str,
+    research_raw_quant_score: bool = False,
+) -> dict[str, Any]:
+    """Score and BUY-only entry vetoes of a weighted_signal_v1 replay step.
+
+    ``research_raw_quant_score`` is an explicit RESEARCH-only opt-out for
+    isolating the multi-timeframe Quant signal: it skips the genome score
+    and every agent veto, so its results are not agent-architecture
+    evidence.
+    """
+    if replay_semantics == REPLAY_SEMANTICS_LEGACY:
+        return {
+            "score": (
+                quant_score
+                if mode == BacktestMode.RESEARCH
+                else quant_only_strategy_score(
+                    quant_score=quant_score,
+                    genome=genome,
+                )
+            ),
+            "score_source": (
+                "raw_quant"
+                if mode == BacktestMode.RESEARCH
+                else "genome_legacy_replay"
+            ),
+            "entry_vetoes": [],
+        }
+    if replay_semantics != REPLAY_SEMANTICS_LIVE_ALIGNED:
+        raise ValueError(
+            f"Unsupported replay decision semantics: {replay_semantics}"
+        )
+    if research_raw_quant_score:
+        if mode != BacktestMode.RESEARCH:
+            raise ValueError(
+                "research_raw_quant_score is allowed only in research mode"
+            )
+        return {
+            "score": quant_score,
+            "score_source": "raw_quant_signal_isolation",
+            "entry_vetoes": [],
+        }
+
+    policy = _replay_normalization_policy(genome)
+    score = quant_only_strategy_score(
+        quant_score=quant_score,
+        genome=genome,
+        replay_semantics=REPLAY_SEMANTICS_LIVE_ALIGNED,
+    )
+    entry_vetoes: list[str] = []
+    gate = evaluate_required_component_gate(
+        genome=genome,
+        normalization_policy=policy,
+        contribution_available=dict(
+            FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY
+        ),
+    )
+    if gate["mode"] == "enforced" and not gate["passed"]:
+        entry_vetoes.append("required_component_gate")
+    higher_timeframe = evaluate_higher_timeframe_entry_filter(
+        genome=genome,
+        symbol_snapshots=snapshots,
+    )
+    if higher_timeframe["enabled"] and not higher_timeframe["passed"]:
+        entry_vetoes.append("higher_timeframe_filter")
+    return {
+        "score": score,
+        "score_source": "genome_live_aligned",
+        "entry_vetoes": entry_vetoes,
+        "required_component_gate": gate,
+        "higher_timeframe_entry_filter": higher_timeframe,
+    }
 
 
 def _strategy_audit_snapshot(
@@ -820,6 +964,8 @@ def _replay_strategy_state_at_time(
     as_of: datetime,
     current_price: Decimal,
     mode: BacktestMode,
+    replay_semantics: str = REPLAY_SEMANTICS_LEGACY,
+    research_raw_quant_score: bool = False,
 ) -> dict[str, Any]:
     snapshots: dict[int, dict[str, Any]] = {}
     for interval in context_timeframes:
@@ -915,14 +1061,14 @@ def _replay_strategy_state_at_time(
     score = (
         signal.score
         if signal is not None
-        else (
-            quant_score
-            if mode == BacktestMode.RESEARCH
-            else quant_only_strategy_score(
-                quant_score=quant_score,
-                genome=genome,
-            )
-        )
+        else weighted_replay_decision(
+            genome=genome,
+            quant_score=quant_score,
+            snapshots=snapshots,
+            mode=mode,
+            replay_semantics=replay_semantics,
+            research_raw_quant_score=research_raw_quant_score,
+        )["score"]
     )
     strategy_type = get_strategy_definition(
         genome
@@ -1291,9 +1437,19 @@ def run_multitimeframe_backtest(
     max_volume_participation_pct: Decimal = (
         DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
     ),
+    replay_semantics: str = REPLAY_SEMANTICS_LIVE_ALIGNED,
+    research_raw_quant_score: bool = False,
 ) -> dict[str, Any]:
     if not candle_sets:
         raise ValueError("Backtest requires candle data")
+    if replay_semantics not in REPLAY_SEMANTICS_VERSIONS:
+        raise ValueError(
+            f"Unsupported replay decision semantics: {replay_semantics}"
+        )
+    if research_raw_quant_score and mode != BacktestMode.RESEARCH:
+        raise ValueError(
+            "research_raw_quant_score is allowed only in research mode"
+        )
     if evaluation_interval_minutes <= 0:
         raise ValueError("evaluation_interval_minutes must be positive")
     if progress_every <= 0:
@@ -1377,8 +1533,9 @@ def run_multitimeframe_backtest(
     if not weighted_timeframes:
         raise ValueError("Genome has no usable timeframe weights")
 
-    strategy_timeframes = required_timeframes_for_genome(
-        genome
+    strategy_timeframes = replay_strategy_timeframes(
+        genome,
+        replay_semantics,
     )
     missing_strategy_timeframes = [
         interval
@@ -1495,6 +1652,8 @@ def run_multitimeframe_backtest(
     entry_signal_count = 0
     exit_signal_count = 0
     entry_gate_rejections = 0
+    entry_required_component_vetoes = 0
+    entry_higher_timeframe_vetoes = 0
     entry_risk_plan_rejections = 0
     evaluation_history: list[dict[str, Any]] = []
     trade_audit: list[dict[str, Any]] = []
@@ -1612,15 +1771,25 @@ def run_multitimeframe_backtest(
             feature_history=feature_history,
         )
         if registered_signal is None:
-            score = (
-                quant_score
-                if mode == BacktestMode.RESEARCH
-                else quant_only_strategy_score(
-                    quant_score=quant_score,
-                    genome=genome,
-                )
+            weighted_decision = weighted_replay_decision(
+                genome=genome,
+                quant_score=quant_score,
+                snapshots=prepared_snapshots,
+                mode=mode,
+                replay_semantics=replay_semantics,
+                research_raw_quant_score=research_raw_quant_score,
             )
-            entry_candidate = score >= entry_threshold
+            score = weighted_decision["score"]
+            entry_vetoes = weighted_decision["entry_vetoes"]
+            entry_candidate = (
+                score >= entry_threshold
+                and not entry_vetoes
+            )
+            if score >= entry_threshold:
+                if "required_component_gate" in entry_vetoes:
+                    entry_required_component_vetoes += 1
+                if "higher_timeframe_filter" in entry_vetoes:
+                    entry_higher_timeframe_vetoes += 1
             exit_candidate = score <= -exit_threshold
             signal_confidence = abs(score)
         else:
@@ -2436,6 +2605,10 @@ def run_multitimeframe_backtest(
                         as_of=execution_time,
                         current_price=execution_price,
                         mode=mode,
+                        replay_semantics=replay_semantics,
+                        research_raw_quant_score=(
+                            research_raw_quant_score
+                        ),
                     )
                 )
                 exit_strategy_snapshot = replayed_exit_state[
@@ -2662,7 +2835,14 @@ def run_multitimeframe_backtest(
         if definition.strategy_type
         != WEIGHTED_SIGNAL_V1.strategy_type
         else (
-            "historical_multitimeframe_quant_research"
+            "historical_multitimeframe_weighted_research"
+            if (
+                mode == BacktestMode.RESEARCH
+                and replay_semantics
+                == REPLAY_SEMANTICS_LIVE_ALIGNED
+                and not research_raw_quant_score
+            )
+            else "historical_multitimeframe_quant_research"
             if mode == BacktestMode.RESEARCH
             else "historical_multitimeframe_quant_faithful"
         )
@@ -2698,6 +2878,15 @@ def run_multitimeframe_backtest(
         "strategy_type": definition.strategy_type,
         "strategy_research_only": definition.research_only,
         "backtest_mode": mode.value,
+        "replay_decision_semantics": {
+            "version": replay_semantics,
+            "research_raw_quant_score": research_raw_quant_score,
+            "critic_veto": REPLAY_CRITIC_VETO,
+            "required_component_vetoes": (
+                entry_required_component_vetoes
+            ),
+            "higher_timeframe_vetoes": entry_higher_timeframe_vetoes,
+        },
         "symbol": symbol,
         "evaluation_interval_minutes": evaluation_interval_minutes,
         "quant_only_component_scaling": (

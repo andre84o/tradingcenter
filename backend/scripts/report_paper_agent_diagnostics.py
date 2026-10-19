@@ -174,6 +174,8 @@ async def load_decisions(
           d.strategy_snapshot->'score_contribution_available'
             as contribution_available,
           d.strategy_snapshot->>'decision_engine' as decision_engine,
+          d.strategy_snapshot->>'score_formula_version'
+            as score_formula_version,
           (d.strategy_snapshot->'higher_timeframe_entry_filter'->>'passed')
             ::boolean as htf_passed,
           coalesce((d.strategy_snapshot->>'critic_block_entry')::boolean,
@@ -425,6 +427,9 @@ async def run(args) -> dict[str, Any]:
                             ),
                             "python_chief": row.get("decision_engine")
                             == "python_weighted_v2",
+                            "score_formula_version": row.get(
+                                "score_formula_version"
+                            ),
                         }
                     )
             report["normalization"] = compare_score_normalization(norm_rows)

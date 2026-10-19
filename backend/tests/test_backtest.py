@@ -250,7 +250,10 @@ def test_multitimeframe_backtest_uses_intelligence_cadence() -> None:
     )
 
 
-def test_research_mode_normalizes_quant_component() -> None:
+def test_research_mode_scores_genome_unless_raw_quant_is_explicit() -> None:
+    # replay-decision-semantics-v2: RESEARCH scores the genome exactly like
+    # FAITHFUL. Raw normalized Quant (the pre-v2 RESEARCH behavior) now
+    # requires the explicit research_raw_quant_score opt-out.
     end = datetime(2026, 1, 10, tzinfo=timezone.utc)
     candle_sets = {
         1: _candles(180, interval_minutes=1, end=end),
@@ -294,17 +297,40 @@ def test_research_mode_normalizes_quant_component() -> None:
         slippage_bps=Decimal("0"),
         mode=BacktestMode.RESEARCH,
     )
+    raw = run_multitimeframe_backtest(
+        candle_sets=candle_sets,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        mode=BacktestMode.RESEARCH,
+        research_raw_quant_score=True,
+    )
 
     assert faithful["backtest_mode"] == "faithful"
     assert research["backtest_mode"] == "research"
     assert (
-        Decimal(
-            research["score_diagnostics"]["strategy_score_max"]
-        )
+        research["score_diagnostics"]["strategy_score_max"]
+        == faithful["score_diagnostics"]["strategy_score_max"]
+    )
+    assert (
+        research["signal_source"]
+        == "historical_multitimeframe_weighted_research"
+    )
+    assert (
+        Decimal(raw["score_diagnostics"]["strategy_score_max"])
         > Decimal(
             faithful["score_diagnostics"]["strategy_score_max"]
         )
     )
+    assert raw["signal_source"] == (
+        "historical_multitimeframe_quant_research"
+    )
+    assert raw["replay_decision_semantics"][
+        "research_raw_quant_score"
+    ] is True
 
 
 def test_backtest_reports_score_diagnostics() -> None:

@@ -14,7 +14,13 @@ from uuid import UUID
 
 from app.config import Settings, get_settings
 from app.domain.models import BacktestMode
-from app.services.backtest import prepare_multitimeframe_backtest
+from app.services.backtest import (
+    REPLAY_SEMANTICS_LEGACY,
+    REPLAY_SEMANTICS_LIVE_ALIGNED,
+    REPLAY_SEMANTICS_VERSIONS,
+    prepare_multitimeframe_backtest,
+    replay_strategy_timeframes,
+)
 from app.services.backtest_cache import (
     load_prepared_backtest_cache,
     prepared_backtest_fingerprint,
@@ -113,7 +119,23 @@ def build_walk_forward_execution_protocol(
             settings.research_max_volume_participation_pct
         ),
         "market_structure_version": MARKET_STRUCTURE_VERSION,
+        "replay_decision_semantics": REPLAY_SEMANTICS_LIVE_ALIGNED,
     }
+
+
+def replay_semantics_for_protocol(
+    execution_protocol: dict[str, Any],
+) -> str:
+    """Frozen protocols without the key predate live-aligned replay."""
+    semantics = str(
+        execution_protocol.get("replay_decision_semantics")
+        or REPLAY_SEMANTICS_LEGACY
+    )
+    if semantics not in REPLAY_SEMANTICS_VERSIONS:
+        raise ValueError(
+            f"Unsupported replay decision semantics: {semantics}"
+        )
+    return semantics
 
 
 def validate_worker_count(
@@ -335,6 +357,9 @@ async def _evaluate_window_job(
     )
     market_structure_version = str(
         execution_protocol["market_structure_version"]
+    )
+    replay_semantics = replay_semantics_for_protocol(
+        execution_protocol
     )
     mode = BacktestMode(str(payload["mode"]))
     strategy_timeframes = set(
@@ -641,6 +666,7 @@ async def _evaluate_window_job(
         max_volume_participation_pct=(
             max_volume_participation_pct
         ),
+        replay_semantics=replay_semantics,
     )
     return result
 
@@ -737,6 +763,7 @@ async def execute_walk_forward(
         raise ValueError(
             "Unsupported timeframe synthesis protocol version"
         )
+    replay_semantics = replay_semantics_for_protocol(protocol)
 
     start = parse_utc_datetime(evaluation_start)
     end = parse_utc_datetime(evaluation_end)
@@ -756,7 +783,7 @@ async def execute_walk_forward(
         )
 
     strategy_timeframes = set(
-        required_timeframes_for_genome(frozen_genome)
+        replay_strategy_timeframes(frozen_genome, replay_semantics)
     )
     gate_timeframes = set(
         required_timeframes_for_entry_gate(
