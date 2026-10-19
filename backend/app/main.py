@@ -235,6 +235,25 @@ def runtime_status() -> RuntimeStatus:
     )
 
 
+@protected_api.get("/market-data/active")
+async def active_market_data():
+    settings = get_settings()
+    return {
+        "provider": settings.market_data_provider,
+        "symbols": settings.market_data_symbol_list,
+        "quote_currencies": sorted({
+            symbol.split("/", 1)[1]
+            for symbol in settings.market_data_symbol_list
+        }),
+        "paper_quote_conversion": (
+            "usdc-to-usd-guarded-v1"
+            if settings.market_data_provider == "okx"
+            and settings.okx_paper_cutover_enabled
+            else None
+        ),
+    }
+
+
 @protected_api.get("/quant/latest")
 async def quant_latest(
     symbol: str | None = None,
