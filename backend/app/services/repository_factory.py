@@ -43,8 +43,22 @@ def create_colony_repository(settings: Settings):
         from app.services.postgres_repositories import (
             PostgresColonyRepository,
         )
+        fx_converter = None
+        if (
+            settings.market_data_provider == "okx"
+            and settings.execution_mode.value == "paper"
+            and settings.okx_paper_cutover_enabled
+        ):
+            from app.services.market_data.paper_usdc_fx import (
+                PaperUSDQuoteConverter,
+                USDCUSDOracle,
+            )
+            fx_converter = PaperUSDQuoteConverter(
+                USDCUSDOracle(api_url=settings.kraken_api_url)
+            )
         return PostgresColonyRepository(
-            database_url=settings.database_url
+            database_url=settings.database_url,
+            paper_fx_converter=fx_converter,
         )
     return SupabaseColonyRepository(
         supabase_url=settings.supabase_url,
