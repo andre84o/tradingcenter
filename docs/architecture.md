@@ -857,7 +857,14 @@ TradingCenter's learning, research and self-repair serve one purpose: long-term 
 
 ## Portfolio period P&L (dashboard)
 
-`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v1`, `backend/app/services/portfolio_pnl.py`) reports the change in colony PAPER net equity over a period for the Portfolio tile's Day / Week / Month presets and calendar range. Start equity is the first persisted `colony_daily_risk` baseline on or after `start`, the same start-of-day rows the colony daily loss guard reads. End equity is the live colony net equity when the period ends today, otherwise the baseline of the day after `end`. Missing rows return `insufficient_history` with the reason rather than an estimate; the response states which dates were actually used. Periods are capped at 366 days, dates are UTC, and the endpoint is read-only with no Risk Guard, PAPER or LIVE effect. The Day preset in the UI keeps using the monitoring snapshot's `daily_pnl_usd`, which is the same calculation.
+`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v2`, `backend/app/services/portfolio_pnl.py`) reports the colony's PAPER figures over a period for the Portfolio tile's Day / Week / Month presets and calendar range. Everything comes from persisted rows; nothing is estimated, and a missing source is returned as `available=false` with its reason.
+
+- **P&L.** Start equity is the first persisted `colony_daily_risk` baseline on or after `start`, the same start-of-day rows the colony daily loss guard reads. End equity is the live colony net equity when the period ends today, otherwise the baseline of the day after `end`. Missing rows return `insufficient_history`; the response states which dates were actually used.
+- **Loss.** From the same equity series: the worst single day (next day-start minus day-start, or live minus today's start) with its date, that day's cap (`COLONY_MAX_DAILY_LOSS_PCT` × that day's start equity) and utilization, plus peak-to-trough max drawdown with the dates. Only consecutive baseline days count as a day; gaps are counted, not bridged.
+- **Exposure.** The PAPER `trades` ledger (every fill is written there by `apply_fill`) is replayed in time order into open quantity and average entry cost per agent and symbol; the reported figure is the peak open notional at entry cost inside the period, with its timestamp and the number of fills. Positions opened before the period count from its first instant. When the period ends today the live marked exposure and the current limit are included as well.
+- **AI cost.** `sum(ai_usage.cost_usd)` with `start <= created_at < end`.
+
+Periods are capped at 366 days, dates are UTC, and the endpoint is read-only with no Risk Guard, PAPER or LIVE effect. Both colony repositories (`SupabaseColonyRepository`, `PostgresColonyRepository`) implement the three reads; a test asserts the parity. The Day preset in the UI keeps the monitoring snapshot's live Risk Guard numbers, which is the same calculation for today.
 
 ## Correlated Exposure Context v1
 

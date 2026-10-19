@@ -1315,6 +1315,31 @@ class PostgresIntelligenceRepository(_PostgresBase):
             ) from exc
 
 
+def _normalize_baseline_rows(rows: Any) -> list[dict[str, Any]]:
+    """Coerce ``colony_daily_risk`` rows to date + Decimal."""
+
+    baselines: list[dict[str, Any]] = []
+    for row in rows or []:
+        risk_date = row.get("risk_date")
+        if isinstance(risk_date, datetime):
+            risk_date = risk_date.date()
+        elif not isinstance(risk_date, date):
+            try:
+                risk_date = date.fromisoformat(str(risk_date))
+            except ValueError:
+                continue
+        baselines.append(
+            {
+                "risk_date": risk_date,
+                "starting_net_equity_usd": Decimal(
+                    str(row["starting_net_equity_usd"])
+                ),
+                "created_at": row.get("created_at"),
+            }
+        )
+    return baselines
+
+
 class PostgresColonyRepository(_PostgresBase):
     def __init__(
         self, *, database_url: str, paper_fx_converter: Any | None = None,
@@ -1799,26 +1824,62 @@ class PostgresColonyRepository(_PostgresBase):
             raise ColonyRepositoryError(
                 f"Postgres colony daily baselines failed: {exc}"
             ) from exc
-        baselines: list[dict[str, Any]] = []
-        for row in rows or []:
-            risk_date = row.get("risk_date")
-            if isinstance(risk_date, datetime):
-                risk_date = risk_date.date()
-            elif not isinstance(risk_date, date):
-                try:
-                    risk_date = date.fromisoformat(str(risk_date))
-                except ValueError:
-                    continue
-            baselines.append(
-                {
-                    "risk_date": risk_date,
-                    "starting_net_equity_usd": Decimal(
-                        str(row["starting_net_equity_usd"])
-                    ),
-                    "created_at": row.get("created_at"),
-                }
+        return _normalize_baseline_rows(rows)
+
+    async def list_paper_trades_until(
+        self,
+        *,
+        end_at: datetime,
+        limit: int = 50000,
+    ) -> list[dict[str, Any]]:
+        """PAPER fills from the ``trades`` ledger up to ``end_at``, oldest first.
+
+        Every PAPER fill is written here (see ``apply_fill``), so replaying
+        the rows reconstructs open quantity and entry cost at any time.
+        """
+
+        try:
+            rows = await self._fetchall(
+                """
+                select agent_id, symbol, side, quantity, average_price,
+                       gross_notional_usd, opened_at
+                  from public.trades
+                 where execution_mode = 'paper'
+                   and opened_at <= %s
+                 order by opened_at asc, created_at asc
+                 limit %s
+                """,
+                (end_at, limit),
             )
-        return baselines
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres paper trades read failed: {exc}"
+            ) from exc
+        return [dict(row) for row in rows or []]
+
+    async def get_ai_cost_usd_between(
+        self,
+        *,
+        start_at: datetime,
+        end_at: datetime,
+    ) -> Decimal:
+        """Sum of ``ai_usage.cost_usd`` with ``start_at <= created_at < end_at``."""
+
+        try:
+            row = await self._fetchone(
+                """
+                select coalesce(sum(cost_usd), 0) as total
+                  from public.ai_usage
+                 where created_at >= %s
+                   and created_at < %s
+                """,
+                (start_at, end_at),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres AI cost read failed: {exc}"
+            ) from exc
+        return Decimal(str((row or {}).get("total") or 0))
 
     async def get_agent(self, agent_id: UUID | str) -> dict[str, Any]:
         try:

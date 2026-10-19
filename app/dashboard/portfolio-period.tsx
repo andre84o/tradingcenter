@@ -5,8 +5,8 @@ import { CalendarIcon } from "lucide-react";
 import type { DateRange } from "react-day-picker";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { SAGE, pct, signUsd, toneColor } from "./sage-ui";
-import { Label, apiGet, useLoad } from "./sage-live-tiles";
+import { SAGE, pct, signUsd, toneColor, usd } from "./sage-ui";
+import { Bar, Label, apiGet, useLoad } from "./sage-live-tiles";
 
 /* ----------------------------------------------------------------------------
  * Period model. Dates are YYYY-MM-DD in UTC because the backend measures
@@ -41,7 +41,7 @@ export function presetPeriod(kind: Exclude<PeriodKind, "custom">, now = new Date
 }
 
 const fmtDay = (iso: string) => {
-  const [y, m, d] = iso.split("-").map(Number);
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 };
 
@@ -62,6 +62,73 @@ export function usePortfolioPeriod() {
     setPeriod({ kind: "custom", start: a, end: b });
   }, []);
   return { period, setPreset, setCustom };
+}
+
+/* ----------------------------------------------------------------------------
+ * Data: one request per period from /v1/portfolio/pnl. Day keeps the live
+ * monitoring snapshot (identical calculation, no extra request).
+ * ------------------------------------------------------------------------- */
+
+type WorstDay = {
+  date: string;
+  change_usd: string;
+  loss_usd: string;
+  start_equity_usd: string;
+  cap_usd: string;
+  cap_utilization_pct: string | null;
+  is_live: boolean;
+};
+
+export type PeriodData = {
+  status: "ok" | "insufficient_history";
+  reason: string | null;
+  pnl_usd: string | null;
+  pnl_pct: string | null;
+  used: { start: string | null; end: string | null; end_is_live: boolean };
+  loss:
+    | {
+        available: true;
+        days_measured: number;
+        gaps: number;
+        max_daily_loss_pct: string;
+        worst_day: WorstDay | null;
+        max_drawdown_usd: string;
+        max_drawdown_pct: string | null;
+        max_drawdown_peak_at: string;
+        max_drawdown_trough_at: string;
+      }
+    | { available: false; reason: string };
+  exposure:
+    | {
+        available: true;
+        basis: string;
+        peak_usd: string;
+        peak_at: string | null;
+        end_usd: string;
+        fills_considered: number;
+        fills_in_period: number;
+        open_lots_at_end: number;
+        current_usd?: string;
+        limit_usd?: string;
+        max_exposure_pct: string;
+      }
+    | { available: false; reason: string };
+  ai_cost: { available: true; cost_usd: string; from: string; to: string } | { available: false; reason: string };
+};
+
+export type PeriodState = { period: Period; remote: boolean; data: PeriodData | null; loading: boolean; error: string | null };
+
+export function usePortfolioPeriodData(apiUrl: string, period: Period): PeriodState {
+  const remote = period.kind !== "day";
+  const s = useLoad<PeriodData | null>(
+    [apiUrl, period.start, period.end, remote],
+    async (getToken, force) =>
+      remote
+        ? apiGet<PeriodData>(apiUrl, `/v1/portfolio/pnl?start=${period.start}&end=${period.end}`, await getToken(), force)
+        : null,
+    remote ? 120_000 : undefined,
+  );
+  return { period, remote, data: s.data, loading: remote && s.loading, error: remote ? s.error : null };
 }
 
 /* ----------------------------------------------------------------------------
@@ -181,56 +248,45 @@ function fromIso(iso: string): Date {
 }
 
 /* ----------------------------------------------------------------------------
- * Value: Day uses the live risk snapshot the tile already has (identical to
- * the daily loss guard); other periods ask /v1/portfolio/pnl.
+ * Headline P&L for the period.
  * ------------------------------------------------------------------------- */
-
-type PeriodPnl = {
-  status: "ok" | "insufficient_history";
-  reason: string | null;
-  pnl_usd: string | null;
-  pnl_pct: string | null;
-  used: { start: string | null; end: string | null; end_is_live: boolean };
-};
 
 const PERIOD_TITLE: Record<PeriodKind, string> = { day: "Day P&L", week: "Week P&L", month: "Month P&L", custom: "Period P&L" };
 
+const n = (v: string | null | undefined): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const x = Number(v);
+  return Number.isFinite(x) ? x : null;
+};
+
+function Suffix({ period }: { period: Period }) {
+  return <span className="normal-case tracking-normal text-slate-400"> · {periodRangeLabel(period)}</span>;
+}
+
 export function PortfolioPnlStat({
-  apiUrl,
-  period,
+  state,
   dayPnl,
   dayPnlPct,
 }: {
-  apiUrl: string;
-  period: Period;
+  state: PeriodState;
   dayPnl: number | null;
   dayPnlPct: number | null;
 }) {
-  const remote = period.kind !== "day";
-  const s = useLoad<PeriodPnl | null>(
-    [apiUrl, period.start, period.end, remote],
-    async (getToken, force) =>
-      remote
-        ? apiGet<PeriodPnl>(apiUrl, `/v1/portfolio/pnl?start=${period.start}&end=${period.end}`, await getToken(), force)
-        : null,
-    remote ? 120_000 : undefined,
-  );
-
+  const { period, remote, data, loading, error } = state;
   let value: number | null = dayPnl;
   let valuePct: number | null = dayPnlPct;
   let note: string | null = null;
   if (remote) {
-    const r = s.data;
-    if (s.loading || !r) {
+    if (loading || !data) {
       value = null;
-      note = s.error ? `Unavailable (${s.error})` : null;
-    } else if (r.status !== "ok" || r.pnl_usd === null) {
+      note = error ? `Unavailable (${error})` : null;
+    } else if (data.status !== "ok" || data.pnl_usd === null) {
       value = null;
-      note = r.reason === "no_baseline_on_or_after_start" ? "No equity history yet for this period" : "Not enough equity history";
+      note = data.reason === "no_baseline_on_or_after_start" ? "No equity history yet for this period" : "Not enough equity history";
     } else {
-      value = Number(r.pnl_usd);
-      valuePct = r.pnl_pct !== null ? Number(r.pnl_pct) : null;
-      if (r.used.start && r.used.start !== period.start) note = `from ${fmtDay(r.used.start)} (first recorded day)`;
+      value = n(data.pnl_usd);
+      valuePct = n(data.pnl_pct);
+      if (data.used.start && data.used.start !== period.start) note = `from ${fmtDay(data.used.start)} (first recorded day)`;
     }
   }
 
@@ -238,7 +294,7 @@ export function PortfolioPnlStat({
     <div>
       <Label>
         {PERIOD_TITLE[period.kind]}
-        <span className="normal-case tracking-normal text-slate-400"> · {periodRangeLabel(period)}</span>
+        <Suffix period={period} />
       </Label>
       {value !== null ? (
         <p className="text-lg font-semibold tabular-nums" style={{ color: toneColor(value) }} title={note ?? undefined}>
@@ -247,9 +303,171 @@ export function PortfolioPnlStat({
         </p>
       ) : (
         <p className="text-lg font-semibold tabular-nums text-slate-500" title={note ?? undefined}>
-          {remote && s.loading ? "…" : "—"}
+          {remote && loading ? "…" : "—"}
         </p>
       )}
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------------------
+ * The three boxes: exposure, loss and AI cost. Day shows the live Risk Guard
+ * numbers the tile always had; other periods show measured figures from the
+ * persisted ledgers. Nothing is estimated: a missing source shows "—" with
+ * the reason as a tooltip.
+ * ------------------------------------------------------------------------- */
+
+export type LiveBoxValues = {
+  exposure: number | null;
+  exposureLimit: number | null;
+  exposureUtil: number | null;
+  heatLine: string;
+  dailyLoss: number | null;
+  dailyLossLimit: number | null;
+  dailyLossUtil: number | null;
+  aiDay: number | null;
+  footer: string;
+};
+
+export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live: LiveBoxValues }) {
+  const { period, remote, data, loading, error } = state;
+  const box = "rounded-xl p-3";
+  const boxStyle = { background: SAGE.SURFACE_ALT };
+  const pending = remote && (loading || (!data && !error));
+  const dash = (title?: string) => (
+    <p className="text-sm font-semibold tabular-nums text-slate-500" title={title}>
+      {pending ? "…" : "—"}
+    </p>
+  );
+
+  /* ---------------- Day: live snapshot ---------------- */
+  if (!remote) {
+    return (
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <div className={box} style={boxStyle}>
+          <Label>Exposure</Label>
+          <p className="text-sm font-semibold tabular-nums text-slate-800">
+            {live.exposure !== null ? usd(live.exposure, 0) : "—"}
+            {live.exposureLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.exposureLimit, 0)}</span>}
+          </p>
+          <div className="mt-2">
+            <Bar value={live.exposureUtil ?? 0} tone={SAGE.ACCENT} />
+          </div>
+          <p className="mt-1 text-xs tabular-nums text-slate-500">
+            {live.exposureUtil !== null ? `${live.exposureUtil.toFixed(1)}% of limit` : "—"}
+          </p>
+          <p className="mt-1 text-xs tabular-nums text-slate-500">{live.heatLine}</p>
+        </div>
+
+        <div className={box} style={boxStyle}>
+          <Label>Daily loss</Label>
+          <p className="text-sm font-semibold tabular-nums" style={{ color: live.dailyLoss !== null ? toneColor(-Math.abs(live.dailyLoss)) : "#334155" }}>
+            {live.dailyLoss !== null ? usd(live.dailyLoss, 0) : "—"}
+            {live.dailyLossLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.dailyLossLimit, 0)}</span>}
+          </p>
+          <div className="mt-2">
+            <Bar value={live.dailyLossUtil ?? 0} tone={SAGE.NEG} />
+          </div>
+          <p className="mt-1 text-xs tabular-nums text-slate-500">
+            {live.dailyLossUtil !== null ? `${live.dailyLossUtil.toFixed(1)}% of cap` : "—"}
+          </p>
+        </div>
+
+        <div className={box} style={boxStyle}>
+          <Label>AI cost / day</Label>
+          <p className="text-sm font-semibold tabular-nums text-slate-800">{live.aiDay !== null ? usd(live.aiDay, 2) : "—"}</p>
+          <p className="mt-2 text-xs text-slate-500 tabular-nums">{live.footer}</p>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- Period: measured from the ledgers ---------------- */
+  const exposure = data?.exposure;
+  const loss = data?.loss;
+  const ai = data?.ai_cost;
+  const errTitle = error ? `Unavailable (${error})` : undefined;
+
+  const peak = exposure?.available ? n(exposure.peak_usd) : null;
+  const expLimit = exposure?.available ? n(exposure.limit_usd ?? null) : null;
+  const expCurrent = exposure?.available ? n(exposure.current_usd ?? null) : null;
+  const peakUtil = peak !== null && expLimit ? (peak / expLimit) * 100 : null;
+
+  const worst = loss?.available ? loss.worst_day : null;
+  const worstLoss = worst ? n(worst.loss_usd) : null;
+  const worstCap = worst ? n(worst.cap_usd) : null;
+  const worstUtil = worst ? n(worst.cap_utilization_pct) : null;
+  const maxDd = loss?.available ? n(loss.max_drawdown_usd) : null;
+  const maxDdPct = loss?.available ? n(loss.max_drawdown_pct) : null;
+
+  const cost = ai?.available ? n(ai.cost_usd) : null;
+
+  return (
+    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className={box} style={boxStyle}>
+        <Label>
+          Peak exposure
+          <Suffix period={period} />
+        </Label>
+        {peak !== null ? (
+          <p className="text-sm font-semibold tabular-nums text-slate-800" title={exposure?.available && exposure.peak_at ? `Peak at ${new Date(exposure.peak_at).toLocaleString("en-GB")}` : undefined}>
+            {usd(peak, 0)}
+            {expLimit !== null && <span className="font-medium text-slate-500"> / {usd(expLimit, 0)}</span>}
+          </p>
+        ) : (
+          dash(exposure && !exposure.available ? exposure.reason : errTitle)
+        )}
+        <div className="mt-2">
+          <Bar value={peakUtil ?? 0} tone={SAGE.ACCENT} />
+        </div>
+        <p className="mt-1 text-xs tabular-nums text-slate-500">
+          {peakUtil !== null ? `${peakUtil.toFixed(1)}% of current limit` : exposure?.available ? "at entry cost" : "—"}
+        </p>
+        <p className="mt-1 text-xs tabular-nums text-slate-500">
+          {exposure?.available
+            ? `${expCurrent !== null ? `now ${usd(expCurrent, 0)} · ` : ""}${exposure.fills_in_period} fills`
+            : "—"}
+        </p>
+      </div>
+
+      <div className={box} style={boxStyle}>
+        <Label>
+          Worst day
+          <Suffix period={period} />
+        </Label>
+        {worstLoss !== null ? (
+          <p className="text-sm font-semibold tabular-nums" style={{ color: worstLoss > 0 ? SAGE.NEG : SAGE.POS }} title={worst ? `${fmtDay(worst.date)}${worst.is_live ? " (today, live)" : ""}` : undefined}>
+            {worstLoss > 0 ? `−${usd(worstLoss, 0)}` : "no losing day"}
+            {worstCap !== null && worstCap > 0 && <span className="font-medium text-slate-500"> / {usd(worstCap, 0)}</span>}
+          </p>
+        ) : (
+          dash(loss && !loss.available ? loss.reason : errTitle)
+        )}
+        <div className="mt-2">
+          <Bar value={worstUtil ?? 0} tone={SAGE.NEG} />
+        </div>
+        <p className="mt-1 text-xs tabular-nums text-slate-500">
+          {worst ? `${fmtDay(worst.date)}${worstUtil !== null ? ` · ${worstUtil.toFixed(1)}% of cap` : ""}` : "—"}
+        </p>
+        <p className="mt-1 text-xs tabular-nums" style={{ color: maxDd && maxDd > 0 ? SAGE.NEG : "#64748b" }}>
+          {maxDd !== null
+            ? `Max drawdown −${usd(maxDd, 0)}${maxDdPct !== null ? ` (−${maxDdPct.toFixed(2)}%)` : ""}`
+            : "—"}
+        </p>
+      </div>
+
+      <div className={box} style={boxStyle}>
+        <Label>
+          AI cost
+          <Suffix period={period} />
+        </Label>
+        {cost !== null ? (
+          <p className="text-sm font-semibold tabular-nums text-slate-800">{usd(cost, 2)}</p>
+        ) : (
+          dash(ai && !ai.available ? ai.reason : errTitle)
+        )}
+        <p className="mt-2 text-xs text-slate-500 tabular-nums">{live.footer}</p>
+      </div>
     </div>
   );
 }

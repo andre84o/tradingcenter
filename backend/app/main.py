@@ -4,6 +4,7 @@ import logging
 import math
 import time
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -513,6 +514,9 @@ async def portfolio_period_pnl(start: date, end: date):
             colony=colony,
             start_date=start,
             end_date=end,
+            max_daily_loss_pct=Decimal(str(settings.colony_max_daily_loss_pct)),
+            max_exposure_pct=Decimal(str(settings.colony_max_total_exposure_pct)),
+            exchange=settings.market_data_provider.lower(),
         )
     except ColonyRepositoryError as exc:
         raise HTTPException(

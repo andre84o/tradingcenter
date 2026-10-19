@@ -299,6 +299,55 @@ class SupabaseColonyRepository:
                 continue
         return baselines
 
+    async def list_paper_trades_until(
+        self,
+        *,
+        end_at: datetime,
+        limit: int = 50000,
+    ) -> list[dict[str, Any]]:
+        """PAPER fills from the ``trades`` ledger up to ``end_at``, oldest first."""
+
+        rows = await self._request(
+            "GET",
+            "trades",
+            params={
+                "select": (
+                    "agent_id,symbol,side,quantity,average_price,"
+                    "gross_notional_usd,opened_at"
+                ),
+                "execution_mode": "eq.paper",
+                "opened_at": f"lte.{end_at.isoformat()}",
+                "order": "opened_at.asc,created_at.asc",
+                "limit": str(limit),
+            },
+        )
+        return [dict(row) for row in rows or [] if isinstance(row, dict)]
+
+    async def get_ai_cost_usd_between(
+        self,
+        *,
+        start_at: datetime,
+        end_at: datetime,
+    ) -> Decimal:
+        """Sum of ``ai_usage.cost_usd`` with ``start_at <= created_at < end_at``."""
+
+        rows = await self._request(
+            "GET",
+            "ai_usage",
+            params={
+                "select": "cost_usd",
+                "and": (
+                    f"(created_at.gte.{start_at.isoformat()},"
+                    f"created_at.lt.{end_at.isoformat()})"
+                ),
+                "limit": "100000",
+            },
+        )
+        return sum(
+            (Decimal(str(row.get("cost_usd") or "0")) for row in rows or [] if isinstance(row, dict)),
+            Decimal("0"),
+        )
+
     async def get_or_create_colony_daily_baseline(
         self,
         *,

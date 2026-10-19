@@ -39,7 +39,13 @@ import {
 } from "./sage-live-tiles";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
-import { PortfolioPeriodControl, PortfolioPnlStat, usePortfolioPeriod } from "./portfolio-period";
+import {
+  PortfolioPeriodBoxes,
+  PortfolioPeriodControl,
+  PortfolioPnlStat,
+  usePortfolioPeriod,
+  usePortfolioPeriodData,
+} from "./portfolio-period";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { useT } from "@/app/i18n/useT";
 import type { MarketIntelligenceSnapshot } from "./market-intelligence-card";
@@ -119,9 +125,9 @@ type AgentRow = ColonyAgent;
 
 /* Tile heights (px) measured from the demo at 1920px; overflow scrolls inside. */
 const H = {
-  portfolio: 246,
-  regime: 246,
-  fleet: 246,
+  portfolio: 300,
+  regime: 300,
+  fleet: 300,
   positions: 285,
   blotter: 399,
   colony: 440,
@@ -333,6 +339,7 @@ export function SageDashboard({
   const startEquity = risk?.available ? num(risk.starting_net_equity_usd) : null;
   const dayPnlPct = dayPnl !== null && startEquity ? (dayPnl / startEquity) * 100 : null;
   const { period, setPreset, setCustom } = usePortfolioPeriod();
+  const periodState = usePortfolioPeriodData(apiUrl, period);
   const aiDay = budget?.available ? num(budget.daily_spend_usd) : null;
 
   /* --- Market (real quant grid) --- */
@@ -467,53 +474,28 @@ export function SageDashboard({
                   <Label>Total equity</Label>
                   <p className="text-lg font-semibold tabular-nums text-slate-800">{usd(equity, 2)}</p>
                 </div>
-                <PortfolioPnlStat apiUrl={apiUrl} period={period} dayPnl={dayPnl} dayPnlPct={dayPnlPct} />
+                <PortfolioPnlStat state={periodState} dayPnl={dayPnl} dayPnlPct={dayPnlPct} />
               </div>
 
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-                <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                  <Label>Exposure</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">
-                    {exposure !== null ? usd(exposure, 0) : "—"}
-                    {exposureLimit !== null && <span className="font-medium text-slate-500"> / {usd(exposureLimit, 0)}</span>}
-                  </p>
-                  <div className="mt-2">
-                    <Bar value={exposureUtil ?? 0} tone={ACCENT} />
-                  </div>
-                  <p className="mt-1 text-xs tabular-nums text-slate-500">
-                    {exposureUtil !== null ? `${exposureUtil.toFixed(1)}% of limit` : "—"}
-                  </p>
-                  <p className="mt-1 text-xs tabular-nums text-slate-500">
-                    {portfolioHeat !== null && stopRisk !== null
+              <PortfolioPeriodBoxes
+                state={periodState}
+                live={{
+                  exposure,
+                  exposureLimit,
+                  exposureUtil,
+                  heatLine:
+                    portfolioHeat !== null && stopRisk !== null
                       ? `Heat ${portfolioHeat.toFixed(2)}% · ${usd(stopRisk, 2)} to stops`
                       : portfolioHeatStatus
                       ? `Heat ${portfolioHeatStatus.toLowerCase().replace(/_/g, " ")}`
-                      : "Heat —"}
-                  </p>
-                </div>
-
-                <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                  <Label>Daily loss</Label>
-                  <p className="text-sm font-semibold tabular-nums" style={{ color: dailyLoss !== null ? toneColor(-Math.abs(dailyLoss)) : "#334155" }}>
-                    {dailyLoss !== null ? usd(dailyLoss, 0) : "—"}
-                    {dailyLossLimit !== null && <span className="font-medium text-slate-500"> / {usd(dailyLossLimit, 0)}</span>}
-                  </p>
-                  <div className="mt-2">
-                    <Bar value={dailyLossUtil ?? 0} tone={NEG} />
-                  </div>
-                  <p className="mt-1 text-xs tabular-nums text-slate-500">
-                    {dailyLossUtil !== null ? `${dailyLossUtil.toFixed(1)}% of cap` : "—"}
-                  </p>
-                </div>
-
-                <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                  <Label>AI cost / day</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">{aiDay !== null ? usd(aiDay, 2) : "—"}</p>
-                  <p className="mt-2 text-xs text-slate-500 tabular-nums">
-                    {summary.open_positions} open · {summary.dead_agents} retired · gen {summary.generations}
-                  </p>
-                </div>
-              </div>
+                      : "Heat —",
+                  dailyLoss,
+                  dailyLossLimit,
+                  dailyLossUtil,
+                  aiDay,
+                  footer: `${summary.open_positions} open · ${summary.dead_agents} retired · gen ${summary.generations}`,
+                }}
+              />
             </Tile>
 
             {/* Market regime quick tile — deterministic regime (quant-bias fallback) */}
