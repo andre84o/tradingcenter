@@ -5,9 +5,10 @@ from app.services.lifecycle import CLONE_MULTIPLIER, DEATH_MULTIPLIER
 
 
 def lifecycle_snapshot(payload: LifecycleRequest) -> LifecycleSnapshot:
+    # AI usage is a platform overhead, not a trading loss.
+    # Exchange execution costs remain part of strategy equity.
     total_cost = (
-        payload.ai_cost_usd
-        + payload.exchange_fee_usd
+        payload.exchange_fee_usd
         + payload.funding_fee_usd
         + payload.slippage_cost_usd
         + payload.data_cost_usd

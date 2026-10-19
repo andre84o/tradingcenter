@@ -11,6 +11,7 @@ def _row(value: str, *, outcome: str | None = None) -> dict:
         "outcome": outcome or ("win" if float(value) > 0 else "loss"),
         "net_return_pct": value,
         "excess_return_pct": value,
+        "net_trade_pnl_usd": value,
         "economic_pnl_after_entry_ai_cost_usd": value,
     }
 
@@ -55,7 +56,7 @@ def test_sustained_multi_metric_degradation_requires_halt() -> None:
 
 def test_degraded_but_not_severe_enough_does_not_halt() -> None:
     health = {
-        "version": "champion-health-v1",
+        "version": "champion-health-trading-only-v2",
         "strategy_version_id": "strategy-1",
         "status": "DEGRADED",
         "sample_size": 20,
@@ -63,13 +64,13 @@ def test_degraded_but_not_severe_enough_does_not_halt() -> None:
         "metrics": {
             "recent_mean_net_return_pct": "-0.10",
             "recent_mean_excess_return_pct": "0.05",
-            "recent_economic_pnl_after_ai_cost_usd": "-1.00",
+            "recent_trade_pnl_usd": "-1.00",
             "recent_positive_return_rate": "0.50",
             "max_consecutive_losses": 2,
         },
         "reasons": [
             "recent_mean_net_return_non_positive",
-            "recent_economic_pnl_negative",
+            "recent_trade_pnl_negative",
         ],
     }
 
@@ -82,7 +83,7 @@ def test_degraded_but_not_severe_enough_does_not_halt() -> None:
 
 def test_required_metric_missing_fails_closed() -> None:
     health = {
-        "version": "champion-health-v1",
+        "version": "champion-health-trading-only-v2",
         "strategy_version_id": "strategy-1",
         "status": "DEGRADED",
         "sample_size": 20,
@@ -90,7 +91,7 @@ def test_required_metric_missing_fails_closed() -> None:
         "metrics": {
             "recent_mean_net_return_pct": "-1",
             "recent_mean_excess_return_pct": None,
-            "recent_economic_pnl_after_ai_cost_usd": "-10",
+            "recent_trade_pnl_usd": "-10",
             "recent_positive_return_rate": "0.20",
             "max_consecutive_losses": 6,
         },
@@ -108,7 +109,7 @@ def test_non_degraded_health_never_halts() -> None:
     for status in ("HEALTHY", "WATCH", "INSUFFICIENT_EVIDENCE"):
         result = evaluate_champion_health_halt(
             health={
-                "version": "champion-health-v1",
+                "version": "champion-health-trading-only-v2",
                 "strategy_version_id": "strategy-1",
                 "status": status,
                 "sample_size": 80,

@@ -132,19 +132,13 @@ class PostgresLearningAnalysisRepository:
                 end as ai_drag_pct,
                 case
                   when t.entry_cash_out_usd > 0
-                  then (
-                    t.economic_pnl_after_entry_ai_cost_usd
-                    / t.entry_cash_out_usd * 100
-                  )
+                  then t.net_return_pct
                   else null
                 end as economic_return_pct,
                 case
                   when cost.market_reference_return_pct is not null
                    and t.entry_cash_out_usd > 0
-                  then cost.market_reference_return_pct - (
-                    t.economic_pnl_after_entry_ai_cost_usd
-                    / t.entry_cash_out_usd * 100
-                  )
+                  then cost.market_reference_return_pct - t.net_return_pct
                   else null
                 end as total_friction_pct,
                 (
@@ -633,6 +627,7 @@ class PostgresLearningAnalysisRepository:
                 t.symbol,
                 t.closed_at,
                 t.net_return_pct,
+                t.net_trade_pnl_usd,
                 t.economic_pnl_after_entry_ai_cost_usd,
                 t.mfe_pct,
                 t.mae_pct,

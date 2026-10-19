@@ -11,7 +11,7 @@ from app.services.champion_health import evaluate_champion_health
 from app.services.knowledge_bank import canonical_fingerprint
 
 
-CHAMPION_HEALTH_HALT_POLICY_VERSION = "champion-health-halt-v1"
+CHAMPION_HEALTH_HALT_POLICY_VERSION = "champion-health-halt-trading-only-v2"
 CHAMPION_HEALTH_HALT_REASON_CODE = "CHAMPION_HEALTH_DEGRADED_V1"
 CHAMPION_HEALTH_HALT_MIN_SAMPLE_SIZE = 20
 CHAMPION_HEALTH_HALT_MIN_RECENT_SAMPLE_SIZE = 20
@@ -89,7 +89,7 @@ def evaluate_champion_health_halt(
     recent_mean = _d(metrics.get("recent_mean_net_return_pct"))
     excess_mean = _d(metrics.get("recent_mean_excess_return_pct"))
     economic_total = _d(
-        metrics.get("recent_economic_pnl_after_ai_cost_usd")
+        metrics.get("recent_trade_pnl_usd")
     )
     positive_rate = _d(metrics.get("recent_positive_return_rate"))
     max_losses = metrics.get("max_consecutive_losses")

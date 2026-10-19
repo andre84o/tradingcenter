@@ -7,9 +7,9 @@ from typing import Any
 from app.services.knowledge_bank import canonical_fingerprint
 
 
-CONFIDENCE_CALIBRATION_VERSION = "confidence-calibration-v1"
+CONFIDENCE_CALIBRATION_VERSION = "confidence-calibration-trading-only-v2"
 CONFIDENCE_LABEL_SEMANTICS = (
-    "economic_pnl_after_entry_ai_cost_usd_gt_zero"
+    "net_trade_pnl_usd_gt_zero"
 )
 CONFIDENCE_PREDICTION_SEMANTICS = (
     "first_buy_decision_confidence_per_closed_position_episode"
@@ -53,7 +53,7 @@ def build_confidence_calibration_observation(
         raise ValueError("entry confidence must be between 0 and 1")
 
     economic_pnl = _d(
-        source.get("economic_pnl_after_entry_ai_cost_usd")
+        source.get("net_trade_pnl_usd")
     )
     success = economic_pnl > ZERO
     target = ONE if success else ZERO

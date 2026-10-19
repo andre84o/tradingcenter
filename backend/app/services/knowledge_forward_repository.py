@@ -96,19 +96,13 @@ class PostgresKnowledgeForwardRepository:
                           end as ai_drag_pct,
                           case
                             when tlo.entry_cash_out_usd > 0
-                            then (
-                              tlo.economic_pnl_after_entry_ai_cost_usd
-                              / tlo.entry_cash_out_usd * 100
-                            )
+                            then tlo.net_return_pct
                             else null
                           end as economic_return_pct,
                           case
                             when cost.market_reference_return_pct is not null
                              and tlo.entry_cash_out_usd > 0
-                            then cost.market_reference_return_pct - (
-                              tlo.economic_pnl_after_entry_ai_cost_usd
-                              / tlo.entry_cash_out_usd * 100
-                            )
+                            then cost.market_reference_return_pct - tlo.net_return_pct
                             else null
                           end as total_friction_pct,
                           (

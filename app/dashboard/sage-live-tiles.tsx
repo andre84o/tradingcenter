@@ -404,6 +404,7 @@ type VariantMetric = {
   win_rate_pct: number | string | null;
   mean_net_return_pct: number | string | null;
   economic_pnl_after_entry_ai_cost_usd: number | string | null;
+  net_trade_pnl_usd: number | string | null;
   mean_mfe_pct: number | string | null;
   mean_mae_pct: number | string | null;
   exchange_fee_usd: number | string | null;
@@ -855,7 +856,7 @@ export function ResearchTiles({
                 if (!control || !treatment) return null;
                 const n = (v: number | string | null) => num(v) ?? 0;
                 const rows = [
-                  { k: "Economic PnL", c: usd(n(control.economic_pnl_after_entry_ai_cost_usd), 1), t: usd(n(treatment.economic_pnl_after_entry_ai_cost_usd), 1), cv: n(control.economic_pnl_after_entry_ai_cost_usd), tv: n(treatment.economic_pnl_after_entry_ai_cost_usd) },
+                  { k: "Trading PnL", c: usd(n(control.net_trade_pnl_usd), 1), t: usd(n(treatment.net_trade_pnl_usd), 1), cv: n(control.net_trade_pnl_usd), tv: n(treatment.net_trade_pnl_usd) },
                   { k: "Win rate", c: `${n(control.win_rate_pct).toFixed(1)}%`, t: `${n(treatment.win_rate_pct).toFixed(1)}%`, cv: 0, tv: 0 },
                   { k: "Mean net", c: pct(n(control.mean_net_return_pct), 2), t: pct(n(treatment.mean_net_return_pct), 2), cv: 0, tv: 0 },
                   { k: "Fees / slip", c: `${usd(n(control.exchange_fee_usd), 1)} / ${usd(n(control.slippage_cost_usd), 1)}`, t: `${usd(n(treatment.exchange_fee_usd), 1)} / ${usd(n(treatment.slippage_cost_usd), 1)}`, cv: 0, tv: 0 },
@@ -2990,6 +2991,7 @@ type ChampionHealth = {
     prior_mean_net_return_pct?: string | null;
     recent_vs_prior_return_delta_pct?: string | null;
     recent_mean_excess_return_pct?: string | null;
+    recent_trade_pnl_usd?: string | null;
     recent_economic_pnl_after_ai_cost_usd?: string | null;
     recent_positive_return_rate?: string | null;
     max_consecutive_losses?: number | null;
@@ -3029,7 +3031,7 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
   const prior = num(m.prior_mean_net_return_pct ?? null);
   const delta = num(m.recent_vs_prior_return_delta_pct ?? null);
   const excess = num(m.recent_mean_excess_return_pct ?? null);
-  const econ = num(m.recent_economic_pnl_after_ai_cost_usd ?? null);
+  const tradePnl = num(m.recent_trade_pnl_usd ?? null);
   const posRate = num(m.recent_positive_return_rate ?? null);
   const streak = m.max_consecutive_losses ?? null;
   const evidencePct = Math.min(100, (h.sample_size / Math.max(1, h.min_sample_size)) * 100);
@@ -3058,7 +3060,7 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
         <Stat k="prior mean" v={prior !== null ? pct(prior, 2) : "—"} />
         <Stat k="Δ vs prior" v={delta !== null ? signPp(delta, 2) : "—"} tone={delta !== null ? toneColor(delta) : undefined} />
         <Stat k="excess" v={excess !== null ? pct(excess, 2) : "—"} tone={excess !== null ? toneColor(excess) : undefined} />
-        <Stat k="econ PnL" v={econ !== null ? signUsd(econ, 2) : "—"} tone={econ !== null ? toneColor(econ) : undefined} />
+        <Stat k="trade PnL" v={tradePnl !== null ? signUsd(tradePnl, 2) : "—"} tone={tradePnl !== null ? toneColor(tradePnl) : undefined} />
         <Stat k="loss streak" v={streak ?? "—"} tone={streak !== null && streak >= 5 ? NEG : undefined} />
       </div>
 
@@ -3840,10 +3842,10 @@ function ColonyAgentDetail({
       )}
 
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
-        <Stat k="net equity" v={usd(num(a.net_equity_usd) ?? 0, 2)} />
+        <Stat k="trading equity" v={usd(num(a.net_equity_usd) ?? 0, 2)} />
         <Stat k="birth capital" v={usd(num(a.birth_capital_usd) ?? 0, 2)} />
         <Stat k="peak equity" v={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0, 2) : "—"} />
-        <Stat k="AI cost" v={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} />
+        <Stat k="AI cost (separate)" v={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} />
         <Stat k="drawdown" v={dd !== null ? `${dd.toFixed(1)}%` : "—"} tone={NEG} />
         <Stat k="risk ×" v={rm !== null ? rm.toFixed(2) : "—"} />
         <Stat k="episodes" v={`${a.completed_episodes ?? 0} (${a.reliable_lifecycle_episodes ?? 0} rel.)`} />

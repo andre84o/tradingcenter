@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Any
 
 
-CHAMPION_HEALTH_VERSION = "champion-health-v1"
+CHAMPION_HEALTH_VERSION = "champion-health-trading-only-v2"
 DEFAULT_MIN_SAMPLE_SIZE = 10
 DEFAULT_RECENT_WINDOW = 20
 
@@ -59,13 +59,15 @@ def evaluate_champion_health(
         value for row in recent
         if (value := _d(row.get("excess_return_pct"))) is not None
     ]
-    economic_pnl = [
+    trade_pnl = [
         value for row in recent
-        if (
-            value := _d(
-                row.get("economic_pnl_after_entry_ai_cost_usd")
-            )
-        ) is not None
+        if (value := _d(row.get("net_trade_pnl_usd"))) is not None
+    ]
+    # Preserve AI-inclusive accounting as an informational system metric.
+    platform_economic_pnl = [
+        value for row in recent
+        if (value := _d(row.get("economic_pnl_after_entry_ai_cost_usd")))
+        is not None
     ]
     prior_returns = [
         value for row in prior
@@ -75,9 +77,12 @@ def evaluate_champion_health(
     recent_mean = _mean(net_returns)
     prior_mean = _mean(prior_returns)
     excess_mean = _mean(excess_returns)
-    economic_total = (
-        sum(economic_pnl, Decimal("0"))
-        if economic_pnl else None
+    trade_total = (
+        sum(trade_pnl, Decimal("0")) if trade_pnl else None
+    )
+    platform_economic_total = (
+        sum(platform_economic_pnl, Decimal("0"))
+        if platform_economic_pnl else None
     )
     positive_rate = (
         Decimal(sum(1 for value in net_returns if value > 0))
@@ -97,8 +102,8 @@ def evaluate_champion_health(
         reasons.append("minimum_forward_sample_not_reached")
     else:
         negative_return = recent_mean is not None and recent_mean <= 0
-        negative_economic = (
-            economic_total is not None and economic_total < 0
+        negative_trade_pnl = (
+            trade_total is not None and trade_total < 0
         )
         negative_excess = excess_mean is not None and excess_mean <= 0
         clear_deterioration = (
@@ -108,8 +113,8 @@ def evaluate_champion_health(
 
         if negative_return:
             reasons.append("recent_mean_net_return_non_positive")
-        if negative_economic:
-            reasons.append("recent_economic_pnl_negative")
+        if negative_trade_pnl:
+            reasons.append("recent_trade_pnl_negative")
         if negative_excess:
             reasons.append("recent_mean_excess_return_non_positive")
         if clear_deterioration:
@@ -121,7 +126,7 @@ def evaluate_champion_health(
             int(flag)
             for flag in (
                 negative_return,
-                negative_economic,
+                negative_trade_pnl,
                 negative_excess,
                 severe_loss_run,
             )
@@ -149,8 +154,9 @@ def evaluate_champion_health(
             "prior_mean_net_return_pct": _metric(prior_mean),
             "recent_vs_prior_return_delta_pct": _metric(deterioration),
             "recent_mean_excess_return_pct": _metric(excess_mean),
+            "recent_trade_pnl_usd": _metric(trade_total),
             "recent_economic_pnl_after_ai_cost_usd": _metric(
-                economic_total
+                platform_economic_total
             ),
             "recent_positive_return_rate": _metric(positive_rate),
             "max_consecutive_losses": max_losses,

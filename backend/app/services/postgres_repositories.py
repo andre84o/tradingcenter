@@ -3008,9 +3008,10 @@ class PostgresColonyRepository(_PostgresBase):
                 Decimal(str(account["cash_balance_usd"]))
                 + position_value
             )
+            # AI spending remains in the account cost ledger but cannot
+            # reduce agent trading equity, drawdown, or lifecycle capital.
             external_costs = (
-                Decimal(str(account["cumulative_ai_cost_usd"]))
-                + Decimal(str(
+                Decimal(str(
                     account["cumulative_funding_fee_usd"]
                 ))
                 + Decimal(str(

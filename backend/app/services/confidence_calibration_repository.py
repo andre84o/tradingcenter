@@ -56,7 +56,7 @@ class PostgresConfidenceCalibrationRepository:
                           t.symbol,
                           t.entry_strategy_version_id,
                           t.entry_market_regime,
-                          t.economic_pnl_after_entry_ai_cost_usd,
+                          t.net_trade_pnl_usd,
                           t.closed_at,
                           entry_decision.id as entry_decision_id,
                           entry_decision.action as entry_action,

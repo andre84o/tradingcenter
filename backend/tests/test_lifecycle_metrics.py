@@ -14,7 +14,8 @@ def _outcome():
             "33333333-3333-4333-8333-333333333333",
             "44444444-4444-4444-8444-444444444444",
         ],
-        "economic_pnl_after_entry_ai_cost_usd": Decimal("10"),
+        "net_trade_pnl_usd": Decimal("10"),
+        "economic_pnl_after_entry_ai_cost_usd": Decimal("-90"),
         "ai_cost_scope": "entry_cycles_only",
     }
 
@@ -66,6 +67,17 @@ def test_lifecycle_r_uses_actual_fill_and_stop_for_each_tranche() -> None:
         )
         == 2
     )
+
+
+def test_lifecycle_r_excludes_ai_cost_from_pnl() -> None:
+    outcome = _outcome()
+    outcome["economic_pnl_after_entry_ai_cost_usd"] = Decimal("-999")
+    evidence = compute_lifecycle_r_evidence(
+        outcome=outcome, entry_tranches=_tranches()
+    )
+    assert evidence["lifecycle_evidence_reliable"] is True
+    assert Decimal(evidence["lifecycle_pnl_usd"]) == Decimal("10")
+    assert Decimal(evidence["lifecycle_r"]) == Decimal("2")
 
 
 def test_lifecycle_r_blocks_when_one_entry_fill_is_missing() -> None:

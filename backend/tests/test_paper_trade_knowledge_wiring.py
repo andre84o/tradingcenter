@@ -32,7 +32,8 @@ class _ForwardRepository:
         projector_version: str,
         limit: int,
     ):
-        assert projector_version == "v4"
+        from app.services.knowledge_paper_trades import PROJECTOR_VERSION
+        assert projector_version == PROJECTOR_VERSION
         assert limit == 100
         return list(self.pending)
 

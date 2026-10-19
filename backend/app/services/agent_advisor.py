@@ -2106,41 +2106,7 @@ def _profitability_findings(
                 )
             )
 
-    economic = profile["economic_pnl_after_ai_cost_usd"]
-    if net > 0 and economic is not None and economic < 0:
-        findings.append(
-            _finding(
-                code="ai_cost_exceeds_profit",
-                severity=_capped(WARNING, n),
-                category=CATEGORY_PROFITABILITY,
-                scope=scope,
-                title=_text(
-                    f"{label}: AI-kostnaden äter upp vinsten",
-                    f"{label}: AI cost eats the profit",
-                ),
-                detail=_text(
-                    f"Handelsvinst {_fmt(net)} USD men "
-                    f"{_fmt(economic)} USD efter entry-AI-kostnad.",
-                    f"Trading profit {_fmt(net)} USD but "
-                    f"{_fmt(economic)} USD after entry AI cost.",
-                ),
-                action=_text(
-                    "Minska AI-kostnaden per beslut (cache, färre "
-                    "critic-anrop) eller prioritera linjer som inte "
-                    "kräver Macro/News.",
-                    "Lower AI cost per decision (cache, fewer critic "
-                    "calls) or prioritise lineages that do not require "
-                    "Macro/News.",
-                ),
-                evidence={
-                    **base_evidence,
-                    "economic_pnl_after_ai_cost_usd": economic,
-                },
-                strength=strength,
-            )
-        )
-
-    # The umbrella finding is only the primary issue when no specific cause
+    # AI costs are reported in platform accounting, never treated as a\n    # strategy profitability failure or a reason for strategy changes.\n\n    # The umbrella finding is only the primary issue when no specific cause
     # was identified.
     if primary is None and net < 0:
         primary = "agent_losing_money"

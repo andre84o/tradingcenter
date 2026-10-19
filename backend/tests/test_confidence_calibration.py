@@ -29,14 +29,15 @@ def _source(
         "entry_market_regime": {
             "primary_regime": regime,
         },
-        "economic_pnl_after_entry_ai_cost_usd": pnl,
+        "net_trade_pnl_usd": pnl,
+        "economic_pnl_after_entry_ai_cost_usd": "-999",
         "closed_at": f"2026-10-{index:02d}T12:00:00+00:00",
         "entry_action": "buy",
         "entry_confidence": confidence,
     }
 
 
-def test_build_observation_uses_cost_aware_success_label() -> None:
+def test_build_observation_uses_trading_pnl_success_label() -> None:
     winner = build_confidence_calibration_observation(
         _source(confidence="0.8", pnl="5", index=1)
     )

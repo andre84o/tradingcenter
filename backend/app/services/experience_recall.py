@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 
-EXPERIENCE_RECALL_VERSION = "runtime-experience-recall-v1"
+EXPERIENCE_RECALL_VERSION = "runtime-experience-recall-trade-only-v2"
 EXPERIENCE_RECALL_RANKING_POLICY = (
     "exact_strategy_then_genome_then_regime_then_loss_then_recency_v1"
 )
@@ -178,9 +178,7 @@ def build_runtime_experience_recall(
                 ),
                 "economic_pnl_usd": _metric(
                     _decimal(
-                        row.get(
-                            "economic_pnl_after_entry_ai_cost_usd"
-                        )
+                        row.get("net_trade_pnl_usd")
                     )
                 ),
                 "mfe_pct": _metric(
