@@ -1813,10 +1813,9 @@ def run_multitimeframe_backtest(
         gross_equity = (
             cash + quantity * equity_mark_price
         )
-        net_equity = max(
-            ZERO,
-            gross_equity - total_ai_cost,
-        )
+        # Trading equity excludes AI platform overhead. The accumulated
+        # AI cost is still emitted separately for system-wide reporting.
+        net_equity = max(ZERO, gross_equity)
         peak_net = max(peak_net, net_equity)
         if peak_net > ZERO:
             max_drawdown = max(
@@ -2626,7 +2625,7 @@ def run_multitimeframe_backtest(
             evaluation_end=prepared.evaluation_end,
         )
 
-    ending_net = max(ZERO, cash - total_ai_cost)
+    ending_net = max(ZERO, cash)
     return_pct = (
         (ending_net - initial_capital_usd)
         / initial_capital_usd
