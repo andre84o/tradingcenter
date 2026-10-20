@@ -28,6 +28,7 @@ from app.services.paper_shadow import (
     PaperShadowError,
     PostgresPaperShadowRepository,
     evaluate_shadow_signal,
+    observation_bucket,
 )
 from app.services.postgres_repositories import (
     PostgresColonyRepository,
@@ -245,6 +246,10 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                     paper_shadow_run_id=run["id"],
                     intelligence_run_id=intelligence_run["id"],
                     observed_at=intelligence_run["completed_at"],
+                    # Daily Shadow: one observation per symbol per day.
+                    bucket=observation_bucket(
+                        config, intelligence_run["completed_at"]
+                    ),
                     symbol=symbol,
                     market_regime=market_regime,
                     champion_decision=champion_decision,
