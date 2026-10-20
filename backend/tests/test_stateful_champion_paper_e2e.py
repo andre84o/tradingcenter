@@ -92,6 +92,8 @@ def _stateful_genome(lineage: str) -> dict:
         "take_profit_rr": 2.0,
         "max_drawdown_pct": 0.20,
         "cooldown_minutes": 0,
+        # PAPER holds a rule-spec Champion for its validated maximum hold.
+        "research_max_hold_minutes": 7 * 24 * 60,
         "rule_spec": {
             "direction": "long",
             "required_features": [],
@@ -540,6 +542,7 @@ async def _exercise_stateful_champion_e2e() -> None:
     assert agent["execution_role"] == "champion"
     assert agent["execution_mode"] == "paper"
     assert agent["paper_activation_status"] == ACTIVE
+    assert agent["max_holding_minutes"] == 7 * 24 * 60
     assert agent[
         "paper_activation_is_current_champion"
     ] is True

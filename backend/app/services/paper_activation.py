@@ -22,6 +22,14 @@ from app.services.research_feature_engine import (
 from app.services.strategy_registry import (
     RESEARCH_RULE_SPEC_V1,
     get_strategy_definition,
+    research_max_hold_minutes_for_genome,
+)
+
+# Research-only genome fields PAPER does not execute yet. Activation refuses
+# them instead of silently trading different exits than were validated.
+PAPER_UNSUPPORTED_RESEARCH_FIELDS = (
+    "research_entry_risk",
+    "research_exit_policy",
 )
 
 
@@ -204,7 +212,48 @@ def paper_runtime_compatibility(
             except FeatureHistoryContractError:
                 reasons.append("invalid_history_requirement")
 
+    for field in PAPER_UNSUPPORTED_RESEARCH_FIELDS:
+        if genome.get(field) is not None:
+            reasons.append(f"{field}_not_paper_supported")
+    if genome.get("research_max_hold_minutes") is not None:
+        if definition.strategy_type != RESEARCH_RULE_SPEC_V1.strategy_type:
+            reasons.append("research_max_hold_minutes_not_paper_supported")
+        else:
+            try:
+                research_max_hold_minutes_for_genome(genome, default=1)
+            except ValueError:
+                reasons.append("invalid_research_max_hold_minutes")
+
     return not reasons, reasons
+
+
+def champion_max_holding_minutes(
+    *,
+    genome: dict[str, Any],
+    trading_style: str,
+    day_max_hold_minutes: int,
+    swing_max_hold_minutes: int,
+) -> int:
+    """PAPER maximum hold for an activated Champion.
+
+    A research_rule_spec_v1 genome with ``research_max_hold_minutes`` holds
+    for exactly what it was validated with; otherwise the genome's
+    ``max_holding_minutes`` or the trading-style default, as before.
+    """
+    default = int(
+        genome.get("max_holding_minutes")
+        or (
+            swing_max_hold_minutes
+            if trading_style == "swing"
+            else day_max_hold_minutes
+        )
+    )
+    if (
+        str(genome.get("strategy_type") or "")
+        == RESEARCH_RULE_SPEC_V1.strategy_type
+    ):
+        return research_max_hold_minutes_for_genome(genome, default=default)
+    return default
 
 
 class PostgresPaperActivationRepository:
@@ -806,14 +855,16 @@ class PostgresPaperActivationRepository:
                                 raise PaperActivationError(
                                     "Unsupported Champion trading_style"
                                 )
-                            max_holding_minutes = int(
-                                config_snapshot.get(
-                                    "max_holding_minutes"
-                                )
-                                or (
-                                    swing_max_hold_minutes
-                                    if trading_style == "swing"
-                                    else day_max_hold_minutes
+                            max_holding_minutes = (
+                                champion_max_holding_minutes(
+                                    genome=config_snapshot,
+                                    trading_style=trading_style,
+                                    day_max_hold_minutes=(
+                                        day_max_hold_minutes
+                                    ),
+                                    swing_max_hold_minutes=(
+                                        swing_max_hold_minutes
+                                    ),
                                 )
                             )
                             if max_holding_minutes <= 0:

@@ -285,8 +285,8 @@ def research_evaluation_interval_for_genome(
 
 
 # Research-only genome fields read by candidate validation and the
-# walk-forward runner. PAPER/LIVE ignore both: the runtime keeps the genome's
-# stop_loss_pct/take_profit_rr and Risk Guard exits.
+# walk-forward runner. PAPER/LIVE do not execute them: Champion activation
+# refuses a genome carrying either (paper_runtime_compatibility).
 RESEARCH_EXIT_POLICY_TRAILING_V1 = "profit-protection-trailing-v1"
 # v2 adds scale-out, move-to-breakeven and ATR trailing. Every mechanism is
 # optional; v1 keeps its exact validation and replay behaviour.
@@ -610,8 +610,9 @@ def research_entry_risk_for_genome(
     return normalize_research_entry_risk(raw)
 
 
-# Research-only maximum hold. Replay otherwise uses the runtime style limit
-# (swing 4320 min, day 1080); PAPER keeps the agent row's max_holding_minutes.
+# Research maximum hold. Replay otherwise uses the runtime style limit
+# (swing 4320 min, day 1080). PAPER Champion activation writes it to the
+# agent row's max_holding_minutes for research_rule_spec_v1 genomes.
 RESEARCH_MAX_HOLD_MINUTES_MAX = 90 * 24 * 60
 
 
