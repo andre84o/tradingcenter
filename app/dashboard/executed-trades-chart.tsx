@@ -28,6 +28,8 @@ type Execution = {
   realized_pnl_usd: string | null;
 };
 type LiveExecutionChart = {
+  symbol: string;
+  interval_minutes: number;
   generated_at: string;
   candles: Candle[];
   executions: Execution[];
@@ -251,11 +253,12 @@ export function ExecutedTradesChartTile({
     60_000,
   );
 
+  const activeData = state.data?.symbol === symbol && state.data?.interval_minutes === interval ? state.data : null;
   const model = useMemo(() => {
-    const generatedAt = Date.parse(state.data?.generated_at ?? "");
+    const generatedAt = Date.parse(activeData?.generated_at ?? "");
     const cutoff = (Number.isFinite(generatedAt) ? generatedAt : Date.now()) - rangeMinutes * 60_000;
     const raw = new Map<number, Bar>();
-    for (const candle of state.data?.candles ?? []) {
+    for (const candle of activeData?.candles ?? []) {
       const timestamp = Date.parse(candle.time);
       const values = [candle.open, candle.high, candle.low, candle.close].map(Number);
       if (!Number.isFinite(timestamp) || values.some((v) => !Number.isFinite(v) || v <= 0)) continue;
@@ -268,7 +271,7 @@ export function ExecutedTradesChartTile({
     const indicator = rsi14(allBars).filter((p) => Number(p.time) * 1000 >= cutoff);
     const fills: Fill[] = [];
     const seen = new Set<string>();
-    for (const execution of state.data?.executions ?? []) {
+    for (const execution of activeData?.executions ?? []) {
       const timestamp = Date.parse(execution.time ?? "");
       const price = number(execution.price_usd);
       const quantity = number(execution.quantity);
@@ -280,7 +283,7 @@ export function ExecutedTradesChartTile({
     }
     fills.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
     return { bars, indicator, fills };
-  }, [state.data, rangeMinutes]);
+  }, [activeData, rangeMinutes]);
 
   const latest = model.bars.at(-1);
   const latestRsi = model.indicator.at(-1);
@@ -332,7 +335,7 @@ export function ExecutedTradesChartTile({
           <Chip tone="neg">Sells: {counts.sell}</Chip>
         </div>
         {state.error && <p className="mb-2 text-sm text-rose-600">Data unavailable: {state.error}</p>}
-        {state.loading && !state.data ? (
+        {(state.loading || !activeData) && !state.error && !activeData ? (
           <p className="py-12 text-sm text-slate-500">Loading market candles and executions…</p>
         ) : model.bars.length ? (
           <ExecutionChart bars={model.bars} rsi={model.indicator} fills={model.fills}
