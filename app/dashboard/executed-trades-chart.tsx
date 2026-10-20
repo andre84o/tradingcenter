@@ -335,7 +335,7 @@ export function ExecutedTradesChartTile({
           <Chip tone="neg">Sells: {counts.sell}</Chip>
         </div>
         {state.error && <p className="mb-2 text-sm text-rose-600">Data unavailable: {state.error}</p>}
-        {(state.loading || !activeData) && !state.error && !activeData ? (
+        {!activeData && !state.error ? (
           <p className="py-12 text-sm text-slate-500">Loading market candles and executions…</p>
         ) : model.bars.length ? (
           <ExecutionChart bars={model.bars} rsi={model.indicator} fills={model.fills}
