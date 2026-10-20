@@ -677,7 +677,7 @@ async def agent_replay_live(
     )
     start = end - timedelta(minutes=minutes)
     try:
-        candles, decisions, positions = await asyncio.gather(
+        candles, decisions, positions, executions = await asyncio.gather(
             repository.get_candles(
                 exchange=settings.market_data_provider.lower(),
                 symbol=normalized_symbol,
@@ -692,6 +692,11 @@ async def agent_replay_live(
             repository.get_open_positions(
                 symbol=normalized_symbol,
             ),
+            repository.get_recent_executions(
+                symbol=normalized_symbol,
+                start=start,
+                end=end,
+            ),
         )
     except AgentReplayRepositoryError as exc:
         raise HTTPException(
@@ -705,6 +710,7 @@ async def agent_replay_live(
         candles=candles,
         decisions=decisions,
         positions=positions,
+        executions=executions,
     )
 
 
