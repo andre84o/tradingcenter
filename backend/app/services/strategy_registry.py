@@ -203,6 +203,38 @@ def higher_timeframe_filter_timeframes(
     return tuple(sorted(intervals))
 
 
+RESEARCH_HISTORY_CANDLES_MAX = 1000
+
+
+def research_history_candles_for_genome(
+    genome: dict[str, Any],
+    *,
+    default: int,
+) -> int:
+    """Research-replay Quant history; PAPER/LIVE keep the runtime setting.
+
+    A genome may raise (never lower) the closed-candle window per replay
+    snapshot, e.g. 240 so EMA200 indicators complete their warm-up.
+    """
+    raw = (
+        genome.get("research_history_candles")
+        if isinstance(genome, dict)
+        else None
+    )
+    if raw is None:
+        return int(default)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(
+            "research_history_candles must be an integer"
+        )
+    if not int(default) <= raw <= RESEARCH_HISTORY_CANDLES_MAX:
+        raise ValueError(
+            "research_history_candles must be between "
+            f"{int(default)} and {RESEARCH_HISTORY_CANDLES_MAX}"
+        )
+    return raw
+
+
 def required_timeframes_for_genome(
     genome: dict[str, Any],
 ) -> tuple[int, ...]:

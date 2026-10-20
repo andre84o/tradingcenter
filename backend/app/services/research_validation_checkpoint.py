@@ -19,6 +19,7 @@ from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     get_strategy_definition,
     required_timeframes_for_genome,
+    research_history_candles_for_genome,
 )
 
 CHECKPOINT_VERSION = "research-validation-checkpoint-v2"
@@ -96,7 +97,10 @@ def validation_checkpoint_fingerprint(
                 1,
                 settings.intelligence_poll_seconds // 60,
             ),
-            "quant_history_candles": settings.quant_history_candles,
+            "quant_history_candles": research_history_candles_for_genome(
+                candidate.get("genome") or {},
+                default=settings.quant_history_candles,
+            ),
             "quant_min_candles": settings.quant_min_candles,
         },
     }
