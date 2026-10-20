@@ -1175,6 +1175,30 @@ på vinst först: 88,2 % (15 av 17), upp från 72,7 % i v1. Fönster 3 (tjur):
 +1,71 % mot +38,6 % buy & hold; fönster 1–2 fortsatt 0 trades; fönster 5
 (björn): −1,39 % mot −13,1 %.
 
+**v3, "daily trend + chandelier" (förberedd 2026-10-20, ej körd):** spec
+`trend-following-candidates-v3`, kandidat
+`60e369dc-b5e4-50b9-8f5f-a6a64cffec32`. Utformad efter en
+extern bedömning av v1/v2-resultaten (lågfrekvent, regimfiltrerad
+trendföljning med volatilitetsbaserad exit är den enda klassen med rimlig
+chans efter 0,30 % kostnad); behandlas som hypotes, inte som känt resultat.
+- Entry: 1d EMA200 varm och 1d close över EMA200. Inget 4h-villkor (det var
+  4h-strukturen plus trailen som skakade ut v2). Inget EMA50-filter: EMA50
+  finns inte som primitiv än.
+- Stopp: 3 × ATR(14) på 1d vid entry (`research_entry_risk`), inget fast mål.
+- Trail: `research-exit-policy-v2` med `atr_trail` 3 × ATR(14) på 1d, utan
+  `activation_r`, alltså klassisk chandelier-semantik: högsta pris sedan
+  entry minus 3 × ATR, uppåtlåst från entrystoppet. Samma motorkod som
+  mean_reversion v4/v5 använder; ingen egen implementation (en separat
+  `chandelier-atr-trailing-v1` byggdes och togs bort som dubblett innan
+  merge). Inga delexits eller breakeven i första körningen.
+- Exit-regel: 1d close under EMA200 (`exit_rules`). Maxhålltid 90 dagar
+  (`research_max_hold_minutes`).
+- Storlek: 1 % risk per trade genom ATR-stoppet; kassa- och positionstaken
+  höjda till 50 % i research-genomet så att riskbudgeten styr.
+- Körs på BTC/USD över **alla 24 fönster** (2019-01-01 → 2026-07-01), inte
+  bara 10–14. Bedöms på netto efter kostnader, brutto per trade, max drawdown
+  och avkastning mot buy & hold över alla fönster.
+
 #### `TREND_FOLLOWING_NO_EDGE`
 
 **Status:** REJECTED. Registrerad 2026-10-20. Gäller den testade
@@ -1202,9 +1226,8 @@ vilket `research_rule_spec_v1` redan kan uttrycka med `exit_rules`; 24
 fönster och en tjurperiod (2020–2021). Underlaget är en symbol, fem fönster
 och 23 trades: tillräckligt för att avvisa konfigurationen, inte idén.
 
-**Nästa steg (beslut):** om trendföljning ska prövas igen är det exiten
-som ska bytas, inte entryn: regelbaserad exit på trendvillkoret och/eller
-ATR-trail, med 30 dagars hålltid och ATR-stopp kvar. Ingen körning utan det.
+**Nästa steg:** görs som trendföljning v3 nedan (regelbaserad exit på
+trendvillkoret, ATR-trail i stället för procenttrail, 90 dagars hålltid).
 
 **Knowledge Bank:** registreras som `TESTED_NOT_SUPPORTED` med
 `projector_name = operator-verdict` på v2:s experiment, kopplad med

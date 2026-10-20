@@ -12,6 +12,9 @@ of a fixed percent stop and target:
 - exit: percent trailing (research_exit_policy, activation 2 %, trail 6 %),
   the ATR stop or the maximum hold: the swing default of 72 h in v1, which
   closed 41 of 52 trades, and 30 days in v2 (research_max_hold_minutes).
+  v3 replaces the percent trail with research-exit-policy-v2's ATR trail
+  (chandelier semantics), adds a rule exit on a daily close below EMA200
+  and a 90-day hold.
 
 This is a new hypothesis, not a seed-profile gate: no research profile in
 agent_strategy_research describes it. Risk sizing comes from the macro-swing
@@ -42,7 +45,7 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "trend-following-candidates-v2"
+SPEC_VERSION = "trend-following-candidates-v3"
 RISK_LINEAGE = "macro-swing"
 STRATEGY_FAMILY = "trend_following"
 TREND_INTERVAL = 1440
@@ -65,12 +68,43 @@ _V1_EXITS: dict[str, Any] = {
     },
 }
 # v1 is frozen (candidate 4d455cb1, swing default max hold). v2 changes one
-# thing: the maximum hold, so the trailing and ATR exits get to act.
+# thing: the maximum hold, so the trailing and ATR exits get to act. Both
+# were rejected (TREND_FOLLOWING_NO_EDGE). v3 is the "daily trend +
+# chandelier" candidate: entry on the daily trend alone, 3 x ATR entry stop,
+# a chandelier-style trail instead of the percent trail, a rule exit when the
+# daily close drops below EMA200, 90-day hold, and sizing driven by 1 % risk
+# per trade (the cash and position caps are lifted so the risk budget binds).
+#
+# The chandelier is research-exit-policy-v2's atr_trail: highest price since
+# entry minus k x ATR(14) of the given timeframe, ratcheted upward from the
+# entry stop, no activation. With the ratchet a lookback window would be
+# inert, so this is the classic Chandelier Exit (22, 3 x ATR) on daily data.
+CHANDELIER_3_ATR_1D: dict[str, Any] = {
+    "policy_version": "research-exit-policy-v2",
+    "atr_trail": {"atr_multiple": 3.0, "atr_timeframe": TREND_INTERVAL},
+}
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "trend-following-candidates-v1": {**_V1_EXITS},
     "trend-following-candidates-v2": {
         **_V1_EXITS,
         "research_max_hold_minutes": 30 * 24 * 60,
+    },
+    "trend-following-candidates-v3": {
+        "research_entry_risk": {
+            "policy_version": "atr-entry-risk-v1",
+            "atr_timeframe_minutes": TREND_INTERVAL,
+            "atr_multiple": 3.0,
+            "take_profit_rr": None,
+        },
+        "research_exit_policy": dict(CHANDELIER_3_ATR_1D),
+        "research_max_hold_minutes": 90 * 24 * 60,
+        "entry_rules": "daily_trend_only",
+        "exit_rules": "daily_close_below_ema200",
+        "risk_overrides": {
+            "risk_per_trade_pct": 0.01,
+            "entry_cash_pct": 0.5,
+            "max_position_pct": 0.5,
+        },
     },
 }
 
@@ -104,22 +138,35 @@ def structure_adapter() -> dict[str, Any]:
     }
 
 
-def entry_rules() -> list[dict[str, Any]]:
-    def rule(
-        interval: int, feature: str, operator: str, value: Any
-    ) -> dict[str, Any]:
-        return {
-            "timeframe_minutes": interval,
-            "feature": feature,
-            "operator": operator,
-            "value": value,
-        }
+def _rule(
+    interval: int, feature: str, operator: str, value: Any
+) -> dict[str, Any]:
+    return {
+        "timeframe_minutes": interval,
+        "feature": feature,
+        "operator": operator,
+        "value": value,
+    }
 
-    return [
-        rule(TREND_INTERVAL, "ema_200_warmup_complete", "eq", True),
-        rule(TREND_INTERVAL, "ema_200_distance_pct", "gt", 0),
-        rule(STRUCTURE_INTERVAL, STRUCTURE_FEATURE, "eq", True),
+
+def entry_rules(variant: str = "daily_trend_and_4h_structure") -> list[dict[str, Any]]:
+    rules = [
+        _rule(TREND_INTERVAL, "ema_200_warmup_complete", "eq", True),
+        _rule(TREND_INTERVAL, "ema_200_distance_pct", "gt", 0),
     ]
+    if variant == "daily_trend_and_4h_structure":
+        rules.append(_rule(STRUCTURE_INTERVAL, STRUCTURE_FEATURE, "eq", True))
+    elif variant != "daily_trend_only":
+        raise ValueError(f"unknown entry variant {variant}")
+    return rules
+
+
+def exit_rules(variant: str | None) -> list[dict[str, Any]]:
+    if variant is None:
+        return []
+    if variant == "daily_close_below_ema200":
+        return [_rule(TREND_INTERVAL, "ema_200_distance_pct", "lt", 0)]
+    raise ValueError(f"unknown exit variant {variant}")
 
 
 def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
@@ -129,6 +176,14 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     risk = {
         key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed
     }
+    risk.update(spec.get("risk_overrides", {}))
+    entry_variant = spec.get("entry_rules", "daily_trend_and_4h_structure")
+    exit_variant = spec.get("exit_rules")
+    v3_like = bool(
+        spec.get("risk_overrides")
+        or exit_variant
+        or entry_variant != "daily_trend_and_4h_structure"
+    )
     lineage = "trend-following-1d"
     genome = {
         "lineage": lineage,
@@ -150,13 +205,17 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "trading_style": "swing",
             "entry_logic": "all",
             "exit_logic": "any",
-            "entry_rules": entry_rules(),
-            "exit_rules": [],
+            "entry_rules": entry_rules(entry_variant),
+            "exit_rules": exit_rules(exit_variant),
             "risk_rules": {},
             "required_features": [],
             "unresolved_rules": {"entry_rules": [], "exit_rules": []},
             "feature_specs": [],
-            "feature_adapters": {STRUCTURE_FEATURE: structure_adapter()},
+            "feature_adapters": (
+                {STRUCTURE_FEATURE: structure_adapter()}
+                if entry_variant == "daily_trend_and_4h_structure"
+                else {}
+            ),
         },
     }
     provenance = {
@@ -175,9 +234,34 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                 "2.0 x ATR(14) on 1d at entry, fixed for the trade "
                 "(research_entry_risk)"
             ),
-            "target": "none; trailing 2 % activation / 6 % trail on price",
+            "target": (
+                "none; chandelier via research-exit-policy-v2 atr_trail: "
+                "high since entry - 3 x ATR(14) on 1d, level only moves up, "
+                "starts at the entry stop, no activation"
+                if spec["research_exit_policy"]["policy_version"]
+                == "research-exit-policy-v2"
+                else "none; trailing 2 % activation / 6 % trail on price"
+            ),
             "trailing_distance": (
-                "percent of price, not ATR (chandelier not available)"
+                "ATR-based (chandelier)"
+                if spec["research_exit_policy"]["policy_version"]
+                == "research-exit-policy-v2"
+                else "percent of price, not ATR (chandelier not available)"
+            ),
+            **(
+                {
+                    "entry": (
+                        "daily trend only; no 4h structure, no EMA50 "
+                        "filter (no EMA50 primitive yet)"
+                    ),
+                    "rule_exit": exit_variant or "none",
+                    "sizing": (
+                        "risk_per_trade_pct / ATR stop distance; cash and "
+                        "position caps lifted to 50 % (research only)"
+                    ),
+                }
+                if v3_like
+                else {}
             ),
             "direction": "long only (research_rule_spec_v1)",
             "max_hold": (
@@ -187,11 +271,19 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                 else "4320 minutes (trading_style=swing) caps every trend trade"
             ),
             "base_interval": (
-                "240m is the smallest rule timeframe, so stop and trailing "
-                "are checked on closed 4h candles"
+                "1d is the only rule timeframe, so stop and chandelier are "
+                "checked on closed daily candles"
+                if entry_variant == "daily_trend_only"
+                else "240m is the smallest rule timeframe, so stop and "
+                "trailing are checked on closed 4h candles"
             ),
         },
         "risk_source": f"seed genome {RISK_LINEAGE} (sizing only)",
+        **(
+            {"risk_overrides": dict(spec["risk_overrides"])}
+            if "risk_overrides" in spec
+            else {}
+        ),
     }
     fingerprint = canonical_fingerprint(
         {
@@ -228,9 +320,15 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                     (
                         "72 h maximum hold cuts trend trades"
                         if "research_max_hold_minutes" not in spec
-                        else "30-day maximum hold still caps long trends"
+                        else f"{spec['research_max_hold_minutes'] // 1440}-day"
+                        " maximum hold still caps long trends"
                     ),
-                    "percent trailing instead of ATR trailing",
+                    (
+                        "chandelier on daily candles; no partial exits"
+                        if spec["research_exit_policy"]["policy_version"]
+                        == "research-exit-policy-v2"
+                        else "percent trailing instead of ATR trailing"
+                    ),
                     "few trades per 90-day window",
                 ],
             },

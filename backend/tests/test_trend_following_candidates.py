@@ -25,6 +25,45 @@ SPEC.loader.exec_module(module)
 
 V1 = "trend-following-candidates-v1"
 V2 = "trend-following-candidates-v2"
+V3 = "trend-following-candidates-v3"
+
+
+def test_v3_is_daily_trend_with_chandelier_and_rule_exit():
+    (v3,) = module.build_candidates(V3)
+    genome = v3["genome"]
+    spec = genome["rule_spec"]
+
+    assert str(v3["id"]) == "60e369dc-b5e4-50b9-8f5f-a6a64cffec32"
+    assert [rule["feature"] for rule in spec["entry_rules"]] == [
+        "ema_200_warmup_complete",
+        "ema_200_distance_pct",
+    ]
+    assert spec["exit_rules"] == [
+        {
+            "timeframe_minutes": 1440,
+            "feature": "ema_200_distance_pct",
+            "operator": "lt",
+            "value": 0,
+        }
+    ]
+    assert spec["feature_adapters"] == {}
+    assert required_timeframes_for_genome(genome) == (1440,)
+    assert research_entry_risk_for_genome(genome)["atr_multiple"] == "3.0"
+    # Chandelier semantics through the shared v2 engine path: ATR trail
+    # from the entry, no activation, no scale-out, no breakeven.
+    assert research_exit_policy_for_genome(genome) == {
+        "policy_version": "research-exit-policy-v2",
+        "atr_trail": {"atr_multiple": "3.0", "atr_timeframe": 1440},
+    }
+    assert genome["research_max_hold_minutes"] == 90 * 24 * 60
+    assert genome["risk_per_trade_pct"] == 0.01
+    assert genome["entry_cash_pct"] == 0.5
+    assert genome["max_position_pct"] == 0.5
+    assert v3["evidence"]["provenance"]["risk_overrides"] == {
+        "risk_per_trade_pct": 0.01,
+        "entry_cash_pct": 0.5,
+        "max_position_pct": 0.5,
+    }
 
 
 def test_v1_is_frozen_and_v2_only_adds_the_max_hold():
@@ -41,8 +80,8 @@ def test_v1_is_frozen_and_v2_only_adds_the_max_hold():
 
 
 def test_single_deterministic_candidate_with_atr_stop_and_trailing():
-    first = module.build_candidates()
-    second = module.build_candidates()
+    first = module.build_candidates(V1)
+    second = module.build_candidates(V1)
 
     assert [item["id"] for item in first] == [item["id"] for item in second]
     (candidate,) = first
@@ -81,7 +120,7 @@ def test_structure_adapter_is_auto_implementable():
 
 
 def test_entry_requires_daily_trend_and_bullish_4h_structure():
-    (candidate,) = module.build_candidates()
+    (candidate,) = module.build_candidates(V1)
     cases = itertools.product(
         [True, False],  # ema warm
         [1.5, 0, -1.5],  # ema_200_distance_pct
