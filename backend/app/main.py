@@ -1288,16 +1288,25 @@ async def _attach_cached_synthesis(repository, report: dict) -> dict:
     """Attach an existing AI synthesis when one matches this report."""
 
     fingerprint = advisor_semantic_fingerprint(report)
+    cached = None
+    stale = False
     try:
         cached = await repository.get_ai_synthesis(
             semantic_fingerprint=fingerprint
         )
+        if cached is None and hasattr(repository, "get_latest_ai_synthesis"):
+            # No synthesis for this exact diagnosis: show the newest one and
+            # let the dashboard mark it stale rather than hide it.
+            cached = await repository.get_latest_ai_synthesis()
+            stale = cached is not None
     except Exception:
         cached = None
+        stale = False
     # Exposed so the dashboard can tell whether the attached synthesis still
     # describes this diagnosis or a previous one.
     report["semantic_fingerprint"] = fingerprint
     report["ai_synthesis"] = cached
+    report["ai_synthesis_stale"] = stale
     return report
 
 

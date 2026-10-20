@@ -519,6 +519,37 @@ class PostgresAgentAdvisorRepository:
             await conn.close()
         return rows[0] if rows else None
 
+    async def get_latest_ai_synthesis(self) -> dict[str, Any] | None:
+        """Newest stored synthesis regardless of fingerprint.
+
+        The dashboard shows it as stale when its fingerprint no longer
+        matches the current report instead of showing nothing.
+        """
+
+        try:
+            conn = await self._connect()
+        except Exception as exc:
+            raise AgentAdvisorRepositoryError(
+                f"Advisor database unavailable: {type(exc).__name__}"
+            ) from exc
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                select id, advisor_version, synthesis_version,
+                       semantic_fingerprint, report_fingerprint, provider,
+                       model, input_tokens, output_tokens, estimated_cost_usd,
+                       synthesis, validation, created_at
+                from public.agent_advisor_ai_syntheses
+                order by created_at desc, id desc
+                limit 1
+                """,
+                (),
+            )
+        finally:
+            await conn.close()
+        return rows[0] if rows else None
+
     async def latest_ai_synthesis_at(self) -> datetime | None:
         """When the newest synthesis (any fingerprint) was created.
 

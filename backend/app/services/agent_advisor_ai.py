@@ -21,7 +21,7 @@ from app.services.intelligence import parse_json_object
 from app.services.knowledge_bank import canonical_fingerprint, to_json_compatible
 
 
-SYNTHESIS_VERSION = "agent-advisor-ai-synthesis-v2"
+SYNTHESIS_VERSION = "agent-advisor-ai-synthesis-v3"
 AI_ROLE = "advisor"
 AI_USAGE_PURPOSE = "agent_advisor:synthesis"
 MAX_TEXT_CHARS = 1200
@@ -73,6 +73,49 @@ def _material_number(value: Any) -> float | None:
     return round(number, 2) if isfinite(number) else None
 
 
+def _as_float(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if isfinite(number) else None
+
+
+def _count_bucket(value: Any) -> str | None:
+    """Rolling-window decision counts drift every minute; bucket them.
+
+    Observed in production (2026-10-20): the fingerprint changed three
+    times in a few hours with no closed trade, which would have made the
+    daily synthesis pay every day and hidden the last explanation. Only
+    order-of-magnitude changes are diagnostic.
+    """
+
+    number = _as_float(value)
+    if number is None:
+        return None
+    if number <= 0:
+        return "0"
+    for edge, label in ((5, "1-4"), (20, "5-19"), (100, "20-99")):
+        if number < edge:
+            return label
+    return "100+"
+
+
+def _money_bucket(value: Any) -> float | None:
+    number = _as_float(value)
+    return None if number is None else float(round(number))
+
+
+def _pct_bucket(value: Any, step: float = 5.0) -> float | None:
+    number = _as_float(value)
+    return None if number is None else round(number / step) * step
+
+
+def _score_bucket(value: Any, step: float = 0.1) -> float | None:
+    number = _as_float(value)
+    return None if number is None else round(round(number / step) * step, 2)
+
+
 def semantic_fingerprint(report: dict[str, Any]) -> str:
     """Stable across routine HOLD polls; invalidated by material new evidence.
 
@@ -115,12 +158,12 @@ def semantic_fingerprint(report: dict[str, Any]) -> str:
                 tuple(sorted(str(value) for value in
                              gate.get("missing_required_components") or [])),
                 agent.get("outcomes"),
-                agent.get("buy_requests"),
-                agent.get("approved_entries"),
-                _material_number(agent.get("net_pnl_usd")),
-                _material_number(agent.get("friction_usd")),
-                _material_number(agent.get("win_rate_pct")),
-                _material_number(agent.get("max_score")),
+                _count_bucket(agent.get("buy_requests")),
+                _count_bucket(agent.get("approved_entries")),
+                _money_bucket(agent.get("net_pnl_usd")),
+                _money_bucket(agent.get("friction_usd")),
+                _pct_bucket(agent.get("win_rate_pct")),
+                _score_bucket(agent.get("max_score")),
                 tuple(recs),
             )
         )

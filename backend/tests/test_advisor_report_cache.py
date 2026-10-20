@@ -134,3 +134,31 @@ def test_unhandled_exception_returns_500_with_cors_for_allowed_origin(monkeypatc
         assert "access-control-allow-origin" not in response.headers
     finally:
         app.dependency_overrides.clear()
+
+
+def test_report_attaches_latest_synthesis_as_stale_when_fingerprint_differs(monkeypatch) -> None:
+    class _Repo(_CountingRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self.latest = {"id": "old", "semantic_fingerprint": "deadbeef", "created_at": "2026-10-20T05:06:00+00:00"}
+
+        async def get_ai_synthesis(self, *, semantic_fingerprint):
+            return None
+
+        async def get_latest_ai_synthesis(self):
+            return self.latest
+
+    repository = _Repo()
+    client = _client(monkeypatch, repository, Settings(_env_file=None, advisor_report_cache_seconds=0))
+    try:
+        body = client.get("/v1/advisor/report").json()
+        assert body["ai_synthesis"]["id"] == "old"
+        assert body["ai_synthesis_stale"] is True
+        assert body["semantic_fingerprint"] != "deadbeef"
+
+        repository.latest = None
+        body = client.get("/v1/advisor/report").json()
+        assert body["ai_synthesis"] is None
+        assert body["ai_synthesis_stale"] is False
+    finally:
+        app.dependency_overrides.clear()

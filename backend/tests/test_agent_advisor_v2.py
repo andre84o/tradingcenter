@@ -964,3 +964,30 @@ def test_ai_synthesis_refresh_updates_cached_row_in_isolated_postgres() -> None:
                 )
 
     asyncio.run(check())
+
+
+def test_semantic_fingerprint_ignores_rolling_window_drift() -> None:
+    """Minute-to-minute drift of 24h counters must not invalidate a synthesis."""
+    base = build_agent_advisor_report(_evidence(risk_reasons=_hold_rows(300)))
+    one = copy.deepcopy(base)
+    one["agents"][0].update({
+        "buy_requests": 7, "approved_entries": 2, "net_pnl_usd": "-45.22",
+        "friction_usd": "3.10", "win_rate_pct": "41.7", "max_score": "0.2311",
+    })
+    drifted = copy.deepcopy(one)
+    drifted["agents"][0].update({
+        "buy_requests": 9, "approved_entries": 3, "net_pnl_usd": "-45.49",
+        "friction_usd": "3.40", "win_rate_pct": "42.3", "max_score": "0.2489",
+    })
+    assert semantic_fingerprint(one) == semantic_fingerprint(drifted)
+
+    # order-of-magnitude or whole-dollar changes still count
+    bigger = copy.deepcopy(one)
+    bigger["agents"][0]["buy_requests"] = 25
+    assert semantic_fingerprint(one) != semantic_fingerprint(bigger)
+    lost = copy.deepcopy(one)
+    lost["agents"][0]["net_pnl_usd"] = "-47.00"
+    assert semantic_fingerprint(one) != semantic_fingerprint(lost)
+    reachable = copy.deepcopy(one)
+    reachable["agents"][0]["max_score"] = "0.31"
+    assert semantic_fingerprint(one) != semantic_fingerprint(reachable)
