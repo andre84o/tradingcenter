@@ -164,6 +164,14 @@ def _validate_node(
             0,
         )
 
+    if "feature" in node:
+        if set(node) != {"feature"}:
+            return ["history_feature_node_has_extra_keys"], 0
+        feature = str(node.get("feature") or "").strip().lower()
+        if feature not in SUPPORTED_FEATURES:
+            return [f"unsupported_history_feature:{feature or 'missing'}"], 0
+        return [], QUANT_RESEARCH_FEATURE_WARMUPS.get(feature, 1)
+
     if "const" in node:
         if set(node) != {"const"}:
             return ["history_const_node_has_extra_keys"], 0
@@ -444,6 +452,10 @@ def _evaluate_node(
         return None
     if "field" in node:
         return _raw_value(candles[index], str(node["field"]).strip().lower())
+    if "feature" in node:
+        feature = str(node.get("feature") or "").strip().lower()
+        values = _feature_values(candles[:index + 1], feature, index, index + 1)
+        return values[0] if len(values) == 1 else None
     if "const" in node:
         return node.get("const")
     if "capture" in node:
