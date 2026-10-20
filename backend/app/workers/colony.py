@@ -18,6 +18,8 @@ from app.services.agent_strategy import (
 from app.services.repository_factory import (
     create_colony_repository,
     create_intelligence_repository,
+    create_market_data_repository,
+    create_quant_repository,
 )
 from app.services.lifecycle import lifecycle_state, mutate_genome
 from app.services.lifecycle_v2 import (
@@ -54,6 +56,11 @@ from app.services.paper_feature_history import (
 )
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
+)
+from app.services.market_data.adapter import create_market_data_adapter
+from app.services.research_history_runtime import (
+    research_history_requirement,
+    research_history_snapshots,
 )
 from app.services.paper_research_exits import (
     paper_atr_trail,
@@ -601,6 +608,82 @@ async def _risk_context(
     )
 
 
+async def _research_history_intelligence_runs(
+    *,
+    agents: list[dict[str, Any]],
+    intelligence_run: dict[str, Any],
+    symbols: list[str],
+    exchange: str,
+    runtime_history_candles: int,
+    min_candles: int,
+    settings: Any,
+    now: datetime,
+) -> dict[str, dict[str, Any]]:
+    """Per-agent intelligence runs for rule-spec genomes' research history.
+
+    An agent whose genome needs a longer closed-candle window than the
+    runtime quant snapshots (research_history_candles) gets a copy of the
+    cycle's run with those timeframes recomputed; everyone else keeps the
+    shared run.
+    """
+    runs: dict[str, dict[str, Any]] = {}
+    cache: dict[tuple[Any, ...], Any] = {}
+    runtime_context = intelligence_run.get("quant_context") or {}
+    sources: dict[str, Any] = {}
+    for agent in agents:
+        try:
+            requirement = research_history_requirement(
+                agent.get("genome") or {},
+                runtime_history_candles=runtime_history_candles,
+            )
+        except ValueError as exc:
+            print(
+                f"[colony] research history skipped agent={agent['id']} "
+                f"reason={exc}",
+                flush=True,
+            )
+            continue
+        if requirement is None:
+            continue
+        if not sources:
+            sources = {
+                "quant_repository": create_quant_repository(settings),
+                "market_data": create_market_data_adapter(settings),
+                "market_repository": create_market_data_repository(settings),
+            }
+        quant_context = dict(runtime_context)
+        audits = {}
+        for symbol in symbols:
+            quant_context[symbol], audits[symbol] = (
+                await research_history_snapshots(
+                    requirement=requirement,
+                    symbol=symbol,
+                    exchange=exchange,
+                    runtime_snapshots=runtime_context.get(symbol) or {},
+                    min_candles=min_candles,
+                    as_of=now,
+                    cache=cache,
+                    **sources,
+                )
+            )
+        print(
+            f"[colony] research history agent={agent['id']} "
+            f"history={requirement['history_candles']} "
+            + " ".join(
+                f"{symbol}:{interval}={status}"
+                for symbol, audit in audits.items()
+                for interval, status in audit["timeframes"].items()
+            ),
+            flush=True,
+        )
+        runs[str(agent["id"])] = {
+            **intelligence_run,
+            "quant_context": quant_context,
+            "research_history": audits,
+        }
+    return runs
+
+
 async def _update_research_trailing_stops(
     *,
     repository: Any,
@@ -608,6 +691,7 @@ async def _update_research_trailing_stops(
     quant_context: dict[str, Any],
     exchange: str,
     now: datetime,
+    agent_quant_contexts: dict[str, dict[str, Any]] | None = None,
 ) -> int:
     """Ratchet the ATR chandelier stop of rule-spec Champions' positions.
 
@@ -630,10 +714,13 @@ async def _update_research_trailing_stops(
             continue
         if trail is None:
             continue
+        agent_context = (agent_quant_contexts or {}).get(
+            str(agent["id"]), quant_context
+        )
         for position in await repository.get_open_positions(agent["id"]):
             symbol = str(position["symbol"])
             snapshot = (
-                (quant_context.get(symbol) or {}).get(
+                (agent_context.get(symbol) or {}).get(
                     str(trail["atr_timeframe"])
                 )
                 or {}
@@ -1178,13 +1265,29 @@ async def run_once() -> None:
         **intelligence_run,
         "quant_context": runtime_quant_context,
     }
+    cycle_now = utc_now()
+    agent_intelligence_runs = await _research_history_intelligence_runs(
+        agents=agents,
+        intelligence_run=intelligence_run,
+        symbols=settings.market_data_symbol_list,
+        exchange=exchange,
+        runtime_history_candles=settings.quant_history_candles,
+        min_candles=settings.quant_min_candles,
+        settings=settings,
+        now=cycle_now,
+    )
     await _update_research_trailing_stops(
         repository=colony,
         agents=agents,
         quant_context=runtime_quant_context,
         exchange=exchange,
-        now=utc_now(),
+        now=cycle_now,
+        agent_quant_contexts={
+            agent_id: run["quant_context"]
+            for agent_id, run in agent_intelligence_runs.items()
+        },
     )
+    cycle_intelligence_run = intelligence_run
     runtime_decision_context = _runtime_decision_context(
         intelligence_run_id=run_id,
         quant_context=runtime_quant_context,
@@ -1222,6 +1325,11 @@ async def run_once() -> None:
         )
         if cycle_claim is None:
             continue
+        # A rule-spec genome with research_history_candles decides on its
+        # own longer-history snapshots; everyone else on the shared run.
+        intelligence_run = agent_intelligence_runs.get(
+            str(agent["id"]), cycle_intelligence_run
+        )
 
         cycle_ai_cost = _d(
             cycle_claim.get("allocated_ai_cost_usd")

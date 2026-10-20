@@ -535,13 +535,12 @@ förut poolat över symbolerna. Det som återstår före PAPER: PAPER håller nu
 en rule-spec-Champion i `research_max_hold_minutes` (90 dagar för v3),
 sätter ATR-startstoppet från `research_entry_risk` (3×ATR(14) på 1d, inget
 fast mål), flyttar upp stoppet med chandelier-trailingen och köper inte till
-en öppen position. v3:s genom är därmed PAPER-kompatibelt. Kvar: PAPER:s
-quant-snapshots räknas på 120 candles, så `ema_200_warmup_complete` är
-aldrig sann och v3 kan inte köpa i PAPER förrän strategin får sin
-`research_history_candles` (240) även där (beslutat 2026-10-20, egen
-ändring). PAPER Shadow mäter dessutom en dagsstrategi på
-4-timmars avkastning. Båda är beslutade att åtgärdas (2026-10-20) i
-separata ändringar.
+en öppen position. v3:s genom är därmed PAPER-kompatibelt, och PAPER och
+PAPER Shadow räknar v3:s 1d-snapshot på 240 stängda candles
+(`research_history_candles`, se "Research history window"), så
+`ema_200_warmup_complete` kan bli sann. Kvar: PAPER Shadow mäter en
+dagsstrategi på 4-timmars avkastning (beslutat 2026-10-20 att åtgärdas med
+daglig Shadow, egen ändring).
 
 ## Champion PAPER Activation v1
 
@@ -2787,7 +2786,7 @@ kontroll och kraschar på en symbol utan historik. Båda kräver eget beslut.
 
 ### Research history window (`research_history_candles`)
 
-Each replay Quant snapshot is computed from the last `history_candles` closed candles per timeframe. The execution protocol freezes that value, and by default it equals the runtime `QUANT_HISTORY_CANDLES` (120). At 120 candles `ema_200_warmup_complete` is always false, so EMA200-dependent research can never pass a warm-up gate through the standard protocol. A genome may set the research-only field `research_history_candles` (an integer from the runtime value up to 1000; anything else is rejected as `invalid_research_history_candles`). `build_walk_forward_execution_protocol(settings, genome=...)` freezes it, candidate validation uses it for warm-up loading, preflight and every window, and the checkpoint identity records the effective value. Genomes without the field keep byte-identical protocols and checkpoints. `execute_walk_forward` fails closed when a genome's override does not match the frozen protocol. The window changes only how much closed history precedes each test bar; window count, purge and embargo are unchanged (24 windows for 2019-01-01 -> 2026-06-30 with 365/90-day train/test). PAPER/LIVE ignore the field and keep the runtime setting.
+Each replay Quant snapshot is computed from the last `history_candles` closed candles per timeframe. The execution protocol freezes that value, and by default it equals the runtime `QUANT_HISTORY_CANDLES` (120). At 120 candles `ema_200_warmup_complete` is always false, so EMA200-dependent research can never pass a warm-up gate through the standard protocol. A genome may set the research-only field `research_history_candles` (an integer from the runtime value up to 1000; anything else is rejected as `invalid_research_history_candles`). `build_walk_forward_execution_protocol(settings, genome=...)` freezes it, candidate validation uses it for warm-up loading, preflight and every window, and the checkpoint identity records the effective value. Genomes without the field keep byte-identical protocols and checkpoints. `execute_walk_forward` fails closed when a genome's override does not match the frozen protocol. The window changes only how much closed history precedes each test bar; window count, purge and embargo are unchanged (24 windows for 2019-01-01 -> 2026-06-30 with 365/90-day train/test). LIVE ignores the field. PAPER and PAPER Shadow (since 2026-10-20, `paper-research-history-v1`, decision to run trend-following v3 as validated) honour it for `research_rule_spec_v1` genomes only: each colony cycle, and each Shadow observation as of its Intelligence run, recomputes the genome's required timeframes with `compute_quant_snapshot` on the last `research_history_candles` closed candles from `market_candles` (`app/services/research_history_runtime.py`); every other genome and timeframe keeps the runtime snapshot (`QUANT_HISTORY_CANDLES`). With fewer stored candles it first bootstraps them from the market-data adapter, as the quant worker does for its own window; if they are still short, the runtime snapshot stays for that timeframe, so entries that need the warm-up stay blocked while exit rules still evaluate. The colony also uses these snapshots for the ATR entry plan and the ATR trail. Differences from replay: the live order-book imbalance instead of 0, and `market_candles` instead of `historical_candles`.
 
 `breakout_trend` (`momentum-day` profile) uses 240: EMA200 then completes its warm-up flag (>= 200 candles) at every step. Numerically, the EMA seed still carries about 9% weight at 240 candles (0.7% at 500); Indicator Stability evaluates EMA200 only from 500 candles.
 

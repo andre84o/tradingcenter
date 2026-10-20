@@ -231,7 +231,10 @@ def research_history_candles_for_genome(
     *,
     default: int,
 ) -> int:
-    """Research-replay Quant history; PAPER/LIVE keep the runtime setting.
+    """Research Quant history; LIVE keeps the runtime setting.
+
+    PAPER and Shadow honour it for research_rule_spec_v1 genomes
+    (research_history_runtime).
 
     A genome may raise (never lower) the closed-candle window per replay
     snapshot, e.g. 240 so EMA200 indicators complete their warm-up.
