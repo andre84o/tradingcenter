@@ -284,6 +284,172 @@ def research_evaluation_interval_for_genome(
     return raw
 
 
+# Research-only genome fields read by candidate validation and the
+# walk-forward runner. PAPER/LIVE ignore both: the runtime keeps the genome's
+# stop_loss_pct/take_profit_rr and Risk Guard exits.
+RESEARCH_EXIT_POLICY_TRAILING_V1 = "profit-protection-trailing-v1"
+RESEARCH_ENTRY_RISK_ATR_V1 = "atr-entry-risk-v1"
+_EXIT_POLICY_KEYS = frozenset(
+    {"policy_version", "activation_pct", "trail_pct"}
+)
+_ENTRY_RISK_KEYS = frozenset(
+    {
+        "policy_version",
+        "atr_timeframe_minutes",
+        "atr_multiple",
+        "take_profit_rr",
+    }
+)
+
+
+def _finite_decimal(value: Any, field: str) -> Decimal:
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{field} must be a number")
+    try:
+        parsed = Decimal(str(value))
+    except Exception as exc:
+        raise ValueError(f"{field} must be a number") from exc
+    if not parsed.is_finite():
+        raise ValueError(f"{field} must be a finite number")
+    return parsed
+
+
+def normalize_research_exit_policy(
+    policy: Any,
+) -> dict[str, Any]:
+    """Validate a research exit policy; values are returned as strings."""
+    if not isinstance(policy, dict):
+        raise ValueError("research_exit_policy must be a mapping")
+    unknown = set(policy) - _EXIT_POLICY_KEYS
+    if unknown:
+        raise ValueError(
+            "research_exit_policy has unknown keys: "
+            + ",".join(sorted(unknown))
+        )
+    if policy.get("policy_version") != RESEARCH_EXIT_POLICY_TRAILING_V1:
+        raise ValueError(
+            "research_exit_policy.policy_version must be "
+            f"{RESEARCH_EXIT_POLICY_TRAILING_V1}"
+        )
+    normalized: dict[str, Any] = {
+        "policy_version": RESEARCH_EXIT_POLICY_TRAILING_V1
+    }
+    for field in ("activation_pct", "trail_pct"):
+        value = _finite_decimal(
+            policy.get(field), f"research_exit_policy.{field}"
+        )
+        if not ZERO < value < Decimal("1"):
+            raise ValueError(
+                f"research_exit_policy.{field} must be a fraction "
+                "> 0 and < 1"
+            )
+        normalized[field] = str(value)
+    return normalized
+
+
+def research_exit_policy_for_genome(
+    genome: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Research-replay trailing exit; None when the genome has no policy."""
+    raw = (
+        genome.get("research_exit_policy")
+        if isinstance(genome, dict)
+        else None
+    )
+    if raw is None:
+        return None
+    return normalize_research_exit_policy(raw)
+
+
+def normalize_research_entry_risk(
+    spec: Any,
+) -> dict[str, Any]:
+    """Validate a research entry-risk spec; numbers are returned as strings.
+
+    ``take_profit_rr`` null (or absent) means no fixed take-profit: the
+    trade then exits on the ATR stop, a research exit policy, a rule exit or
+    the maximum hold.
+    """
+    if not isinstance(spec, dict):
+        raise ValueError("research_entry_risk must be a mapping")
+    unknown = set(spec) - _ENTRY_RISK_KEYS
+    if unknown:
+        raise ValueError(
+            "research_entry_risk has unknown keys: "
+            + ",".join(sorted(unknown))
+        )
+    if spec.get("policy_version") != RESEARCH_ENTRY_RISK_ATR_V1:
+        raise ValueError(
+            "research_entry_risk.policy_version must be "
+            f"{RESEARCH_ENTRY_RISK_ATR_V1}"
+        )
+    timeframe = spec.get("atr_timeframe_minutes")
+    if (
+        isinstance(timeframe, bool)
+        or not isinstance(timeframe, int)
+        or timeframe <= 0
+    ):
+        raise ValueError(
+            "research_entry_risk.atr_timeframe_minutes must be a "
+            "positive integer"
+        )
+    atr_multiple = _finite_decimal(
+        spec.get("atr_multiple"), "research_entry_risk.atr_multiple"
+    )
+    if atr_multiple <= ZERO:
+        raise ValueError(
+            "research_entry_risk.atr_multiple must be positive"
+        )
+    take_profit_rr = spec.get("take_profit_rr")
+    if take_profit_rr is not None:
+        take_profit_rr = _finite_decimal(
+            take_profit_rr, "research_entry_risk.take_profit_rr"
+        )
+        if take_profit_rr <= ZERO:
+            raise ValueError(
+                "research_entry_risk.take_profit_rr must be positive "
+                "or null"
+            )
+    return {
+        "policy_version": RESEARCH_ENTRY_RISK_ATR_V1,
+        "atr_timeframe_minutes": timeframe,
+        "atr_multiple": str(atr_multiple),
+        "take_profit_rr": (
+            None if take_profit_rr is None else str(take_profit_rr)
+        ),
+    }
+
+
+def research_entry_risk_for_genome(
+    genome: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Research-replay ATR entry risk; None when the genome has no spec."""
+    raw = (
+        genome.get("research_entry_risk")
+        if isinstance(genome, dict)
+        else None
+    )
+    if raw is None:
+        return None
+    return normalize_research_entry_risk(raw)
+
+
+def research_entry_risk_timeframes(
+    genome: dict[str, Any],
+) -> tuple[int, ...]:
+    raw = (
+        genome.get("research_entry_risk")
+        if isinstance(genome, dict)
+        else None
+    )
+    if not isinstance(raw, dict):
+        return ()
+    timeframe = raw.get("atr_timeframe_minutes")
+    if isinstance(timeframe, bool) or not isinstance(timeframe, int):
+        return ()
+    return (timeframe,) if timeframe > 0 else ()
+
+
 def required_timeframes_for_genome(
     genome: dict[str, Any],
 ) -> tuple[int, ...]:
@@ -338,6 +504,8 @@ def required_timeframes_for_genome(
     dynamic.update(higher_timeframe_filter_timeframes(genome))
     # Likewise the primary-timeframe entry filter.
     dynamic.update(primary_timeframe_filter_timeframes(genome))
+    # The ATR entry-risk timeframe must be loaded for the research replay.
+    dynamic.update(research_entry_risk_timeframes(genome))
 
     return tuple(
         sorted(

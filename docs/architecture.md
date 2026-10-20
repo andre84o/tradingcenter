@@ -636,15 +636,21 @@ evolution och parent-kohorter behöver nya PAPER-utfall.
 
 #### `MISSING_ATR_STOP_IN_GENOME`
 
-**Status:** Öppen. Registrerad i steg 5a; inte åtgärdad.
+**Status:** Delvis åtgärdad i research 2026-10-20: genomfältet
+`research_entry_risk` (`atr-entry-risk-v1`) ger ett ATR-stopp vid entry i
+replay och kandidatvalidering (se "Research exit policy and ATR entry risk"
+under Walk-forward evaluation contract). Kvar: profilernas strukturstopp
+(under stöd, under sweep-botten) och allt som rör PAPER/Risk Guard.
 
 **Beskrivning:** Forskningsprofilen för `momentum-day` (`breakout_trend` i
 `agent_strategy_research.py`) anger stopp som ATR×[1,5; 2,0; 2,5] på 5m eller
 under en bekräftad breakout/retest-struktur. Genomet har bara `stop_loss_pct`
 och `take_profit_rr`. ATR- och strukturstopp finns endast som `EntryRiskPlan`
 i `backtest_analysis.py` (`build_atr_entry_risk_plan` m.fl.), och de används
-bara av `scripts/analyze_structure_risk_reward.py`. Walk-forward-runnern och
-Research candidate validation skickar ingen `entry_risk_plan`. Live-stoppet och
+bara av `scripts/analyze_structure_risk_reward.py`. Sedan 2026-10-20 bygger
+walk-forward-runnern och Research candidate validation en ATR-`entry_risk_plan`
+från genomfältet `research_entry_risk`; strukturplanerna nås fortfarande inte
+därifrån. Live-stoppet och
 positionsstorleken beräknas i Risk Guard (`risk.py`) från `stop_loss_pct`.
 Därför replayas och handlas profilen med ett fast procentstopp, inte med sin
 egen stoppmodell (se "Kända begränsningar i replay").
@@ -951,8 +957,8 @@ trades gav dubbelt så höga kostnader. Signalen ger ingen rörelse som är stö
 - Stopp under stödet. Profilens stoppmodell går inte att uttrycka i genomet
   (`MISSING_ATR_STOP_IN_GENOME`).
 - Trailing stop. Backtestmotorn har en research-trailing
-  (`profit-protection-trailing-v1`), men kandidatvalideringen skickar inte
-  in den, så det kräver en kodändring.
+  (`profit-protection-trailing-v1`); sedan 2026-10-20 kan en kandidat sätta
+  den med genomfältet `research_exit_policy`. Inte testad på mean_reversion.
 - Tidsbaserad exit utöver maxhålltiden.
 
 **Nästa steg:** antingen testa v1 med bredare stopp eller trailing stop, eller
@@ -1011,7 +1017,7 @@ resultatet sämre.
 
 **Möjliga nästa steg:**
 1. Testa `mean_reversion` v1 med bredare stopp (2,5 %), eller trailing stop
-   efter en kodändring.
+   (`research_exit_policy`) och ATR-stopp (`research_entry_risk`).
 2. Kort test av `liquidity_sweep_reversal` eller `market_structure_shift` med
    samma metod.
 3. Förbättra primitiverna (ATR-stopp i genomet, EMA200 på 240m, orderbok)
@@ -1924,6 +1930,40 @@ Each replay Quant snapshot is computed from the last `history_candles` closed ca
 ### Research decision cadence (`research_evaluation_interval_minutes`)
 
 Replay decides at every `evaluation_interval_minutes`. The execution protocol freezes that value, and by default it equals the runtime `INTELLIGENCE_POLL_SECONDS // 60` (15). A 5m rule is then evaluated only on the 5m candle that closes on a quarter hour, so two of three 5m signals are never tested. A genome may set the research-only field `research_evaluation_interval_minutes` (an integer from 1 up to the runtime value, so it can only lower the cadence; anything else is rejected as `invalid_research_evaluation_interval`). It is resolved exactly like `research_history_candles`: `build_walk_forward_execution_protocol(settings, genome=...)` freezes it, candidate validation uses it for the preflight and every window, the checkpoint identity records the effective value, and `execute_walk_forward` fails closed when a genome's override does not match the frozen protocol. Genomes without the field (all weighted seeds) keep byte-identical protocols and checkpoints. PAPER/LIVE ignore the field and keep the runtime poll. A 5-minute cadence triples the decision points per 90-day window (about 25,900 instead of 8,640) and the replay time with it.
+
+### Research exit policy and ATR entry risk (`research_exit_policy`, `research_entry_risk`)
+
+Status (2026-10-20): in code, not yet used by any validated candidate. Two
+research-only genome fields let a candidate replace the fixed percent exits
+of the short tests. PAPER/LIVE and Risk Guard ignore both: the runtime keeps
+`stop_loss_pct`/`take_profit_rr` (`tests/test_research_exit_and_entry_risk.py`).
+
+- `research_exit_policy`: `{"policy_version": "profit-protection-trailing-v1",
+  "activation_pct": <0..1>, "trail_pct": <0..1>}`. The backtest engine's
+  trailing exit (`research_trailing_stop_exit`): once a prior closed base
+  candle's high is `activation_pct` above the entry, the position exits when a
+  low touches `trail_pct` below the high-water mark. Stop, target and max hold
+  still apply; the earliest trigger wins.
+- `research_entry_risk`: `{"policy_version": "atr-entry-risk-v1",
+  "atr_timeframe_minutes": <int>, "atr_multiple": <number>, "take_profit_rr":
+  <number or null>}`. At entry the stop is `atr_multiple × ATR(14)` of that
+  timeframe's snapshot below the price (`build_atr_entry_risk_plan`), and the
+  Risk Guard sizing in replay uses that distance instead of `stop_loss_pct`.
+  `take_profit_rr` null means no fixed target: the trade exits on the stop, the
+  trailing policy, a rule exit or the maximum hold. An entry without an ATR
+  value is rejected (`missing_atr_for_dynamic_stop`), never sized blind.
+
+Both are resolved from the genome by `strategy_registry` (`normalize_research_
+exit_policy`, `normalize_research_entry_risk`; unknown keys, wrong versions or
+out-of-range values raise). Candidate validation rejects invalid specs
+(`invalid_research_exit_policy`, `invalid_research_entry_risk`) and passes
+the frozen values into the preflight and every window, parallel and serial.
+`execute_walk_forward` accepts them as arguments too, but the genome's value
+is authoritative and a differing argument fails closed; the frozen values are
+carried in the window payload and the run summary. The ATR timeframe is part
+of `required_timeframes_for_genome`, so its candles are loaded, and both fields
+are in the genome and therefore in the checkpoint identity. Genomes without
+the fields keep byte-identical protocols, checkpoints and replays.
 
 ## Roadmap
 

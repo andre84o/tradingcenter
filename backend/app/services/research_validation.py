@@ -21,9 +21,12 @@ from app.services.research_validation_checkpoint import (
 )
 from app.services.strategy_registry import (
     required_timeframes_for_genome,
+    research_entry_risk_for_genome,
     research_evaluation_interval_for_genome,
+    research_exit_policy_for_genome,
     research_history_candles_for_genome,
 )
+from app.services.backtest_analysis import build_research_entry_risk_plan
 from app.services.research_timeframe_synthesis import (
     SYNTHETIC_TIMEFRAME_SOURCES,
     aggregate_synthetic_candles,
@@ -741,6 +744,19 @@ async def validate_strategy_candidate(
     except ValueError:
         evaluation_interval = default_evaluation_interval
         hard_blockers.append("invalid_research_evaluation_interval")
+    # Research-only exit policy and ATR entry risk: frozen into every
+    # preflight and window below; invalid specs reject the candidate.
+    try:
+        research_exit_policy = research_exit_policy_for_genome(genome)
+    except ValueError:
+        research_exit_policy = None
+        hard_blockers.append("invalid_research_exit_policy")
+    try:
+        research_entry_risk = research_entry_risk_for_genome(genome)
+    except ValueError:
+        research_entry_risk = None
+        hard_blockers.append("invalid_research_entry_risk")
+    entry_risk_plan = build_research_entry_risk_plan(research_entry_risk)
 
     evidence = (
         candidate.get("evidence")
@@ -1156,6 +1172,8 @@ async def validate_strategy_candidate(
                     "min_candles": settings.quant_min_candles,
                     "evaluation_start": preflight_start,
                     "evaluation_end": history_end,
+                    "research_exit_policy": research_exit_policy,
+                    "entry_risk_plan": entry_risk_plan,
                 },
                 progress_callback=progress_callback,
                 progress_context={
@@ -1360,6 +1378,8 @@ async def validate_strategy_candidate(
                 workers=effective_workers,
                 initial_results=window_results,
                 on_result=persist_parallel_result,
+                research_exit_policy=research_exit_policy,
+                research_entry_risk=research_entry_risk,
             )
             window_results = [
                 dict(item)
@@ -1417,6 +1437,8 @@ async def validate_strategy_candidate(
                         benchmark_interval
                     ),
                     benchmark_sma_lookback=20,
+                    research_exit_policy=research_exit_policy,
+                    entry_risk_plan=entry_risk_plan,
                 )
                 window_results.append(window_result)
                 if checkpoint_repository is not None:

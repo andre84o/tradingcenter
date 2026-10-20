@@ -49,6 +49,13 @@ from app.services.research_entry_gate import (
     required_timeframes_for_entry_gate,
     validate_research_entry_gate_spec,
 )
+from app.services.backtest_analysis import build_research_entry_risk_plan
+from app.services.strategy_registry import (
+    normalize_research_entry_risk,
+    normalize_research_exit_policy,
+    research_entry_risk_for_genome,
+    research_exit_policy_for_genome,
+)
 from app.services.strategy_registry import (
     get_strategy_definition,
     required_timeframes_for_genome,
@@ -334,6 +341,12 @@ async def _evaluate_window_job(
         if isinstance(raw_research_exit_policy, dict)
         else None
     )
+    raw_research_entry_risk = payload.get("research_entry_risk")
+    entry_risk_plan = build_research_entry_risk_plan(
+        dict(raw_research_entry_risk)
+        if isinstance(raw_research_entry_risk, dict)
+        else None
+    )
     market_data_provider = str(
         execution_protocol["market_data_provider"]
     )
@@ -379,7 +392,13 @@ async def _evaluate_window_job(
         int(value)
         for value in payload.get("gate_timeframes", [])
     )
-    context_timeframes = strategy_timeframes | gate_timeframes
+    risk_timeframes = set(
+        int(value)
+        for value in payload.get("risk_timeframes", [])
+    )
+    context_timeframes = (
+        strategy_timeframes | gate_timeframes | risk_timeframes
+    )
     fetch_timeframes = [
         int(value)
         for value in payload["fetch_timeframes"]
@@ -672,6 +691,7 @@ async def _evaluate_window_job(
         ),
         research_exit_policy=research_exit_policy,
         entry_gate=entry_gate,
+        entry_risk_plan=entry_risk_plan,
         max_volume_participation_pct=(
             max_volume_participation_pct
         ),
@@ -720,6 +740,7 @@ async def execute_walk_forward(
     finalizer: Finalizer | None = None,
     research_exit_policy: dict[str, Any] | None = None,
     research_entry_gate_spec: dict[str, Any] | None = None,
+    research_entry_risk: dict[str, Any] | None = None,
     project_knowledge_on_completion: bool = True,
     selection_trial_count: int = 1,
 ) -> dict[str, Any]:
@@ -741,6 +762,39 @@ async def execute_walk_forward(
         validate_research_entry_gate_spec(
             frozen_research_entry_gate_spec
         )
+    # Research-only genome fields: the genome's value is authoritative and
+    # an explicit argument may only repeat it (fail closed on a mismatch).
+    if frozen_research_exit_policy is not None:
+        frozen_research_exit_policy = normalize_research_exit_policy(
+            frozen_research_exit_policy
+        )
+    genome_exit_policy = research_exit_policy_for_genome(frozen_genome)
+    if genome_exit_policy is not None:
+        if (
+            frozen_research_exit_policy is not None
+            and frozen_research_exit_policy != genome_exit_policy
+        ):
+            raise ValueError(
+                "research_exit_policy does not match the genome "
+                "research_exit_policy"
+            )
+        frozen_research_exit_policy = genome_exit_policy
+    frozen_research_entry_risk = (
+        normalize_research_entry_risk(research_entry_risk)
+        if research_entry_risk is not None
+        else None
+    )
+    genome_entry_risk = research_entry_risk_for_genome(frozen_genome)
+    if genome_entry_risk is not None:
+        if (
+            frozen_research_entry_risk is not None
+            and frozen_research_entry_risk != genome_entry_risk
+        ):
+            raise ValueError(
+                "research_entry_risk does not match the genome "
+                "research_entry_risk"
+            )
+        frozen_research_entry_risk = genome_entry_risk
     definition = get_strategy_definition(frozen_genome)
     mode = (
         backtest_mode
@@ -819,7 +873,14 @@ async def execute_walk_forward(
             frozen_research_entry_gate_spec
         )
     )
-    context_timeframes = strategy_timeframes | gate_timeframes
+    risk_timeframes = (
+        {int(frozen_research_entry_risk["atr_timeframe_minutes"])}
+        if frozen_research_entry_risk is not None
+        else set()
+    )
+    context_timeframes = (
+        strategy_timeframes | gate_timeframes | risk_timeframes
+    )
     fetch_timeframes = sorted(
         context_timeframes
         | {benchmark_interval_minutes}
@@ -918,6 +979,7 @@ async def execute_walk_forward(
             "mode": mode.value,
             "strategy_timeframes": sorted(strategy_timeframes),
             "gate_timeframes": sorted(gate_timeframes),
+            "risk_timeframes": sorted(risk_timeframes),
             "fetch_timeframes": fetch_timeframes,
             "skip_market_structure_intervals": sorted(
                 skip_market_structure_intervals
@@ -938,6 +1000,7 @@ async def execute_walk_forward(
             "research_entry_gate_spec": (
                 frozen_research_entry_gate_spec
             ),
+            "research_entry_risk": frozen_research_entry_risk,
         }
 
     async def check_ownership() -> None:
@@ -1080,6 +1143,7 @@ async def execute_walk_forward(
         "research_exit_policy": (
             frozen_research_exit_policy
         ),
+        "research_entry_risk": frozen_research_entry_risk,
         "summary": summarize_walk_forward(
             results,
             selection_trial_count=selection_trial_count,
