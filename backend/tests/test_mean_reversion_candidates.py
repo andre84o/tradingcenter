@@ -25,6 +25,7 @@ SPEC.loader.exec_module(module)
 
 V1 = "mean-reversion-candidates-v1"
 V2 = "mean-reversion-candidates-v2"
+V3 = "mean-reversion-candidates-v3"
 
 
 def test_v1_is_frozen_to_the_validated_candidate():
@@ -73,7 +74,7 @@ def test_single_deterministic_candidate_with_seed_risk():
     assert genome["research_history_candles"] == 240
     assert genome["research_evaluation_interval_minutes"] == 15
     assert genome["stop_loss_pct"] == 0.02
-    assert genome["take_profit_rr"] == 1.2
+    assert genome["take_profit_rr"] == 1.0
     assert genome["rule_spec"]["required_features"] == []
     assert candidate["evidence"]["origin"] == "system_hypothesis"
     assert candidate["evidence"]["provenance"]["strategy_family"] == (
@@ -129,3 +130,26 @@ def test_v2_signals_exit_only_when_close_is_above_vwap():
         )
         above = snapshot["close_price"] > snapshot["vwap_20"]
         assert (signal.action == TradeAction.SELL) is above
+
+
+def test_v3_is_v1_with_rr_1_only():
+    (v1,) = module.build_candidates(V1)
+    (v2,) = module.build_candidates(V2)
+    (v3,) = module.build_candidates(V3)
+    assert module.SPEC_VERSION == V3
+    assert v3["id"] not in {v1["id"], v2["id"]}
+    assert v3["genome"]["take_profit_rr"] == 1.0
+    assert v3["genome"]["stop_loss_pct"] == 0.02
+    assert v3["genome"]["trading_style"] == "swing"
+    spec_v1 = v1["genome"]["rule_spec"]
+    spec_v3 = v3["genome"]["rule_spec"]
+    assert spec_v3["entry_rules"] == spec_v1["entry_rules"]
+    assert spec_v3["exit_rules"] == []
+    assert spec_v3["feature_adapters"] == spec_v1["feature_adapters"]
+    assert {
+        key: value for key, value in v3["genome"].items()
+        if key not in {"take_profit_rr", "rule_spec"}
+    } == {
+        key: value for key, value in v1["genome"].items()
+        if key not in {"take_profit_rr", "rule_spec"}
+    }

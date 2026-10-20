@@ -920,6 +920,33 @@ cirka 52 % vinnande (mot cirka 46 % med RR 1,5). Det lägre målet höjer allts�
 break-even. VWAP-exits stänger med mindre belopp än både mål och stopp, så
 win rate går inte att jämföra med v1; avkastning och R per trade avgör.
 
+#### `mean_reversion` v3: RR 1,0 utan VWAP-exit
+
+**Status:** förberedd 2026-10-20, ej körd. Resultat registreras här när
+körningen är gjord.
+
+**Syfte:** se om ett lägre mål räcker för att ta v1 (brutto −0,44 USD) över
+break-even. Enda ändringen mot v1 är `take_profit_rr` 1,5 → 1,0 (mål +2,0 %).
+Stopp 2,0 %, 72 h maxhålltid, inga exit-regler, samma entry-regler, BTC/USD,
+fönster 10–14. Spec `mean-reversion-candidates-v3` (nu standard i
+`run_mean_reversion_candidates.py`), kandidat
+`744aa050-335b-5a8f-b60a-9fffad1b9ffc`. v1 och v2 återskapas med `--spec v1`
+respektive `--spec v2` och ger oförändrade kandidat-id.
+
+**Break-even:** med 10 + 5 bps per sida blir målet cirka +1,70 % och stoppet
+cirka −2,30 % netto, så trades som stängs på mål eller stopp behöver cirka
+57,5 % vinnande (52 % med RR 1,2, 46 % med RR 1,5). Lägre mål höjer alltså
+break-even; win rate måste stiga mer än så för att det ska löna sig.
+
+**Körning** (VPS, separat klon, inte `/opt/tradingcenter/app`):
+
+```bash
+$PY scripts/run_mean_reversion_candidates.py create --only A --apply
+$PY scripts/run_mean_reversion_candidates.py validate --only A --output $OUT/validate_mr_v3.json
+$PY scripts/run_mean_reversion_candidates.py report --only A --output-dir $OUT --output $OUT/report_mr_v3.json > /dev/null
+$PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --symbol BTC/USD --output $OUT/diagnose_mr_v3.json
+```
+
 #### `MEAN_REVERSION_NO_EDGE`
 
 **Status:** REJECTED. Registrerad 2026-10-20.

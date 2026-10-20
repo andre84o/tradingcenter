@@ -36,7 +36,7 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "mean-reversion-candidates-v2"
+SPEC_VERSION = "mean-reversion-candidates-v3"
 PROFILE_LINEAGE = "balanced-day"
 PROFILE_FAMILY = "mean_reversion"
 INTERVAL = 15
@@ -44,7 +44,8 @@ VWAP_FEATURE = "close_at_or_below_vwap_20"
 VWAP_EXIT_FEATURE = "close_above_vwap_20"
 # Seed stop is already 2.0%; the seed's take_profit_rr 2.1 is lowered for the
 # short tests. v1: target +3.0%, stop/target/max hold only. v2: target +2.4%
-# and a VWAP exit. Frozen: v1 must keep producing candidate 28df8de0.
+# and a VWAP exit. v3: target +2.0% (RR 1.0), stop/target/max hold only like
+# v1. Frozen: v1 must keep producing candidate 28df8de0.
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "mean-reversion-candidates-v1": {
         "risk_overrides": {"take_profit_rr": 1.5},
@@ -53,6 +54,10 @@ SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "mean-reversion-candidates-v2": {
         "risk_overrides": {"take_profit_rr": 1.2},
         "vwap_exit": True,
+    },
+    "mean-reversion-candidates-v3": {
+        "risk_overrides": {"take_profit_rr": 1.0},
+        "vwap_exit": False,
     },
 }
 
