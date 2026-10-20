@@ -2550,11 +2550,20 @@ contains twelve confirmed `exchange=kraken` series (COUNT/MIN/MAX audit):
 
 XRP covers 2019-01-01 through 2026-06-30 UTC; DOGE covers
 2019-12-19 through 2026-06-30 UTC. Minute coverage is trade-sparse;
-a missing historical minute is not reconstructed. This verifies
-historical storage, **not backtest result persistence, trading readiness,
-active service deployment or strategy performance**. The single-symbol historical backtest and
-walk-forward benchmark accept `--symbol XRP/USD` or `--symbol DOGE/USD`
-and store results using the existing repositories. Default research
+a missing historical minute is not reconstructed.
+
+**Historical replay + result persistence verified 2026-10-20:** The
+existing `scripts/run_historical_backtest.py` completed separate one-day
+`momentum-day`, `research` mode runs for both symbols and persisted
+them in PostgreSQL `public.backtest_runs`. SQL confirmed XRP run
+`3e973171-b529-4127-9a58-cf540b7d2ba0`
+(2 trades, 0 wins, return -0.17731015%, drawdown 0.17731015%)
+and DOGE run `16c5bf2b-bb93-429b-af7b-b61296be8003`
+(2 trades, 1 win, return -0.01615679%, drawdown 0.11403012%).
+This is a **bounded plumbing/persistence smoke test**, not evidence of
+profitable strategies or broad historical strategy validation.
+The single-symbol historical backtest and walk-forward benchmark accept
+`--symbol XRP/USD` or `--symbol DOGE/USD`, using the existing repositories. Default research
 candidate validation still takes `MARKET_DATA_SYMBOLS` from runtime,
 which must **not** be expanded for this archival task. No runtime
 market-data collection, PAPER signal, Risk Guard, LIVE authority, worker
