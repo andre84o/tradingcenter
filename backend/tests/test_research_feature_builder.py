@@ -1,5 +1,6 @@
 import pytest
 
+from app.services.research_feature_engine import verify_history_feature_spec
 from app.services.research_feature_builder import (
     FEATURE_DSL_VERSION,
     build_candidate_feature_resolution,
@@ -806,7 +807,7 @@ def test_rolling_min_of_quant_bollinger_bandwidth_is_point_in_time() -> None:
     spec = _rolling_feature_spec(feature="bollinger_bandwidth_pct")
     verified = verify_feature_spec(spec)
     assert verified["verification"]["auto_implementable"] is True
-    assert verified["verification"]["required_history_bars"] == 49
+    assert verify_history_feature_spec(spec)["required_history_bars"] == 49
 
     expected = min(
         quant_research_feature_series(
@@ -904,7 +905,7 @@ def test_rolling_feature_warmup_for_adx_and_ema50() -> None:
         )
         verified = verify_feature_spec(spec)
         assert verified["verification"]["auto_implementable"]
-        assert verified["verification"]["required_history_bars"] == required
+        assert verify_history_feature_spec(spec)["required_history_bars"] == required
         assert evaluate_history_feature(
             spec, candles=candles[-required + 1:]
         ) is None
