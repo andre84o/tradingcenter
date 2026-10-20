@@ -1229,17 +1229,20 @@ tredjedelar av rörelsen i de stora tjurfönstren (t.ex. fönster 4: +7,6 % mot
 
 **Förbehåll:**
 - En symbol, 87 trades. Ett positivt resultat, inte ett bevis.
-- Körningsloggen på VPS:en innehåller två valideringspass med något olika
-  fönsteravkastningar (samma tecken i varje fönster, samma 8 positiva). Det
-  ska utredas innan resultatet byggs vidare på: antingen startades
-  valideringen två gånger samtidigt, eller så är replayen inte deterministisk.
-  Rapporten ovan bygger på det sista passet.
+- Körningsloggen på VPS:en innehåller två valideringspass. Det är två olika
+  kandidater, inte ickedeterminism: först den borttagna egna chandeliern
+  (`ec36c1d1`, kod `3fb86ea`), sedan v3 på `research-exit-policy-v2`
+  (`60e369dc`), som rapporten bygger på. De gav samma tecken i alla 24
+  fönster och samma 8 positiva fönster, med skillnader på några tiondels
+  procent (fast 22-dagarsfönster och ATR per bascandle i den borttagna
+  versionen). En oavsiktlig korskontroll som bekräftar att de två
+  trail-implementationerna var samma mekanism.
 - Absolut avkastning beror på risknivån (1 % per trade); att höja den skalar
   både vinst och drawdown och är ett separat beslut.
 
 **Nästa steg (beslut):** samma kandidat på ETH/USD för att se om kanten
-håller på en andra symbol, och utreda dubbelkörningen. Först därefter
-EMA50-filter, delexits eller högre risk.
+håller på en andra symbol. Först därefter EMA50-filter, delexits eller
+högre risk.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 
