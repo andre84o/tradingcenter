@@ -8,6 +8,13 @@
 import { useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import {
+  Select as SelectRoot,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
@@ -57,22 +64,41 @@ function Select({
   onChange: (v: string) => void;
   options: { value: string; label: string }[];
 }) {
+  // Custom dropdown (not a native <select>, whose list the OS draws with
+  // square corners): rounded trigger and a rounded, shadowed list.
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-xs text-slate-500">
-      {label}
-      <select
+    <div className="flex min-w-0 flex-col gap-1 text-xs text-slate-500">
+      <span>{label}</span>
+      <SelectRoot
+        items={options}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="rounded-lg border bg-white px-2 py-1.5 text-sm text-slate-800"
-        style={{ borderColor: SAGE.BORDER }}
+        onValueChange={(next) => {
+          if (typeof next === "string") onChange(next);
+        }}
       >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
+        <SelectTrigger
+          aria-label={label}
+          className="h-9 w-full rounded-lg bg-white px-2.5 text-sm text-slate-800"
+          style={{ borderColor: SAGE.BORDER }}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent
+          className="rounded-xl border bg-white p-1 shadow-lg ring-0"
+          style={{ borderColor: SAGE.BORDER }}
+        >
+          {options.map((o) => (
+            <SelectItem
+              key={o.value}
+              value={o.value}
+              className="rounded-lg px-2.5 py-1.5 text-sm text-slate-700 focus:bg-[#e9f1ea] focus:text-slate-900"
+            >
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </SelectRoot>
+    </div>
   );
 }
 
@@ -170,7 +196,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
                 data-testid="research-hub-card"
                 onClick={() => setOpen(e)}
                 aria-label={fill(tr.card.open, { name })}
-                className="flex flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors hover:bg-black/[0.03]"
+                className="flex min-w-0 flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors hover:bg-black/[0.03]"
                 style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
               >
                 <span className="flex items-center justify-between gap-2">

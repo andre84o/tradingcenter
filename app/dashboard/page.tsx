@@ -319,7 +319,7 @@ export default async function DashboardPage() {
   const apiUrlResolved = apiUrl ?? "";
 
   return (
-    <main className="sage-dashboard relative min-h-screen">
+    <main className="sage-dashboard relative min-h-screen overflow-x-clip">
       <div className="dashboard-outer relative z-10 w-full">
         <SageDashboardShell>
           <SageDashboard
