@@ -272,6 +272,33 @@ The contradiction gate is deterministic Python. It detects impossible ALL-entry 
 
 Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge and a 7-day embargo. A candidate is challenger-eligible only if the configured minimum evidence gate passes; since 2026-10-20 that gate is `challenger-eligibility-v2` (see "Challenger eligibility" below), which keeps the original v1 gate as one of two paths.
 
+### Running research scripts from a clone
+
+`backend/.venv` on the VPS installs the backend as an editable package
+(`pip install -e`, `deploy/bootstrap-vps.sh`) pointing at
+`/opt/tradingcenter/app/backend`. A script started as
+`$PY scripts/<script>.py` from another checkout, such as the research clone
+`~/tc-research/backend`, loads its own file but imports `app.*` (validation,
+settings, backtest engine) from `/opt/tradingcenter/app/backend`, because
+Python puts the script's directory, not the current directory, first on
+the path. **Verified on the VPS 2026-10-20:** from the clone,
+`Settings()` came from `/opt/tradingcenter/app/backend/app/` and did not
+have `research_challenger_symbol_mode`, so
+`RESEARCH_CHALLENGER_SYMBOL_MODE=per_symbol` was silently ignored.
+
+Run research scripts from a clone with `PYTHONPATH` set to that clone's
+`backend/`, and check which code is loaded first:
+
+```bash
+cd ~/tc-research/backend
+export PYTHONPATH=$PWD
+(cd /tmp && $PY -c "import app; print(app.__file__)")   # must print ~/tc-research/backend/app/__init__.py
+```
+
+Earlier research runs from the clone without `PYTHONPATH` used the `app`
+code that `/opt/tradingcenter/app` had at the time, not the clone's. That
+only differs when the two checkouts differ.
+
 ### Challenger eligibility
 
 `challenger-eligibility-v1` (unchanged): at least four walk-forward windows,
@@ -345,6 +372,17 @@ trades är det enda golvet. Ett minimum för absolut avkastning är inte
 infört.
 
 #### Per-symbol challenger eligibility
+
+**Verifierat på VPS:en 2026-10-20 på `74ac672`** (research-klonen med
+`PYTHONPATH` satt till klonen, se "Running research scripts from a clone"):
+trendföljning v3 omvaliderad med `MARKET_DATA_SYMBOLS=BTC/USD` och
+`RESEARCH_CHALLENGER_SYMBOL_MODE=per_symbol` återanvände alla 24 fönster
+(`reused_windows=24`, `saved_windows=0`) och gav `status=validated`,
+`reason=per_symbol_challenger_gates_passed`. Per symbol: BTC/USD `validated`
+(Sharpe 0,6498, 87 trades), ETH/USD `validated` (1,0864, 63 trades,
+överförd), XRP/USD `rejected` (0,3801, 75 trades, överförd), DOGE/USD
+`insufficient_data` (`below_minimum_sample`, 20 fönster, 30 trades,
+överförd).
 
 **Status:** Implementerad 2026-10-20, inte aktiverad. Standard är
 `RESEARCH_CHALLENGER_SYMBOL_MODE=all` (en bedömning över alla symboler,
