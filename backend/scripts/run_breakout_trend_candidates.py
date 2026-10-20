@@ -49,7 +49,7 @@ from app.services.knowledge_bank import canonical_fingerprint
 from app.services.strategy_registry import evaluate_registered_strategy
 from app.services.walk_forward import summarize_walk_forward
 
-SPEC_VERSION = "breakout-trend-candidates-v1"
+SPEC_VERSION = "breakout-trend-candidates-v2"
 EVIDENCE_LABEL_VERSION = "breakout-trend-evidence-label-v1"
 PROFILE_LINEAGE = "momentum-day"
 PROFILE_FAMILY = "breakout_trend"
@@ -137,13 +137,18 @@ def build_candidates() -> list[dict[str, Any]]:
             "lineage": lineage,
             "strategy_type": "research_rule_spec_v1",
             "research_only": True,
-            "trading_style": "day",
+            # swing gives the replay a 4320-minute maximum holding time
+            # instead of day's 1080 (backtest.py); the profile has none.
+            "trading_style": "swing",
             "research_history_candles": RESEARCH_HISTORY_CANDLES,
+            # Decide on every closed candle of the rule timeframe instead of
+            # the runtime 15-minute poll.
+            "research_evaluation_interval_minutes": interval,
             **risk,
             "rule_spec": {
                 "version": "research_rule_spec_v1",
                 "direction": "long",
-                "trading_style": "day",
+                "trading_style": "swing",
                 "entry_logic": "all",
                 "exit_logic": "any",
                 "entry_rules": entry_rules,
@@ -184,6 +189,7 @@ def build_candidates() -> list[dict[str, Any]]:
                 "order_book_imbalance": "0 in replay (no history)",
                 "direction": "long only (research_rule_spec_v1)",
                 "exit": "stop_loss_pct/take_profit_rr only; no exit rules",
+                "max_hold": "4320 minutes (trading_style=swing)",
             },
             "risk_source": f"seed genome {PROFILE_LINEAGE}",
         }
@@ -212,7 +218,7 @@ def build_candidates() -> list[dict[str, Any]]:
                 "hypothesis": {
                     "statement": profile["entry_hypothesis"],
                     "direction": "long",
-                    "trading_style": "day",
+                    "trading_style": "swing",
                     "gate_branch": provenance["gate_branch"],
                     "uncertainties": [
                         OR_GAP,
@@ -882,6 +888,182 @@ async def cmd_baseline(args, candidates) -> dict[str, Any]:
     return {"baseline": outcomes}
 
 
+def _parse_time(value: Any):
+    from app.services.walk_forward_runner import parse_utc_datetime
+
+    return parse_utc_datetime(str(value))
+
+
+def trade_diagnostics(
+    results: list[dict[str, Any]],
+    *,
+    candles: list[dict[str, Any]] | None = None,
+    interval_minutes: int,
+) -> dict[str, Any]:
+    """Trade-level diagnosis from full walk-forward window results.
+
+    With base candles, a losing trade "was in profit" when a candle high
+    between entry and exit exceeded the entry fill (gross), or would have
+    left a positive net PnL if sold at that high after the trade's own
+    recorded fees and the exit slippage (net, approximate).
+    """
+    trades = []
+    regime_windows: dict[str, dict[str, Any]] = {}
+    for result in results:
+        regime = str(
+            (result.get("regime") or {}).get("trend_regime") or "unclassified"
+        )
+        strategy = result.get("strategy") or {}
+        bucket = regime_windows.setdefault(
+            regime, {"windows": 0, "trades": 0, "returns": []}
+        )
+        bucket["windows"] += 1
+        bucket["trades"] += int(strategy.get("trade_count") or 0)
+        window_return = _d(strategy.get("return_pct"))
+        if window_return is not None:
+            bucket["returns"].append(window_return)
+        for trade in strategy.get("trade_audit") or []:
+            trades.append({**trade, "_window_regime": regime})
+
+    holds = sorted(
+        int(trade.get("holding_minutes") or 0) for trade in trades
+    )
+    exit_reasons: dict[str, int] = {}
+    entry_regimes: dict[str, int] = {}
+    for trade in trades:
+        reason = str(trade.get("exit_reason") or "unknown")
+        exit_reasons[reason] = exit_reasons.get(reason, 0) + 1
+        entry_regime = str(
+            (trade.get("entry_market_regime") or {}).get("primary_regime")
+            or "unknown"
+        )
+        entry_regimes[entry_regime] = entry_regimes.get(entry_regime, 0) + 1
+
+    losers = [
+        trade for trade in trades
+        if (_d(trade.get("net_pnl_usd")) or ZERO) < ZERO
+    ]
+    profit_before_loss = None
+    if candles is not None:
+        ordered = sorted(candles, key=lambda row: _parse_time(row["open_time"]))
+        opens = [_parse_time(row["open_time"]) for row in ordered]
+        from bisect import bisect_left
+
+        gross = net = 0
+        step = timedelta(minutes=interval_minutes)
+        for trade in losers:
+            entry = _parse_time(trade["entry_time"])
+            exit_time = _parse_time(trade["exit_time"])
+            entry_fill = _d(trade.get("entry_fill_price_usd")) or ZERO
+            quantity = _d(trade.get("quantity")) or ZERO
+            fees = _d(trade.get("exchange_fee_usd")) or ZERO
+            slip = _d(trade.get("slippage_cost_usd")) or ZERO
+            high = None
+            for index in range(bisect_left(opens, entry), len(ordered)):
+                if opens[index] + step > exit_time:
+                    break
+                value = _d(ordered[index].get("high"))
+                if value is not None and (high is None or value > high):
+                    high = value
+            if high is None or entry_fill <= ZERO:
+                continue
+            if high > entry_fill:
+                gross += 1
+            exit_slip_ratio = (
+                slip / (2 * quantity * entry_fill)
+                if quantity > ZERO
+                else ZERO
+            )
+            if (
+                (high * (1 - exit_slip_ratio) - entry_fill) * quantity - fees
+                > ZERO
+            ):
+                net += 1
+        profit_before_loss = {
+            "losing_trades": len(losers),
+            "gross_in_profit_before_loss": gross,
+            "gross_share": gross / len(losers) if losers else None,
+            "net_in_profit_before_loss": net,
+            "net_share": net / len(losers) if losers else None,
+        }
+
+    def median(values: list[int]) -> float | None:
+        if not values:
+            return None
+        middle = len(values) // 2
+        if len(values) % 2:
+            return float(values[middle])
+        return (values[middle - 1] + values[middle]) / 2
+
+    return {
+        "trade_count": len(trades),
+        "holding_minutes": {
+            "mean": sum(holds) / len(holds) if holds else None,
+            "median": median(holds),
+            "min": holds[0] if holds else None,
+            "max": holds[-1] if holds else None,
+        },
+        "exit_reasons": exit_reasons,
+        "losing_trades": len(losers),
+        "profit_before_loss": profit_before_loss,
+        "window_regimes": {
+            regime: {
+                "windows": item["windows"],
+                "trades": item["trades"],
+                "mean_return_pct": (
+                    float(sum(item["returns"]) / len(item["returns"]))
+                    if item["returns"]
+                    else None
+                ),
+            }
+            for regime, item in sorted(regime_windows.items())
+        },
+        "entry_regimes": dict(sorted(entry_regimes.items())),
+    }
+
+
+async def _trade_diagnosis_for(
+    *,
+    research_repository,
+    backtest_repository,
+    settings,
+    candidate: dict[str, Any],
+    symbol: str,
+    interval: int,
+) -> dict[str, Any]:
+    windows = await _checkpoint_windows(research_repository, candidate)
+    results = windows.get(symbol) or []
+    candles: list[dict[str, Any]] = []
+    for result in results:
+        window = result.get("window") or {}
+        start = _parse_time(window["test_start"])
+        end = _parse_time(window["test_end"]) + timedelta(days=4)
+        candles.extend(
+            await backtest_repository.get_historical_candles_between(
+                exchange=settings.market_data_provider.lower(),
+                symbol=symbol,
+                interval_minutes=interval,
+                start=start,
+                end=end,
+            )
+        )
+    unique = {str(row["open_time"]): row for row in candles}
+    return {
+        "candidate_id": str(candidate["id"]),
+        "lineage": candidate.get("lineage"),
+        "validation_fingerprint": (
+            (candidate.get("validation_summary") or {}).get("checkpointing")
+            or {}
+        ).get("fingerprint"),
+        "windows": len(results),
+        **trade_diagnostics(
+            results,
+            candles=list(unique.values()),
+            interval_minutes=interval,
+        ),
+    }
+
+
 async def cmd_diagnose(args, candidates) -> dict[str, Any]:
     from app.services.research_validation import _load_candle_sets
     from app.services.walk_forward_runner import parse_utc_datetime
@@ -891,10 +1073,57 @@ async def cmd_diagnose(args, candidates) -> dict[str, Any]:
         settings
     )
     histories = await _candidate_history(research_repository, candidates)
+    if args.symbol:
+        histories = {
+            symbol: history
+            for symbol, history in histories.items()
+            if symbol == args.symbol
+        }
+        if not histories:
+            raise SystemExit(f"No validated history for {args.symbol}")
     diagnosis = []
+    trades = []
     for spec in candidates:
         rules = spec["genome"]["rule_spec"]["entry_rules"]
         interval = rules[0]["timeframe_minutes"]
+        candidate = await _load_candidate(research_repository, spec)
+        for symbol in sorted(histories):
+            item = {
+                "label": spec["label"],
+                "symbol": symbol,
+                "run": "current",
+                **await _trade_diagnosis_for(
+                    research_repository=research_repository,
+                    backtest_repository=backtest_repository,
+                    settings=settings,
+                    candidate=candidate,
+                    symbol=symbol,
+                    interval=interval,
+                ),
+            }
+            trades.append(item)
+            print(json.dumps(item, default=str), flush=True)
+            if args.previous_candidate_id:
+                previous = await research_repository.get_strategy_candidate(
+                    candidate_id=UUID(args.previous_candidate_id)
+                )
+                if previous is None:
+                    raise SystemExit("Unknown --previous-candidate-id")
+                item = {
+                    "label": spec["label"],
+                    "symbol": symbol,
+                    "run": "previous",
+                    **await _trade_diagnosis_for(
+                        research_repository=research_repository,
+                        backtest_repository=backtest_repository,
+                        settings=settings,
+                        candidate=dict(previous),
+                        symbol=symbol,
+                        interval=interval,
+                    ),
+                }
+                trades.append(item)
+                print(json.dumps(item, default=str), flush=True)
         single_rule_genomes = []
         for rule in rules:
             single = deepcopy(spec["genome"])
@@ -917,7 +1146,9 @@ async def cmd_diagnose(args, candidates) -> dict[str, Any]:
                 candle_sets=candle_sets,
                 symbol=symbol,
                 base_interval_minutes=interval,
-                evaluation_interval_minutes=interval,
+                evaluation_interval_minutes=spec["genome"][
+                    "research_evaluation_interval_minutes"
+                ],
                 history_candles=RESEARCH_HISTORY_CANDLES,
                 min_candles=settings.quant_min_candles,
                 evaluation_start=start,
@@ -954,7 +1185,7 @@ async def cmd_diagnose(args, candidates) -> dict[str, Any]:
             }
             diagnosis.append(item)
             print(json.dumps(item, default=str), flush=True)
-    return {"diagnosis": diagnosis}
+    return {"trade_diagnosis": trades, "rule_pass_rates": diagnosis}
 
 
 def _comparison_rows(candidate: dict, baseline: dict) -> list[dict]:
@@ -1080,9 +1311,24 @@ def main() -> None:
         default=90,
         help="diagnose: trailing days of the validation range.",
     )
+    parser.add_argument(
+        "--candidate",
+        help="diagnose: one candidate label (same as --only with one label).",
+    )
+    parser.add_argument(
+        "--symbol",
+        help="diagnose: restrict to one symbol, e.g. BTC/USD.",
+    )
+    parser.add_argument(
+        "--previous-candidate-id",
+        help=(
+            "diagnose: also analyze an earlier (e.g. archived) candidate's "
+            "checkpointed trades for comparison."
+        ),
+    )
     args = parser.parse_args()
 
-    candidates = _selected(build_candidates(), args.only)
+    candidates = _selected(build_candidates(), args.candidate or args.only)
     payload = asyncio.run(COMMANDS[args.command](args, candidates))
     text = json.dumps(payload, indent=2, sort_keys=True, default=str)
     if args.output:

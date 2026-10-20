@@ -52,6 +52,7 @@ from app.services.research_entry_gate import (
 from app.services.strategy_registry import (
     get_strategy_definition,
     required_timeframes_for_genome,
+    research_evaluation_interval_for_genome,
     research_history_candles_for_genome,
 )
 from app.services.research_timeframe_synthesis import (
@@ -109,9 +110,11 @@ def build_walk_forward_execution_protocol(
             settings.market_data_provider.strip().lower()
         ),
         "base_interval_minutes": 1,
-        "evaluation_interval_minutes": max(
-            1,
-            settings.intelligence_poll_seconds // 60,
+        "evaluation_interval_minutes": (
+            research_evaluation_interval_for_genome(
+                genome or {},
+                default=max(1, settings.intelligence_poll_seconds // 60),
+            )
         ),
         "history_candles": research_history_candles_for_genome(
             genome or {},
@@ -779,6 +782,16 @@ async def execute_walk_forward(
             raise ValueError(
                 "Execution protocol history_candles does not match "
                 "the genome research_history_candles"
+            )
+    if frozen_genome.get("research_evaluation_interval_minutes") is not None:
+        expected_interval = research_evaluation_interval_for_genome(
+            frozen_genome,
+            default=max(1, settings.intelligence_poll_seconds // 60),
+        )
+        if int(protocol["evaluation_interval_minutes"]) != expected_interval:
+            raise ValueError(
+                "Execution protocol evaluation_interval_minutes does not "
+                "match the genome research_evaluation_interval_minutes"
             )
 
     start = parse_utc_datetime(evaluation_start)

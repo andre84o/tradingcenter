@@ -19,6 +19,7 @@ from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     get_strategy_definition,
     required_timeframes_for_genome,
+    research_evaluation_interval_for_genome,
     research_history_candles_for_genome,
 )
 
@@ -93,9 +94,11 @@ def validation_checkpoint_fingerprint(
             "max_volume_participation_pct": str(
                 settings.research_max_volume_participation_pct
             ),
-            "evaluation_interval_minutes": max(
-                1,
-                settings.intelligence_poll_seconds // 60,
+            "evaluation_interval_minutes": (
+                research_evaluation_interval_for_genome(
+                    candidate.get("genome") or {},
+                    default=max(1, settings.intelligence_poll_seconds // 60),
+                )
             ),
             "quant_history_candles": research_history_candles_for_genome(
                 candidate.get("genome") or {},

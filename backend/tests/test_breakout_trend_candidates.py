@@ -39,6 +39,12 @@ def test_four_independent_deterministic_candidates():
             genome, default=120
         ) == 240
         assert genome["rule_spec"]["required_features"] == []
+        assert genome["trading_style"] == "swing"
+        assert genome["research_evaluation_interval_minutes"] == (
+            item["evidence"]["provenance"]["gate_branch"][
+                "timeframe_minutes"
+            ]
+        )
         assert item["evidence"]["origin"] == "system_hypothesis"
         assert item["evidence"]["provenance"]["strategy_family"] == (
             "breakout_trend"
@@ -151,3 +157,43 @@ def test_evidence_label_never_claims_replication():
     assert module.evidence_label(
         {"BTC/USD": metrics(["-1", "-2"]), "ETH/USD": metrics(["-1"])}
     )["evidence_level"] == "REJECTED"
+
+
+def test_trade_diagnostics_counts_losers_that_were_in_profit():
+    def trade(entry, exit_, pnl):
+        return {
+            "entry_time": entry,
+            "exit_time": exit_,
+            "entry_fill_price_usd": "100",
+            "quantity": "1",
+            "stop_loss_price_usd": "98",
+            "net_pnl_usd": pnl,
+            "exchange_fee_usd": "0.2",
+            "slippage_cost_usd": "0",
+            "holding_minutes": 30,
+            "exit_reason": "stop_loss_exit",
+            "entry_market_regime": {"primary_regime": "trend"},
+        }
+
+    window = _window(1, "-1", "bear")
+    window["strategy"]["trade_audit"] = [
+        trade("2026-01-01T00:00:00+00:00", "2026-01-01T00:30:00+00:00", "-2"),
+        trade("2026-01-01T01:00:00+00:00", "2026-01-01T01:30:00+00:00", "-2"),
+    ]
+    window["strategy"]["trade_count"] = 2
+    candles = [
+        # First loser traded up to 101 before failing; second never rose.
+        {"open_time": "2026-01-01T00:05:00+00:00", "high": "101"},
+        {"open_time": "2026-01-01T01:05:00+00:00", "high": "99.9"},
+    ]
+
+    result = module.trade_diagnostics(
+        [window], candles=candles, interval_minutes=5
+    )
+
+    assert result["trade_count"] == 2
+    assert result["exit_reasons"] == {"stop_loss_exit": 2}
+    assert result["holding_minutes"]["median"] == 30
+    assert result["profit_before_loss"]["gross_in_profit_before_loss"] == 1
+    assert result["profit_before_loss"]["net_in_profit_before_loss"] == 1
+    assert result["window_regimes"]["bear"]["windows"] == 1

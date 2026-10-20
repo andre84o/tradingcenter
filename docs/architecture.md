@@ -605,6 +605,8 @@ Bollinger-breakout eller breakout-retest. Gaten kan därför inte vara en enda
 kandidat.
 
 **Workaround i steg 5b:** `backend/scripts/run_breakout_trend_candidates.py`
+(spec `breakout-trend-candidates-v2` sedan 2026-10-20: `trading_style=swing`
+och `research_evaluation_interval_minutes` lika med kandidatens tidsram)
 fryser en kandidat per gren (A 5m/Bollinger, B 5m/retest, C 15m/Bollinger,
 D 15m/retest). Varje kandidat kräver alla sju villkoren på sin tidsram.
 `tests/test_breakout_trend_candidates.py` visar att de fyra tillsammans ger
@@ -1237,7 +1239,9 @@ Regular user). Slippage är oförändrad 5 bps. Värdet lades till i `.env`
 (variablerna var inte satta där tidigare, så fallbacken 40/5 gällde).
 Tjänsterna `api`, `colony`, `realtime-execution`, `learning`, `research` och
 `research-runner` startades om, och värdet verifierades i varje körande
-process (`/proc/<pid>/environ`).
+process (`/proc/<pid>/environ`). Konfigurationen kontrollerades före omstarten
+med koden i release `7def6fcd`; vilken release de omstartade tjänsterna körde
+registrerades inte.
 
 Följder:
 
@@ -1267,7 +1271,7 @@ standardvärdena ändras. Den tidigare profilen (`okx-eea-spot-regular-2026-09-2
 angav taker 20 och maker 10; värdena lades till i `.env` eftersom nycklarna
 inte var satta där, så standardvärdena gällde tidigare. Bara `learning` läser
 profilen och startades om; värdena verifierades i processen
-(`/proc/<pid>/environ`). Tidigare shadow-mätningar behåller den gamla
+(`/proc/<pid>/environ`) på release `adf716d`, där `learning` körde. Tidigare shadow-mätningar behåller den gamla
 profilversionen och blandas inte med nya. PAPER-handeln, forskningen och
 checkpoint-identiteten påverkas inte, eftersom `PAPER_FEE_BPS` är oförändrat.
 
@@ -1558,6 +1562,10 @@ The framework reports per-window results, compound/mean returns, positive-window
 Each replay Quant snapshot is computed from the last `history_candles` closed candles per timeframe. The execution protocol freezes that value, and by default it equals the runtime `QUANT_HISTORY_CANDLES` (120). At 120 candles `ema_200_warmup_complete` is always false, so EMA200-dependent research can never pass a warm-up gate through the standard protocol. A genome may set the research-only field `research_history_candles` (an integer from the runtime value up to 1000; anything else is rejected as `invalid_research_history_candles`). `build_walk_forward_execution_protocol(settings, genome=...)` freezes it, candidate validation uses it for warm-up loading, preflight and every window, and the checkpoint identity records the effective value. Genomes without the field keep byte-identical protocols and checkpoints. `execute_walk_forward` fails closed when a genome's override does not match the frozen protocol. The window changes only how much closed history precedes each test bar; window count, purge and embargo are unchanged (24 windows for 2019-01-01 -> 2026-06-30 with 365/90-day train/test). PAPER/LIVE ignore the field and keep the runtime setting.
 
 `breakout_trend` (`momentum-day` profile) uses 240: EMA200 then completes its warm-up flag (>= 200 candles) at every step. Numerically, the EMA seed still carries about 9% weight at 240 candles (0.7% at 500); Indicator Stability evaluates EMA200 only from 500 candles.
+
+### Research decision cadence (`research_evaluation_interval_minutes`)
+
+Replay decides at every `evaluation_interval_minutes`. The execution protocol freezes that value, and by default it equals the runtime `INTELLIGENCE_POLL_SECONDS // 60` (15). A 5m rule is then evaluated only on the 5m candle that closes on a quarter hour, so two of three 5m signals are never tested. A genome may set the research-only field `research_evaluation_interval_minutes` (an integer from 1 up to the runtime value, so it can only lower the cadence; anything else is rejected as `invalid_research_evaluation_interval`). It is resolved exactly like `research_history_candles`: `build_walk_forward_execution_protocol(settings, genome=...)` freezes it, candidate validation uses it for the preflight and every window, the checkpoint identity records the effective value, and `execute_walk_forward` fails closed when a genome's override does not match the frozen protocol. Genomes without the field (all weighted seeds) keep byte-identical protocols and checkpoints. PAPER/LIVE ignore the field and keep the runtime poll. A 5-minute cadence triples the decision points per 90-day window (about 25,900 instead of 8,640) and the replay time with it.
 
 ## Roadmap
 
