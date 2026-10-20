@@ -6,13 +6,19 @@ systemd services run from immutable per-commit release directories under
 `.venv`. Nothing runs from `/opt/tradingcenter/app` any more; that checkout
 is the staging source and the place `git pull` lands, not the running code.
 
-Verified on the VPS on 2026-10-20:
+Verified on the VPS on 2026-10-20 (after step 5, PR #332): every service
+runs release `2e42860`.
 
 | Service | Release |
 | --- | --- |
-| tradingcenter-intelligence | `3333d82` (Macro on DeepSeek Flash) |
-| colony, quant, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `7def6fc` |
-| tradingcenter-api | `7def6fc` (pinned in `/var/lib/tradingcenter-release/api-verified`; was `72b4520` earlier the same day) |
+| api, colony, quant, intelligence, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `2e42860` |
+
+Moved the same day from: colony and api `5a02f17`; intelligence `3333d82`
+(Macro on DeepSeek Flash, contained in `2e42860`); learning `db7f924`; all
+others `7def6fc`. Workers were switched with the manual procedure in
+`docs/worker-release-operations.md` (research and research-runner with no
+active leases), the API with `deploy/api_release_switch.py`. No unit restarted
+on its own and no journal showed an error afterwards.
 
 ## Mechanism
 
