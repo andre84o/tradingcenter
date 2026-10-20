@@ -155,6 +155,53 @@ The Quant Engine calculates:
 - order-book imbalance;
 - a normalized score from -1 to 1.
 
+Research history enhancement (2026-10-20, code review only; no VPS
+release verification): the engine allows current `{"feature":"adx_14"}`
+numeric nodes and `lag.feature` / `slope.feature`, making strict
+previous-close comparisons expressible (ADX now > ADX lag1 and EMA50
+now > EMA50 lag1 > EMA50 lag2) without relying on a positive linear
+regression slope as a substitute for monotonic increases. It also
+allows `lag.feature` and
+`slope.feature` using the same bounded, point-in-time Quant-derived
+history as `rolling.feature`. `ema_50` is an exposed numeric
+Quant snapshot feature, with a 50-candle warm-up on 1/5/15/60/240/1440m;
+`slope(ema_50,3)` therefore measures an actual EMA50 slope, not
+`ema_50_distance_pct`. Missing values and partial history are `None`.
+
+For a **new BBW 20-bar minimum at least once within 6 closed candles**,
+the new `recent_low` history node compares each of six values with its
+own **20 prior** BBW values, not the final value with a global
+25-bar minimum. With BBW(20) warm-up the required closed-candle
+history is 45 bars. Strict `lt` excludes ties; `lte` allows ties.
+This must not be mistaken for a nested minimum that is algebraically
+equivalent to a single 25-bar min.
+
+The history provenance verifier additionally permits a clearly tagged,
+unvalidated `system_hypothesis` with a nonempty hypothesis ID,
+substantive rationale, `research_only=true`, no claimed source
+segment indexes and `execution_authority=false`.
+No source citation is fabricated. PAPER activation rejects any such
+adapter. Existing research candidate persistence/manual validation still
+apply: this change does **not** create a `system_hypothesis` SQL
+`origin_type`, migrate prior candidates or grant them an automatic
+runner queue. Independent validation/evidence gates remain in force.
+
+The research genome's existing `research_entry_risk` now has a second,
+strictly research-only `structure-20-atr-research-v1` policy.
+It reuses `build_research_entry_risk_plan` / `EntryRiskPlan`,
+with the Quant `resistance_20` (`high_20`) or `support_20`
+(`low_20`) and `atr_14`. Stop =
+`reference - buffer_atr_multiple * ATR`; require a positive stop below
+long entry and `min_distance_atr <= (entry-stop)/ATR <= max_distance_atr`.
+No missing/invalid references are repaired. The suggested high20
+minus half ATR cannot meet a minimum 1 ATR stop distance for a long
+entry at or below high20, hence fails closed. Low20 may be tested
+separately if the strategy definition allows it. Both PAPER
+activation compatibility and PAPER entry-risk planning explicitly
+reject this policy; existing `atr-entry-risk-v1` and all active
+PAPER/LIVE code settings remain unchanged. Evidence outcomes still
+require an independent forward validation before any activation.
+
 The existing research Feature Engine v2 extends `rolling.min/max/mean` with a
 `feature` input beside the existing raw `field` input. Numeric values
 already included in strictly closed-candle feature history can be

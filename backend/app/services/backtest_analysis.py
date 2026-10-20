@@ -1816,6 +1816,66 @@ def build_atr_entry_risk_plan(
     return plan
 
 
+def build_structure_20_atr_entry_risk_plan(
+    *,
+    timeframe_minutes: int,
+    reference: str,
+    buffer_atr_multiple: Decimal,
+    min_distance_atr: Decimal,
+    max_distance_atr: Decimal,
+    take_profit_rr: Decimal | None,
+) -> EntryRiskPlan:
+    """Research-only structure stop, on the Quant snapshot's closed 20-bar range.
+
+    Invalid long stops or out-of-range ATR distances reject the entry.
+    """
+    if reference not in {"high_20", "low_20"}:
+        raise ValueError("invalid structure reference")
+    if timeframe_minutes <= 0 or buffer_atr_multiple < ZERO:
+        raise ValueError("invalid structure parameters")
+    if min_distance_atr <= ZERO or max_distance_atr < min_distance_atr:
+        raise ValueError("invalid structure ATR range")
+
+    def plan(context: dict[str, Any]) -> dict[str, Any]:
+        price = _optional_decimal(context.get("price"))
+        snapshot = _market_structure_snapshot(context, timeframe_minutes)
+        atr = _optional_decimal(snapshot.get("atr_14"))
+        boundary = _optional_decimal(
+            snapshot.get("resistance_20" if reference == "high_20" else "support_20")
+        )
+        if (
+            price is None or atr is None or boundary is None
+            or not price.is_finite() or not atr.is_finite() or not boundary.is_finite()
+            or price <= ZERO or atr <= ZERO or boundary <= ZERO
+        ):
+            return {"approved": False, "reason": "missing_structure_atr_reference"}
+        stop = boundary - buffer_atr_multiple * atr
+        risk = price - stop
+        if stop <= ZERO or risk <= ZERO or risk >= price:
+            return {"approved": False, "reason": "invalid_long_structure_stop"}
+        distance = risk / atr
+        if not min_distance_atr <= distance <= max_distance_atr:
+            return {"approved": False, "reason": "structure_stop_outside_atr_bounds"}
+        return {
+            "approved": True,
+            "reason": "approved_research_structure_20_atr_stop",
+            "stop_loss_price_usd": stop,
+            "stop_loss_pct": risk / price,
+            "take_profit_price_usd": (
+                price + risk * take_profit_rr if take_profit_rr is not None else None
+            ),
+            "take_profit_rr": take_profit_rr,
+            "reward_risk": take_profit_rr,
+            "atr_14": atr,
+            "atr_timeframe_minutes": timeframe_minutes,
+            "structure_reference": reference,
+            "structure_reference_price_usd": boundary,
+            "structure_stop_distance_atr": distance,
+        }
+
+    return plan
+
+
 def build_research_entry_risk_plan(
     spec: dict[str, Any] | None,
 ) -> EntryRiskPlan | None:
@@ -1824,6 +1884,17 @@ def build_research_entry_risk_plan(
         return None
     normalized = normalize_research_entry_risk(spec)
     take_profit_rr = normalized["take_profit_rr"]
+    if normalized["policy_version"] == "structure-20-atr-research-v1":
+        return build_structure_20_atr_entry_risk_plan(
+            timeframe_minutes=int(normalized["atr_timeframe_minutes"]),
+            reference=str(normalized["reference"]),
+            buffer_atr_multiple=Decimal(normalized["buffer_atr_multiple"]),
+            min_distance_atr=Decimal(normalized["min_distance_atr"]),
+            max_distance_atr=Decimal(normalized["max_distance_atr"]),
+            take_profit_rr=(
+                None if take_profit_rr is None else Decimal(take_profit_rr)
+            ),
+        )
     return build_atr_entry_risk_plan(
         timeframe_minutes=int(normalized["atr_timeframe_minutes"]),
         atr_multiple=Decimal(normalized["atr_multiple"]),

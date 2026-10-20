@@ -68,9 +68,14 @@ def paper_entry_risk_plan(
             "version": PAPER_RESEARCH_ENTRY_RISK_VERSION,
         }
     try:
-        plan = build_research_entry_risk_plan(
-            research_entry_risk_for_genome(genome)
-        )
+        policy = research_entry_risk_for_genome(genome)
+        if policy["policy_version"] != "atr-entry-risk-v1":
+            return {
+                "approved": False,
+                "reason": "research_structure_stop_not_paper_supported",
+                "version": PAPER_RESEARCH_ENTRY_RISK_VERSION,
+            }
+        plan = build_research_entry_risk_plan(policy)
     except ValueError:
         return {
             "approved": False,
