@@ -70,12 +70,76 @@ def _source_grounded_parameters(history_spec: dict[str, Any]) -> bool:
     provenance = history_spec.get("parameter_provenance")
     if not isinstance(provenance, dict):
         return False
-    if str(provenance.get("source") or "") != "source_evidence":
-        return False
-    indexes = provenance.get("segment_indexes")
-    return isinstance(indexes, list) and any(
-        isinstance(value, int) and value >= 0 for value in indexes
-    )
+    source = str(provenance.get("source") or "")
+    if source == "source_evidence":
+        indexes = provenance.get("segment_indexes")
+        return isinstance(indexes, list) and any(
+            isinstance(value, int) and value >= 0 for value in indexes
+        )
+    if source == "system_hypothesis":
+        # An untested research hypothesis is not source evidence.
+        # PAPER activation independently rejects this provenance.
+        return (
+            history_spec.get("research_only") is True
+            and isinstance(provenance.get("hypothesis_id"), str)
+            and bool(provenance["hypothesis_id"].strip())
+            and isinstance(provenance.get("rationale"), str)
+            and len(provenance["rationale"].strip()) >= 12
+            and provenance.get("execution_authority") is False
+            and not provenance.get("segment_indexes")
+        )
+    return False
+
+
+def _feature_values(
+    candles: list[dict[str, Any]],
+    feature: str,
+    start: int,
+    end: int,
+) -> list[Decimal | None]:
+    """Read numeric closed-candle features, never mixing input provenances."""
+    if start < 0 or end > len(candles) or end <= start:
+        return [None]
+    selected = candles[start:end]
+    if all(feature in candle for candle in selected):
+        return [_number(candle[feature]) for candle in selected]
+    if any(feature in candle for candle in selected):
+        return [None]
+    # The same Quant computations feed snapshots and research history.
+    series = quant_research_feature_series(candles[:end], feature)
+    if series is None:
+        return [None]
+    return [_number(v) for v in series[start:end]]
+
+
+def _history_numeric_values(
+    candles: list[dict[str, Any]],
+    *,
+    field: str,
+    feature: str,
+    start: int,
+    end: int,
+) -> list[Decimal | None]:
+    if feature:
+        return _feature_values(candles, feature, start, end)
+    if start < 0 or end > len(candles) or end <= start:
+        return [None]
+    return [_number(_raw_value(row, field)) for row in candles[start:end]]
+
+
+def _numeric_reference_errors(
+    *,
+    field: str,
+    feature: str,
+    context: str,
+) -> list[str]:
+    if bool(field) == bool(feature):
+        return [f"history_{context}_requires_field_xor_feature"]
+    if field and field not in _RAW_FIELD_ALIASES:
+        return [f"unsupported_history_field:{field}"]
+    if feature and feature not in SUPPORTED_FEATURES:
+        return [f"unsupported_history_feature:{feature}"]
+    return []
 
 
 def _validate_node(
@@ -131,11 +195,16 @@ def _validate_node(
         field = str(raw.get("field") or "").strip().lower()
         bars = _int_between(raw.get("bars"), minimum=1, maximum=MAX_HISTORY_BARS)
         errors = []
-        if field not in _RAW_FIELD_ALIASES:
-            errors.append(f"unsupported_history_field:{field or 'missing'}")
+        feature = str(raw.get("feature") or "").strip().lower()
+        errors.extend(_numeric_reference_errors(
+            field=field, feature=feature, context="lag",
+        ))
         if bars is None:
             errors.append("invalid_history_lag_bars")
-        return errors, bars or 0
+        required = (bars or 0) + (QUANT_RESEARCH_FEATURE_WARMUPS.get(feature, 1) if feature else 0)
+        if required > MAX_HISTORY_BARS:
+            errors.append("history_required_bars_exceeded")
+        return errors, required
 
     if "rolling" in node:
         if set(node) != {"rolling"} or not isinstance(node["rolling"], dict):
@@ -153,12 +222,9 @@ def _validate_node(
         errors = []
         if op not in _ALLOWED_ROLLING:
             errors.append(f"unsupported_history_rolling_op:{op or 'missing'}")
-        if (bool(field) == bool(feature)):
-            errors.append("history_rolling_requires_field_xor_feature")
-        elif field and field not in _RAW_FIELD_ALIASES:
-            errors.append(f"unsupported_history_field:{field}")
-        elif feature and feature not in SUPPORTED_FEATURES:
-            errors.append(f"unsupported_history_feature:{feature}")
+        errors.extend(_numeric_reference_errors(
+            field=field, feature=feature, context="rolling",
+        ))
         if lookback is None:
             errors.append("invalid_history_rolling_lookback")
         if offset is None:
@@ -182,13 +248,46 @@ def _validate_node(
             raw.get("offset", 0), minimum=0, maximum=MAX_HISTORY_BARS
         )
         errors = []
-        if field not in _RAW_FIELD_ALIASES:
-            errors.append(f"unsupported_history_field:{field or 'missing'}")
+        feature = str(raw.get("feature") or "").strip().lower()
+        errors.extend(_numeric_reference_errors(
+            field=field, feature=feature, context="slope",
+        ))
         if lookback is None:
             errors.append("invalid_history_slope_lookback")
         if offset is None:
             errors.append("invalid_history_slope_offset")
-        return errors, (lookback or 0) + (offset or 0)
+        required = (lookback or 0) + (offset or 0)
+        if feature:
+            required += QUANT_RESEARCH_FEATURE_WARMUPS.get(feature, 1) - 1
+        if required > MAX_HISTORY_BARS:
+            errors.append("history_required_bars_exceeded")
+        return errors, required
+
+    if "recent_low" in node:
+        if set(node) != {"recent_low"} or not isinstance(node["recent_low"], dict):
+            return ["invalid_history_recent_low"], 0
+        raw = node["recent_low"]
+        feature = str(raw.get("feature") or "").strip().lower()
+        reference = _int_between(
+            raw.get("reference_lookback"), minimum=2, maximum=MAX_HISTORY_BARS,
+        )
+        within = _int_between(
+            raw.get("within"), minimum=1, maximum=MAX_HISTORY_BARS,
+        )
+        op = str(raw.get("op") or "lte").strip().lower()
+        errors = []
+        if feature not in SUPPORTED_FEATURES:
+            errors.append(f"unsupported_history_feature:{feature or 'missing'}")
+        if op not in {"lt", "lte"}:
+            errors.append("unsupported_history_recent_low_op")
+        if reference is None or within is None:
+            errors.append("invalid_history_recent_low_window")
+        required = (reference or 0) + (within or 0)
+        if feature:
+            required += QUANT_RESEARCH_FEATURE_WARMUPS.get(feature, 1) - 1
+        if required > MAX_HISTORY_BARS:
+            errors.append("history_required_bars_exceeded")
+        return errors, required
 
     op = str(node.get("op") or "").strip().lower()
     args = node.get("args")
@@ -351,7 +450,12 @@ def _evaluate_node(
         target = index - int(raw["bars"])
         if target < 0:
             return None
-        return _raw_value(candles[target], str(raw["field"]).strip().lower())
+        field = str(raw.get("field") or "").strip().lower()
+        feature = str(raw.get("feature") or "").strip().lower()
+        if feature:
+            values = _feature_values(candles[:index + 1], feature, target, target + 1)
+            return values[0] if len(values) == 1 else None
+        return _raw_value(candles[target], field)
     if "rolling" in node:
         raw = node["rolling"]
         lookback = int(raw["lookback"])
@@ -361,25 +465,12 @@ def _evaluate_node(
         if start < 0 or end <= start:
             return None
         feature = str(raw.get("feature") or "").strip().lower()
-        if feature:
-            # Use provided point-in-time feature values where available.
-            selected = candles[start:end]
-            if all(feature in candle for candle in selected):
-                values = [_number(candle[feature]) for candle in selected]
-            elif any(feature in candle for candle in selected):
-                return None  # Mixed provenance is not reproducible.
-            else:
-                # Computed Quant indicators reuse the original Quant
-                # implementation, never a separate research formula.
-                series = quant_research_feature_series(candles[:end], feature)
-                if series is None:
-                    return None
-                values = [_number(value) for value in series[start:end]]
-        else:
-            values = [
-                _number(_raw_value(candle, str(raw["field"]).strip().lower()))
-                for candle in candles[start:end]
-            ]
+        values = _history_numeric_values(
+            candles[:index + 1],
+            field=str(raw.get("field") or "").strip().lower(),
+            feature=feature,
+            start=start, end=end,
+        )
         if any(value is None for value in values):
             return None
         numbers = [value for value in values if value is not None]
@@ -399,10 +490,12 @@ def _evaluate_node(
         start = end - lookback
         if start < 0 or end <= start:
             return None
-        values = [
-            _number(_raw_value(candle, str(raw["field"]).strip().lower()))
-            for candle in candles[start:end]
-        ]
+        values = _history_numeric_values(
+            candles[:index + 1],
+            field=str(raw.get("field") or "").strip().lower(),
+            feature=str(raw.get("feature") or "").strip().lower(),
+            start=start, end=end,
+        )
         if any(value is None for value in values):
             return None
         numbers = [value for value in values if value is not None]
@@ -415,6 +508,24 @@ def _evaluate_node(
         )
         denominator = sum((x - x_mean) * (x - x_mean) for x in xs)
         return None if denominator == 0 else numerator / denominator
+
+    if "recent_low" in node:
+        raw = node["recent_low"]
+        feature = str(raw["feature"]).strip().lower()
+        reference = int(raw["reference_lookback"])
+        within = int(raw["within"])
+        start = index - within - reference + 1
+        values = _feature_values(candles[:index + 1], feature, start, index + 1)
+        if len(values) != reference + within or any(value is None for value in values):
+            return None
+        vals = [v for v in values if v is not None]
+        for offset in range(within):
+            point = reference + offset
+            previous_low = min(vals[offset:point])
+            if (vals[point] < previous_low if raw.get("op", "lte") == "lt"
+                else vals[point] <= previous_low):
+                return True
+        return False
 
     op = str(node.get("op") or "").strip().lower()
     args = node.get("args") or []
