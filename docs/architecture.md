@@ -1001,7 +1001,8 @@ $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v4 --
 
 #### `mean_reversion` v5: ATR-trail aktiverad vid +1R
 
-**Status:** förberedd 2026-10-20, ej körd.
+**Status:** klart 2026-10-20. Avvisat. Körd på 24 fönster, inte 5, se
+resultatet nedan.
 
 **Syfte:** testa den exit v4 var avsedd att testa. Enda ändringen mot v4 är
 `atr_trail.activation_r` 1,0: trailen börjar först när högsta pris sedan entry
@@ -1016,6 +1017,23 @@ med v4: färre `research_atr_trailing_stop_exit` före +1R, fler
 `stop_loss_exit` och fler scale-outs. Faller v5 också är `mean_reversion`
 avvisad även med Groks fullständiga exit.
 
+**Resultat** (VPS, research-klonen på main `51f52a9`, `saved_windows=24`,
+`status=rejected`, `one_or_more_challenger_gates_failed`): körningen startades
+i ett skal utan `RESEARCH_VALIDATION_START_DATE`/`END_DATE`, så den använde
+standardperioden 2019 → 2026 med 24 fönster i stället för fönster 10–14. Den
+är därför inte direkt jämförbar med v1–v4 men täcker alla marknadstyper.
+805 trades, 389 vinster, 48,3 % win rate. Snitt per fönster: bear −1,33 %
+(9 fönster), bull −0,17 % (10), range −0,42 % (5), totalt cirka −0,66 %.
+Exits: 383 `stop_loss_exit`, 358 `research_atr_trailing_stop_exit`, 53
+maxhålltid, 3 `research_breakeven_stop_exit`, 8 slut på backtest.
+Medianhålltid 1 035 minuter. 289 av 416 förlust-trades (69 %) låg på
+nettovinst innan de vände.
+
+**Tolkning:** aktiveringen fungerade; trailen tog inte längre över före +1R
+(jämför v4: 248 av 256 trail-exits). Groks fullständiga exit, scale-out vid
++1R, breakeven och ATR-trail efter +1R, gav ändå negativt netto i alla tre
+marknadstyper, även bull. Signalen bär inte kostnaderna oavsett exit.
+
 **Körning** (research-klonen på main, inte `/opt/tradingcenter/app`):
 
 ```bash
@@ -1023,6 +1041,39 @@ $PY scripts/run_mean_reversion_candidates.py create --only A --spec v5 --apply
 $PY scripts/run_mean_reversion_candidates.py validate --only A --spec v5 --output $OUT/validate_mr_v5.json
 $PY scripts/run_mean_reversion_candidates.py report --only A --spec v5 --output-dir $OUT --output $OUT/report_mr_v5.json > /dev/null
 $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v5 --symbol BTC/USD --output $OUT/diagnose_mr_v5.json
+```
+
+#### `mean_reversion` v6: 1h-signal
+
+**Status:** förberedd 2026-10-20, ej körd.
+
+**Syfte:** se om längre tidsram ger rörelser som är stora nog att bära
+kostnaderna. v1:s design (inga exit-regler, fast stopp och mål) med alla fem
+entry-regler på stängd 1h-candle i stället för 15m. Stopp 3,0 % (från 2,0 %),
+`take_profit_rr` 1,5 (mål +4,5 %), maxhålltid 168 h, `research_history_candles`
+240, beslut fortfarande var 15:e minut. Ingen VWAP-exit, ingen scale-out,
+ingen trailing. Spec `mean-reversion-candidates-v6` (nu standard), lineage
+`mean-reversion-60m`, kandidat `e23aa3ba-d6a9-557d-9e57-2dac10ba8fdf`.
+v1–v5 behåller sina id.
+
+**Maxhålltid:** replay hårdkodar 72 h för `swing` och 18 h för `day`. Ett nytt
+research-fält `research_max_hold_minutes` (positivt heltal) ersätter det, men
+läses bara för research-only-strategier i `mode=research`; PAPER behåller
+`agents.max_holding_minutes`. Genom utan fältet ger byte-identiskt resultat
+(samma SHA-256-jämförelse som för exit policy v2).
+
+**Break-even:** mål +4,5 % och stopp −3,0 % ger netto cirka +4,20 % och
+−3,30 % vid 10 + 5 bps per sida, alltså cirka 44 % vinnande.
+
+**Körning** (research-klonen på main; sätt perioden i samma kommando så att
+det inte kan bli standardperioden med 24 fönster, som i v5):
+
+```bash
+export RESEARCH_VALIDATION_START_DATE=2021-06-01 RESEARCH_VALIDATION_END_DATE=2023-10-04
+$PY scripts/run_mean_reversion_candidates.py create --only A --spec v6 --apply
+$PY scripts/run_mean_reversion_candidates.py validate --only A --spec v6 --output $OUT/validate_mr_1h.json
+$PY scripts/run_mean_reversion_candidates.py report --only A --spec v6 --output-dir $OUT --output $OUT/report_mr_1h.json > /dev/null
+$PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v6 --symbol BTC/USD --output $OUT/diagnose_mr_1h.json
 ```
 
 #### `MEAN_REVERSION_NO_EDGE`
@@ -1039,6 +1090,10 @@ två versioner, båda med 10 bps avgift + 5 bps slippage per sida, beslut var
   plus VWAP-exit (`close > vwap_20`).
 - v3 (kandidat `744aa050-335b-5a8f-b60a-9fffad1b9ffc`): SL 2,0 %, TP RR 1,0,
   bara stopp, mål och maxhålltid.
+- v4 (kandidat `1a865b81-2238-57b6-8fe9-8def79d5ae95`): SL 2,0 %,
+  `research-exit-policy-v2` med ATR-trail från entry.
+- v5 (kandidat `79dd0add-a094-5954-b697-acb2305e1075`): som v4 men
+  ATR-trail aktiverad vid +1R; körd på 24 fönster 2019 → 2026.
 
 Båda kördes på VPS:en 2026-10-20 från en separat klon (v1 på `d259e59`, v2 på
 `a0169a7`, som efter rebase på main är `e4299fb` med samma innehåll). Valideringen gav `status=rejected`

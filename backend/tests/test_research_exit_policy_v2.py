@@ -440,3 +440,43 @@ def test_activation_needs_a_valid_r():
     state = _new_research_exit_v2_state(entry_price=Decimal("100"), initial_stop=None, atr_value=Decimal("1"))
     assert _scan(candles, closes, state, ACTIVATED) is None
     assert state["stop"] is None
+
+
+# --- research_max_hold_minutes ----------------------------------------------
+
+
+def _plain_research_genome(**extra):
+    genome = _genome({"policy_version": V2, "breakeven": {"trigger_r": 50}})
+    genome.pop("research_exit_policy")
+    genome.pop("research_entry_risk")
+    genome.update(extra)
+    return genome
+
+
+def _run_plain(genome):
+    return run_multitimeframe_backtest(
+        candle_sets={15: _wave(1200)}, genome=genome, symbol="BTC/USD", base_interval_minutes=15,
+        initial_capital_usd=Decimal("100"), fee_bps=Decimal("10"), slippage_bps=Decimal("5"),
+        mode=BacktestMode.RESEARCH, evaluation_interval_minutes=15, history_candles=120, min_candles=40,
+    )
+
+
+def test_research_max_hold_overrides_the_style_hold():
+    short = _run_plain(_plain_research_genome(research_max_hold_minutes=60))
+    default = _run_plain(_plain_research_genome())
+    # 4 candles of 0.25 move ~1 %, inside the 2 % stop and 3 % target, so a
+    # 60 minute hold ends trades on time; the day style (1080) never does.
+    held = [t["holding_minutes"] for t in short["trade_audit"] if t["exit_reason"] == "maximum_holding_time_exit"]
+    assert held and max(held) <= 60 + 15
+    assert all(
+        t["holding_minutes"] >= 1080
+        for t in default["trade_audit"]
+        if t["exit_reason"] == "maximum_holding_time_exit"
+    )
+    assert short["trade_count"] > default["trade_count"]
+
+
+@pytest.mark.parametrize("value", [0, -5, 1.5, "60", True])
+def test_research_max_hold_fails_closed(value):
+    with pytest.raises(ValueError, match="research_max_hold_minutes"):
+        _run_plain(_plain_research_genome(research_max_hold_minutes=value))

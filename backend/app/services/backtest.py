@@ -1940,6 +1940,25 @@ def run_multitimeframe_backtest(
         if str(genome.get("trading_style") or "day") == "swing"
         else 1080
     )
+    # Research-only override (e.g. 1h candidates need more than the 72 h
+    # swing hold). Read only for a research-only strategy in research mode;
+    # PAPER keeps agents.max_holding_minutes and every other replay is
+    # unchanged. Fails closed on a non-positive or non-integer value.
+    research_max_hold = genome.get("research_max_hold_minutes")
+    if (
+        research_max_hold is not None
+        and definition.research_only
+        and mode == BacktestMode.RESEARCH
+    ):
+        if (
+            isinstance(research_max_hold, bool)
+            or not isinstance(research_max_hold, int)
+            or research_max_hold <= 0
+        ):
+            raise ValueError(
+                "research_max_hold_minutes must be a positive integer"
+            )
+        max_hold_minutes = research_max_hold
 
     history_requirements = history_requirements_for_genome(
         genome

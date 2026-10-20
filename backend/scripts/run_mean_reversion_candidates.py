@@ -36,7 +36,7 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "mean-reversion-candidates-v5"
+SPEC_VERSION = "mean-reversion-candidates-v6"
 PROFILE_LINEAGE = "balanced-day"
 PROFILE_FAMILY = "mean_reversion"
 INTERVAL = 15
@@ -47,7 +47,8 @@ VWAP_EXIT_FEATURE = "close_above_vwap_20"
 # and a VWAP exit. v3: target +2.0% (RR 1.0), stop/target/max hold only like
 # v1. v4: v1 entries and stop with research-exit-policy-v2 (scale-out,
 # breakeven, ATR trail) and an unreachable target. v5: v4 with the ATR
-# trail activated at +1R. Frozen: v1 must keep
+# trail activated at +1R. v6: v1's design on 1h signals (stop 3 %, RR 1.5,
+# 168 h hold, still evaluated every 15 min). Frozen: v1 must keep
 # producing candidate 28df8de0; v1-v3 ids must not change.
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "mean-reversion-candidates-v1": {
@@ -93,15 +94,24 @@ SPEC_VERSIONS: dict[str, dict[str, Any]] = {
             },
         },
     },
+    # v6: every rule on the closed 1h candle instead of 15m; stop 3 % and
+    # target RR 1.5 (+4.5 %); 168 h research max hold; no VWAP exit, no
+    # scale-out or trailing. Decisions stay every 15 minutes.
+    "mean-reversion-candidates-v6": {
+        "risk_overrides": {"stop_loss_pct": 0.03, "take_profit_rr": 1.5},
+        "vwap_exit": False,
+        "signal_interval": 60,
+        "research_max_hold_minutes": 10080,
+    },
 }
 
 
-def balanced_gate_rules() -> list[dict[str, Any]]:
+def balanced_gate_rules(interval: int = INTERVAL) -> list[dict[str, Any]]:
     """The single branch of agent_strategy_research_gates._balanced_gate."""
 
     def rule(feature: str, operator: str, value: Any) -> dict[str, Any]:
         return {
-            "timeframe_minutes": INTERVAL,
+            "timeframe_minutes": interval,
             "feature": feature,
             "operator": operator,
             "value": value,
@@ -127,10 +137,10 @@ def vwap_exit_adapter() -> dict[str, Any]:
     return _vwap_comparison(VWAP_EXIT_FEATURE, "gt")
 
 
-def vwap_exit_rules() -> list[dict[str, Any]]:
+def vwap_exit_rules(interval: int = INTERVAL) -> list[dict[str, Any]]:
     return [
         {
-            "timeframe_minutes": INTERVAL,
+            "timeframe_minutes": interval,
             "feature": VWAP_EXIT_FEATURE,
             "operator": "eq",
             "value": True,
@@ -170,8 +180,9 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     }
     risk.update(risk_overrides)
     exit_policy = spec.get("exit_policy")
-    lineage = f"mean-reversion-{INTERVAL}m"
-    entry_rules = balanced_gate_rules()
+    signal_interval = int(spec.get("signal_interval", INTERVAL))
+    lineage = f"mean-reversion-{signal_interval}m"
+    entry_rules = balanced_gate_rules(signal_interval)
     feature_adapters = {VWAP_FEATURE: vwap_adapter()}
     if vwap_exit:
         feature_adapters[VWAP_EXIT_FEATURE] = vwap_exit_adapter()
@@ -190,7 +201,9 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "entry_logic": "all",
             "exit_logic": "any",
             "entry_rules": entry_rules,
-            "exit_rules": vwap_exit_rules() if vwap_exit else [],
+            "exit_rules": (
+                vwap_exit_rules(signal_interval) if vwap_exit else []
+            ),
             "risk_rules": {},
             "required_features": [],
             "unresolved_rules": {"entry_rules": [], "exit_rules": []},
@@ -201,6 +214,11 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     if exit_policy is not None:
         # Only v4+ carry the field, so v1-v3 genomes and ids are unchanged.
         genome["research_exit_policy"] = dict(exit_policy)
+    if spec.get("research_max_hold_minutes") is not None:
+        # Only v6+: the replay otherwise caps swing trades at 72 h.
+        genome["research_max_hold_minutes"] = int(
+            spec["research_max_hold_minutes"]
+        )
     provenance = {
         "origin": "system_hypothesis",
         "spec_version": spec_version,
@@ -235,6 +253,15 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             + (f" once the high is +{activation}R" if activation else "")
             + "; take_profit_rr 10 stands in for no fixed target"
         )
+    if signal_interval != INTERVAL:
+        provenance["known_simplifications"]["signal_timeframe"] = (
+            f"all rules on the closed {signal_interval}m candle, decisions "
+            f"every {INTERVAL} minutes"
+        )
+        provenance["known_simplifications"]["max_hold"] = (
+            f"{genome.get('research_max_hold_minutes')} minutes "
+            "(research_max_hold_minutes)"
+        )
     fingerprint = canonical_fingerprint(
         {
             "spec_version": spec_version,
@@ -251,7 +278,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             ),
             "fingerprint": fingerprint,
             "title": (
-                f"mean_reversion A: {INTERVAL}m bullish RSI divergence "
+                f"mean_reversion A: {signal_interval}m bullish RSI divergence "
                 "below VWAP near strong support (balanced-day profile)"
             ),
             "strategy_type": "research_rule_spec_v1",

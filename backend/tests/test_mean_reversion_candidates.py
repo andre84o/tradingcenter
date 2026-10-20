@@ -28,6 +28,7 @@ V2 = "mean-reversion-candidates-v2"
 V3 = "mean-reversion-candidates-v3"
 V4 = "mean-reversion-candidates-v4"
 V5 = "mean-reversion-candidates-v5"
+V6 = "mean-reversion-candidates-v6"
 
 
 def test_v1_is_frozen_to_the_validated_candidate():
@@ -64,8 +65,8 @@ def test_v2_adds_vwap_exit_and_lower_take_profit_only():
 
 
 def test_single_deterministic_candidate_with_seed_risk():
-    first = module.build_candidates()
-    second = module.build_candidates()
+    first = module.build_candidates(V5)
+    second = module.build_candidates(V5)
 
     assert [item["id"] for item in first] == [item["id"] for item in second]
     (candidate,) = first
@@ -200,7 +201,6 @@ def test_v4_id_is_frozen_and_v5_only_adds_trail_activation():
     (v4,) = module.build_candidates(V4)
     (v5,) = module.build_candidates(V5)
     assert str(v4["id"]) == "1a865b81-2238-57b6-8fe9-8def79d5ae95"
-    assert module.SPEC_VERSION == V5
     assert v5["id"] != v4["id"]
     p4 = v4["genome"]["research_exit_policy"]
     p5 = v5["genome"]["research_exit_policy"]
@@ -209,3 +209,32 @@ def test_v4_id_is_frozen_and_v5_only_adds_trail_activation():
     assert {k: v for k, v in v5["genome"].items() if k != "research_exit_policy"} == {
         k: v for k, v in v4["genome"].items() if k != "research_exit_policy"
     }
+
+
+def test_v5_id_is_frozen():
+    assert str(module.build_candidates(V5)[0]["id"]) == "79dd0add-a094-5954-b697-acb2305e1075"
+
+
+def test_v6_is_v1_on_1h_with_wider_stop_and_longer_hold():
+    from app.services.strategy_registry import required_timeframes_for_genome
+
+    (v1,) = module.build_candidates(V1)
+    (v6,) = module.build_candidates(V6)
+    assert module.SPEC_VERSION == V6
+    genome = v6["genome"]
+    assert v6["lineage"] == "mean-reversion-60m"
+    assert genome["stop_loss_pct"] == 0.03
+    assert genome["take_profit_rr"] == 1.5
+    assert genome["trading_style"] == "swing"
+    assert genome["research_max_hold_minutes"] == 10080
+    assert genome["research_evaluation_interval_minutes"] == 15
+    assert genome["research_history_candles"] == 240
+    assert "research_exit_policy" not in genome
+    assert genome["rule_spec"]["exit_rules"] == []
+    rules = genome["rule_spec"]["entry_rules"]
+    assert {rule["timeframe_minutes"] for rule in rules} == {60}
+    # same features, operators and values as v1, only the timeframe moved
+    strip = lambda rows: [{k: v for k, v in r.items() if k != "timeframe_minutes"} for r in rows]
+    assert strip(rules) == strip(v1["genome"]["rule_spec"]["entry_rules"])
+    assert genome["rule_spec"]["feature_adapters"] == v1["genome"]["rule_spec"]["feature_adapters"]
+    assert 60 in required_timeframes_for_genome(genome)
