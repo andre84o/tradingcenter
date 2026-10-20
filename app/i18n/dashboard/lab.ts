@@ -48,6 +48,7 @@ export const lab = {
       refresh: "Uppdatera Strategy Lab",
       win: "vinst {n}%",
       trades: "{n} aff",
+      run: "körning {n}",
       dsrHint: "Deflated Sharpe: sannolikheten att fördelen är verklig efter korrigering för antalet provade varianter",
     },
     ab: {
@@ -180,6 +181,7 @@ export const lab = {
       refresh: "Refresh Strategy Lab",
       win: "win {n}%",
       trades: "{n}t",
+      run: "run {n}",
       dsrHint: "Deflated Sharpe: probability the edge is real after correcting for the number of variants tried",
     },
     ab: {

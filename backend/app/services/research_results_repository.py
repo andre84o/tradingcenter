@@ -963,7 +963,8 @@ class PostgresResearchResultsRepository:
               e.*,
               coalesce(w.window_count, 0)::integer as window_count,
               c.full_name as strategy_full_name,
-              c.last_name as strategy_last_name
+              c.last_name as strategy_last_name,
+              c.strategy_number as strategy_number
             from public.research_experiments e
             left join public.strategy_candidates c
               on c.id = e.candidate_id

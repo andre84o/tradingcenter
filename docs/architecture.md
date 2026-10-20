@@ -1074,8 +1074,12 @@ unchanged, and `lineage` stays the technical identity used by
 
 ### Human strategy names (presentation only)
 
-**Status:** implemented 2026-10-20, migration 090 **not yet applied on the
-VPS**.
+**Status:** live in the API. **Verified on the VPS 2026-10-20:** migration
+090 applied with `--apply-explicit` (columns verified), API on release
+`b3f88b2` (`api-verified=b3f88b21…`), backfill applied from that release:
+89 of 89 candidates named. The research, learning and research-runner
+workers were not moved, so candidates they create stay unnamed until they
+run a release with this code or `backfill_strategy_names.py` is run again.
 
 Migration `090_strategy_human_names.sql` adds
 `strategy_candidates.first_name`, `strategy_candidates.last_name` and the
@@ -1092,11 +1096,20 @@ experiments, Knowledge Bank).
   and test periods of `trend-following-1d`); A and B variants with different
   lineages (`breakout-trend-v2-1h`, `breakout-trend-v2-1h-adx`) are separate
   families. A new lineage, or a candidate without one, starts a new family
-  and prefers a last name that no strategy and no agent carries yet, so a
-  strategy family is not mistaken for an agent family while names remain.
+  with the least used last name, counting strategy and agent families: an
+  unused one while any remain, and once all 55 are taken the one the fewest
+  families share.
 - **First name reuse gap.** As for agents: `FIRST_NAME_REUSE_GAP = 20`
   candidates on either side in `(created_at, id)` order. Seeded by the
   candidate id, so a dry run shows what `--apply` writes.
+- **No duplicate full names** (added 2026-10-20 after the first backfill
+  gave three strategies the same name: research-video lineages are one
+  family each, so families share last names and the 20-candidate first-name
+  gap alone allowed a repeat). A first name already used with the
+  candidate's last name is never drawn while the family has a free one
+  (110 first names × 55 last names). Only a family that used all 110 may
+  repeat a full name, and never within `FULL_NAME_REUSE_GAP = 30`
+  candidates.
 - **At creation.** All four `strategy_candidates` inserts
   (`create_manual_research_candidate`, `create_post_trade_candidate`,
   `create_advisor_candidate` and research-source extraction in
@@ -1105,8 +1118,11 @@ experiments, Knowledge Bank).
   savepoint: a naming failure (for example before migration 090) is logged
   and leaves the candidate unnamed, it never blocks a candidate. Research-
   source drafts that extraction replaces are deleted with their names.
-- **Existing strategies.** `backend/scripts/backfill_strategy_names.py`
-  (dry run by default, `--apply` writes) names every candidate without a
+- **Existing strategies.** `backend/scripts/backfill_strategy_names.py`,
+  run from a release's `backend/` as `PYTHONPATH=$PWD .venv/bin/python
+  scripts/…` (dry run by default, `--apply` writes; `--rename-duplicates`
+  also gives every candidate whose full name an earlier one carries a new
+  first name, the oldest keeps it and the family is unchanged) names every candidate without a
   name with the same rules; existing names are kept.
 - **Strategy Lab.** `GET /v1/research/experiments` joins the experiment's
   candidate and returns `strategy_full_name` and `strategy_last_name` (null
@@ -1116,6 +1132,22 @@ experiments, Knowledge Bank).
   (`app/dashboard/strategy-identity.ts`); an unnamed strategy falls back to
   the experiment name. `GET /v1/research/experiments/{id}` and the Knowledge
   Bank projection read the experiment unchanged.
+- **Run numbers** (migration `091_strategy_and_experiment_numbers.sql`, the
+  same pattern as `agents.agent_number` in 056). A strategy's name belongs
+  to the strategy, so every run (experiment) of it carries the same name:
+  trend-following v3 appears three times in Strategy Lab (ETH/USD, BTC/USD
+  and an older BTC/USD run with another validation fingerprint). To tell
+  rows apart without showing UUIDs, `strategy_candidates.strategy_number`
+  and `research_experiments.experiment_number` number every row: existing
+  rows in `(created_at, id)` order, new rows from a counter table
+  (`strategy_number_counter`, `experiment_number_counter`) in a `BEFORE
+  INSERT` trigger, so every insert path and every worker release is covered
+  without code changes. Numbers are unique and never reused; an insert that
+  rolls back or ends in `ON CONFLICT` (research-source drafts) leaves a gap.
+  The listing returns `experiment_number` and the candidate's
+  `strategy_number`; Strategy Lab shows "Isak Jonsson #12" with
+  "… · körning 7" (`t.lab.strategy.run`) on the sub-line. `id` stays the
+  technical identity.
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 
