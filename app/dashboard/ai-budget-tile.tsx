@@ -115,7 +115,7 @@ export function AiBudgetTile({ budget, maxH }: { budget: AiBudget | undefined; m
   const qRetryPct = qFirst > 0 ? (100 * qRetries) / qFirst : 0;
 
   return (
-    <Tile id="sg-ai-ops" className="md:col-span-2 xl:col-span-2" maxH={maxH}>
+    <Tile id="sg-ai-ops" className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-2" maxH={maxH}>
       <div className="flex items-center justify-between gap-2">
         <TileTitle>AI budgets</TileTitle>
         {available && <Chip tone={globalChip.tone}>{globalChip.label}</Chip>}

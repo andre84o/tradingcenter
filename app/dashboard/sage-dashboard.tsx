@@ -741,9 +741,11 @@ export function SageDashboard({
             />
 
             {/* 8. SYSTEM — utilization */}
-            <Tile id="sg-system" className="md:col-span-2 xl:col-span-4" maxH={H.utilization}>
-              <TileTitle>Utilization</TileTitle>
-              <div className="mt-3 space-y-3">
+            <Tile id="sg-system" className="md:col-span-3 xl:col-span-4" maxH={H.utilization}>
+              <div className="sticky -top-5 z-10 -mx-5 -mt-5 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
+                <TileTitle>Utilization</TileTitle>
+              </div>
+              <div className="space-y-3">
                 {[
                   { k: "Exposure", v: exposureUtil },
                   { k: "Daily loss", v: dailyLossUtil },
@@ -875,7 +877,7 @@ export function SageDashboard({
             </Tile>
 
             {/* workers */}
-            <Tile className="md:col-span-2 xl:col-span-2" maxH={H.workers}>
+            <Tile className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-2" maxH={H.workers}>
               <TileTitle>Workers</TileTitle>
               <div className="mt-3 space-y-2">
                 {workers.length === 0 ? (
@@ -884,8 +886,10 @@ export function SageDashboard({
                   workers.map((w) => {
                     const ok = w.active_state === "active" || w.status === "ok";
                     return (
-                      <div key={w.unit} className="flex items-center justify-between">
-                        <span className="text-sm text-slate-700">{w.unit.replace(/\.service$/, "")}</span>
+                      <div key={w.unit} className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate text-sm text-slate-700" title={w.unit}>
+                          {w.unit.replace(/\.service$/, "")}
+                        </span>
                         <Chip tone={ok ? "pos" : "neg"}>{w.active_state ?? w.status}</Chip>
                       </div>
                     );
@@ -918,7 +922,7 @@ export function SageDashboard({
             <AiBudgetTile budget={budget} maxH={H.budgets} />
 
             {/* LIVE AI ROSTER */}
-            <Tile className="md:col-span-2 xl:col-span-2" maxH={H.aiAgents}>
+            <Tile className="md:col-span-3 xl:col-span-6 min-[1920px]:col-span-2" maxH={H.aiAgents}>
               <TileTitle>AI agents</TileTitle>
               <div className="mt-3 space-y-2">
                 {aiAgents.length === 0 ? (
@@ -948,7 +952,7 @@ export function SageDashboard({
             </Tile>
 
             {/* DATA FRESHNESS */}
-            <Tile className="md:col-span-2 xl:col-span-2" maxH={H.freshness}>
+            <Tile className="md:col-span-6 xl:col-span-6 min-[1920px]:col-span-2" maxH={H.freshness}>
               <TileTitle>Data freshness</TileTitle>
               <div className="mt-3 space-y-2">
                 {Object.keys(freshness).length === 0 ? (
