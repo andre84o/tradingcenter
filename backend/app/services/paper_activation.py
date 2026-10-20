@@ -22,15 +22,13 @@ from app.services.research_feature_engine import (
 from app.services.strategy_registry import (
     RESEARCH_RULE_SPEC_V1,
     get_strategy_definition,
+    research_entry_risk_for_genome,
     research_max_hold_minutes_for_genome,
 )
 
 # Research-only genome fields PAPER does not execute yet. Activation refuses
 # them instead of silently trading different exits than were validated.
-PAPER_UNSUPPORTED_RESEARCH_FIELDS = (
-    "research_entry_risk",
-    "research_exit_policy",
-)
+PAPER_UNSUPPORTED_RESEARCH_FIELDS = ("research_exit_policy",)
 
 
 ACTIVATION_STATE_MACHINE_VERSION = "activation-state-machine-v1"
@@ -215,6 +213,16 @@ def paper_runtime_compatibility(
     for field in PAPER_UNSUPPORTED_RESEARCH_FIELDS:
         if genome.get(field) is not None:
             reasons.append(f"{field}_not_paper_supported")
+    # Risk Guard executes research_entry_risk for rule-spec Champions
+    # (paper_research_exits); anywhere else it is refused.
+    if genome.get("research_entry_risk") is not None:
+        if definition.strategy_type != RESEARCH_RULE_SPEC_V1.strategy_type:
+            reasons.append("research_entry_risk_not_paper_supported")
+        else:
+            try:
+                research_entry_risk_for_genome(genome)
+            except ValueError:
+                reasons.append("invalid_research_entry_risk")
     if genome.get("research_max_hold_minutes") is not None:
         if definition.strategy_type != RESEARCH_RULE_SPEC_V1.strategy_type:
             reasons.append("research_max_hold_minutes_not_paper_supported")

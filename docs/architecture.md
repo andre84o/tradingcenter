@@ -532,10 +532,10 @@ positiva, 8 utan trades), över de 40 exponerade +0,243 %. Per symbol är
 medianen över exponerade fönster negativ för BTC/USD (−0,278 %, 8 av 20
 positiva) och positiv för ETH/USD (+0,576 %, 13 av 20); grinden mäter som
 förut poolat över symbolerna. Det som återstår före PAPER: PAPER håller nu
-en rule-spec-Champion i `research_max_hold_minutes` (90 dagar för v3), men
-kör ännu inte ATR-startstoppet (`research_entry_risk`) eller
-chandelier-trailingen (`research_exit_policy`); aktivering av v3 vägras
-därför tills de stöds. PAPER Shadow mäter dessutom en dagsstrategi på
+en rule-spec-Champion i `research_max_hold_minutes` (90 dagar för v3) och
+sätter ATR-startstoppet från `research_entry_risk` (3×ATR(14) på 1d, inget
+fast mål), men kör ännu inte chandelier-trailingen (`research_exit_policy`);
+aktivering av v3 vägras därför tills den stöds. PAPER Shadow mäter dessutom en dagsstrategi på
 4-timmars avkastning. Båda är beslutade att åtgärdas (2026-10-20) i
 separata ändringar.
 
@@ -823,7 +823,9 @@ evolution och parent-kohorter behöver nya PAPER-utfall.
 `research_entry_risk` (`atr-entry-risk-v1`) ger ett ATR-stopp vid entry i
 replay och kandidatvalidering (se "Research exit policy and ATR entry risk"
 under Walk-forward evaluation contract). Kvar: profilernas strukturstopp
-(under stöd, under sweep-botten) och allt som rör PAPER/Risk Guard.
+(under stöd, under sweep-botten). PAPER: sedan 2026-10-20 sätter Risk Guard
+ATR-stoppet från `research_entry_risk` för `research_rule_spec_v1`-Champions
+(se samma avsnitt); för övriga genom gäller beskrivningen nedan.
 
 **Beskrivning:** Forskningsprofilen för `momentum-day` (`breakout_trend` i
 `agent_strategy_research.py`) anger stopp som ATR×[1,5; 2,0; 2,5] på 5m eller
@@ -2791,10 +2793,12 @@ Replay decides at every `evaluation_interval_minutes`. The execution protocol fr
 
 ### Research exit policy and ATR entry risk (`research_exit_policy`, `research_entry_risk`)
 
-Status (2026-10-20): in code, not yet used by any validated candidate. Two
-research-only genome fields let a candidate replace the fixed percent exits
-of the short tests. PAPER/LIVE and Risk Guard ignore both: the runtime keeps
-`stop_loss_pct`/`take_profit_rr` (`tests/test_research_exit_and_entry_risk.py`).
+Status (2026-10-20): in code; trend-following v3 is validated with both.
+Two genome fields let a candidate replace the fixed percent exits of the
+short tests. PAPER executes `research_entry_risk` for `research_rule_spec_v1`
+Champions (see the PAPER bullet below); `research_exit_policy` is refused at
+PAPER activation until PAPER executes it. Risk Guard itself reads neither
+genome field (`tests/test_research_exit_and_entry_risk.py`).
 
 - `research_exit_policy`: `{"policy_version": "profit-protection-trailing-v1",
   "activation_pct": <0..1>, "trail_pct": <0..1>}`. The backtest engine's
@@ -2834,11 +2838,31 @@ of the short tests. PAPER/LIVE and Risk Guard ignore both: the runtime keeps
   an invalid value too (`invalid_research_max_hold_minutes`). Genomes
   without the field keep the genome's `max_holding_minutes` or the style
   default, as before. Seed agents are unchanged.
-- PAPER activation refuses `research_entry_risk` and `research_exit_policy`
-  (`research_entry_risk_not_paper_supported`,
-  `research_exit_policy_not_paper_supported`) until PAPER executes them;
-  before 2026-10-20 they were silently ignored, so a Champion would have
-  traded different exits than were validated.
+- PAPER activation refuses `research_exit_policy`
+  (`research_exit_policy_not_paper_supported`) until PAPER executes it;
+  before 2026-10-20 the research fields were silently ignored, so a Champion
+  would have traded different exits than were validated.
+- PAPER `research_entry_risk` (2026-10-20, step two of the same decision,
+  `paper-research-entry-risk-v1`): for every BUY of a `research_rule_spec_v1`
+  genome with the field, the colony builds the replay plan
+  (`build_research_entry_risk_plan`, via
+  `paper_research_exits.paper_entry_risk_plan`) from the cycle's quant
+  snapshots (`quant_context[symbol][<atr_timeframe>]["atr_14"]`, the same
+  field replay reads) and passes it on `RiskContext.entry_risk_plan`. Risk
+  Guard then sizes on the plan's `stop_loss_pct`, sets the stop at
+  `price × (1 − stop_loss_pct)` (= price − `atr_multiple` × ATR) and no
+  take-profit when the plan has no `take_profit_rr`; both are persisted on
+  `paper_positions` and enforced by the existing protective exit. The plan
+  is recorded in the risk evaluation's audit snapshot. An unapproved plan
+  rejects the entry with its reason (`missing_atr_for_dynamic_stop`,
+  `invalid_atr_stop_distance`, `invalid_research_entry_risk`); on any other
+  strategy type the field is refused at activation and at entry
+  (`research_entry_risk_not_paper_supported`). The 1440 snapshot has no
+  separate freshness check: the quant worker recomputes it every minute from
+  closed daily candles only (`compute_quant_snapshot` drops candles with
+  `open_time > now − interval`), as for every analysis timeframe. Replay
+  passes no plan on the context (it applies its plan to the genome), so
+  replay results are unchanged.
 
 Both are resolved from the genome by `strategy_registry` (`normalize_research_
 exit_policy`, `normalize_research_entry_risk`; unknown keys, wrong versions or

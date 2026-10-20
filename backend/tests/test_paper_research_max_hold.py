@@ -1,8 +1,9 @@
 """PAPER Champion activation honours research_max_hold_minutes (rule spec).
 
 Decision 2026-10-20: PAPER runs trend-following v3's validated exits. Step
-one is the 90-day maximum hold; the ATR entry stop and the chandelier trail
-are refused at activation until PAPER executes them.
+one is the 90-day maximum hold (step two, the ATR entry stop, is in
+test_paper_research_entry_risk); the chandelier trail is refused at
+activation until PAPER executes it.
 """
 
 import importlib.util
@@ -77,16 +78,13 @@ def test_invalid_research_hold_fails_closed(value):
     assert "invalid_research_max_hold_minutes" in reasons
 
 
-def test_atr_exit_fields_are_refused_until_paper_executes_them():
+def test_the_trail_is_refused_until_paper_executes_it():
     compatible, reasons = paper_runtime_compatibility(
         genome=_trend_v3_genome(), strategy_type="research_rule_spec_v1"
     )
 
     assert compatible is False
-    assert reasons == [
-        "research_entry_risk_not_paper_supported",
-        "research_exit_policy_not_paper_supported",
-    ]
+    assert reasons == ["research_exit_policy_not_paper_supported"]
 
 
 def test_max_hold_alone_is_paper_compatible():
