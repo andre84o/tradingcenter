@@ -751,6 +751,10 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
   );
 }
 
+/** Return shown on a Strategy Lab row (compound, else summary return). */
+const strategyReturn = (s: StrategyRow) =>
+  num(s.summary.strategy?.compound_return_pct ?? null) ?? num(s.summary.return_pct ?? null) ?? 0;
+
 /** Strategy Lab + Champion & shadows + Challengers (demo order). */
 export function ResearchTiles({
   apiUrl,
@@ -827,7 +831,10 @@ export function ResearchTiles({
           {(strategies.data ?? []).length === 0 ? (
             <Status s={strategies} empty={t.lab.strategy.empty} />
           ) : (
-            (strategies.data ?? []).map((s) => {
+            // Best result first: the same return the row shows, highest on top.
+            [...(strategies.data ?? [])]
+              .sort((x, y) => strategyReturn(y) - strategyReturn(x))
+              .map((s) => {
               const m = s.summary.strategy ?? {};
               const ret = num(m.compound_return_pct) ?? num(s.summary.return_pct) ?? 0;
               const win = num(m.win_rate_pct) ?? num(s.summary.win_rate_pct);
