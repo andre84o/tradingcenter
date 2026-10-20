@@ -1,18 +1,32 @@
 # Staged backend release architecture
 
-Status (2026-10-20): **in use for every service.** All ten TradingCenter
+Status (2026-10-20): **in use for every service.** All eleven TradingCenter
 systemd services run from immutable per-commit release directories under
 `/opt/tradingcenter/releases/<40-hex-sha>/backend`, each with its own
 `.venv`. Nothing runs from `/opt/tradingcenter/app` any more; that checkout
 is the staging source and the place `git pull` lands, not the running code.
 
-Verified on the VPS on 2026-10-20 (after PRs #334–#337: research exit
-fields, research max hold, challenger-eligibility-v2, per-symbol validation
-results): every service runs release `af57b86`.
+Verified on the VPS on 2026-10-20 (after PR #339: missing-symbol handling
+in challenger eligibility): research and research-runner run release
+`1305bc1`; every other service runs `af57b86`.
 
 | Service | Release |
 | --- | --- |
-| api, colony, quant, intelligence, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `af57b86` |
+| research, research-runner | `1305bc1` |
+| api, colony, quant, intelligence, learning, paper-shadow, realtime-execution, market-data, market-intel | `af57b86` |
+
+The split is deliberate. Between `af57b86` and `1305bc1` the only runtime
+change is `research_validation.py` (a requested symbol without history now
+fails challenger eligibility), and only the research workers validate
+candidates; the other backend changes are scripts and the
+`knowledge_operator_verdict` module, which only
+`scripts/register_operator_verdict.py` imports. Both units were switched with
+`docs/worker-release-operations.md`, came up `active` on the new directory
+with `NRestarts=0`, and their journals showed no errors afterwards.
+
+Earlier the same day (after PRs #334–#337: research exit fields, research max
+hold, challenger-eligibility-v2, per-symbol validation results) every service
+was moved to `af57b86`:
 
 All moved from `2e42860` the same day, research and research-runner with no
 active leases; the API through `deploy/api_release_switch.py`
