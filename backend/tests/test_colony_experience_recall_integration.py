@@ -165,6 +165,7 @@ def test_colony_persists_runtime_experience_recall_on_decision(
         market_data_symbol_list=["BTC/USD"],
         quant_timeframe_list=[1],
         quant_history_candles=120,
+        paper_score_normalization_policy="legacy-retained-v1",
         quant_min_candles=40,
         analysis_timeframe_list=[1],
         colony_max_daily_loss_pct=Decimal("0"),
