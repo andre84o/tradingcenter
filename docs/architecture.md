@@ -1133,7 +1133,35 @@ experimentets poster finns. Verifieringen läggs in här när den är gjord.
 
 #### `trend_following` (1d trend, 4h struktur): kort test
 
-**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+**Status:** körd 2026-10-20 (kandidat `4d455cb1-4ea0-546b-90d9-6511789044b4`,
+VPS, kod `1cfac7a`). Inte avgjort: 41 av 52 exits var maxhålltiden 72 h, så
+exit-tesen (trailing och ATR-stopp) prövades knappt. `diagnose` återstår
+(kraschade på ett saknat fält, rättat i `7277f47`:s efterföljare).
+
+**Resultat (BTC/USD, fönster 10–14):** 52 trades, 36,5 % win rate, −0,04 R
+per trade, brutto +0,60 USD, kostnader 1,09 USD, netto −0,49 USD, 1 av 5
+fönster positivt. Fönster 1–2 (björn 2022) gav 0 trades: 1d låg under
+EMA200, så regimvillkoret höll strategin utanför kraschen. Fönster 3 (tjur):
++2,19 % mot +38,6 % buy & hold; fönster 5 (björn): −1,50 % mot −13,1 %.
+Exits: 41 maxhålltid, 5 ATR-stopp, 4 trailing, 2 slut på fönster;
+medianhålltid 4320 min = taket. Förlusttrades som låg på vinst först: 72,7 %
+netto (78,8 % brutto), alltså oförändrat mot mean_reversion v1 (72 %) och
+något lägre än breakout v3 (78,3 % netto).
+
+**Tolkning:** första kandidaten med positivt brutto. Per trade gav signalen
+cirka +0,17 % brutto på en notional om 7 USD, mot 0,30 % tur och retur, så
+kostnaden är fortfarande större än bruttokanten. Orsaken är inte entryn utan
+hålltiden: villkoret är ett tillstånd som ofta håller (475 entrysignaler av
+2700 steg), och med 72 h maxhålltid och 90 min cooldown blev strategin
+"var lång i trenden, uppstyckad i 3-dygnsbitar", med 0,30 % kostnad per bit.
+Trailingen (2 % aktivering, 6 % trail) hann sällan verka på tre dygn. Den
+återlämnade vinsten minskade därför inte; den mäter här mest att en trade
+låg plus någon gång under tre dygn och stängdes på tid.
+
+**Nästa steg:** ett research-only fält för maxhålltid (t.ex. 30 dagar) så
+att trendtrades får löpa, sedan samma kandidat igen. Det är ett kodtillägg
+i backtesten (hålltiden är hårdkodad per `trading_style`) och fryses i
+checkpoint-identiteten via genomet. Inga tröskeljusteringar före det.
 
 **Syfte:** första kandidaten som använder de research-only exitfälten i
 stället för fast procentstopp och mål. De tre korta testerna visade att

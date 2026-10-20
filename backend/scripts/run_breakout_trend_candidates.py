@@ -46,7 +46,10 @@ from app.services.agent_strategy_research import (
 )
 from app.services.backtest import prepare_multitimeframe_backtest
 from app.services.knowledge_bank import canonical_fingerprint
-from app.services.strategy_registry import evaluate_registered_strategy
+from app.services.strategy_registry import (
+    evaluate_registered_strategy,
+    research_evaluation_interval_for_genome,
+)
 from app.services.walk_forward import summarize_walk_forward
 
 # Risk overrides on top of the momentum-day seed per frozen spec version.
@@ -1176,9 +1179,16 @@ async def cmd_diagnose(args, candidates) -> dict[str, Any]:
                 candle_sets=candle_sets,
                 symbol=symbol,
                 base_interval_minutes=interval,
-                evaluation_interval_minutes=spec["genome"][
-                    "research_evaluation_interval_minutes"
-                ],
+                # Same resolution as candidate validation: a genome without
+                # the research field decides at the runtime cadence.
+                evaluation_interval_minutes=(
+                    research_evaluation_interval_for_genome(
+                        spec["genome"],
+                        default=max(
+                            1, settings.intelligence_poll_seconds // 60
+                        ),
+                    )
+                ),
                 history_candles=RESEARCH_HISTORY_CANDLES,
                 min_candles=settings.quant_min_candles,
                 evaluation_start=start,
