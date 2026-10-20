@@ -402,7 +402,7 @@ export function SageDashboard({
       {/* slim top header: logo + lang/paper/sign-out. On mobile it is sticky with
           the section menu trigger far left and the main hamburger far right. */}
       <header
-        className="sticky top-0 z-40 -mx-4 flex items-center gap-3 border-b bg-white/85 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md md:static md:mx-0 md:flex-wrap md:justify-between md:bg-transparent md:px-0 md:pb-4 md:pt-0 md:backdrop-blur-none"
+        className="sticky top-0 z-40 -mx-4 flex items-center gap-3 border-b bg-white/85 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md md:static md:mx-0 md:flex-wrap md:justify-between md:bg-transparent md:px-5 md:pb-4 md:pt-0 md:backdrop-blur-none xl:px-6"
         style={{ borderColor: BORDER }}
       >
         <div className="md:hidden">

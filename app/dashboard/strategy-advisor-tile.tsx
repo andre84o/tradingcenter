@@ -1071,6 +1071,11 @@ export function StrategyAdvisorView({
 
   return (
     <Tile id="sg-advisor" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
+      {/* Header stays pinned while the report body scrolls inside the tile. */}
+      <div
+        className="sticky -top-5 z-10 -mx-5 -mt-5 mb-2 border-b px-5 pb-3 pt-5"
+        style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+      >
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <TileTitle>{t.title}</TileTitle>
@@ -1114,6 +1119,7 @@ export function StrategyAdvisorView({
         </div>
       </div>
       <p className="text-xs text-slate-500">{t.subtitle}</p>
+      </div>
 
       {!report && (
         <div className="mt-4">

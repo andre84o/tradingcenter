@@ -8,6 +8,7 @@ import type { RuntimeStatus } from "./runtime-status";
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
+import { LangSwitch } from "./overview-content";
 import { SAGE } from "./sage-ui";
 
 type Module = {
@@ -442,18 +443,23 @@ export function SystemSidebar({
         className={isTauri ? "" : "md:hidden"}
         footer={
           isTauri ? undefined : (
-            <form action={logout}>
-              <button
-                type="submit"
-                className="flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 active:scale-[0.98]"
-                style={{ borderColor: SAGE.BORDER }}
-              >
-                <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" aria-hidden>
-                  <path d="M6 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2M10.5 11 13.5 8l-3-3M13.5 8H6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                {t.overview.signOut}
-              </button>
-            </form>
+            <div className="space-y-2">
+              <div className="flex justify-center">
+                <LangSwitch />
+              </div>
+              <form action={logout}>
+                <button
+                  type="submit"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 active:scale-[0.98]"
+                  style={{ borderColor: SAGE.BORDER }}
+                >
+                  <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" aria-hidden>
+                    <path d="M6 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2M10.5 11 13.5 8l-3-3M13.5 8H6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {t.overview.signOut}
+                </button>
+              </form>
+            </div>
           )
         }
       >

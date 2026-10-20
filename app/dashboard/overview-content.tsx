@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
+import { useLang } from "@/app/i18n/context";
 import type { GenomeCapabilityStatus, PaperMonitoring } from "./paper-monitoring-section";
 import {
   SAGE,
@@ -261,6 +262,37 @@ function birthDate(value: string | null | undefined) {
   return parsed.toISOString().slice(0, 10);
 }
 
+/** SV / EN segmented switch; persists through LanguageProvider (localStorage). */
+export function LangSwitch() {
+  const { lang, setLang } = useLang();
+  const option = (code: "sv" | "en", label: string) => {
+    const active = lang === code;
+    return (
+      <button
+        type="button"
+        onClick={() => setLang(code)}
+        aria-pressed={active}
+        lang={code}
+        className={`rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${active ? "" : "text-slate-500 hover:text-slate-800"}`}
+        style={active ? { background: "#e2f1ea", color: SAGE.ACCENT } : undefined}
+      >
+        {label}
+      </button>
+    );
+  };
+  return (
+    <div
+      className="inline-flex items-center gap-0.5 rounded-full border p-0.5"
+      style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
+      role="group"
+      aria-label="Language"
+    >
+      {option("sv", "SV")}
+      {option("en", "EN")}
+    </div>
+  );
+}
+
 export function HeaderRight() {
   const t = useT();
   const [isDesktop, setIsDesktop] = useState(false);
@@ -269,6 +301,7 @@ export function HeaderRight() {
   }, []);
   return (
     <div className="flex items-center gap-2">
+      <LangSwitch />
       <span className="status-pill !border-emerald-200 !bg-emerald-50 !text-emerald-700">
         <span className="h-2 w-2 rounded-full bg-emerald-500" />
         {t.overview.paperMode}
