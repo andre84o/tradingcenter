@@ -524,9 +524,14 @@ that is what a verdict is built from.
 ### Research Hub (dashboard)
 
 **Status:** implemented 2026-10-20 (#364); chosen cards and stored
-explanations added the same day (migration 092). Built and tested in CI,
-**not yet deployed or verified on the VPS**. Presentation and explanation
-only; zero PAPER/LIVE authority.
+explanations added the same day (#365, migration 092). Presentation and
+explanation only; zero PAPER/LIVE authority. **Verified on the VPS on
+2026-10-20:** migration 092 applied with `--apply-explicit` from the
+research clone on `5499d39`; the API runs release `5499d39` and serves
+`/v1/research/explain`, `/v1/research/hub/cards` and
+`/v1/research/hub/cards/{experiment_id}` (`openapi.json`); the dashboard's
+Research Hub loads (empty until a card is added). A stored AI explanation
+on the VPS is not yet verified.
 
 The dashboard section **Research Hub** (`app/dashboard/research-hub.tsx`,
 nav id `sg-research-hub`, texts in `app/i18n/dashboard/research.ts`) is a
