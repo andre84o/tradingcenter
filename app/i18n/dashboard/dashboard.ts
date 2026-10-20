@@ -39,6 +39,8 @@ export const dashboard = {
     },
     positions: {
       title: "Öppna positioner — live-risk",
+      expand: "Visa öppna positioner",
+      collapse: "Dölj öppna positioner",
       riskOnBook: "orealiserad risk i boken",
       flat: "platt",
       empty: "Inga öppna positioner.",
@@ -62,6 +64,8 @@ export const dashboard = {
     },
     intel: {
       title: "Marknadsinformation",
+      expand: "Visa marknadsinformation",
+      collapse: "Dölj marknadsinformation",
       news: "nyheter {regime}",
       eventRisk: "händelserisk {level}",
       unavailable: "Marknadsinformation ej tillgänglig.",
@@ -75,6 +79,8 @@ export const dashboard = {
     },
     edge: {
       title: "Edge & kalibrering",
+      expand: "Visa Edge & kalibrering",
+      collapse: "Dölj Edge & kalibrering",
       accuracyVsBaseline: "träffsäkerhet mot baslinje",
       shadowLabel: "AI shadow edge — modell mot bästa naiva",
       observational: "observationell",
@@ -220,6 +226,8 @@ export const dashboard = {
     },
     positions: {
       title: "Open positions — live risk",
+      expand: "Show open positions",
+      collapse: "Hide open positions",
       riskOnBook: "unrealized risk on the book",
       flat: "flat",
       empty: "No open positions.",
@@ -243,6 +251,8 @@ export const dashboard = {
     },
     intel: {
       title: "Market intelligence",
+      expand: "Show market intelligence",
+      collapse: "Hide market intelligence",
       news: "news {regime}",
       eventRisk: "event risk {level}",
       unavailable: "Market intelligence unavailable.",
@@ -256,6 +266,8 @@ export const dashboard = {
     },
     edge: {
       title: "Edge & calibration",
+      expand: "Show Edge & calibration",
+      collapse: "Hide Edge & calibration",
       accuracyVsBaseline: "accuracy vs baseline",
       shadowLabel: "AI shadow edge — model vs best naive",
       observational: "observational",

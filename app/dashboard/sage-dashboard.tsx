@@ -36,6 +36,7 @@ import {
   useCapabilities,
 } from "./sage-live-tiles";
 import { ExecutedTradesChartTile } from "./executed-trades-chart";
+import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
 import { AiBudgetTile } from "./ai-budget-tile";
@@ -400,6 +401,9 @@ export function SageDashboard({
     return num(rows[0]?.close_price);
   };
   const nowMs = useNow();
+  const [edgeOpen, toggleEdge] = usePersistentOpen("edge-open");
+  const [intelOpen, toggleIntel] = usePersistentOpen("intel-open");
+  const [positionsOpen, togglePositions] = usePersistentOpen("positions-open");
 
   return (
     <div
@@ -528,12 +532,35 @@ export function SageDashboard({
 
             {/* 2. OPEN POSITIONS — wide live-risk table */}
             <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12">
-              <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>{d.positions.title}</TileTitle>
+              {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
+              <div
+                className={`flex cursor-pointer items-center justify-between ${positionsOpen ? "mb-3" : ""}`}
+                onClick={togglePositions}
+              >
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={positionsOpen}
+                  aria-controls="sg-positions-body"
+                  aria-label={positionsOpen ? d.positions.collapse : d.positions.expand}
+                  title={positionsOpen ? d.positions.collapse : d.positions.expand}
+                  className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      togglePositions();
+                    }
+                  }}
+                >
+                  <TileTitle>{d.positions.title}</TileTitle>
+                  <CollapseChevron open={positionsOpen} />
+                </span>
                 <Chip tone={positions.length > 0 ? "neg" : "neutral"}>
                   {positions.length > 0 ? d.positions.riskOnBook : d.positions.flat}
                 </Chip>
               </div>
+              {positionsOpen && (
+              <div id="sg-positions-body">
               {positions.length === 0 ? (
                 <Empty>{d.positions.empty}</Empty>
               ) : (
@@ -609,6 +636,8 @@ export function SageDashboard({
                 </div>
               )}
               <CorrelatedExposurePanel apiUrl={apiUrl} />
+              </div>
+              )}
             </Tile>
 
             {/* AGENT COLONY — one card per agent, grows with the colony (scrolls inside) */}
@@ -623,9 +652,33 @@ export function SageDashboard({
             <StrategyAdvisorTile apiUrl={apiUrl} maxH={H.advisor} />
 
             {/* 4b. MARKET INTELLIGENCE — real snapshot */}
-            <Tile id="sg-intel" className="md:col-span-6 xl:col-span-12" maxH={H.intel}>
-              <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>{d.intel.title}</TileTitle>
+            <Tile id="sg-intel" className="md:col-span-6 xl:col-span-12" maxH={intelOpen ? H.intel : undefined}>
+              {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
+              <div
+                className={`flex cursor-pointer items-center justify-between ${
+                  intelOpen ? "sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" : ""
+                }`}
+                style={{ background: SURFACE }}
+                onClick={toggleIntel}
+              >
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={intelOpen}
+                  aria-controls="sg-intel-body"
+                  aria-label={intelOpen ? d.intel.collapse : d.intel.expand}
+                  title={intelOpen ? d.intel.collapse : d.intel.expand}
+                  className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      toggleIntel();
+                    }
+                  }}
+                >
+                  <TileTitle>{d.intel.title}</TileTitle>
+                  <CollapseChevron open={intelOpen} />
+                </span>
                 {marketIntelligence ? (
                   <div className="flex items-center gap-2">
                     {news.market_regime && (
@@ -645,7 +698,7 @@ export function SageDashboard({
                   </div>
                 ) : null}
               </div>
-              {!marketIntelligence ? (
+              {!intelOpen ? null : !marketIntelligence ? (
                 <p className="text-sm text-slate-500">{d.intel.unavailable}</p>
               ) : (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -696,11 +749,37 @@ export function SageDashboard({
             <ExecutedTradesChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
 
             {/* AI shadow edge — real shadow_summary */}
-            <Tile className="md:col-span-6 xl:col-span-12" maxH={H.edge}>
-              <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>{d.edge.title}</TileTitle>
+            <Tile className="md:col-span-6 xl:col-span-12" maxH={edgeOpen ? H.edge : undefined}>
+              {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
+              <div
+                className={`flex cursor-pointer items-center justify-between ${
+                  edgeOpen ? "sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" : ""
+                }`}
+                style={{ background: SURFACE }}
+                onClick={toggleEdge}
+              >
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={edgeOpen}
+                  aria-controls="sg-edge-body"
+                  aria-label={edgeOpen ? d.edge.collapse : d.edge.expand}
+                  title={edgeOpen ? d.edge.collapse : d.edge.expand}
+                  className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      toggleEdge();
+                    }
+                  }}
+                >
+                  <TileTitle>{d.edge.title}</TileTitle>
+                  <CollapseChevron open={edgeOpen} />
+                </span>
                 <Chip tone="accent">{d.edge.accuracyVsBaseline}</Chip>
               </div>
+              {edgeOpen && (
+              <div id="sg-edge-body">
               <CalibrationTable apiUrl={apiUrl} />
 
               {/* AI shadow edge sub-table */}
@@ -758,6 +837,8 @@ export function SageDashboard({
                 </div>
               )}
               </div>
+              </div>
+              )}
             </Tile>
 
             {/* 6. STRATEGY LAB + CHAMPION & SHADOWS + CHALLENGERS */}

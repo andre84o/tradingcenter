@@ -11,6 +11,7 @@ import type {
 import { apiGet, Chip, Tile, TileTitle, useLoad } from "./sage-live-tiles";
 import { fill as fillText, useDateLocale } from "@/app/i18n/labels";
 import { useT } from "@/app/i18n/useT";
+import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 
 type Candle = {
   time: string;
@@ -250,6 +251,7 @@ export function ExecutedTradesChartTile({
   latestMaxH?: number;
 }) {
   const [symbol, setSymbol] = useState(symbols.includes("BTC/USD") ? "BTC/USD" : symbols[0] ?? "BTC/USD");
+  const [latestOpen, toggleLatest] = usePersistentOpen("latest-trades-open");
   const [interval, setInterval] = useState(15);
   const [rangeMinutes, setRangeMinutes] = useState(4320);
   const t = useT().portfolio.chart;
@@ -360,13 +362,34 @@ export function ExecutedTradesChartTile({
           <p className="py-12 text-sm text-slate-500">{t.noCandles}</p>
         )}
       </Tile>
-      <Tile id="sg-latest" className="md:col-span-6 xl:col-span-12" maxH={latestMaxH}>
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <TileTitle>{t.latestTitle}</TileTitle>
+      <Tile id="sg-latest" className="md:col-span-6 xl:col-span-12" maxH={latestOpen ? latestMaxH : undefined}>
+        {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
+        <div
+          className={`flex cursor-pointer flex-wrap items-center gap-2 ${latestOpen ? "mb-3" : ""}`}
+          onClick={toggleLatest}
+        >
+          <span
+            role="button"
+            tabIndex={0}
+            aria-expanded={latestOpen}
+            aria-controls="sg-latest-body"
+            aria-label={latestOpen ? t.latestCollapse : t.latestExpand}
+            title={latestOpen ? t.latestCollapse : t.latestExpand}
+            className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggleLatest();
+              }
+            }}
+          >
+            <TileTitle>{t.latestTitle}</TileTitle>
+            <CollapseChevron open={latestOpen} />
+          </span>
           <Chip>{symbol}</Chip>
           <Chip>{fillText(model.fills.length === 1 ? t.fillsOne : t.fillsMany, { n: model.fills.length })}</Chip>
         </div>
-        {model.fills.length === 0 ? (
+        {!latestOpen ? null : model.fills.length === 0 ? (
           <p className="text-sm text-slate-500">{t.noFills}</p>
         ) : (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
