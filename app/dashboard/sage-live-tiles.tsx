@@ -789,7 +789,7 @@ export function ResearchTiles({
     <>
       {/* STRATEGY LAB — with sparklines */}
       <Tile id="sg-strategy" className="md:col-span-4 xl:col-span-8" maxH={maxH.strategy}>
-        <div className="mb-3 flex items-center justify-between">
+        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
           <TileTitle>Strategy Lab</TileTitle>
           {latestChampion && (
             <span className="max-w-[60%] truncate" title={`${latestChampion.lineage} ${latestChampion.strategy_version}`}>
