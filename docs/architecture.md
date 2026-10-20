@@ -209,6 +209,15 @@ reject this policy; existing `atr-entry-risk-v1` and all active
 PAPER/LIVE code settings remain unchanged. Evidence outcomes still
 require an independent forward validation before any activation.
 
+The research backtest result also records up to 10 rejected entry-risk plans
+in `entry_risk_plan_rejections_detail` with timestamp, actual plan
+`rejection_reason`, entry price, ATR, and available prior-high/reference and
+stop-distance-in-ATR diagnostics; `entry_risk_plan_rejections_omitted_count`
+counts additional rejections. This is observational and does not change the
+risk-policy result. Both preflight (`payload.result`) and walk-forward
+(`payload.result.strategy`) retain these fields in
+`research_validation_checkpoints`; the compact validation summary need not.
+
 The existing research Feature Engine v2 extends `rolling.min/max/mean` with a
 `feature` input beside the existing raw `field` input. Numeric values
 already included in strictly closed-candle feature history can be

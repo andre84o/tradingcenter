@@ -62,6 +62,13 @@ actual ATR distance passes the gate. This new version is **research-only**:
 PAPER activation and PAPER entry-risk execution both reject it;
 the existing `atr-entry-risk-v1` is unchanged. No LIVE authority.
 
+In research replay, rejected entry-risk plans retain their original
+`rejection_reason` plus entry price, ATR and available structural reference /
+ATR stop distance in `entry_risk_plan_rejections_detail` (first 10 per
+backtest), with `entry_risk_plan_rejections_omitted_count` for the remainder.
+The full strategy result is stored in validation preflight/walk-forward
+checkpoints; the rejection decision itself is unchanged.
+
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 
 The existing Quant Engine exposes two research-only numeric snapshot

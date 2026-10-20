@@ -1665,6 +1665,80 @@ def slice_prepared_multitimeframe_backtest(
     )
 
 
+def _entry_risk_rejection_detail(
+    *,
+    now: datetime,
+    price: Decimal,
+    genome: dict[str, Any],
+    snapshots: dict[int, dict[str, Any]],
+    feature_history: dict[int, list[dict[str, Any]]],
+    rejected_plan: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Research replay diagnostics only; never changes the risk decision."""
+    plan = rejected_plan if isinstance(rejected_plan, dict) else {}
+    detail: dict[str, Any] = {
+        "timestamp": now.isoformat(),
+        "rejection_reason": str(plan.get("reason") or "entry_risk_plan_not_approved"),
+        "entry_price": str(price),
+        "atr_value": None,
+        "prior_high": None,
+        "stop_distance_atr": None,
+    }
+    spec = genome.get("research_entry_risk")
+    if not isinstance(spec, dict):
+        return detail
+    interval = spec.get("atr_timeframe_minutes")
+    if isinstance(interval, bool) or not isinstance(interval, int):
+        return detail
+    snapshot = snapshots.get(interval) or snapshots.get(str(interval)) or {}
+
+    def finite_decimal(value: Any) -> Decimal | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            parsed = Decimal(str(value))
+        except (ArithmeticError, TypeError, ValueError):
+            return None
+        return parsed if parsed.is_finite() else None
+
+    atr = finite_decimal(snapshot.get("atr_14"))
+    detail["atr_value"] = str(atr) if atr is not None else None
+
+    reference = str(spec.get("reference") or "")
+    if not reference:
+        return detail
+    detail["structure_reference"] = reference
+    boundary = None
+    if reference in {"prior_high_10", "prior_high_20"}:
+        # Use the exact same point-in-time reference as the risk plan,
+        # including UTC instant comparison for PostgreSQL timestamps.
+        from app.services.backtest_analysis import _prior_high
+
+        boundary = _prior_high(
+            {"feature_history": feature_history},
+            interval,
+            snapshot,
+            bars=int(reference.rsplit("_", 1)[-1]),
+        )
+        detail["prior_high"] = (
+            str(boundary) if boundary is not None else None
+        )
+    elif reference in {"high_20", "low_20"}:
+        boundary = finite_decimal(
+            snapshot.get(
+                "resistance_20" if reference == "high_20" else "support_20"
+            )
+        )
+    detail["structure_reference_price"] = (
+        str(boundary) if boundary is not None else None
+    )
+    buffer = finite_decimal(spec.get("buffer_atr_multiple"))
+    if boundary is not None and atr is not None and atr > ZERO and buffer is not None:
+        stop = boundary - buffer * atr
+        detail["stop_distance_atr"] = str((price - stop) / atr)
+    return detail
+
+
 def run_multitimeframe_backtest(
     *,
     candle_sets: dict[int, list[dict[str, Any]]],
@@ -1923,6 +1997,7 @@ def run_multitimeframe_backtest(
     entry_higher_timeframe_vetoes = 0
     entry_primary_timeframe_vetoes = 0
     entry_risk_plan_rejections = 0
+    entry_risk_plan_rejections_detail: list[dict[str, Any]] = []
     evaluation_history: list[dict[str, Any]] = []
     trade_audit: list[dict[str, Any]] = []
     exit_reason_counts: dict[str, int] = {}
@@ -2481,6 +2556,17 @@ def run_multitimeframe_backtest(
                         )
                     ):
                         entry_risk_plan_rejections += 1
+                        if len(entry_risk_plan_rejections_detail) < 10:
+                            entry_risk_plan_rejections_detail.append(
+                                _entry_risk_rejection_detail(
+                                    now=now,
+                                    price=price,
+                                    genome=genome,
+                                    snapshots=prepared_snapshots,
+                                    feature_history=feature_history,
+                                    rejected_plan=candidate_risk_plan,
+                                )
+                            )
                         requested_action = TradeAction.HOLD
                         confidence = ONE - min(
                             ONE,
@@ -3414,6 +3500,19 @@ def run_multitimeframe_backtest(
         ),
         "entry_risk_plan_rejections": (
             entry_risk_plan_rejections
+        ),
+        **(
+            {
+                "entry_risk_plan_rejections_detail": (
+                    entry_risk_plan_rejections_detail
+                ),
+                "entry_risk_plan_rejections_omitted_count": (
+                    entry_risk_plan_rejections
+                    - len(entry_risk_plan_rejections_detail)
+                ),
+            }
+            if entry_risk_plan is not None
+            else {}
         ),
         "max_hold_minutes": max_hold_minutes,
         "evaluation_window_started_at": (
