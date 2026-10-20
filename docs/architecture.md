@@ -344,6 +344,53 @@ jämn avkastning kan få hög Sharpe; positiv snittavkastning och minst 10
 trades är det enda golvet. Ett minimum för absolut avkastning är inte
 infört.
 
+#### Per-symbol challenger eligibility
+
+**Status:** Implementerad 2026-10-20, inte aktiverad. Standard är
+`RESEARCH_CHALLENGER_SYMBOL_MODE=all` (en bedömning över alla symboler,
+utdata oförändrad). `per_symbol` väljs per körning, till exempel i skalet
+före `validate`; den ska inte läggas i `/etc/tradingcenter/.env` utan ett
+eget beslut, eftersom den då gäller alla nya valideringar.
+
+**Varför:** En strategi kan fungera på vissa symboler men inte på andra. Att
+kräva att alla symboler klarar Sharpe ≥ 0,5 blockerar strategier som
+fungerar på BTC/ETH men inte på XRP/DOGE. Trendföljning v3 blev `rejected`
+när XRP/USD (Sharpe 0,38) och DOGE/USD (−0,13) kördes på samma kandidat,
+eftersom tidigare symbolers resultat följer med och v2 kräver att den
+svagaste symbolen klarar gränsen.
+
+**Logik:** Varje symbol utvärderas separat med samma grind som annars
+(`RESEARCH_CHALLENGER_ELIGIBILITY_VERSION`). En kandidat kan vara `validated`
+för en symbol och `rejected` för en annan. `insufficient_data` exkluderas
+från bedömningen: symbolen varken godkänner eller blockerar. Kandidaten blir
+`validated` när minst en symbol är `validated`. Utdata får `symbol_mode`,
+`symbols` (en rad per symbol med `status`, `reason`, `windows`, `trades`,
+`window_sharpe`), `validated_symbols`, `rejected_symbols`,
+`insufficient_data_symbols` och `evaluated_symbols`. Fälten `checks`,
+`paths` och `risk_adjusted_checks` är den vanliga grinden över de godkända
+symbolerna, så Promotion Gate läser bara dem i sin Sharpe-kontroll. `reason`
+blir `per_symbol_challenger_gates_passed`, `no_symbol_passed_challenger_gates`
+eller `insufficient_data_for_every_symbol`.
+
+**Tröskel för insufficient_data:** minst 20 fönster och minst 50 trades per
+symbol (`RESEARCH_CHALLENGER_SYMBOL_MIN_WINDOWS`,
+`RESEARCH_CHALLENGER_SYMBOL_MIN_TRADES`). 20 fönster à 90 dagar är fem år
+och täcker flera marknadsfaser; under det är osäkerheten i årlig
+fönster-Sharpe runt ±0,45, lika stor som själva gränsen 0,5. 50 trades ger
+en snittavkastning per trade som inte styrs av ett fåtal utfall. DOGE/USD
+(20 fönster, 30 trades) blir `insufficient_data`; BTC (87), ETH (63) och XRP
+(75) bedöms. En symbol utan historik blir också `insufficient_data`
+(`reason = no_history`). Tröskeln gäller bara `per_symbol`; i `all` gäller
+de vanliga minimikraven (4 fönster, 10 trades) som förut, så de korta
+testerna med fem fönster påverkas inte.
+
+**Påverkar inte:** PAPER, Risk Guard, LIVE, `challenger-eligibility-v1` och
+läget `all`. Autonom parameterevolution och förälder–barn-jämförelsen
+anropar `challenger_eligibility` utan `symbol_mode` och är oförändrade.
+Promotion Gate läser fortfarande alla symbolers fönster i
+`validation_summary.per_symbol` för sin historiska bedömning
+(fönsterkonsistens, regimer); det är inte ändrat.
+
 **Relaterade buggar:** `LATEST_RUN_ONLY_OVERWRITES_PREVIOUS` (åtgärdad).
 
 #### `LATEST_RUN_ONLY_OVERWRITES_PREVIOUS`

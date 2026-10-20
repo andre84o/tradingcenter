@@ -388,6 +388,11 @@ CHALLENGER_ELIGIBILITY_V2 = "challenger-eligibility-v2"
 CHALLENGER_ELIGIBILITY_VERSIONS = frozenset(
     {CHALLENGER_ELIGIBILITY_V1, CHALLENGER_ELIGIBILITY_V2}
 )
+CHALLENGER_SYMBOL_MODE_ALL = "all"
+CHALLENGER_SYMBOL_MODE_PER_SYMBOL = "per_symbol"
+CHALLENGER_SYMBOL_MODES = frozenset(
+    {CHALLENGER_SYMBOL_MODE_ALL, CHALLENGER_SYMBOL_MODE_PER_SYMBOL}
+)
 
 
 def challenger_eligibility(
@@ -395,8 +400,13 @@ def challenger_eligibility(
     per_symbol: dict[str, dict[str, Any]],
     settings: Settings,
     version: str = CHALLENGER_ELIGIBILITY_V1,
+    symbol_mode: str = CHALLENGER_SYMBOL_MODE_ALL,
 ) -> dict[str, Any]:
     """Challenger gate over every symbol's walk-forward summary.
+
+    ``symbol_mode="all"`` (default) is the single verdict described below,
+    with unchanged output. ``"per_symbol"`` gives every symbol its own
+    verdict (see ``_per_symbol_challenger_eligibility``).
 
     v1 (default, unchanged output) requires beating fully invested buy &
     hold and SMA trend in raw mean return. v2 keeps v1 as one path and adds
@@ -414,6 +424,12 @@ def challenger_eligibility(
     """
     if version not in CHALLENGER_ELIGIBILITY_VERSIONS:
         raise ValueError(f"Unsupported challenger eligibility {version}")
+    if symbol_mode not in CHALLENGER_SYMBOL_MODES:
+        raise ValueError(f"Unsupported challenger symbol mode {symbol_mode}")
+    if symbol_mode == CHALLENGER_SYMBOL_MODE_PER_SYMBOL:
+        return _per_symbol_challenger_eligibility(
+            per_symbol=per_symbol, settings=settings, version=version
+        )
     v1 = _challenger_eligibility_v1(per_symbol=per_symbol, settings=settings)
     if version == CHALLENGER_ELIGIBILITY_V1:
         result = v1
@@ -434,6 +450,123 @@ def challenger_eligibility(
         "eligible": False,
         "reason": "missing_history_for_symbol",
         "missing_history_symbols": missing,
+    }
+
+
+def _per_symbol_challenger_eligibility(
+    *,
+    per_symbol: dict[str, dict[str, Any]],
+    settings: Settings,
+    version: str,
+) -> dict[str, Any]:
+    """One challenger verdict per symbol.
+
+    A symbol with fewer than ``research_challenger_symbol_min_windows``
+    windows or ``research_challenger_symbol_min_trades`` trades (including
+    a symbol without history) is ``insufficient_data`` and excluded: it
+    neither validates nor blocks the candidate. Every other symbol is
+    judged alone by the normal gate (``version``) and is ``validated`` or
+    ``rejected``. The candidate is eligible when at least one symbol is
+    validated; the top-level checks, paths and risk-adjusted checks are the
+    normal gate over the validated symbols only, so readers of those fields
+    see exactly the symbols that passed.
+    """
+    min_windows = int(settings.research_challenger_symbol_min_windows)
+    min_trades = int(settings.research_challenger_symbol_min_trades)
+    rows: list[dict[str, Any]] = []
+    sufficient: dict[str, dict[str, Any]] = {}
+    validated: dict[str, dict[str, Any]] = {}
+    for symbol in sorted(per_symbol):
+        value = per_symbol[symbol]
+        if not isinstance(value, dict):
+            continue
+        walk_forward = value.get("walk_forward")
+        walk_forward = walk_forward if isinstance(walk_forward, dict) else {}
+        windows = int(walk_forward.get("window_count") or 0)
+        trades = int(
+            (walk_forward.get("strategy") or {}).get("trade_count") or 0
+        )
+        row: dict[str, Any] = {
+            "symbol": symbol,
+            "windows": windows,
+            "trades": trades,
+            "carried_over": bool(value.get("carried_over")),
+        }
+        if windows < min_windows or trades < min_trades:
+            rows.append(
+                {
+                    **row,
+                    "status": "insufficient_data",
+                    "reason": (
+                        "no_history"
+                        if windows == 0
+                        or value.get("status") == "insufficient_history"
+                        else "below_minimum_sample"
+                    ),
+                    "required": {
+                        "min_windows": min_windows,
+                        "min_trades": min_trades,
+                    },
+                }
+            )
+            continue
+        sufficient[symbol] = value
+        single = challenger_eligibility(
+            per_symbol={symbol: value}, settings=settings, version=version
+        )
+        sharpe = (
+            (single.get("risk_adjusted_checks") or {}).get(
+                "minimum_window_sharpe"
+            )
+            or {}
+        ).get("actual_min")
+        rows.append(
+            {
+                **row,
+                "status": "validated" if single.get("eligible") else "rejected",
+                "reason": single.get("reason"),
+                "paths": single.get("paths"),
+                "window_sharpe": sharpe,
+            }
+        )
+        if single.get("eligible"):
+            validated[symbol] = value
+
+    pool = validated or sufficient or per_symbol
+    pooled = (
+        challenger_eligibility(
+            per_symbol=pool, settings=settings, version=version
+        )
+        if pool
+        else {"checks": {}}
+    )
+    if validated:
+        reason = "per_symbol_challenger_gates_passed"
+    elif sufficient:
+        reason = "no_symbol_passed_challenger_gates"
+    else:
+        reason = "insufficient_data_for_every_symbol"
+    return {
+        **pooled,
+        "eligible": bool(validated),
+        "reason": reason,
+        "paper_promotion_allowed": False,
+        "symbol_mode": CHALLENGER_SYMBOL_MODE_PER_SYMBOL,
+        "evaluated_symbols": sorted(pool) if validated else [],
+        "validated_symbols": sorted(validated),
+        "rejected_symbols": sorted(
+            row["symbol"] for row in rows if row["status"] == "rejected"
+        ),
+        "insufficient_data_symbols": sorted(
+            row["symbol"]
+            for row in rows
+            if row["status"] == "insufficient_data"
+        ),
+        "symbol_minimums": {
+            "min_windows": min_windows,
+            "min_trades": min_trades,
+        },
+        "symbols": rows,
     }
 
 
@@ -1792,6 +1925,7 @@ async def validate_strategy_candidate(
         per_symbol=per_symbol,
         settings=settings,
         version=eligibility_version,
+        symbol_mode=settings.research_challenger_symbol_mode,
     )
     status = (
         "validated"

@@ -202,6 +202,13 @@ class Settings(BaseSettings):
     research_challenger_eligibility_version: str = (
         "challenger-eligibility-v2"
     )
+    # "all" (default): one verdict over every symbol, as before.
+    # "per_symbol": each symbol gets its own verdict; a symbol below the
+    # minimum sample is insufficient_data and excluded; the candidate is
+    # validated when at least one symbol validates.
+    research_challenger_symbol_mode: str = "all"
+    research_challenger_symbol_min_windows: int = 20
+    research_challenger_symbol_min_trades: int = 50
     research_entry_backfill_min_family_coverage: Decimal = Decimal("0.80")
 
     paper_shadow_enabled: bool = False
@@ -1134,6 +1141,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RESEARCH_CHALLENGER_ELIGIBILITY_VERSION must be "
                 "challenger-eligibility-v1 or challenger-eligibility-v2"
+            )
+        if self.research_challenger_symbol_mode not in {"all", "per_symbol"}:
+            raise ValueError(
+                "RESEARCH_CHALLENGER_SYMBOL_MODE must be all or per_symbol"
+            )
+        if (
+            self.research_challenger_symbol_min_windows < 1
+            or self.research_challenger_symbol_min_trades < 1
+        ):
+            raise ValueError(
+                "RESEARCH_CHALLENGER_SYMBOL_MIN_WINDOWS and "
+                "RESEARCH_CHALLENGER_SYMBOL_MIN_TRADES must be >= 1"
             )
 
         if self.agent_birth_capital_usd <= 0:
