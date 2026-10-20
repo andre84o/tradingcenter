@@ -295,6 +295,7 @@ RESEARCH_EXIT_POLICY_TRAILING_V1 = "profit-protection-trailing-v1"
 # optional; v1 keeps its exact validation and replay behaviour.
 RESEARCH_EXIT_POLICY_V2 = "research-exit-policy-v2"
 RESEARCH_ENTRY_RISK_ATR_V1 = "atr-entry-risk-v1"
+RESEARCH_ENTRY_RISK_STRUCTURE_V1 = "structure-20-atr-research-v1"
 _EXIT_POLICY_KEYS = frozenset(
     {"policy_version", "activation_pct", "trail_pct"}
 )
@@ -316,6 +317,11 @@ _ENTRY_RISK_KEYS = frozenset(
         "take_profit_rr",
     }
 )
+_STRUCTURE_ENTRY_RISK_KEYS = frozenset({
+    "policy_version", "atr_timeframe_minutes", "reference",
+    "buffer_atr_multiple", "min_distance_atr", "max_distance_atr",
+    "take_profit_rr",
+})
 
 
 def _finite_decimal(value: Any, field: str) -> Decimal:
@@ -551,6 +557,41 @@ def normalize_research_entry_risk(
     """
     if not isinstance(spec, dict):
         raise ValueError("research_entry_risk must be a mapping")
+    if spec.get("policy_version") == RESEARCH_ENTRY_RISK_STRUCTURE_V1:
+        unknown = set(spec) - _STRUCTURE_ENTRY_RISK_KEYS
+        if unknown:
+            raise ValueError(
+                "research_entry_risk has unknown keys: "
+                + ",".join(sorted(unknown))
+            )
+        timeframe = spec.get("atr_timeframe_minutes")
+        if isinstance(timeframe, bool) or not isinstance(timeframe, int) or timeframe <= 0:
+            raise ValueError("research_entry_risk.atr_timeframe_minutes invalid")
+        reference = spec.get("reference")
+        if reference not in {"high_20", "low_20"}:
+            raise ValueError("research_entry_risk.reference must be high_20 or low_20")
+        buffer = _finite_decimal(spec.get("buffer_atr_multiple"), "buffer_atr_multiple")
+        lower = _finite_decimal(spec.get("min_distance_atr"), "min_distance_atr")
+        upper = _finite_decimal(spec.get("max_distance_atr"), "max_distance_atr")
+        if buffer < ZERO or lower <= ZERO or upper < lower:
+            raise ValueError("research_entry_risk.invalid_structure_atr_distance")
+        take_profit_rr = spec.get("take_profit_rr")
+        if take_profit_rr is not None:
+            take_profit_rr = _finite_decimal(
+                take_profit_rr, "research_entry_risk.take_profit_rr"
+            )
+            if take_profit_rr <= ZERO:
+                raise ValueError("research_entry_risk.take_profit_rr must be positive")
+        return {
+            "policy_version": RESEARCH_ENTRY_RISK_STRUCTURE_V1,
+            "atr_timeframe_minutes": timeframe,
+            "reference": reference,
+            "buffer_atr_multiple": str(buffer),
+            "min_distance_atr": str(lower),
+            "max_distance_atr": str(upper),
+            "take_profit_rr": None if take_profit_rr is None else str(take_profit_rr),
+        }
+
     unknown = set(spec) - _ENTRY_RISK_KEYS
     if unknown:
         raise ValueError(
