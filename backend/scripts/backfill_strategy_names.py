@@ -1,0 +1,114 @@
+"""Give every existing strategy candidate a human name (presentation only).
+
+Same scheme as the agents (``backfill_agent_names.py``): every candidate of
+one lineage shares a last name (the family), a new lineage starts a new
+family that avoids the agents' and other strategies' last names while any
+are free, and first names keep the reuse gap of ``FIRST_NAME_REUSE_GAP``
+candidates in ``(created_at, id)`` order. Candidates that already have a
+name keep it. Only ``first_name``/``last_name`` are written (``full_name``
+is generated); id, lineage, genome, status, validation and every
+Challenger/PAPER column are untouched.
+
+Dry run by default; ``--apply`` writes the plan in one transaction.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+
+from app.config import get_settings
+from app.services.strategy_names import (
+    STRATEGY_NAME_LOCK_KEY,
+    plan_strategy_names,
+)
+
+
+async def run(*, database_url: str, apply: bool) -> dict[str, Any]:
+    conn = await AsyncConnection.connect(database_url, row_factory=dict_row)
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "select pg_advisory_xact_lock(hashtext(%s))",
+                (STRATEGY_NAME_LOCK_KEY,),
+            )
+            await cur.execute(
+                """
+                select id, lineage, title, status, created_at,
+                       first_name, last_name
+                  from public.strategy_candidates
+                 order by created_at asc, id asc
+                """
+            )
+            candidates = [dict(row) for row in await cur.fetchall()]
+            await cur.execute(
+                """
+                select distinct last_name
+                  from public.agents
+                 where last_name is not null
+                """
+            )
+            agent_families = [row["last_name"] for row in await cur.fetchall()]
+            plans = plan_strategy_names(
+                candidates, reserved_last_names=agent_families
+            )
+            if apply:
+                for plan in plans:
+                    await cur.execute(
+                        """
+                        update public.strategy_candidates
+                           set first_name = %s,
+                               last_name = %s
+                         where id = %s
+                        """,
+                        (plan.first_name, plan.last_name, plan.agent_id),
+                    )
+        if apply:
+            await conn.commit()
+        else:
+            await conn.rollback()
+    except BaseException:
+        await conn.rollback()
+        raise
+    finally:
+        await conn.close()
+
+    by_id = {str(row["id"]): row for row in candidates}
+    return {
+        "mode": "apply" if apply else "dry_run",
+        "candidates": len(candidates),
+        "named": len(plans),
+        "plan": [
+            {
+                "candidate_id": plan.agent_id,
+                "lineage": by_id[plan.agent_id]["lineage"],
+                "status": by_id[plan.agent_id]["status"],
+                "title": by_id[plan.agent_id]["title"],
+                "full_name": plan.full_name,
+            }
+            for plan in plans
+        ],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the names (default: dry run, nothing is written).",
+    )
+    args = parser.parse_args()
+    result = asyncio.run(
+        run(database_url=get_settings().database_url, apply=args.apply)
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

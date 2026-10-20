@@ -10,6 +10,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.strategy_names import name_strategy_best_effort
+
 
 def _candidate_json_safe(value: Any) -> Any:
     """Make persisted candidate evidence JSON-safe without changing inputs.
@@ -183,7 +185,12 @@ class PostgresStrategyCandidateRepository:
                         raise StrategyCandidateRepositoryError(
                             "Manual research strategy candidate insert returned no row"
                         )
-                    return dict(row), True
+                    await name_strategy_best_effort(conn, row["id"])
+                    await cur.execute(
+                        "select * from public.strategy_candidates where id = %s",
+                        (row["id"],),
+                    )
+                    return dict(await cur.fetchone() or row), True
         except StrategyCandidateRepositoryError:
             raise
         except Exception as exc:
@@ -276,7 +283,12 @@ class PostgresStrategyCandidateRepository:
                         raise StrategyCandidateRepositoryError(
                             "Post-trade strategy candidate insert returned no row"
                         )
-                    return dict(row), True
+                    await name_strategy_best_effort(conn, row["id"])
+                    await cur.execute(
+                        "select * from public.strategy_candidates where id = %s",
+                        (row["id"],),
+                    )
+                    return dict(await cur.fetchone() or row), True
         except StrategyCandidateRepositoryError:
             raise
         except Exception as exc:
@@ -355,7 +367,12 @@ class PostgresStrategyCandidateRepository:
                         raise StrategyCandidateRepositoryError(
                             "Advisor strategy candidate insert returned no row"
                         )
-                    return dict(row), True
+                    await name_strategy_best_effort(conn, row["id"])
+                    await cur.execute(
+                        "select * from public.strategy_candidates where id = %s",
+                        (row["id"],),
+                    )
+                    return dict(await cur.fetchone() or row), True
         except StrategyCandidateRepositoryError:
             raise
         except Exception as exc:
