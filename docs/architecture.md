@@ -2518,7 +2518,7 @@ ETH/USD
 
 The 2019-2026 archive now includes 1m/5m/15m/60m/4h/1d for BTC/USD and ETH/USD. The 1m series is Kraken-sparse rather than a synthetic every-minute grid and is used for short-horizon confirmation, protective-exit replay and path diagnostics. A consistency query confirmed that every stored 5m candle has at least one corresponding 1m candle within its five-minute interval.
 
-**XRP/USD and DOGE/USD archive support (2026-10-20, code only):**
+**XRP/USD and DOGE/USD archive support and verified data (2026-10-20):**
 `import_kraken_full_history.py` now accepts these two additional symbols
 through the same parser, storage factory, PostgreSQL upsert, six native
 intervals (1/5/15/60/240/1440m), and the same 2019-01-01 to
@@ -2533,11 +2533,26 @@ retry as upserts. A missing archival candle is **not** synthesized.
 The dates specify the shared research window, not equal market listing
 dates or guaranteed data continuity.
 
-This is **not a production data coverage claim**: no XRP/DOGE rows,
-row counts, range audits, source consistency, or post-import backtest
-results have been verified on the VPS. Once the operator imports with
-existing PostgreSQL credentials, audit coverage per symbol/timeframe
-before relying on a test. The single-symbol historical backtest and
+**VPS research-database import verified 2026-10-20** with
+`~/tc-research` checkout SHA `f88f9d1a` and SHA-256-verified Kraken
+full-2026Q2 archive. The existing `public.historical_candles` table
+contains twelve confirmed `exchange=kraken` series (COUNT/MIN/MAX audit):
+
+| Interval (minutes) | XRP/USD | DOGE/USD |
+| --- | ---: | ---: |
+| 1 | 2,718,558 | 2,074,708 |
+| 5 | 747,843 | 579,716 |
+| 15 | 261,546 | 206,163 |
+| 60 | 65,676 | 54,576 |
+| 240 | 16,425 | 14,190 |
+| 1440 | 2,738 | 2,386 |
+| **Total candles** | **3,812,786** | **2,931,739** |
+
+XRP covers 2019-01-01 through 2026-06-30 UTC; DOGE covers
+2019-12-19 through 2026-06-30 UTC. Minute coverage is trade-sparse;
+a missing historical minute is not reconstructed. This verifies
+historical storage, **not backtest result persistence, trading readiness,
+active service deployment or strategy performance**. The single-symbol historical backtest and
 walk-forward benchmark accept `--symbol XRP/USD` or `--symbol DOGE/USD`
 and store results using the existing repositories. Default research
 candidate validation still takes `MARKET_DATA_SYMBOLS` from runtime,
