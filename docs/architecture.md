@@ -2473,6 +2473,10 @@ inte på spärrarna igen. Produktionsvärdet ligger i
 `/etc/tradingcenter/.env` (tidigare 0,10 och 0,60 enligt colony-loggen
 2026-10-20) och läses av colony (riskbeslut) och API:t
 (dashboardens riskrapport, `monitoring.py`), som båda måste startas om.
+**Verifierat på VPS:en 2026-10-20 (release `d09157f`):** båda satta till `0`
+i env-filen, colony och API omstartade 18:41:49 CEST; colony-loggen visar
+inte längre `[colony] risk guard …` (loggas bara när en spärr är på) och
+`agents=2` från 18:42:53 utan fel.
 
 Vad som är per agent (oförändrat): kassa (`paper_accounts`), position,
 equity (uppdateras i varje agents egen cykel, `colony.py:1345`, oberoende
