@@ -2635,7 +2635,10 @@ The framework reports per-window results, compound/mean returns, positive-window
 ### Missing symbol handling
 
 **Status:** Åtgärdad 2026-10-20 (`MISSING_SYMBOL_PASSES_ELIGIBILITY`,
-`DIAGNOSE_CRASHES_WITHOUT_HISTORY`).
+`DIAGNOSE_CRASHES_WITHOUT_HISTORY`). Driftsatt samma dag på
+`tradingcenter-research` och `tradingcenter-research-runner` (release
+`1305bc1`, verifierat på VPS:en: aktiva, inga omstarter, inga fel i
+journalen).
 
 **Regel:** Om en symbol i `MARKET_DATA_SYMBOLS` saknar historik
 (`per_symbol[symbol].status == "insufficient_history"`, alltså inga candles
