@@ -110,12 +110,75 @@ function Select({
   );
 }
 
+/** Same dropdown with several choices; the trigger lists the chosen ones. */
+function MultiSelect({
+  label,
+  values,
+  onChange,
+  options,
+  placeholder,
+}: {
+  label: string;
+  values: string[];
+  onChange: (v: string[]) => void;
+  options: { value: string; label: string }[];
+  placeholder: string;
+}) {
+  const labelOf = (v: string) => options.find((o) => o.value === v)?.label ?? v;
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-xs text-slate-500">
+      <span>{label}</span>
+      <SelectRoot
+        multiple
+        items={options}
+        value={values}
+        onValueChange={(next) => {
+          if (Array.isArray(next)) {
+            // Keep the option order (1h, 4h, 1d) whatever the click order.
+            onChange(options.map((o) => o.value).filter((v) => next.includes(v)));
+          }
+        }}
+      >
+        <SelectTrigger
+          aria-label={label}
+          className="h-9 w-full rounded-lg bg-white px-2.5 text-sm text-slate-800"
+          style={{ borderColor: SAGE.BORDER }}
+        >
+          <SelectValue>
+            {(chosen: string[]) =>
+              chosen.length === 0 ? (
+                <span className="text-slate-400">{placeholder}</span>
+              ) : (
+                chosen.map(labelOf).join(", ")
+              )
+            }
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent
+          className="rounded-xl border bg-white p-1 shadow-lg ring-0"
+          style={{ borderColor: SAGE.BORDER }}
+        >
+          {options.map((o) => (
+            <SelectItem
+              key={o.value}
+              value={o.value}
+              className="rounded-lg px-2.5 py-1.5 text-sm text-slate-700 focus:bg-[#e9f1ea] focus:text-slate-900"
+            >
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </SelectRoot>
+    </div>
+  );
+}
+
 export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const tr = t.researchHub;
   const supabase = useMemo(() => createClient(), []);
   const [strategy, setStrategy] = useState("");
-  const [timeframe, setTimeframe] = useState<string>(HUB_TIMEFRAMES[0]);
+  const [timeframes, setTimeframes] = useState<string[]>([HUB_TIMEFRAMES[0]]);
   const [period, setPeriod] = useState<string>(HUB_PERIODS[0]);
   const [symbol, setSymbol] = useState("");
   const [picking, setPicking] = useState(false);
@@ -166,11 +229,12 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           onChange={setStrategy}
           options={[all, ...HUB_STRATEGIES.map((s) => ({ value: s, label: s }))]}
         />
-        <Select
+        <MultiSelect
           label={tr.form.timeframe}
-          value={timeframe}
-          onChange={setTimeframe}
+          values={timeframes}
+          onChange={setTimeframes}
           options={HUB_TIMEFRAMES.map((v) => ({ value: v, label: v }))}
+          placeholder={tr.form.timeframeNone}
         />
         <Select
           label={tr.form.period}

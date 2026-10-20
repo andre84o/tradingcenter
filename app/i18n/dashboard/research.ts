@@ -8,6 +8,7 @@ export const research = {
     form: {
       strategy: "Strategi",
       timeframe: "Tidsram",
+      timeframeNone: "Välj tidsram",
       period: "Period",
       symbol: "Symbol",
       all: "Alla",
@@ -71,6 +72,7 @@ export const research = {
     form: {
       strategy: "Strategy",
       timeframe: "Timeframe",
+      timeframeNone: "Choose timeframe",
       period: "Period",
       symbol: "Symbol",
       all: "All",
