@@ -281,7 +281,10 @@ fully invested) and worst maximum drawdown no greater than 20%.
 
 #### `challenger_eligibility_v2`
 
-**Status:** Implementerad 2026-10-20. Standard för Research candidate
+**Status:** Implementerad 2026-10-20 och verifierad på VPS:en samma dag på
+`b0a08a5` (trendföljning v3, BTC/USD och ETH/USD i en körning:
+`status=validated`, `raw_benchmark=false`, `risk_adjusted=true`, Sharpe
+0,6498 och 1,0864). Standard för Research candidate
 validation (`RESEARCH_CHALLENGER_ELIGIBILITY_VERSION=challenger-eligibility-v2`,
 `challenger-eligibility-v1` återställer det gamla beteendet).
 
@@ -1439,9 +1442,13 @@ klara en rå jämförelse mot full exponering i tjurfönster, oavsett kvalitet.
 candidate validation). Med v3:s verkliga fönsteravkastningar ger det
 fönster-Sharpe 0,65 (BTC) och 1,09 (ETH), båda över golvet 0,5, och övriga
 kvalitetskrav klaras, så v3 kvalificerar via den riskjusterade vägen
-(verifierat offline i `tests/test_challenger_eligibility_v2.py`). Den
-sparade sammanfattningen på VPS:en är fortfarande v1 och bara ETH; v3 måste
-valideras om med båda symbolerna för att få en v2-sammanfattning. Promotion
+(verifierat offline i `tests/test_challenger_eligibility_v2.py`).
+**Verifierat på VPS:en 2026-10-20 på `b0a08a5`:** omvalidering med
+`MARKET_DATA_SYMBOLS=BTC/USD,ETH/USD` återanvände alla 48 fönster
+(`reused_windows=48`, `saved_windows=0`) och gav `status=validated`,
+`challenger_eligibility_version=challenger-eligibility-v2`,
+`paths={"raw_benchmark": false, "risk_adjusted": true}` och fönster-Sharpe
+0,6498 (BTC) och 1,0864 (ETH), exakt som de offline-beräknade värdena. Promotion
 Gate avvisar fortfarande på `benchmark_underperformance`, så vägen mot
 Champion och PAPER kräver ett separat beslut. Därefter eventuella
 förbättringar (EMA50-filter, delexits) mot samma 24 fönster.
