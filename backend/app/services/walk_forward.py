@@ -10,6 +10,7 @@ from app.domain.models import BacktestMode
 from app.services.backtest import (
     REPLAY_SEMANTICS_LIVE_ALIGNED,
     EntryGate,
+    EntryRiskPlan,
     PreparedMultitimeframeBacktest,
     ProgressCallback,
     prepare_multitimeframe_backtest,
@@ -525,6 +526,7 @@ def evaluate_walk_forward_window(
     skip_price_action_intervals: set[int] | None = None,
     research_exit_policy: dict[str, Any] | None = None,
     entry_gate: EntryGate | None = None,
+    entry_risk_plan: EntryRiskPlan | None = None,
     max_volume_participation_pct: Decimal = (
         DEFAULT_MAX_VOLUME_PARTICIPATION_PCT
     ),
@@ -596,6 +598,7 @@ def evaluate_walk_forward_window(
         progress_callback=progress_callback,
         research_exit_policy=research_exit_policy,
         entry_gate=entry_gate,
+        entry_risk_plan=entry_risk_plan,
         max_volume_participation_pct=(
             max_volume_participation_pct
         ),
@@ -673,6 +676,9 @@ def evaluate_walk_forward_window(
             "strategy_test_window_is_out_of_sample_partition": True,
             "research_exit_policy_is_frozen": (
                 research_exit_policy is not None
+            ),
+            "research_entry_risk_is_frozen": (
+                entry_risk_plan is not None
             ),
         },
     }

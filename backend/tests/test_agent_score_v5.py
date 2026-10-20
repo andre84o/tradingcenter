@@ -425,7 +425,9 @@ def _research_genomes() -> dict[str, dict]:
         },
         **{
             f"liquidity-sweep-{c['label']}": c
-            for c in liquidity.build_candidates()
+            for c in liquidity.build_candidates(
+                "liquidity-sweep-candidates-v1"
+            )
         },
     }
     return candidates

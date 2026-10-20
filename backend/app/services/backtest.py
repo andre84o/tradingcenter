@@ -2133,12 +2133,14 @@ def run_multitimeframe_backtest(
                         "stop_loss_pct"
                     ]
                 ),
-                "take_profit_rr": str(
-                    candidate_risk_plan[
-                        "take_profit_rr"
-                    ]
-                ),
             }
+            # A plan without a fixed target keeps the genome
+            # take_profit_rr for Risk Guard sizing; the fill below then
+            # sets no take-profit price.
+            if candidate_risk_plan.get("take_profit_rr") is not None:
+                risk_genome["take_profit_rr"] = str(
+                    candidate_risk_plan["take_profit_rr"]
+                )
 
         approval = None
         if pending_continuation:
@@ -2442,19 +2444,23 @@ def run_multitimeframe_backtest(
                     else None
                 )
             )
-            take_profit = (
-                _d(
-                    candidate_risk_plan[
-                        "take_profit_price_usd"
-                    ]
+            if candidate_risk_plan is not None:
+                # None must stay None: _d(None) would be 0 and every
+                # candle high would then count as a take-profit touch.
+                plan_take_profit = candidate_risk_plan.get(
+                    "take_profit_price_usd"
                 )
-                if candidate_risk_plan is not None
-                else (
+                take_profit = (
+                    _d(plan_take_profit)
+                    if plan_take_profit is not None
+                    else None
+                )
+            else:
+                take_profit = (
                     _d(approved_take_profit_price_usd)
                     if approved_take_profit_price_usd is not None
                     else None
                 )
-            )
             if not was_open:
                 risk_plan_audit = None
                 if candidate_risk_plan is not None:

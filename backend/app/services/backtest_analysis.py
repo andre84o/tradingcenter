@@ -6,6 +6,9 @@ from statistics import median
 from typing import Any, Callable, Iterable
 
 from app.domain.models import BacktestMode
+from app.services.strategy_registry import (
+    normalize_research_entry_risk,
+)
 from app.services.backtest import (
     PreparedMultitimeframeBacktest,
     quant_only_strategy_score,
@@ -1758,13 +1761,14 @@ def build_atr_entry_risk_plan(
     *,
     timeframe_minutes: int,
     atr_multiple: Decimal,
-    take_profit_rr: Decimal,
+    take_profit_rr: Decimal | None,
 ) -> EntryRiskPlan:
+    """ATR stop at entry. ``take_profit_rr`` None means no fixed target."""
     if timeframe_minutes <= 0:
         raise ValueError("timeframe_minutes must be positive")
     if atr_multiple <= ZERO:
         raise ValueError("atr_multiple must be positive")
-    if take_profit_rr <= ZERO:
+    if take_profit_rr is not None and take_profit_rr <= ZERO:
         raise ValueError("take_profit_rr must be positive")
 
     def plan(context: dict[str, Any]) -> dict[str, Any]:
@@ -1793,6 +1797,8 @@ def build_atr_entry_risk_plan(
         stop_loss_price = entry_price - risk
         take_profit_price = (
             entry_price + risk * take_profit_rr
+            if take_profit_rr is not None
+            else None
         )
         return {
             "approved": True,
@@ -1808,6 +1814,23 @@ def build_atr_entry_risk_plan(
         }
 
     return plan
+
+
+def build_research_entry_risk_plan(
+    spec: dict[str, Any] | None,
+) -> EntryRiskPlan | None:
+    """EntryRiskPlan for a normalized genome ``research_entry_risk`` spec."""
+    if spec is None:
+        return None
+    normalized = normalize_research_entry_risk(spec)
+    take_profit_rr = normalized["take_profit_rr"]
+    return build_atr_entry_risk_plan(
+        timeframe_minutes=int(normalized["atr_timeframe_minutes"]),
+        atr_multiple=Decimal(normalized["atr_multiple"]),
+        take_profit_rr=(
+            None if take_profit_rr is None else Decimal(take_profit_rr)
+        ),
+    )
 
 
 def build_support_invalidation_risk_plan(

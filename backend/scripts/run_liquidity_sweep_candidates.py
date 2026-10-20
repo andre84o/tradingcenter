@@ -8,6 +8,9 @@ feature with a constant, so no feature adapters are needed. Every subcommand
 reuses the step 5b implementation in run_breakout_trend_candidates.py unchanged
 (validate with PostgreSQL checkpoints, persist, diagnose, report); only the
 candidate spec differs. There is no baseline subcommand, as for mean_reversion.
+Spec v1 equals the gate exactly and produced no trades; v2 relaxes three
+thresholds (support strength, support distance, volume) and therefore no
+longer equals the gate. v1 stays reproducible with --spec v1.
 
 Zero PAPER/LIVE authority.
 """
@@ -34,7 +37,7 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "liquidity-sweep-candidates-v1"
+SPEC_VERSION = "liquidity-sweep-candidates-v2"
 PROFILE_LINEAGE = "conservative-day"
 PROFILE_FAMILY = "liquidity_sweep_reversal"
 EVALUATION_INTERVAL = 15
@@ -42,16 +45,36 @@ EVALUATION_INTERVAL = 15
 BRANCHES = {"A": 15, "B": 60}
 # The seed's stop 1.5% / take_profit_rr 2.4 are replaced by the short-test
 # settings shared with breakout-trend and mean_reversion (target +3.0%).
+RISK_OVERRIDES = {"stop_loss_pct": 0.02, "take_profit_rr": 1.5}
+# The gate's thresholds (v1).
+GATE_THRESHOLDS = {
+    "volume_ratio_20": 1,
+    "nearest_support_strength": 70,
+    "nearest_support_distance_pct": 1,
+}
+# v1 is the gate; v2 relaxes three thresholds after v1 produced no trades.
+# liquidity_sweep_reclaim, macd_histogram > 0 and EMA200 readiness stay.
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
-    "liquidity-sweep-candidates-v1": {
-        "stop_loss_pct": 0.02,
-        "take_profit_rr": 1.5,
+    "liquidity-sweep-candidates-v1": {"threshold_overrides": {}},
+    "liquidity-sweep-candidates-v2": {
+        "threshold_overrides": {
+            "volume_ratio_20": 0.8,
+            "nearest_support_strength": 50,
+            "nearest_support_distance_pct": 2,
+        },
     },
 }
 
 
-def conservative_gate_rules(interval: int) -> list[dict[str, Any]]:
-    """One branch of agent_strategy_research_gates._conservative_gate."""
+def conservative_gate_rules(
+    interval: int,
+    thresholds: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """One branch of agent_strategy_research_gates._conservative_gate.
+
+    ``thresholds`` overrides the gate's volume and support thresholds.
+    """
+    limits = {**GATE_THRESHOLDS, **(thresholds or {})}
 
     def rule(feature: str, operator: str, value: Any) -> dict[str, Any]:
         return {
@@ -63,17 +86,26 @@ def conservative_gate_rules(interval: int) -> list[dict[str, Any]]:
 
     return [
         rule("liquidity_sweep_reclaim", "eq", True),
-        rule("volume_ratio_20", "gte", 1),
+        rule("volume_ratio_20", "gte", limits["volume_ratio_20"]),
         rule("macd_histogram", "gt", 0),
-        rule("nearest_support_strength", "gte", 70),
-        rule("nearest_support_distance_pct", "lte", 1),
+        rule(
+            "nearest_support_strength",
+            "gte",
+            limits["nearest_support_strength"],
+        ),
+        rule(
+            "nearest_support_distance_pct",
+            "lte",
+            limits["nearest_support_distance_pct"],
+        ),
         rule("ema_200_warmup_complete", "eq", True),
     ]
 
 
 def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     spec_version = spec_version or SPEC_VERSION
-    risk_overrides = SPEC_VERSIONS[spec_version]
+    risk_overrides = dict(RISK_OVERRIDES)
+    threshold_overrides = SPEC_VERSIONS[spec_version]["threshold_overrides"]
     profile = get_agent_strategy_research_profile(PROFILE_LINEAGE)
     if profile.get("strategy_family") != PROFILE_FAMILY:
         raise SystemExit("conservative-day profile is not liquidity_sweep")
@@ -104,7 +136,9 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                 "trading_style": "swing",
                 "entry_logic": "all",
                 "exit_logic": "any",
-                "entry_rules": conservative_gate_rules(interval),
+                "entry_rules": conservative_gate_rules(
+                    interval, threshold_overrides
+                ),
                 "exit_rules": [],
                 "risk_rules": {},
                 "required_features": [],
@@ -141,6 +175,10 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "risk_source": f"seed genome {PROFILE_LINEAGE}",
             "risk_overrides": dict(risk_overrides),
         }
+        if threshold_overrides:
+            # Absent in v1 so its fingerprint and candidate ids stay frozen.
+            provenance["threshold_overrides"] = dict(threshold_overrides)
+            provenance["gate_thresholds"] = dict(GATE_THRESHOLDS)
         fingerprint = canonical_fingerprint(
             {
                 "spec_version": spec_version,
