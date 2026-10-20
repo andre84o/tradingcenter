@@ -936,6 +936,40 @@ resultatet sämre.
 3. Förbättra primitiverna (ATR-stopp i genomet, EMA200 på 240m, orderbok)
    innan fler strategier testas.
 
+#### `liquidity_sweep_reversal` (conservative-day): kort test
+
+**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+
+**Kandidater:** `backend/scripts/run_liquidity_sweep_candidates.py` (spec
+`liquidity-sweep-candidates-v1`). Profilens gate (`_conservative_gate`) har två
+grenar, 15m eller 60m. Regelspråket kan inte uttrycka antingen–eller mellan
+tidsramar (`RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`), så varje gren blir en
+kandidat: A (`liquidity-sweep-15m`, kandidat
+`6f7412a6-c333-5f69-baed-11b31ab94085`) och B (`liquidity-sweep-60m`, kandidat
+`87dae641-fba7-52f1-8cd0-ba06ced96a24`). Tillsammans ger de exakt samma beslut
+som gaten (`tests/test_liquidity_sweep_candidates.py`). Varje kandidat kräver
+på sin tidsram: `liquidity_sweep_reclaim` (senaste candlens low under senaste
+bekräftade swing low och stängning över den, `price_action.py`),
+`volume_ratio_20 >= 1`, `macd_histogram > 0`, `nearest_support_strength >= 70`,
+`nearest_support_distance_pct <= 1` och EMA200-uppvärmning klar. Bara long.
+`market_structure_shift_bullish` ingår inte; den hör till `macro-swing`.
+
+**Inställningar:** beslut var 15:e minut för båda (B läser senaste stängda
+60m-candle), 240 candles, 72 h maxhålltid (`swing`), stopp 2,0 % och
+`take_profit_rr` 1,5 (mål +3,0 %), samma som i de tidigare korta testerna.
+Seedens stopp 1,5 % och RR 2,4 ersätts. Övrig risk från `conservative-day`-
+seeden, bland annat positionsstorlek 5 % av kassan (mot 8 % för
+`mean_reversion`), så USD-belopp jämförs inte rakt av; R per trade och win
+rate gör det. Inga exit-regler. Profilens stopp under sweep-botten med
+ATR-buffert går inte att uttrycka i genomet (`MISSING_ATR_STOP_IN_GENOME`).
+10 + 5 bps per sida ger break-even vid cirka 46 % vinnande trades.
+
+**Testupplägg:** BTC/USD, walk-forward-fönster 10–14 (2022-06-02 →
+2023-09-27), samma som de tidigare testerna. A körs först; B bara om A ger
+för få trades för att bedöma. Skriptet återanvänder breakout-skriptets
+kommandon oförändrade och körs från en separat klon, aldrig från
+`/opt/tradingcenter/app`.
+
 ### Differentiated seed-agent research profiles v1
 
 The five seed lineages now also have frozen research-only strategy hypotheses.
