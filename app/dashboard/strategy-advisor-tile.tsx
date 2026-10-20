@@ -316,6 +316,7 @@ type AdvisorAgentRow = {
 };
 
 type AiSynthesis = {
+  semantic_fingerprint?: string;
   provider: string;
   model: string;
   estimated_cost_usd: number | string | null;
@@ -354,6 +355,8 @@ export type AdvisorReport = {
   hypothesis_outcomes?: HypothesisOutcome[];
   autonomy?: AutonomyStatus | null;
   ai_synthesis: AiSynthesis | null;
+  /** Fingerprint of the diagnosis; compare with ai_synthesis.semantic_fingerprint. */
+  semantic_fingerprint?: string;
   evidence_fingerprint: string;
   limitations: LocalText[];
 };
@@ -1044,6 +1047,12 @@ export function StrategyAdvisorView({
   }, [report]);
 
   const activeSynthesis = synthesis ?? report?.ai_synthesis ?? null;
+  // The attached synthesis describes a previous diagnosis when the fingerprints differ.
+  const synthesisStale = Boolean(
+    report?.semantic_fingerprint &&
+      activeSynthesis?.semantic_fingerprint &&
+      report.semantic_fingerprint !== activeSynthesis.semantic_fingerprint,
+  );
   const visible = (report?.findings ?? []).filter((finding) => category === "all" || finding.category === category);
   const net = num(report?.summary.net_pnl_usd ?? null);
   const friction = num(report?.summary.friction_usd ?? null);
@@ -1082,16 +1091,44 @@ export function StrategyAdvisorView({
           {report && <Chip tone={STATUS_TONE[report.status] ?? "neutral"}>{label(t.status, report.status)}</Chip>}
         </div>
         <div className="flex flex-wrap gap-2">
-          {actions && report && (
-            <button
-              onClick={runSynthesis}
-              disabled={aiState.busy}
-              className="rounded-lg border px-3 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-              style={{ borderColor: SAGE.BORDER }}
-            >
-              {aiState.busy ? t.aiRunning : t.aiExplain}
-            </button>
-          )}
+          {actions && report && (() => {
+            const fmtAt = (iso: string) =>
+              new Date(iso).toLocaleTimeString(lang === "sv" ? "sv-SE" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+            const base = "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs tabular-nums";
+            if (aiState.busy) {
+              return (
+                <span className={`${base} text-slate-500`} style={{ borderColor: SAGE.BORDER }} aria-busy>
+                  <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full" style={{ background: SAGE.AMBER }} aria-hidden />
+                  {t.aiRunning}
+                </span>
+              );
+            }
+            if (activeSynthesis && !synthesisStale) {
+              return (
+                <span
+                  className={`${base} text-slate-500`}
+                  style={{ borderColor: SAGE.BORDER }}
+                  title={`${t.aiExplained} ${new Date(activeSynthesis.created_at).toLocaleString(lang === "sv" ? "sv-SE" : "en-GB")} · ${activeSynthesis.model}`}
+                >
+                  <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: SAGE.ACCENT }} aria-hidden />
+                  {t.aiExplained} {fmtAt(activeSynthesis.created_at)}
+                </span>
+              );
+            }
+            // No synthesis yet, or the diagnosis changed since the last one: offer one call.
+            return (
+              <button
+                type="button"
+                onClick={runSynthesis}
+                className={`${base} font-medium hover:bg-slate-50`}
+                style={{ borderColor: synthesisStale ? SAGE.AMBER : SAGE.BORDER, color: synthesisStale ? SAGE.AMBER : "#475569" }}
+                title={t.aiExplainHint}
+              >
+                <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: synthesisStale ? SAGE.AMBER : "#94a3b8" }} aria-hidden />
+                {synthesisStale ? t.aiStale : t.aiExplain}
+              </button>
+            );
+          })()}
           <span
             className="inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs tabular-nums text-slate-500"
             style={{ borderColor: SAGE.BORDER }}

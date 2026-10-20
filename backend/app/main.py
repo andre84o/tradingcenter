@@ -1287,12 +1287,16 @@ async def _cached_advisor_report(
 async def _attach_cached_synthesis(repository, report: dict) -> dict:
     """Attach an existing AI synthesis when one matches this report."""
 
+    fingerprint = advisor_semantic_fingerprint(report)
     try:
         cached = await repository.get_ai_synthesis(
-            semantic_fingerprint=advisor_semantic_fingerprint(report)
+            semantic_fingerprint=fingerprint
         )
     except Exception:
         cached = None
+    # Exposed so the dashboard can tell whether the attached synthesis still
+    # describes this diagnosis or a previous one.
+    report["semantic_fingerprint"] = fingerprint
     report["ai_synthesis"] = cached
     return report
 

@@ -56,6 +56,9 @@ def test_report_is_served_from_cache_until_refresh(monkeypatch) -> None:
         # ai_synthesis is attached per request without touching the cache
         assert "ai_synthesis" in second
         assert "ai_synthesis" not in main_module._ADVISOR_REPORT_CACHE[(24, 30)][1]
+        # the report carries its own semantic fingerprint for staleness checks
+        assert isinstance(second["semantic_fingerprint"], str) and len(second["semantic_fingerprint"]) == 64
+        assert "semantic_fingerprint" not in main_module._ADVISOR_REPORT_CACHE[(24, 30)][1]
 
         client.get("/v1/advisor/report?refresh=true")
         assert repository.collect_calls == 2
