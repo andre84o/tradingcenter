@@ -23,6 +23,7 @@ import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sa
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
+import { strategyDisplayName, strategyLineageLabel } from "./strategy-identity";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -391,6 +392,7 @@ type ResearchExperiment = {
   symbol: string;
   lineage: string;
   strategy_type: string;
+  strategy_full_name?: string | null;
   summary: {
     strategy?: SummaryMetric;
     buy_and_hold?: SummaryMetric;
@@ -844,9 +846,11 @@ export function ResearchTiles({
                     <>
                       <Sparkline points={s.curve} up={ret >= 0} />
                       <span className="min-w-0">
-                        <span className="text-sm font-semibold text-slate-800">{s.name}</span>
+                        <span className="text-sm font-semibold text-slate-800" title={s.name}>
+                          {strategyDisplayName(s)}
+                        </span>
                         <span className="block text-xs text-slate-500">
-                          {s.symbol} · {humanize(s.strategy_type)} · {s.status}
+                          {strategyLineageLabel(s)} · {humanize(s.strategy_type)} · {s.status}
                         </span>
                       </span>
                     </>

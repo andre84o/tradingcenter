@@ -1063,6 +1063,51 @@ unchanged, and `lineage` stays the technical identity used by
   lineage. Parent references read "child of Lars Svensson · balanced-day ·
   G1".
 
+### Human strategy names (presentation only)
+
+**Status:** implemented 2026-10-20, migration 090 **not yet applied on the
+VPS**.
+
+Migration `090_strategy_human_names.sql` adds
+`strategy_candidates.first_name`, `strategy_candidates.last_name` and the
+generated `strategy_candidates.full_name`, so every strategy shown in
+Strategy Lab has a human name like the agents. Presentation metadata only:
+`id`, `lineage`, genome, status, validation, Challenger, promotion and PAPER
+are unchanged, and `lineage` stays the technical identity (checkpoints,
+experiments, Knowledge Bank).
+
+- **Same scheme as the agents** (`backend/app/services/strategy_names.py`,
+  reusing the lists and draw functions of `agent_names.py`).
+- **Last name = family = lineage.** A candidate has no parent, so every
+  candidate of one `lineage` shares one last name (for example all versions
+  and test periods of `trend-following-1d`); A and B variants with different
+  lineages (`breakout-trend-v2-1h`, `breakout-trend-v2-1h-adx`) are separate
+  families. A new lineage, or a candidate without one, starts a new family
+  and prefers a last name that no strategy and no agent carries yet, so a
+  strategy family is not mistaken for an agent family while names remain.
+- **First name reuse gap.** As for agents: `FIRST_NAME_REUSE_GAP = 20`
+  candidates on either side in `(created_at, id)` order. Seeded by the
+  candidate id, so a dry run shows what `--apply` writes.
+- **At creation.** All four `strategy_candidates` inserts
+  (`create_manual_research_candidate`, `create_post_trade_candidate`,
+  `create_advisor_candidate` and research-source extraction in
+  `save_strategy_candidates`) name the candidate in the same transaction,
+  under the advisory lock `tradingcenter:strategy_human_names`, in a
+  savepoint: a naming failure (for example before migration 090) is logged
+  and leaves the candidate unnamed, it never blocks a candidate. Research-
+  source drafts that extraction replaces are deleted with their names.
+- **Existing strategies.** `backend/scripts/backfill_strategy_names.py`
+  (dry run by default, `--apply` writes) names every candidate without a
+  name with the same rules; existing names are kept.
+- **Strategy Lab.** `GET /v1/research/experiments` joins the experiment's
+  candidate and returns `strategy_full_name` and `strategy_last_name` (null
+  for experiments without a candidate, such as baselines). The Strategy Lab
+  row shows the name as headline, `lineage · symbol · type · status` as the
+  sub-line and the technical experiment name as tooltip
+  (`app/dashboard/strategy-identity.ts`); an unnamed strategy falls back to
+  the experiment name. `GET /v1/research/experiments/{id}` and the Knowledge
+  Bank projection read the experiment unchanged.
+
 ### Primär tidsram, 1m och News som filter (steg 5)
 
 **Status:** i drift. Verifierat på VPS:en 2026-10-20 på release `2e42860`

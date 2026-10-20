@@ -961,8 +961,12 @@ class PostgresResearchResultsRepository:
         query = f"""
             select
               e.*,
-              coalesce(w.window_count, 0)::integer as window_count
+              coalesce(w.window_count, 0)::integer as window_count,
+              c.full_name as strategy_full_name,
+              c.last_name as strategy_last_name
             from public.research_experiments e
+            left join public.strategy_candidates c
+              on c.id = e.candidate_id
             left join lateral (
               select count(*) as window_count
               from public.research_experiment_windows rw
