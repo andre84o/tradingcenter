@@ -28,6 +28,13 @@ export type HubExperiment = {
   };
 };
 
+export type HubCard = HubExperiment & {
+  evaluation_start: string;
+  evaluation_end: string;
+  added_at: string;
+  explanation: StoredExplanation | null;
+};
+
 export type HubWindow = {
   test_start: string;
   test_end: string;
@@ -47,9 +54,23 @@ export const HUB_TIMEFRAMES = ["1h", "4h", "1d"] as const;
 export const HUB_PERIODS = ["windows-10-14", "all-24-windows"] as const;
 export const HUB_SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
 
+/** The operator's chosen cards (migration 092), with their stored answer. */
+export const HUB_CARDS_PATH = "/v1/research/hub/cards";
+/** Existing research tests offered by "Lägg till kort". */
 export const HUB_EXPERIMENTS_PATH =
-  "/v1/research/experiments?experiment_type=walk_forward&limit=20";
+  "/v1/research/experiments?experiment_type=walk_forward&limit=200";
 export const HUB_EXPLAIN_PATH = "/v1/research/explain";
+
+export type StoredExplanation = {
+  explanation: string;
+  provider: string;
+  model: string;
+  estimated_cost_usd: string;
+  created_at: string;
+  /** False when written for an older experiment or prompt version. */
+  current?: boolean;
+  cached?: boolean;
+};
 
 const REJECTED_LEVELS = new Set(["REJECTED", "TESTED_NOT_SUPPORTED"]);
 
@@ -116,25 +137,49 @@ export function windowSharpe(windows: HubWindow[]): number | null {
   return (mean / Math.sqrt(variance)) * Math.sqrt(365 / Math.round(days));
 }
 
-/** Cards matching the form's strategy and symbol ("" = all). */
-export function filterExperiments<T extends HubExperiment>(
+/**
+ * Tests the "Lägg till kort" list offers: matching the form's strategy and
+ * symbol ("" = all) and not already a card.
+ */
+export function pickableExperiments<T extends HubExperiment>(
   rows: T[],
   strategy: string,
   symbol: string,
+  cardIds: Iterable<string> = [],
 ): T[] {
+  const taken = new Set(cardIds);
   return rows.filter(
     (e) =>
+      !taken.has(e.id) &&
       (!strategy || (e.lineage || "").startsWith(strategy)) &&
       (!symbol || e.symbol === symbol),
   );
 }
 
-/** The fetch init for "Explain with AI". */
-export function explainRequest(experimentId: string, token: string): RequestInit {
+function jsonInit(method: string, token: string, body?: unknown): RequestInit {
   return {
-    method: "POST",
+    method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ experiment_id: experimentId }),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: "no-store",
   };
+}
+
+/** "Lägg till": POST /v1/research/hub/cards. */
+export function addCardRequest(experimentId: string, token: string): RequestInit {
+  return jsonInit("POST", token, { experiment_id: experimentId });
+}
+
+/** Card "×": DELETE /v1/research/hub/cards/{id}. */
+export function removeCardPath(experimentId: string): string {
+  return `${HUB_CARDS_PATH}/${encodeURIComponent(experimentId)}`;
+}
+
+export function removeCardRequest(token: string): RequestInit {
+  return jsonInit("DELETE", token);
+}
+
+/** The fetch init for "Explain with AI". */
+export function explainRequest(experimentId: string, token: string): RequestInit {
+  return jsonInit("POST", token, { experiment_id: experimentId });
 }

@@ -4,8 +4,9 @@ Operator-triggered from the dashboard. Sends a compact view of a persisted
 walk-forward experiment (or a summary the caller supplies) to the
 ``research_explain`` role (DeepSeek Flash, thinking off) and returns the
 plain-Swedish answer. Every call is budget guarded by AIProviderClient and
-recorded in ``ai_usage``; an identical request for the same experiment
-version is served from a small in-process cache instead of a second call.
+recorded in ``ai_usage``. The API stores the answer per experiment version
+and prompt version (``research_experiment_explanations``, migration 092), so
+the Research Hub shows it again without a second call.
 
 Read-only: it never changes a candidate, an experiment, the Knowledge Bank,
 PAPER, Risk Guard or any strategy.
@@ -14,16 +15,17 @@ PAPER, Risk Guard or any strategy.
 from __future__ import annotations
 
 import json
-from collections import OrderedDict
 from typing import Any
 
 import psycopg
 
 EXPLAIN_ROLE = "research_explain"
 AI_USAGE_PURPOSE = "research:explain"
+# Part of the stored answer's identity: a changed prompt or payload gets a
+# new answer instead of reusing one written for another question.
+PROMPT_VERSION = "research-explain-v1"
 MAX_DATA_CHARS = 8000
 MAX_SUMMARY_INPUT_CHARS = 20000
-CACHE_SIZE = 50
 
 SYSTEM_PROMPT = (
     "Du förklarar resultat av historiska strategitester för en utvecklare. "
@@ -57,9 +59,6 @@ _SUMMARY_KEYS = (
 
 class ResearchExplainError(RuntimeError):
     pass
-
-
-_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
 
 
 def _window_rows(windows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -147,13 +146,8 @@ async def explain_research_result(
     payload: dict[str, Any],
     providers: Any,
     database_url: str | None,
-    cache_key: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Ask the research_explain role; cache per experiment version."""
-    if cache_key is not None and cache_key in _cache:
-        _cache.move_to_end(cache_key)
-        return {**_cache[cache_key], "cached": True}
-
+    """One research_explain call; the cost is recorded in ai_usage."""
     result = await providers.call(
         role=EXPLAIN_ROLE,
         system=SYSTEM_PROMPT,
@@ -164,15 +158,54 @@ async def explain_research_result(
     text = str(result.text or "").strip()
     if not text:
         raise ResearchExplainError("AI returned an empty explanation")
-    response = {
+    return {
         "explanation": text,
         "provider": result.provider,
         "model": result.model,
-        "estimated_cost_usd": str(result.estimated_cost_usd),
-        "cached": False,
+        "input_tokens": int(result.input_tokens),
+        "output_tokens": int(result.output_tokens),
+        "estimated_cost_usd": result.estimated_cost_usd,
     }
-    if cache_key is not None:
-        _cache[cache_key] = response
-        while len(_cache) > CACHE_SIZE:
-            _cache.popitem(last=False)
-    return response
+
+
+def explanation_response(row: dict[str, Any], *, cached: bool) -> dict[str, Any]:
+    """The API shape of a stored or new explanation."""
+    created = row.get("created_at")
+    return {
+        "explanation": row["explanation"],
+        "provider": row["provider"],
+        "model": row["model"],
+        "estimated_cost_usd": str(row["estimated_cost_usd"]),
+        "created_at": created.isoformat() if hasattr(created, "isoformat") else created,
+        "cached": cached,
+    }
+
+
+def research_hub_card(row: dict[str, Any]) -> dict[str, Any]:
+    """A Research Hub card: the experiment listing row plus its latest answer.
+
+    ``explanation.current`` is false when the answer was written for an
+    older version of the experiment or another prompt version.
+    """
+    card = {
+        key: value
+        for key, value in row.items()
+        if not key.startswith("explanation_")
+    }
+    text = row.get("explanation_text")
+    if text:
+        created = row.get("explanation_created_at")
+        card["explanation"] = {
+            "explanation": text,
+            "provider": row.get("explanation_provider"),
+            "model": row.get("explanation_model"),
+            "estimated_cost_usd": str(row.get("explanation_cost_usd")),
+            "created_at": created.isoformat() if hasattr(created, "isoformat") else created,
+            "current": (
+                row.get("explanation_experiment_version") == str(row.get("updated_at") or "")
+                and row.get("explanation_prompt_version") == PROMPT_VERSION
+            ),
+        }
+    else:
+        card["explanation"] = None
+    return card
