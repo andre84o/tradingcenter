@@ -26,6 +26,14 @@ REQUIRED_COMPONENT_GATE_V1 = "required-component-gate-v1"
 # explicit genome contract), also under legacy-retained-v1.
 REQUIRED_COMPONENT_GATE_V2 = "required-component-gate-v2"
 _GATED_COMPONENTS = ("quant", "news", "macro")
+# Entry requires the genome's primary timeframe to reach the entry threshold
+# and at least one confirmation timeframe to be positive. BUY-only veto;
+# genomes without primary_timeframe keep the pre-filter behaviour.
+PRIMARY_TIMEFRAME_ENTRY_FILTER_V1 = "primary-timeframe-entry-filter-v1"
+# News can block an entry (score below veto_below) but never trigger one: the
+# primary timeframe filter decides whether an entry is possible at all.
+NEWS_ENTRY_FILTER_V1 = "news-entry-filter-v1"
+_NEWS_ENTRY_FILTER = {"version": NEWS_ENTRY_FILTER_V1, "veto_below": -0.5}
 
 
 SEED_AGENT_GENOMES: list[dict[str, Any]] = [
@@ -48,7 +56,11 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "balanced-day",
         "trading_style": "day",
-        "timeframe_weights": {"1": 0.25, "5": 0.30, "15": 0.30, "60": 0.15},
+        # 1m removed (was 0.25); the rest rescaled proportionally to 1.0.
+        "timeframe_weights": {"5": 0.40, "15": 0.40, "60": 0.20},
+        "primary_timeframe": 15,
+        "confirmation_timeframes": [5, 60],
+        "news_entry_filter": dict(_NEWS_ENTRY_FILTER),
         "higher_timeframe_entry_filter": {
             "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
             "rules": [
@@ -73,7 +85,12 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "news-reactive-day",
         "trading_style": "day",
-        "timeframe_weights": {"1": 0.35, "5": 0.30, "15": 0.25, "60": 0.10},
+        # 1m removed (was 0.35); the rest rescaled proportionally to 1.0
+        # (6:5:2, rounded to three decimals).
+        "timeframe_weights": {"5": 0.461, "15": 0.385, "60": 0.154},
+        "primary_timeframe": 5,
+        "confirmation_timeframes": [15, 60],
+        "news_entry_filter": dict(_NEWS_ENTRY_FILTER),
         "weights": {"quant": 0.7, "news": 1.6, "macro": 0.6, "chief": 0.8},
         "entry_threshold": 0.31,
         "exit_threshold": 0.28,
@@ -89,7 +106,12 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
     {
         "lineage": "conservative-day",
         "trading_style": "day",
-        "timeframe_weights": {"1": 0.15, "5": 0.25, "15": 0.35, "60": 0.25},
+        # 1m removed (was 0.15); the rest rescaled proportionally to 1.0
+        # (5:7:5, rounded to three decimals).
+        "timeframe_weights": {"5": 0.294, "15": 0.412, "60": 0.294},
+        "primary_timeframe": 15,
+        "confirmation_timeframes": [5, 60],
+        "news_entry_filter": dict(_NEWS_ENTRY_FILTER),
         "higher_timeframe_entry_filter": {
             "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
             "rules": [
@@ -115,6 +137,9 @@ SEED_AGENT_GENOMES: list[dict[str, Any]] = [
         "lineage": "macro-swing",
         "trading_style": "swing",
         "timeframe_weights": {"15": 0.40, "60": 0.60},
+        "primary_timeframe": 60,
+        "confirmation_timeframes": [15],
+        "news_entry_filter": dict(_NEWS_ENTRY_FILTER),
         "higher_timeframe_entry_filter": {
             "version": HIGHER_TIMEFRAME_ENTRY_FILTER_V1,
             "rules": [
@@ -302,6 +327,153 @@ def _higher_timeframe_entry_filter(
         "decision_effect": "entry_filter_only",
         "rules": evaluated_rules,
         "context": context,
+    }
+
+
+def _positive_interval(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        interval = int(value)
+    except (TypeError, ValueError):
+        return None
+    return interval if interval > 0 else None
+
+
+def evaluate_primary_timeframe_entry_filter(
+    *,
+    genome: dict[str, Any],
+    symbol_snapshots: dict[Any, dict[str, Any]],
+    entry_threshold: Decimal,
+) -> dict[str, Any]:
+    """BUY-only filter: the primary timeframe must trigger the entry.
+
+    The primary timeframe's Quant score must reach the entry threshold and at
+    least one confirmation timeframe must be positive. Missing snapshots or an
+    invalid configuration fail closed. Live and replay call this function.
+    """
+    if "primary_timeframe" not in genome:
+        return {
+            "version": PRIMARY_TIMEFRAME_ENTRY_FILTER_V1,
+            "enabled": False,
+            "passed": True,
+            "reason": "not_configured",
+            "decision_effect": "entry_filter_only",
+        }
+
+    primary = _positive_interval(genome.get("primary_timeframe"))
+    raw_confirmations = genome.get("confirmation_timeframes")
+    confirmations = (
+        [_positive_interval(value) for value in raw_confirmations]
+        if isinstance(raw_confirmations, list)
+        else []
+    )
+    if (
+        primary is None
+        or not confirmations
+        or any(value is None for value in confirmations)
+        or primary in confirmations
+    ):
+        return {
+            "version": PRIMARY_TIMEFRAME_ENTRY_FILTER_V1,
+            "enabled": True,
+            "passed": False,
+            "reason": "invalid_filter_configuration",
+            "decision_effect": "entry_filter_only",
+        }
+
+    def score_of(interval: int) -> Decimal | None:
+        snapshot = _snapshot_for_interval(symbol_snapshots, interval)
+        if not snapshot or snapshot.get("score") is None:
+            return None
+        return max(-ONE, min(ONE, _d(snapshot.get("score"))))
+
+    primary_score = score_of(primary)
+    confirmation_scores = {
+        str(interval): score_of(interval) for interval in confirmations
+    }
+    if primary_score is None:
+        reason = "missing_primary_timeframe"
+    elif primary_score < entry_threshold:
+        reason = "primary_timeframe_below_threshold"
+    elif all(score is None for score in confirmation_scores.values()):
+        reason = "missing_confirmation_timeframes"
+    elif not any(
+        score is not None and score > ZERO
+        for score in confirmation_scores.values()
+    ):
+        reason = "no_positive_confirmation"
+    else:
+        reason = "passed"
+    return {
+        "version": PRIMARY_TIMEFRAME_ENTRY_FILTER_V1,
+        "enabled": True,
+        "passed": reason == "passed",
+        "reason": reason,
+        "decision_effect": "entry_filter_only",
+        "primary_timeframe": primary,
+        "primary_score": (
+            None if primary_score is None else float(primary_score)
+        ),
+        "threshold": float(entry_threshold),
+        "confirmation_scores": {
+            key: None if value is None else float(value)
+            for key, value in confirmation_scores.items()
+        },
+    }
+
+
+def evaluate_news_entry_filter(
+    *,
+    genome: dict[str, Any],
+    news: Decimal,
+    news_available: bool,
+) -> dict[str, Any]:
+    """BUY-only filter: strongly negative News blocks an entry.
+
+    Unavailable News carries no evidence and never vetoes; whether News is
+    required at all is the required-component gate's decision.
+    """
+    config = genome.get("news_entry_filter")
+    if not isinstance(config, dict):
+        return {
+            "version": NEWS_ENTRY_FILTER_V1,
+            "enabled": False,
+            "passed": True,
+            "reason": "not_configured",
+            "decision_effect": "entry_filter_only",
+        }
+    try:
+        veto_below = Decimal(str(config.get("veto_below")))
+        valid = (
+            str(config.get("version") or "") == NEWS_ENTRY_FILTER_V1
+            and veto_below.is_finite()
+            and -ONE <= veto_below <= ZERO
+        )
+    except Exception:
+        valid = False
+    if not valid:
+        return {
+            "version": NEWS_ENTRY_FILTER_V1,
+            "enabled": True,
+            "passed": False,
+            "reason": "invalid_filter_configuration",
+            "decision_effect": "entry_filter_only",
+        }
+    if not news_available:
+        reason = "news_unavailable"
+    elif news < veto_below:
+        reason = "news_below_veto"
+    else:
+        reason = "passed"
+    return {
+        "version": NEWS_ENTRY_FILTER_V1,
+        "enabled": True,
+        "passed": reason != "news_below_veto",
+        "reason": reason,
+        "decision_effect": "entry_filter_only",
+        "news_score": float(news) if news_available else None,
+        "veto_below": float(veto_below),
     }
 
 
@@ -888,6 +1060,38 @@ def evaluate_agent_signal(
         action = TradeAction.HOLD
         higher_timeframe_veto_applied = True
 
+    primary_timeframe_filter = evaluate_primary_timeframe_entry_filter(
+        genome=genome,
+        symbol_snapshots=(
+            symbol_snapshots
+            if isinstance(symbol_snapshots, dict)
+            else {}
+        ),
+        entry_threshold=entry_threshold,
+    )
+    primary_timeframe_veto_applied = False
+    if (
+        action == TradeAction.BUY
+        and primary_timeframe_filter["enabled"]
+        and not primary_timeframe_filter["passed"]
+    ):
+        action = TradeAction.HOLD
+        primary_timeframe_veto_applied = True
+
+    news_filter = evaluate_news_entry_filter(
+        genome=genome,
+        news=news,
+        news_available=contribution_available["news"],
+    )
+    news_veto_applied = False
+    if (
+        action == TradeAction.BUY
+        and news_filter["enabled"]
+        and not news_filter["passed"]
+    ):
+        action = TradeAction.HOLD
+        news_veto_applied = True
+
     components = {
         "quant": float(quant),
         "news": float(news),
@@ -936,6 +1140,12 @@ def evaluate_agent_signal(
         "higher_timeframe_veto_applied": (
             higher_timeframe_veto_applied
         ),
+        "primary_timeframe_entry_filter": primary_timeframe_filter,
+        "primary_timeframe_veto_applied": (
+            primary_timeframe_veto_applied
+        ),
+        "news_entry_filter": news_filter,
+        "news_veto_applied": news_veto_applied,
         "entry_threshold": float(entry_threshold),
         "exit_threshold": float(exit_threshold),
         "timeframe_scores": timeframe_scores,
@@ -979,6 +1189,15 @@ def evaluate_agent_signal(
             )
             + f":{higher_timeframe_filter['reason']}"
         )
+
+    if primary_timeframe_filter["enabled"]:
+        rationale += (
+            "; primary_tf_filter="
+            + ("pass" if primary_timeframe_filter["passed"] else "block")
+            + f":{primary_timeframe_filter['reason']}"
+        )
+    if news_veto_applied:
+        rationale += "; news_entry_filter=block:news_below_veto"
 
     return AgentSignal(
         action=action,
