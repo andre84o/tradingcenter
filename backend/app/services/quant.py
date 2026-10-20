@@ -80,6 +80,104 @@ def _rsi_14(close: pd.Series) -> float:
     return float(series.iloc[-1])
 
 
+def _bollinger_bands(
+    close: pd.Series,
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    middle = close.rolling(window=20, min_periods=20).mean()
+    std = close.rolling(window=20, min_periods=20).std(ddof=0)
+    return middle, middle + std * 2.0, middle - std * 2.0
+
+
+def _adx_14_series(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+) -> pd.Series:
+    """Wilder ADX(14): 14 smoothed TR/DM periods, then 14 DX values."""
+    period = 14
+    result = pd.Series(np.nan, index=close.index, dtype=float)
+    if len(close) < period * 2:
+        return result
+
+    highs = high.to_numpy(dtype=float)
+    lows = low.to_numpy(dtype=float)
+    closes = close.to_numpy(dtype=float)
+    up = np.diff(highs)
+    down = -np.diff(lows)
+    plus_dm = np.where((up > down) & (up > 0), up, 0.0)
+    minus_dm = np.where((down > up) & (down > 0), down, 0.0)
+    tr = np.maximum.reduce((
+        highs[1:] - lows[1:],
+        np.abs(highs[1:] - closes[:-1]),
+        np.abs(lows[1:] - closes[:-1]),
+    ))
+
+    smoothed_tr = float(tr[:period].sum())
+    smoothed_plus = float(plus_dm[:period].sum())
+    smoothed_minus = float(minus_dm[:period].sum())
+    dx: list[float] = []
+    for i in range(period, len(close)):
+        if i > period:
+            smoothed_tr += float(tr[i - 1]) - smoothed_tr / period
+            smoothed_plus += float(plus_dm[i - 1]) - smoothed_plus / period
+            smoothed_minus += float(minus_dm[i - 1]) - smoothed_minus / period
+        # Both DI values share the same TR denominator; it cancels in DX.
+        di_sum = smoothed_plus + smoothed_minus
+        dx.append(
+            100.0 * abs(smoothed_plus - smoothed_minus) / di_sum
+            if smoothed_tr > 0 and di_sum > 0
+            else 0.0
+        )
+        if len(dx) == period:
+            result.iloc[i] = sum(dx) / period
+        elif len(dx) > period:
+            result.iloc[i] = (
+                (float(result.iloc[i - 1]) * (period - 1) + dx[-1])
+                / period
+            )
+    return result
+
+
+def quant_research_feature_series(
+    candles: list[dict[str, Any]],
+    feature: str,
+) -> list[float | None] | None:
+    """Point-in-time Quant-derived values for rolling research features.
+
+    Use the same indicator implementations as Quant snapshots. Unsupported
+    contextual features are not manufactured from OHLC data.
+    """
+    warmup = {
+        "bollinger_bandwidth_pct": 20,
+        "ema_50_distance_pct": 50,
+        "adx_14": 28,
+    }.get(feature)
+    if warmup is None:
+        return None
+    close = pd.to_numeric(
+        pd.Series([row.get("close") for row in candles]), errors="coerce"
+    )
+    if feature == "bollinger_bandwidth_pct":
+        middle, upper, lower = _bollinger_bands(close)
+        result = (upper - lower) / middle.where(middle > 0) * 100.0
+    elif feature == "ema_50_distance_pct":
+        ema = close.ewm(span=50, adjust=False).mean()
+        result = (close - ema) / ema.where(ema > 0) * 100.0
+    else:
+        high = pd.to_numeric(
+            pd.Series([row.get("high") for row in candles]), errors="coerce"
+        )
+        low = pd.to_numeric(
+            pd.Series([row.get("low") for row in candles]), errors="coerce"
+        )
+        result = _adx_14_series(high, low, close)
+    result.iloc[:warmup - 1] = np.nan
+    return [
+        float(value) if pd.notna(value) and np.isfinite(value) else None
+        for value in result
+    ]
+
+
 def prepare_quant_frame(
     candles: list[dict[str, Any]],
 ) -> pd.DataFrame:
@@ -161,20 +259,12 @@ def _compute_quant_snapshot_from_frame(
     candle_vwap = frame["vwap"].astype(float)
 
     ema_200_series = close.ewm(span=200, adjust=False).mean()
-    bollinger_middle_series = close.rolling(
-        window=20,
-        min_periods=20,
-    ).mean()
-    bollinger_std_series = close.rolling(
-        window=20,
-        min_periods=20,
-    ).std(ddof=0)
-    bollinger_upper_series = (
-        bollinger_middle_series + bollinger_std_series * 2.0
-    )
-    bollinger_lower_series = (
-        bollinger_middle_series - bollinger_std_series * 2.0
-    )
+    ema_50_series = close.ewm(span=50, adjust=False).mean()
+    (
+        bollinger_middle_series,
+        bollinger_upper_series,
+        bollinger_lower_series,
+    ) = _bollinger_bands(close)
 
     ema_12 = close.ewm(span=12, adjust=False).mean()
     ema_26 = close.ewm(span=26, adjust=False).mean()
@@ -257,6 +347,7 @@ def _compute_quant_snapshot_from_frame(
         if previous_volume_mean_20 > 0
         else 0.0
     )
+    adx_14 = _adx_14_series(high, low, close).iloc[-1]
     rsi_series = _rsi_14_series(close)
     rsi_14 = float(rsi_series.iloc[-1])
     macd = float(macd_series.iloc[-1])
@@ -422,6 +513,18 @@ def _compute_quant_snapshot_from_frame(
         "input_candle_count": int(len(frame)),
         "close_price": close_price,
         **values,
+        # Research-only snapshot fields: these do not enter Quant score.
+        "ema_50_distance_pct": (
+            float((close_price - float(ema_50_series.iloc[-1]))
+                  / float(ema_50_series.iloc[-1]) * 100.0)
+            if len(frame) >= 50 and float(ema_50_series.iloc[-1]) > 0
+            else None
+        ),
+        "adx_14": (
+            float(adx_14)
+            if pd.notna(adx_14) and np.isfinite(adx_14)
+            else None
+        ),
         "ema_200_warmup_complete": len(frame) >= 200,
         "bollinger_breakout_up": close_price > bollinger_upper_20,
         "bollinger_breakout_down": close_price < bollinger_lower_20,
