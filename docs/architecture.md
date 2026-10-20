@@ -333,10 +333,11 @@ som standard, så autonom parameterevolution och förälder–barn-jämförelsen
 (som anropar funktionen direkt) är oförändrade.
 
 **Påverkar inte:** PAPER, Risk Guard, LIVE. Endast `challenger_eligibility`.
-Promotion Gate v2 avvisar fortfarande på `benchmark_underperformance` när
-`beats_buy_and_hold_mean` eller `beats_sma_trend_mean` har fallit, så en
-kandidat som bara klarar den riskjusterade vägen kan bli `validated` och
-Challenger men inte Champion utan ett separat beslut om Promotion Gate.
+Promotion Gate godtar sedan `promotion-gate-v2` (2026-10-20) samma
+riskjusterade väg som alternativ till `beats_buy_and_hold_mean` och
+`beats_sma_trend_mean`, se "`promotion_gate_v2` – riskjusterad väg". Före
+det avvisade den på `benchmark_underperformance`, så en kandidat som bara
+klarade den riskjusterade vägen kunde bli Challenger men inte Champion.
 
 **Känd svaghet:** Sharpe är skalfritt. En strategi med mycket låg och mycket
 jämn avkastning kan få hög Sharpe; positiv snittavkastning och minst 10
@@ -464,6 +465,66 @@ Promotion Gate v2 is the only component allowed to convert the frozen promotion 
 
 Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes[]`, structured `reason_details`, and any `next_evaluation_condition`. Challenger current status remains derived from the latest append-only event. Lifecycle aggregates such as first/latest evaluation time and evaluation counts are derived from append-only decisions rather than duplicated as mutable Challenger columns.
 
+### `promotion_gate_v2` – riskjusterad väg
+
+**Status:** Implementerad 2026-10-20 (`promotion_gate_version =
+promotion-gate-v2`). Inte driftsatt på VPS:en när detta skrevs; Promotion
+Gate körs i PAPER Shadow-workern, som först får den med en releaseflytt.
+
+**Varför:** `v1` kräver att en strategi slår fullt investerade benchmarks i
+rå avkastning. Det är matematiskt omöjligt för en strategi med låg
+exponering (~10%) i tjurmarknader. `v2` lägger till ett riskjusterat
+alternativ (Sharpe ≥ 0,5) så att riskskalade strategier kan bli
+Champion/PAPER på kvalitet istället för rå avkastning.
+
+**Logik:** `(raw_benchmark_checks) OR (risk_adjusted_checks)`. De råa
+kontrollerna (`beats_buy_and_hold_mean`, `beats_sma_trend_mean` i
+`challenger_eligibility.checks`) är oförändrade och prövas först; bara när
+någon av dem har fallit prövas den riskjusterade vägen
+(`risk_adjusted_benchmark_path` i `promotion_gate.py`). Den godtas bara från
+en `challenger-eligibility-v2`-sammanfattning som är `eligible` via
+`paths.risk_adjusted` med alla fem `risk_adjusted_checks` godkända, och
+grinden kontrollerar dessutom mot egna konstanter att varje symbols
+fönster-Sharpe är ≥ 0,5 och att drawdown är ≤ 20 %. En lägre
+forskningsinställning (`RESEARCH_CHALLENGER_MIN_SHARPE`) kan alltså inte
+vidga promotion. Allt som saknas fäller vägen (fail closed): sparade
+v1-sammanfattningar och sammanfattningar med en symbol utan historik
+(`missing_history_for_symbol`) kan inte använda den.
+
+**Båda vägarna kräver:** minst 4 fönster, minst 10 trades, positiv
+snittavkastning, max drawdown ≤ 20%.
+
+**Utdata:** beslutet får `promotion_gate_version`. Godkänd riskjusterad väg
+syns i `reason_details.benchmark_path` (`path = risk_adjusted`, Sharpe per
+symbol); avvisning ger som förut `benchmark_underperformance`, nu med
+`reason_details.benchmark_underperformance.risk_adjusted_path.failed`.
+
+**Versionering:** `policy_snapshot` (sparad och fingeravtryckt med varje
+beslut) får `promotion_gate_version` och `risk_adjusted_benchmark_path`.
+Sparade beslut utan fältet är `promotion-gate-v1` och räknas aldrig om.
+`policy_version` förblir `paper-promotion-gate-v2` (databasens
+check-constraint i migration 039 kräver det värdet); det nya
+policy-fingeravtrycket gör att en Challenger som utvärderas igen får ett
+nytt, append-only beslut i stället för det gamla idempotenta.
+
+**Påverkar inte:** PAPER, Risk Guard, LIVE. Endast Promotion Gate. Ett
+`PROMOTED`-beslut ger som förut bara en `PENDING`-aktivering; PAPER Shadow,
+Evidence Policy och alla andra Promotion Gate-krav gäller oförändrat.
+
+**Trendföljning v3 kvalificerar ännu inte.** Med de verkliga fönstren
+(BTC/USD Sharpe 0,6498, ETH/USD 1,0864, drawdown 2,59 %) godkänns
+benchmarkjämförelsen via den riskjusterade vägen, men grinden avvisar på
+`poor_window_consistency`: medianen av de 48 fönstrens avkastning är exakt
+0 (21 positiva, 8 utan trades), och grinden kräver > 0. Det är också en
+jämförelse i rå avkastning som straffar låg exponering, men den är inte
+ändrad här (eget beslut). Dessutom: PAPER kör inte v3:s valideringsexits.
+`research_exit_policy` (3×ATR-chandelier), `research_entry_risk` och
+`research_max_hold_minutes` (90 dagar) läses bara av replay; PAPER skulle
+använda genomets `stop_loss_pct = 0.03`, `take_profit_rr = 2.2` och
+swing-standardhålltiden. En v3 i PAPER vore alltså inte den strategi som
+validerades. PAPER Shadow kräver också 192 mognade observationer och 24
+handlingsbara signaler per sida.
+
 ## Champion PAPER Activation v1
 
 Champion registry status and PAPER execution authority remain separate concerns.
@@ -514,7 +575,7 @@ Activation registration may be enabled independently so promoted Champions can b
 
 Regime-controlled activation remains a later, separately versioned policy. v1 does not invent regime thresholds inside the activation service.
 
-Promotion Gate v2 is functionally frozen after hardening. Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists.
+Promotion Gate v2 is functionally frozen after hardening, with one deliberate change since: `promotion-gate-v2` (2026-10-20) accepts the risk-adjusted path of `challenger-eligibility-v2` as an alternative to the raw benchmark comparison (see "`promotion_gate_v2` – riskjusterad väg"). Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists.
 
 ## Shared AI Intelligence
 
